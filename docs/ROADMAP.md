@@ -74,7 +74,7 @@ The foundation. No GUI.
 - [ ] Behavioral (Rust) parts mixed with structural parts in one circuit
 - [ ] Allow a part to have both a gate-level and a behavioral form, chosen per instance
 - [ ] Behavioral 6502-class CPU part
-- [ ] Video output part (CRT / VGA monitor) that samples video signals in Rust
+- [ ] Video output part (CRT / VGA monitor) that samples video signals in Rust (NTSC / PAL / SECAM / Other standards)
 - [ ] Clock locked to wall-clock time (real-time mode)
 - [ ] Audio output: speaker / buzzer parts with samples stamped by simulation time
 - [ ] Keyboard input part
@@ -84,15 +84,20 @@ The foundation. No GUI.
 
 ## M4: Parts library and I/O
 
-- [ ] 7400 series (prioritize the parts used by common hobbyist CPUs first)
-- [ ] 4000 series
-- [ ] Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
-- [ ] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance
-- [ ] Displays: 7-segment, character LCD (HD44780-style), graphic LCDs
-- [ ] Stylable buttons and switches
-- [ ] Serial (host port or terminal window), MIDI in / out
+- [ ] 7400 series (prioritize the parts used by common hobbyist CPUs first) - Block and chip visuals
+- [ ] 4000 series - Block and chip visuals
+- [ ] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance - Block and chip visuals
+- [ ] Displays: 7-segment, character LCD (HD44780-style, I2C), graphic LCDs, LED arrays
+- [ ] Stylable buttons and switches (Let's you add retro esthetics, like the old PDP type switches)
+  - PDP paddle switches: https://forum.vcfed.org/index.php?threads/reproduction-pdp-8e-toggle-switches.77767
+  - Stereo toggle switches: https://github.com/ellisgl/SAP-1-CPU/raw/main/SAP-1-Interface.png
+  - Standard metal toggle switches: https://altex.com/cdn/shop/files/miniature-toggle-switch-spdt-on-on-609946.jpg?v=1733278496&width=600
+  - Lightup rocker switches: https://5.imimg.com/data5/SELLER/Default/2024/1/375814689/MI/PM/KY/115134670/led-illuminated-rectangular-push-button-1000x1000.jpg
+  - Push button with LED indicator(s): https://www.led-tact-switch.com/uploads/202236264/audio-electronics-illuminated-tactile-push53127826993.jpg
+- [ ] Serial (psuedo host port or terminal window), MIDI in / out
 - [ ] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
 - [ ] Mouse input
+- [ ] Joystick and controller input
 - [ ] Front panels: user-facing view that hides the logic
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
@@ -113,12 +118,15 @@ The foundation. No GUI.
 
 ## M6: Web build and polish
 
+- [ ] Manual wire routing, which will add 45 degree and curved corners.
 - [ ] WASM build of the simulator and editor
 - [ ] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
 - [ ] WebSocket bridge for Telnet-to-UART in the browser
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
+- [ ] Profiling and optimization pass on the engine
+- [ ] Tag and release as V1.0.0
 
 ## Future versions
 
@@ -130,6 +138,10 @@ Deliberately left out of the first release.
 - [ ] Digital `.dig` (XML)
 
 Expect behavior differences (delay models, treatment of undefined values). Importers should warn about them.
+
+### More Parts and I/O
+
+- [ ] Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) - See: https://github.com/ellisgl/Am29XXX - There are some outstanding questions around some of the parts that were not figured out from available datasheets.
 
 ### HDL
 
@@ -146,6 +158,7 @@ Check open-source toolchain support for GW5A parts before committing to them, si
 | Board | FPGA |
 |---|---|
 | Icepi Zero | LFE5U-25F |
+| Mojo FPGA V3 | XC6SLX9 |
 | Tang Nano 1K | GW1NZ-LV1QN48C6/I5 |
 | Tang Nano 4K | GW1NSR-LV4CQN48PC6/I5 |
 | Tang Nano 9K | GW1NR-LV9QN88PC6/I5 |
@@ -153,5 +166,10 @@ Check open-source toolchain support for GW5A parts before committing to them, si
 | Tang Primer 20K | GW2A-LV18PG256C8/I7 |
 | Tang Primer 25K | GW5A-LV25MG121C1/I0 |
 | Tang Console 60K | GW5AT-LV60PG484AC1/I0 (PBG484A, version B) |
-| Tang Console 138K | GW5AST-LV138 (**verify package**: the original notes list both FPG676A and PBG484A) |
+| Tang Console 138K |  GW5AST-LV138FPG676AC1/I0 (PBG484A, version B) |
 | Other popular boards | TBD |
+
+
+### Breadboard layout helper
+
+Allows for planning out on breadboard layouts for physical builds.
