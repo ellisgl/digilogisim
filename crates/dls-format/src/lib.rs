@@ -263,6 +263,11 @@ pub enum PartKind {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         select: u32,
     },
+    /// Priority encoder: number of the highest input that is `1`.
+    Encoder {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        select: u32,
+    },
     /// Unsigned compare: `lt`, `eq`, `gt`.
     Comparator {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -617,6 +622,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         }
         PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
         PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),
+        PartKind::Encoder { select } => Box::new(parts::Encoder::new(select)?),
         PartKind::Comparator { width } => Box::new(parts::Comparator::new(check_width(width)?)),
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),

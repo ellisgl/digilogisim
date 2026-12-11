@@ -60,6 +60,7 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Ram { .. } => "ram",
         PartKind::Mux { .. } => "mux",
         PartKind::Decoder { .. } => "decoder",
+        PartKind::Encoder { .. } => "encoder",
         PartKind::Comparator { .. } => "cmp",
         PartKind::Alu { .. } => "alu",
         PartKind::Split { .. } => "split",

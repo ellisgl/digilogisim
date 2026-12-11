@@ -16,7 +16,7 @@ mod flipflop;
 mod memory;
 mod sequential;
 
-pub use combinational::{Alu, Comparator, Decoder, Merge, Mux, Split};
+pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use sequential::{Counter, Register};

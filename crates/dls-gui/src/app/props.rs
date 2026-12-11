@@ -107,6 +107,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Ram { .. } => "RAM",
         Mux { .. } => "Multiplexer",
         Decoder { .. } => "Decoder",
+        Encoder { .. } => "Priority encoder",
         Comparator { .. } => "Comparator",
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",
@@ -153,6 +154,7 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | DLatch
         | SrLatch
         | Decoder { .. }
+        | Encoder { .. }
         | Split { .. }
         | Merge { .. }
         | Subcircuit { .. } => None,
@@ -170,7 +172,9 @@ pub(super) fn addr_width_mut(kind: &mut PartKind) -> Option<&mut u32> {
 /// The number of select bits, for multiplexers and decoders.
 pub(super) fn select_mut(kind: &mut PartKind) -> Option<&mut u32> {
     match kind {
-        PartKind::Mux { select, .. } | PartKind::Decoder { select } => Some(select),
+        PartKind::Mux { select, .. } | PartKind::Decoder { select } | PartKind::Encoder { select } => {
+            Some(select)
+        }
         _ => None,
     }
 }

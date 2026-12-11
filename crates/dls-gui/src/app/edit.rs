@@ -139,6 +139,11 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
                 kind: || PartKind::Decoder { select: 2 },
                 help: "Sets the output numbered by its input",
             },
+            PaletteItem {
+                label: "Priority encoder",
+                kind: || PartKind::Encoder { select: 2 },
+                help: "out = number of the highest input that is 1",
+            },
         ],
     ),
     (

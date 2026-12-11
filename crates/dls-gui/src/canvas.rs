@@ -589,6 +589,7 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::Ram { .. } => "RAM",
         PartKind::Mux { .. } => "MUX",
         PartKind::Decoder { .. } => "DEC",
+        PartKind::Encoder { .. } => "ENC",
         PartKind::Comparator { .. } => "CMP",
         PartKind::Alu { .. } => "ALU",
         _ => return None,

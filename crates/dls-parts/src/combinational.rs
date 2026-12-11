@@ -114,6 +114,67 @@ impl Component for Decoder {
     }
 }
 
+/// Priority encoder: gives the number of the highest input that is `1`.
+///
+/// Pins: `in0` .. `in{n-1}` (1 bit each, `Z` reads as `0`), `out`
+/// (`select` bits), `valid` (`1` when any input is `1`). An unknown input
+/// above the highest `1` makes the outputs `X`.
+pub struct Encoder {
+    select: u32,
+}
+
+impl Encoder {
+    pub fn new(select: u32) -> Result<Encoder, String> {
+        if !(1..=8).contains(&select) {
+            return Err("an encoder has 1 to 8 output bits".into());
+        }
+        Ok(Encoder { select })
+    }
+}
+
+impl Component for Encoder {
+    fn type_name(&self) -> &'static str {
+        "encoder"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let mut pins: Vec<PinSpec> =
+            (0..1usize << self.select).map(|i| PinSpec::input(indexed("in", i), 1)).collect();
+        pins.push(PinSpec::output("out", self.select));
+        pins.push(PinSpec::output("valid", 1));
+        pins
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(2 * GATE_DELAY)
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let n = 1usize << self.select;
+        let mut found = None;
+        for i in (0..n).rev() {
+            match ctx.input(i).get(0) {
+                Logic::One => {
+                    found = Some(Some(i));
+                    break;
+                }
+                Logic::Zero | Logic::Z => {}
+                Logic::X => {
+                    found = Some(None);
+                    break;
+                }
+            }
+        }
+        let (out, valid) = match found {
+            Some(Some(i)) => (Value::from_u64(self.select, i as u64), Value::bit(Logic::One)),
+            None => (Value::from_u64(self.select, 0), Value::bit(Logic::Zero)),
+            Some(None) => (Value::x(self.select), Value::bit(Logic::X)),
+        };
+        ctx.drive(n, out);
+        ctx.drive(n + 1, valid);
+    }
+}
+
 /// Compares two unsigned numbers.
 ///
 /// Pins: `a`, `b`, `lt`, `eq`, `gt` (1 bit each). Unknown inputs give `X`
@@ -357,6 +418,19 @@ mod tests {
         }
         b.set(&[("sel", "0bx1")]);
         assert_eq!(b.get("out"), "xxxx");
+    }
+
+    #[test]
+    fn encoder_picks_highest() {
+        let b = Bench::new(Encoder::new(2).unwrap(), &["in0", "in1", "in2", "in3"]);
+        assert_eq!((b.get("out"), b.get("valid")), ("00".into(), "0".into()), "no inputs");
+        let mut b = Bench::new(Encoder::new(2).unwrap(), &[]);
+        b.set(&[("in0", "1"), ("in1", "0"), ("in2", "1"), ("in3", "0")]);
+        assert_eq!((b.get("out"), b.get("valid")), ("10".into(), "1".into()));
+        b.set(&[("in3", "x")]);
+        assert_eq!((b.get("out"), b.get("valid")), ("xx".into(), "x".into()));
+        b.set(&[("in3", "1")]);
+        assert_eq!(b.get("out"), "11");
     }
 
     #[test]
