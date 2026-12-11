@@ -410,3 +410,35 @@ fn tunnel_labels_name_their_nets() {
     let sim = Simulator::new(file.build().unwrap());
     assert_eq!(sim.net("data"), sim.net("src"));
 }
+
+#[test]
+fn parameters_set_each_instance() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/params/registers.ron");
+    let file = CircuitFile::load(path).unwrap();
+    let PartKind::Subcircuit { ports, .. } = &file.parts["big"].kind else { panic!() };
+    assert!(ports.iter().any(|p| p.name == "q" && p.width == 16), "{ports:?}");
+    let sim = Simulator::new(file.build().unwrap());
+    assert_eq!(sim.net_width(sim.net("small/q").unwrap()), 4);
+    assert_eq!(sim.net_width(sim.net("big/q").unwrap()), 16);
+}
+
+#[test]
+fn bad_parameters_are_reported() {
+    let child = example("params/register.ron");
+    let bad_target = |target: &str| {
+        let text = child.replace("\"reg.width\",", &format!("\"reg.width\", \"{target}\","));
+        CircuitFile::from_ron(&text).unwrap_err().to_string()
+    };
+    assert!(bad_target("nope.width").contains("no part named \"nope\""));
+    assert!(bad_target("clk.select").contains("a Port part has no select"));
+    assert!(bad_target("reg.colour").contains("not \"colour\""));
+    assert!(bad_target("nets.zz").contains("no net named \"zz\""));
+
+    let file = CircuitFile::from_ron(&child).unwrap();
+    let values = |k: &str, v: &str| BTreeMap::from([(k.to_string(), v.to_string())]);
+    assert!(file.with_params(&values("depth", "2")).unwrap_err().contains("no parameter named \"depth\""));
+    assert!(file.with_params(&values("width", "wide")).unwrap_err().contains("expected a number"));
+    let wide = file.with_params(&values("width", "32")).unwrap();
+    assert_eq!(wide.nets["q"], 32);
+    assert_eq!(file.nets["q"], 8, "the original is unchanged");
+}

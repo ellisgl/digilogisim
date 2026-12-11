@@ -1,0 +1,35 @@
+// One register file used at two widths through its `width` parameter.
+Circuit(
+    format_version: 2,
+    name: "registers",
+    description: "A 4-bit and a 16-bit register from one parameterized subcircuit",
+    nets: { "clk": 1, "load": 1, "small_in": 4, "small_out": 4, "big_in": 16, "big_out": 16 },
+    parts: {
+        "clk": (kind: Button, pins: { "out": "clk" }, pos: (0, 0)),
+        "load": (kind: Input(), pins: { "out": "load" }, pos: (0, 4)),
+        "small_in": (kind: Input(width: 4), pins: { "out": "small_in" }, pos: (0, 8)),
+        "big_in": (kind: Input(width: 16), pins: { "out": "big_in" }, pos: (0, 16)),
+        "small": (kind: Subcircuit(path: "register.ron", params: { "width": "4" }), pins: {
+            "d": "small_in", "clk": "clk", "load": "load", "q": "small_out",
+        }, pos: (10, 6)),
+        "big": (kind: Subcircuit(path: "register.ron", params: { "width": "16" }), pins: {
+            "d": "big_in", "clk": "clk", "load": "load", "q": "big_out",
+        }, pos: (10, 14)),
+        "small_value": (kind: Probe(width: 4), pins: { "in": "small_out" }, pos: (22, 7)),
+        "big_value": (kind: Probe(width: 16), pins: { "in": "big_out" }, pos: (22, 15)),
+    },
+    tests: [
+        Script(
+            name: "both widths load",
+            steps: [
+                Expect({ "small_value": "0", "big_value": "0" }),
+                Set({ "small_in": "0xA", "big_in": "0xBEEF", "load": "1" }),
+                Pulse("clk"),
+                Expect({ "small_value": "0xA", "big_value": "0xBEEF" }),
+                Set({ "small_in": "0x3", "big_in": "0x1234", "load": "0" }),
+                Pulse("clk"),
+                Expect({ "small_value": "0xA", "big_value": "0xBEEF" }),
+            ],
+        ),
+    ],
+)

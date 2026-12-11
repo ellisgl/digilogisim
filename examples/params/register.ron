@@ -1,0 +1,19 @@
+// A register with load enable, for use as a subcircuit. Its `width`
+// parameter sets the width of the register, its ports and its nets; this
+// file's 8 bits are the default.
+Circuit(
+    format_version: 2,
+    name: "register",
+    description: "Register of any width with load enable",
+    nets: { "d": 8, "q": 8, "clk": 1, "load": 1 },
+    parts: {
+        "d": (kind: Port(dir: In, width: 8), pins: { "out": "d" }, pos: (0, 0)),
+        "clk": (kind: Port(dir: In), pins: { "out": "clk" }, pos: (0, 4)),
+        "load": (kind: Port(dir: In), pins: { "out": "load" }, pos: (0, 10)),
+        "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "d", "clk": "clk", "q": "q", "en": "load" }, pos: (8, 0)),
+        "q": (kind: Port(dir: Out, width: 8), pins: { "in": "q" }, pos: (18, 1)),
+    },
+    params: {
+        "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"],
+    },
+)

@@ -170,7 +170,7 @@ fn add(
                     flat.nets[a].parent = b; // the outside name wins
                 }
             }
-            PartKind::Subcircuit { path, .. } => {
+            PartKind::Subcircuit { path, params, .. } => {
                 if stack.len() >= MAX_DEPTH {
                     return Err(part_err(format!("subcircuits nested more than {MAX_DEPTH} deep")));
                 }
@@ -186,6 +186,11 @@ fn add(
                 if stack.contains(&canonical) {
                     return Err(part_err(format!("subcircuit {path:?} contains itself")));
                 }
+                let child = if params.is_empty() {
+                    child
+                } else {
+                    Rc::new(child.with_params(params).map_err(part_err)?)
+                };
                 // Check the instance's pins against the child's ports.
                 let ports = crate::ports_of(&child);
                 let mut child_bindings = BTreeMap::new();

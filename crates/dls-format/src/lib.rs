@@ -59,6 +59,12 @@ pub struct CircuitFile {
     pub nets: BTreeMap<String, u32>,
     /// Part name to part.
     pub parts: BTreeMap<String, PartEntry>,
+    /// Parameters, for use as a subcircuit: each name lists the settings it
+    /// changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`
+    /// or `delay`) or `nets.name` (a net's width). The values in this file
+    /// are the defaults.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub params: BTreeMap<String, Vec<String>>,
     /// Tests of the circuit, run by `dls test` and the editor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestCase>,
@@ -327,6 +333,9 @@ pub enum PartKind {
     /// are that circuit's ports.
     Subcircuit {
         path: String,
+        /// Values for the subcircuit's parameters, by name.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        params: BTreeMap<String, String>,
         /// The ports, read from the file when the circuit is loaded (see
         /// [`CircuitFile::resolve_subcircuits`]).
         #[serde(skip)]
@@ -376,6 +385,8 @@ pub enum LoadError {
     BadVersion(u32),
     #[error("part {part:?}: rotation must be 0, 90, 180 or 270, got {rotation}")]
     BadRotation { part: String, rotation: u16 },
+    #[error("parameter {param:?}: {message}")]
+    BadParam { param: String, message: String },
     #[error("part {part:?}: {message}")]
     Part { part: String, message: String },
     #[error("part {part:?} pin {pin:?} refers to unknown net {net:?}")]
@@ -404,6 +415,7 @@ impl CircuitFile {
             description: String::new(),
             nets: BTreeMap::new(),
             parts: BTreeMap::new(),
+            params: BTreeMap::new(),
             tests: Vec::new(),
             base_dir: None,
         }
@@ -428,7 +440,65 @@ impl CircuitFile {
                 return Err(LoadError::BadRotation { part: name.clone(), rotation: part.rotation });
             }
         }
+        // Every parameter must name settings that exist: try each with a
+        // harmless value on a copy.
+        for (param, targets) in &file.params {
+            let mut copy = file.clone();
+            for target in targets {
+                let value = if target.ends_with(".delay") { "1ns" } else { "1" };
+                copy.set_param_target(target, value)
+                    .map_err(|message| LoadError::BadParam { param: param.clone(), message })?;
+            }
+        }
         Ok(file)
+    }
+
+    /// This circuit with parameters set: each value replaces every setting
+    /// its parameter lists.
+    pub fn with_params(&self, values: &BTreeMap<String, String>) -> Result<CircuitFile, String> {
+        let mut file = self.clone();
+        for (name, value) in values {
+            let targets = self
+                .params
+                .get(name)
+                .ok_or_else(|| format!("{:?} has no parameter named {name:?}", self.name))?;
+            for target in targets {
+                file.set_param_target(target, value).map_err(|e| format!("parameter {name:?}: {e}"))?;
+            }
+        }
+        Ok(file)
+    }
+
+    /// Sets one parameter target: `nets.NAME` or `PART.FIELD`.
+    fn set_param_target(&mut self, target: &str, value: &str) -> Result<(), String> {
+        let number =
+            || value.trim().parse::<u32>().map_err(|_| format!("{target}: expected a number, got {value:?}"));
+        if let Some(net) = target.strip_prefix("nets.") {
+            let width = self.nets.get_mut(net).ok_or_else(|| format!("{target}: no net named {net:?}"))?;
+            *width = number()?;
+            return Ok(());
+        }
+        let (part, field) =
+            target.rsplit_once('.').ok_or_else(|| format!("{target:?}: expected part.field or nets.name"))?;
+        let entry = self.parts.get_mut(part).ok_or_else(|| format!("{target}: no part named {part:?}"))?;
+        let kind_name = entry_kind_name(&entry.kind);
+        let missing = || format!("{target}: a {kind_name} part has no {field}");
+        match field {
+            "delay" => {
+                parse_delay(value).map_err(|e| format!("{target}: {e}"))?;
+                entry.delay = Some(value.trim().to_string());
+            }
+            "width" => *entry.kind.width_mut().ok_or_else(missing)? = number()?,
+            "addr_width" => *entry.kind.addr_width_mut().ok_or_else(missing)? = number()?,
+            "select" => *entry.kind.select_mut().ok_or_else(missing)? = number()?,
+            "inputs" => *entry.kind.inputs_mut().ok_or_else(missing)? = number()? as usize,
+            _ => {
+                return Err(format!(
+                    "{target}: parameters can set width, addr_width, select, inputs or delay, not {field:?}"
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Reads and parses a file.
@@ -480,6 +550,12 @@ impl CircuitFile {
 }
 
 /// `"10ns"` or `"8ns/12ns"` (rise/fall).
+/// A kind's variant name, such as `Register`, for messages.
+fn entry_kind_name(kind: &PartKind) -> String {
+    let text = format!("{kind:?}");
+    text.split(|c: char| !c.is_alphanumeric()).next().unwrap_or_default().to_string()
+}
+
 fn parse_delay(text: &str) -> Result<Delay, String> {
     let (rise, fall) = match text.split_once('/') {
         Some((r, f)) => (parse_time(r), parse_time(f)),
@@ -593,10 +669,10 @@ impl PartKind {
     /// For a subcircuit: reads its ports from the file, relative to `dir`
     /// (on failure it is left with none). Other kinds are unchanged.
     pub fn resolve_ports(&mut self, dir: &Path) -> Result<(), String> {
-        if let PartKind::Subcircuit { path, ports } = self {
+        if let PartKind::Subcircuit { path, params, ports } = self {
             ports.clear();
             let (_, child) = flatten::load_child(dir, path)?;
-            *ports = ports_of(&child);
+            *ports = ports_of(&child.with_params(params)?);
         }
         Ok(())
     }
