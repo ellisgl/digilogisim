@@ -1,6 +1,7 @@
 //! The editor window: menus, panels and the schematic canvas.
 
-use std::collections::BTreeSet;
+mod edit;
+
 use std::path::{Path, PathBuf};
 
 use dls_format::CircuitFile;
@@ -39,6 +40,9 @@ pub struct EditorApp {
     routes: (u64, Vec<NetRoute>),
     allow_close: bool,
     last_title: String,
+    edit: edit::EditState,
+    /// Canvas area in the last frame.
+    canvas_rect: egui::Rect,
 }
 
 impl EditorApp {
@@ -54,6 +58,8 @@ impl EditorApp {
             routes: (u64::MAX, Vec::new()),
             allow_close: false,
             last_title: String::new(),
+            edit: edit::EditState::default(),
+            canvas_rect: egui::Rect::NOTHING,
         };
         app.theme.apply(&cc.egui_ctx);
         if let Some(path) = open {
@@ -75,7 +81,20 @@ impl EditorApp {
             routes: (u64::MAX, Vec::new()),
             allow_close: false,
             last_title: String::new(),
+            edit: edit::EditState::default(),
+            canvas_rect: egui::Rect::NOTHING,
         }
+    }
+
+    /// Screen position of a grid point in the last drawn frame (for tests
+    /// and automation).
+    pub fn screen_pos(&self, p: crate::symbol::GridPos) -> egui::Pos2 {
+        self.view.grid_to_screen(self.canvas_rect, p)
+    }
+
+    /// Names of the selected parts.
+    pub fn selection(&self) -> impl Iterator<Item = &str> {
+        self.edit.selection.iter().map(String::as_str)
     }
 
     /// Fits the view to the circuit on the next frame.
@@ -102,6 +121,7 @@ impl EditorApp {
         match CircuitFile::load(path) {
             Ok(file) => {
                 self.doc = Document::from_file(file);
+                self.edit = edit::EditState::default();
                 self.path = Some(path.to_path_buf());
                 self.fit_pending = true;
                 self.set_status(format!("Opened {}", path.display()));
@@ -152,6 +172,7 @@ impl EditorApp {
         match action {
             Pending::New => {
                 self.doc = Document::new("untitled");
+                self.edit = edit::EditState::default();
                 self.path = None;
                 self.view = View::default();
                 self.set_status("New circuit");
@@ -233,6 +254,7 @@ impl EditorApp {
                     ui.ctx().send_viewport_cmd(ViewportCommand::Close);
                 }
             });
+            ui.menu_button("Edit", |ui| self.edit_menu(ui));
             ui.menu_button("View", |ui| {
                 if ui.add(egui::Button::new("Fit circuit").shortcut_text("F")).clicked() {
                     self.fit_pending = true;
@@ -274,6 +296,7 @@ impl EditorApp {
     fn canvas(&mut self, ui: &mut egui::Ui) {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let canvas = response.rect;
+        self.canvas_rect = canvas;
 
         if self.fit_pending {
             if let Some((min, max)) = document_bounds(&self.doc) {
@@ -299,11 +322,10 @@ impl EditorApp {
                 self.view.offset += scroll;
             }
         }
-        if response.hovered() && ui.input(|i| i.key_pressed(Key::F) && i.modifiers.is_none()) {
-            self.fit_pending = true;
-        }
 
-        let selection = BTreeSet::new();
+        self.canvas_input(ui, &response, canvas);
+        self.canvas_keys(ui.ctx(), canvas);
+
         let routes = self.routes().to_vec();
         let scene = Scene {
             doc: &self.doc,
@@ -311,13 +333,15 @@ impl EditorApp {
             palette: self.theme.palette(),
             view: self.view,
             canvas,
-            selection: &selection,
-            selected_wire: None,
-            hovered_pin: None,
+            selection: &self.edit.selection,
+            selected_wire: self.edit.selected_wire.as_ref(),
+            hovered_pin: self.edit.hovered_pin.as_ref(),
             net_look: &|_| WireLook::Plain,
             part_value: &|_| None,
         };
         scene.draw(&painter);
+        let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        self.draw_overlays(&painter, canvas, pointer);
     }
 
     fn confirm_dialog(&mut self, ctx: &egui::Context) {
@@ -380,8 +404,13 @@ impl EditorApp {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         self.handle_shortcuts(&ctx);
+        self.edit_shortcuts(&ctx);
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        egui::Panel::left("palette")
+            .resizable(true)
+            .default_size(130.0)
+            .show(ui, |ui| self.palette_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);

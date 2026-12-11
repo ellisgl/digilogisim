@@ -1,0 +1,639 @@
+//! Editing on the canvas: the parts palette, placement, selection, moving,
+//! rotating, deleting, wiring, undo / redo and the clipboard.
+
+use std::collections::BTreeSet;
+
+use dls_format::{CircuitFile, PartKind};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
+
+use super::EditorApp;
+use crate::canvas::View;
+use crate::model::PinRef;
+use crate::route::distance_to_segment;
+use crate::symbol::{GridPos, Placed, symbol};
+
+pub(super) const SHORTCUT_UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+pub(super) const SHORTCUT_REDO: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::Z);
+pub(super) const SHORTCUT_REDO_ALT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+pub(super) const SHORTCUT_SELECT_ALL: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::A);
+
+/// A palette entry: label, and the kind placed with its defaults.
+pub(super) struct PaletteItem {
+    pub label: &'static str,
+    pub kind: fn() -> PartKind,
+    pub help: &'static str,
+}
+
+pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
+    (
+        "Inputs",
+        &[
+            PaletteItem {
+                label: "Switch",
+                kind: || PartKind::Input { width: 1, initial: None },
+                help: "Toggle switch (input)",
+            },
+            PaletteItem {
+                label: "Button",
+                kind: || PartKind::Button,
+                help: "Momentary push button (1 while pressed)",
+            },
+            PaletteItem {
+                label: "Clock",
+                kind: || PartKind::Clock {
+                    frequency: Some("1MHz".into()),
+                    period: None,
+                    duty: None,
+                    phase: None,
+                },
+                help: "Free-running clock",
+            },
+            PaletteItem {
+                label: "Constant",
+                kind: || PartKind::Constant { width: 1, value: "1".into() },
+                help: "Fixed value",
+            },
+        ],
+    ),
+    (
+        "Gates",
+        &[
+            PaletteItem { label: "AND", kind: || PartKind::And { inputs: 2, width: 1 }, help: "AND gate" },
+            PaletteItem { label: "OR", kind: || PartKind::Or { inputs: 2, width: 1 }, help: "OR gate" },
+            PaletteItem {
+                label: "XOR",
+                kind: || PartKind::Xor { inputs: 2, width: 1 },
+                help: "Exclusive-OR gate",
+            },
+            PaletteItem { label: "NAND", kind: || PartKind::Nand { inputs: 2, width: 1 }, help: "NAND gate" },
+            PaletteItem { label: "NOR", kind: || PartKind::Nor { inputs: 2, width: 1 }, help: "NOR gate" },
+            PaletteItem {
+                label: "XNOR",
+                kind: || PartKind::Xnor { inputs: 2, width: 1 },
+                help: "Exclusive-NOR gate",
+            },
+            PaletteItem { label: "NOT", kind: || PartKind::Not { width: 1 }, help: "Inverter" },
+            PaletteItem {
+                label: "Buffer",
+                kind: || PartKind::Buffer { width: 1 },
+                help: "Non-inverting buffer",
+            },
+            PaletteItem {
+                label: "Tri-state",
+                kind: || PartKind::TriState { width: 1 },
+                help: "Tri-state buffer (out = in while en = 1, else Z)",
+            },
+        ],
+    ),
+    (
+        "Arithmetic & memory",
+        &[
+            PaletteItem {
+                label: "Adder",
+                kind: || PartKind::Adder { width: 4 },
+                help: "Binary adder with carry",
+            },
+            PaletteItem {
+                label: "Register",
+                kind: || PartKind::Register { width: 4, initial: Some("0".into()) },
+                help: "Rising-edge register",
+            },
+        ],
+    ),
+    (
+        "Outputs",
+        &[
+            PaletteItem { label: "LED", kind: || PartKind::Led, help: "1-bit LED" },
+            PaletteItem { label: "Probe", kind: || PartKind::Probe { width: 4 }, help: "Shows a value" },
+        ],
+    ),
+    (
+        "Wiring",
+        &[
+            PaletteItem {
+                label: "Pull-up",
+                kind: || PartKind::PullUp { width: 1 },
+                help: "Weak 1 on undriven bits",
+            },
+            PaletteItem {
+                label: "Pull-down",
+                kind: || PartKind::PullDown { width: 1 },
+                help: "Weak 0 on undriven bits",
+            },
+        ],
+    ),
+];
+
+/// What a primary-button drag on the canvas is doing.
+#[derive(Clone, Debug, Default)]
+pub(super) enum Drag {
+    #[default]
+    None,
+    /// Moving the selection; `last` is the grid point under the pointer.
+    Move { last: GridPos },
+    /// Drawing a wire from a pin.
+    Wire { from: PinRef, from_pos: GridPos },
+    /// Rubber-band selection from a screen point.
+    Box { start: Pos2 },
+}
+
+/// Editing state that is not part of the document.
+#[derive(Default)]
+pub(super) struct EditState {
+    pub selection: BTreeSet<String>,
+    /// A selected wire branch, identified by the pin it ends at.
+    pub selected_wire: Option<PinRef>,
+    pub drag: Drag,
+    /// A part kind being placed (follows the pointer until clicked).
+    pub placing: Option<PartKind>,
+    pub clipboard: Option<CircuitFile>,
+    pub hovered_pin: Option<PinRef>,
+    /// Where the pointer was last seen on the canvas, in grid units.
+    pub pointer_grid: Option<GridPos>,
+}
+
+/// What lies under a canvas point.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Hit {
+    Pin(PinRef, GridPos),
+    Part(String),
+    Wire(PinRef),
+    Nothing,
+}
+
+impl EditorApp {
+    /// The thing under a screen point: pins first, then parts, then wires.
+    pub(super) fn hit_test(&mut self, canvas: Rect, at: Pos2) -> Hit {
+        let (x, y) = self.view.to_grid(canvas, at);
+        let pin_radius = (6.0 / self.view.scale).max(0.4);
+        let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
+        for (name, entry) in &self.doc.file().parts {
+            let placed = Placed::of(entry);
+            for pin in &placed.symbol.pins {
+                let p = placed.pos + pin.offset;
+                let d = ((p.x as f32 - x).powi(2) + (p.y as f32 - y).powi(2)).sqrt();
+                if d <= pin_radius && best_pin.as_ref().is_none_or(|b| d < b.0) {
+                    best_pin = Some((d, PinRef::new(name, &pin.name), p));
+                }
+            }
+        }
+        if let Some((_, pin, p)) = best_pin {
+            return Hit::Pin(pin, p);
+        }
+        // Topmost (last drawn) part first.
+        for (name, entry) in self.doc.file().parts.iter().rev() {
+            if Placed::of(entry).contains(x, y) {
+                return Hit::Part(name.clone());
+            }
+        }
+        let wire_radius = (5.0 / self.view.scale).max(0.3);
+        for route in self.routes() {
+            for branch in &route.branches {
+                for w in branch.points.windows(2) {
+                    if distance_to_segment(x, y, w[0], w[1]) <= wire_radius {
+                        return Hit::Wire(branch.sink.clone());
+                    }
+                }
+            }
+        }
+        Hit::Nothing
+    }
+
+    /// The parts palette (left panel).
+    pub(super) fn palette_panel(&mut self, ui: &mut egui::Ui) {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            for (group, items) in PALETTE {
+                ui.add_space(4.0);
+                ui.strong(*group);
+                for item in *items {
+                    let selected = self.edit.placing.as_ref() == Some(&(item.kind)());
+                    let response = ui
+                        .add_sized(
+                            [ui.available_width(), 0.0],
+                            egui::Button::selectable(selected, item.label),
+                        )
+                        .on_hover_text(item.help);
+                    if response.clicked() {
+                        self.edit.placing = if selected { None } else { Some((item.kind)()) };
+                        self.set_status(format!(
+                            "Placing {}: click on the canvas (Enter places at the center, Esc cancels)",
+                            item.label
+                        ));
+                    }
+                }
+            }
+        });
+    }
+
+    /// Places the part being placed with its top-left at `at`.
+    fn place_at(&mut self, at: GridPos, keep_placing: bool) {
+        let Some(kind) = self.edit.placing.clone() else { return };
+        let size = symbol(&kind, 0).size;
+        let pos = GridPos::new(at.x - size.x / 2, at.y - size.y / 2);
+        let name = self.doc.add_part(kind, pos);
+        self.edit.selection = BTreeSet::from([name.clone()]);
+        self.edit.selected_wire = None;
+        self.set_status(format!("Added {name}"));
+        if !keep_placing {
+            self.edit.placing = None;
+        }
+    }
+
+    /// Pointer interaction with the canvas.
+    pub(super) fn canvas_input(&mut self, ui: &egui::Ui, response: &Response, canvas: Rect) {
+        let pointer = response.hover_pos().or(response.interact_pointer_pos());
+        self.edit.pointer_grid = pointer.map(|p| self.view.snap(canvas, p));
+        self.edit.hovered_pin = match pointer.map(|p| self.hit_test(canvas, p)) {
+            Some(Hit::Pin(pin, _)) => Some(pin),
+            _ => None,
+        };
+        let shift = ui.input(|i| i.modifiers.shift);
+        let toggle = ui.input(|i| i.modifiers.command || i.modifiers.shift);
+
+        // Placement mode: a click places the part.
+        if self.edit.placing.is_some() {
+            if response.clicked()
+                && let Some(p) = pointer
+            {
+                self.place_at(self.view.snap(canvas, p), shift);
+            }
+            return;
+        }
+
+        if response.drag_started_by(egui::PointerButton::Primary)
+            && let Some(start) = response.interact_pointer_pos()
+        {
+            // The press position, not where the drag threshold was crossed.
+            let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(start);
+            self.edit.drag = match self.hit_test(canvas, press) {
+                Hit::Pin(pin, pos) => Drag::Wire { from: pin, from_pos: pos },
+                Hit::Part(name) => {
+                    if !self.edit.selection.contains(&name) {
+                        if !toggle {
+                            self.edit.selection.clear();
+                        }
+                        self.edit.selection.insert(name);
+                    }
+                    self.edit.selected_wire = None;
+                    self.doc.checkpoint();
+                    Drag::Move { last: self.view.snap(canvas, press) }
+                }
+                Hit::Wire(_) | Hit::Nothing => {
+                    if !toggle {
+                        self.edit.selection.clear();
+                    }
+                    Drag::Box { start: press }
+                }
+            };
+        }
+
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(p) = response.interact_pointer_pos()
+            && let Drag::Move { last } = self.edit.drag
+        {
+            let now = self.view.snap(canvas, p);
+            let selection = self.edit.selection.clone();
+            self.doc.move_parts_by(&selection, now - last);
+            self.edit.drag = Drag::Move { last: now };
+        }
+
+        if response.drag_stopped() {
+            match std::mem::take(&mut self.edit.drag) {
+                Drag::Wire { from, .. } => {
+                    if let Some(Hit::Pin(to, _)) = pointer.map(|p| self.hit_test(canvas, p)) {
+                        match self.doc.connect(&from, &to) {
+                            Ok(()) => self.set_status(format!("Connected {from} to {to}")),
+                            Err(e) => self.set_error(e),
+                        }
+                    }
+                }
+                Drag::Box { start } => {
+                    if let Some(end) = pointer {
+                        let rect = Rect::from_two_pos(start, end);
+                        let (x0, y0) = self.view.to_grid(canvas, rect.min);
+                        let (x1, y1) = self.view.to_grid(canvas, rect.max);
+                        for (name, entry) in &self.doc.file().parts {
+                            let p = Placed::of(entry);
+                            let inside = p.pos.x as f32 >= x0
+                                && p.pos.y as f32 >= y0
+                                && (p.pos.x + p.symbol.size.x) as f32 <= x1
+                                && (p.pos.y + p.symbol.size.y) as f32 <= y1;
+                            if inside {
+                                self.edit.selection.insert(name.clone());
+                            }
+                        }
+                    }
+                }
+                Drag::Move { .. } | Drag::None => {}
+            }
+        }
+
+        if response.clicked()
+            && let Some(p) = pointer
+        {
+            match self.hit_test(canvas, p) {
+                Hit::Part(name) => {
+                    self.edit.selected_wire = None;
+                    if toggle {
+                        if !self.edit.selection.remove(&name) {
+                            self.edit.selection.insert(name);
+                        }
+                    } else {
+                        self.edit.selection = BTreeSet::from([name]);
+                    }
+                }
+                Hit::Wire(sink) => {
+                    self.edit.selection.clear();
+                    self.edit.selected_wire = Some(sink);
+                }
+                Hit::Pin(..) | Hit::Nothing => {
+                    if !toggle {
+                        self.edit.selection.clear();
+                    }
+                    self.edit.selected_wire = None;
+                }
+            }
+        }
+    }
+
+    /// Overlays for the current interaction: wire being drawn, selection
+    /// box, part being placed.
+    pub(super) fn draw_overlays(&self, painter: &egui::Painter, canvas: Rect, pointer: Option<Pos2>) {
+        let palette = self.theme.palette();
+        let stroke = Stroke::new(2.0, palette.selection);
+        match &self.edit.drag {
+            Drag::Wire { from_pos, .. } => {
+                if let Some(p) = pointer {
+                    painter.line_segment([self.view.grid_to_screen(canvas, *from_pos), p], stroke);
+                }
+            }
+            Drag::Box { start } => {
+                if let Some(p) = pointer {
+                    let r = Rect::from_two_pos(*start, p);
+                    painter.rect(
+                        r,
+                        0.0,
+                        palette.selection.gamma_multiply(0.15),
+                        Stroke::new(1.0, palette.selection),
+                        egui::StrokeKind::Middle,
+                    );
+                }
+            }
+            _ => {}
+        }
+        if let (Some(kind), Some(at)) = (&self.edit.placing, self.edit.pointer_grid) {
+            let size = symbol(kind, 0).size;
+            let min = GridPos::new(at.x - size.x / 2, at.y - size.y / 2);
+            let r = Rect::from_two_pos(
+                self.view.grid_to_screen(canvas, min),
+                self.view.grid_to_screen(canvas, min + size),
+            );
+            painter.rect(r, 2.0, palette.selection.gamma_multiply(0.2), stroke, egui::StrokeKind::Middle);
+        }
+        // Selection outlines.
+        for name in &self.edit.selection {
+            if let Some(p) = self.doc.placed(name) {
+                let r = Rect::from_two_pos(
+                    self.view.grid_to_screen(canvas, p.pos),
+                    self.view.grid_to_screen(canvas, p.pos + p.symbol.size),
+                )
+                .expand(4.0);
+                painter.rect_stroke(r, 3.0, Stroke::new(1.0, palette.selection), egui::StrokeKind::Middle);
+            }
+        }
+    }
+
+    /// Canvas keyboard commands. Skipped while a text field has focus.
+    pub(super) fn canvas_keys(&mut self, ctx: &egui::Context, canvas: Rect) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (esc, enter, delete, rotate, fit, next, prev, arrows, big) = ctx.input(|i| {
+            let plain = i.modifiers.is_none() || i.modifiers.shift_only();
+            let d = |k| i.key_pressed(k) && plain;
+            (
+                i.key_pressed(Key::Escape),
+                i.key_pressed(Key::Enter),
+                i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
+                d(Key::R),
+                d(Key::F),
+                d(Key::CloseBracket),
+                d(Key::OpenBracket),
+                GridPos::new(
+                    d(Key::ArrowRight) as i32 - d(Key::ArrowLeft) as i32,
+                    d(Key::ArrowDown) as i32 - d(Key::ArrowUp) as i32,
+                ),
+                i.modifiers.shift,
+            )
+        });
+        if esc {
+            if self.edit.placing.take().is_some() {
+                self.set_status("Placement cancelled");
+            } else {
+                self.edit.selection.clear();
+                self.edit.selected_wire = None;
+            }
+        }
+        if enter && self.edit.placing.is_some() {
+            let at = self.edit.pointer_grid.unwrap_or_else(|| view_center(&self.view, canvas));
+            self.place_at(at, false);
+        }
+        if delete {
+            self.delete_selection();
+        }
+        if rotate {
+            self.rotate_selection();
+        }
+        if fit {
+            self.fit_pending = true;
+        }
+        if next || prev {
+            self.cycle_selection(next);
+        }
+        if arrows != GridPos::default() && !self.edit.selection.is_empty() {
+            let step = if big { 5 } else { 1 };
+            self.doc.checkpoint();
+            let selection = self.edit.selection.clone();
+            self.doc.move_parts_by(&selection, GridPos::new(arrows.x * step, arrows.y * step));
+        }
+    }
+
+    /// Selects the next / previous part by name (keyboard navigation).
+    fn cycle_selection(&mut self, forward: bool) {
+        let names: Vec<&String> = self.doc.file().parts.keys().collect();
+        if names.is_empty() {
+            return;
+        }
+        let current = self.edit.selection.iter().next().and_then(|s| names.iter().position(|n| *n == s));
+        let next = match (current, forward) {
+            (None, true) => 0,
+            (None, false) => names.len() - 1,
+            (Some(i), true) => (i + 1) % names.len(),
+            (Some(i), false) => (i + names.len() - 1) % names.len(),
+        };
+        let name = names[next].clone();
+        self.set_status(format!("Selected {name}"));
+        self.edit.selection = BTreeSet::from([name]);
+        self.edit.selected_wire = None;
+    }
+
+    pub(super) fn delete_selection(&mut self) {
+        if let Some(sink) = self.edit.selected_wire.take() {
+            self.doc.disconnect(&sink);
+            self.set_status(format!("Disconnected {sink}"));
+        } else if !self.edit.selection.is_empty() {
+            let selection = std::mem::take(&mut self.edit.selection);
+            self.doc.delete_parts(&selection);
+            self.set_status(format!("Deleted {} part(s)", selection.len()));
+        }
+    }
+
+    pub(super) fn rotate_selection(&mut self) {
+        for name in self.edit.selection.clone() {
+            self.doc.rotate(&name);
+        }
+    }
+
+    pub(super) fn undo(&mut self) {
+        if self.doc.undo() {
+            self.edit.selection.retain(|n| self.doc.part(n).is_some());
+            self.edit.selected_wire = None;
+            self.set_status("Undone");
+        }
+    }
+
+    pub(super) fn redo(&mut self) {
+        if self.doc.redo() {
+            self.edit.selection.retain(|n| self.doc.part(n).is_some());
+            self.edit.selected_wire = None;
+            self.set_status("Redone");
+        }
+    }
+
+    pub(super) fn copy(&mut self, ctx: &egui::Context) -> bool {
+        if self.edit.selection.is_empty() {
+            return false;
+        }
+        let frag = self.doc.copy(&self.edit.selection);
+        // Also offer the parts as RON text to other applications.
+        ctx.copy_text(frag.to_ron());
+        self.set_status(format!("Copied {} part(s)", frag.parts.len()));
+        self.edit.clipboard = Some(frag);
+        true
+    }
+
+    pub(super) fn cut(&mut self, ctx: &egui::Context) {
+        if self.copy(ctx) {
+            let selection = std::mem::take(&mut self.edit.selection);
+            self.doc.delete_parts(&selection);
+        }
+    }
+
+    pub(super) fn paste(&mut self) {
+        let Some(frag) = self.edit.clipboard.clone() else { return };
+        let added = self.doc.paste(&frag, GridPos::new(2, 2));
+        self.set_status(format!("Pasted {} part(s)", added.len()));
+        self.edit.selection = added;
+        self.edit.selected_wire = None;
+    }
+
+    pub(super) fn select_all(&mut self) {
+        self.edit.selection = self.doc.file().parts.keys().cloned().collect();
+    }
+
+    /// Clipboard and undo shortcuts. Copy / cut / paste arrive as events.
+    pub(super) fn edit_shortcuts(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (undo, redo, select_all, copy, cut, paste) = ctx.input_mut(|i| {
+            let redo = i.consume_shortcut(&SHORTCUT_REDO) | i.consume_shortcut(&SHORTCUT_REDO_ALT);
+            let undo = i.consume_shortcut(&SHORTCUT_UNDO);
+            let select_all = i.consume_shortcut(&SHORTCUT_SELECT_ALL);
+            let mut copy = false;
+            let mut cut = false;
+            let mut paste = false;
+            for e in &i.events {
+                match e {
+                    egui::Event::Copy => copy = true,
+                    egui::Event::Cut => cut = true,
+                    egui::Event::Paste(_) => paste = true,
+                    _ => {}
+                }
+            }
+            (undo, redo, select_all, copy, cut, paste)
+        });
+        if undo {
+            self.undo();
+        }
+        if redo {
+            self.redo();
+        }
+        if select_all {
+            self.select_all();
+        }
+        if copy {
+            self.copy(ctx);
+        }
+        if cut {
+            self.cut(ctx);
+        }
+        if paste {
+            self.paste();
+        }
+    }
+
+    /// The Edit menu.
+    pub(super) fn edit_menu(&mut self, ui: &mut egui::Ui) {
+        let ctx = ui.ctx().clone();
+        let has_selection = !self.edit.selection.is_empty();
+        let sc = |s: &KeyboardShortcut| ctx.format_shortcut(s);
+        if ui
+            .add_enabled(self.doc.can_undo(), egui::Button::new("Undo").shortcut_text(sc(&SHORTCUT_UNDO)))
+            .clicked()
+        {
+            self.undo();
+        }
+        if ui
+            .add_enabled(self.doc.can_redo(), egui::Button::new("Redo").shortcut_text(sc(&SHORTCUT_REDO)))
+            .clicked()
+        {
+            self.redo();
+        }
+        ui.separator();
+        if ui.add_enabled(has_selection, egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
+            self.cut(&ctx);
+        }
+        if ui.add_enabled(has_selection, egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
+            self.copy(&ctx);
+        }
+        if ui
+            .add_enabled(self.edit.clipboard.is_some(), egui::Button::new("Paste").shortcut_text("Ctrl+V"))
+            .clicked()
+        {
+            self.paste();
+        }
+        if ui
+            .add_enabled(
+                has_selection || self.edit.selected_wire.is_some(),
+                egui::Button::new("Delete").shortcut_text("Del"),
+            )
+            .clicked()
+        {
+            self.delete_selection();
+        }
+        ui.separator();
+        if ui.add_enabled(has_selection, egui::Button::new("Rotate").shortcut_text("R")).clicked() {
+            self.rotate_selection();
+        }
+        if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
+            self.select_all();
+        }
+    }
+}
+
+/// The grid point at the center of the visible canvas.
+fn view_center(view: &View, canvas: Rect) -> GridPos {
+    view.snap(canvas, canvas.center())
+}
