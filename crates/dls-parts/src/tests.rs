@@ -433,6 +433,26 @@ fn settle_stops_at_the_first_clock_edge() {
 }
 
 #[test]
+fn settle_finishes_changes_that_span_a_clock_edge() {
+    // An input changes just before the clock's rising edge, and its
+    // inverter answers just after: settling goes past the edge to finish.
+    let mut c = Circuit::new("span");
+    let i = c.add_net("i", 1).unwrap();
+    let o = c.add_net("o", 1).unwrap();
+    let clk = c.add_net("clk", 1).unwrap();
+    let input = c.add_part("in", Box::new(Input::new(bit(false))), &[("out", i)]).unwrap();
+    c.add_part("not", Box::new(Not::new(1)), &[("in", i), ("out", o)]).unwrap();
+    c.add_part("clock", Box::new(Clock::new(US, 0.5, US / 2).unwrap()), &[("out", clk)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_until(US / 2 - GATE_DELAY / 2, &mut NullObserver).unwrap();
+    sim.set_input(input, bit(true)).unwrap();
+    assert!(sim.settle(US, &mut NullObserver).unwrap());
+    assert_eq!(sim.value(o), &bit(false), "the inverter's change was not lost");
+    assert_eq!(sim.value(clk), &bit(true), "the edge in between was processed");
+    assert_eq!(sim.now(), US / 2 + GATE_DELAY / 2, "stopped before the next edge");
+}
+
+#[test]
 fn settle_gives_up_on_oscillation_after_the_limit() {
     // A NAND feeding itself: an inverter loop while `en` is 1, held still
     // while it is 0.

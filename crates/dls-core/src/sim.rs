@@ -645,16 +645,18 @@ impl Simulator {
     }
 
     /// Lets the circuit settle after power-on or a change of inputs: runs
-    /// events until none are pending, the next one is a clock edge, or the
-    /// next one is more than `limit` from now. Time only advances as far as
-    /// the last event processed. Returns true if the circuit is quiet apart
-    /// from its clocks.
+    /// events until none are pending, only clock edges are pending, or the
+    /// next one is more than `limit` from now. A clock edge that comes
+    /// while the circuit is still changing is processed in its turn, like
+    /// any other event. Time only advances as far as the last event
+    /// processed. Returns true if the circuit is quiet apart from its
+    /// clocks.
     pub fn settle<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
         let end = self.now().saturating_add(limit);
         loop {
             let Some(Reverse(next)) = self.sched.queue.peek() else { return Ok(true) };
-            if let EventKind::Wake { part } = next.kind
-                && self.components[part as usize].is_clock_source()
+            if self.is_clock_wake(&next.kind)
+                && self.sched.queue.iter().all(|Reverse(e)| self.is_clock_wake(&e.kind))
             {
                 return Ok(true);
             }
@@ -663,6 +665,10 @@ impl Simulator {
             }
             self.step(obs)?;
         }
+    }
+
+    fn is_clock_wake(&self, kind: &EventKind) -> bool {
+        matches!(*kind, EventKind::Wake { part } if self.components[part as usize].is_clock_source())
     }
 
     /// Processes every event at the next pending time (all its delta
