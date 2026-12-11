@@ -540,6 +540,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Space", "Run / pause"),
             (".", "Step to the next event"),
+            (",", "Run to the next rising clock edge"),
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),
             ("Ctrl+T", "Show / hide the tests"),

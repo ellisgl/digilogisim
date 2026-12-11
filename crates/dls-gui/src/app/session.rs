@@ -25,6 +25,9 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
 /// How far settling may run ahead (for circuits that never go quiet).
 const SETTLE_LIMIT: Time = dls_core::US;
 
+/// How far Step clock may run looking for an edge.
+const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
+
 /// Wall-clock time the simulation may use per frame.
 const FRAME_BUDGET: Duration = Duration::from_millis(12);
 
@@ -144,6 +147,13 @@ impl Session {
         sim.step(&mut NullObserver).map(|_| ()).map_err(|e| e.to_string())
     }
 
+    /// Runs to the next rising clock edge and lets the circuit settle.
+    /// Returns false if there was no edge to run to.
+    pub fn step_clock(&mut self) -> Result<bool, String> {
+        let Some(sim) = &mut self.sim else { return Ok(false) };
+        sim.step_clock(STEP_CLOCK_LIMIT, &mut NullObserver).map_err(|e| e.to_string())
+    }
+
     /// Sets a switch or button and settles the circuit.
     pub fn set_input(&mut self, name: &str, value: Value) -> Result<(), String> {
         self.inputs.insert(name.to_string(), value.clone());
@@ -234,6 +244,15 @@ impl EditorApp {
         }
     }
 
+    pub(super) fn step_clock_simulation(&mut self) {
+        self.session.running = false;
+        match self.session.step_clock() {
+            Ok(true) => {}
+            Ok(false) => self.set_error("No clock edge to step to: the circuit has no running clock"),
+            Err(e) => self.set_error(format!("Simulation stopped: {e}")),
+        }
+    }
+
     pub(super) fn reset_simulation(&mut self) {
         self.session.reset();
         self.set_status("Simulation reset");
@@ -294,10 +313,20 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (run, step, toggle, edit, interact) = ctx.input(|i| {
+        let (run, step, step_clock, toggle, edit, interact) = ctx.input(|i| {
             let plain = |k| i.modifiers.is_none() && i.key_pressed(k);
-            (plain(Key::Space), plain(Key::Period), plain(Key::T), plain(Key::E), plain(Key::I))
+            (
+                plain(Key::Space),
+                plain(Key::Period),
+                plain(Key::Comma),
+                plain(Key::T),
+                plain(Key::E),
+                plain(Key::I),
+            )
         });
+        if step_clock {
+            self.step_clock_simulation();
+        }
         if run {
             self.toggle_running();
         }
@@ -331,6 +360,9 @@ impl EditorApp {
             }
             if ui.button("Step").on_hover_text("Advance to the next event (.)").clicked() {
                 self.step_simulation();
+            }
+            if ui.button("Step clock").on_hover_text("Run to the next rising clock edge (,)").clicked() {
+                self.step_clock_simulation();
             }
             if ui.button("Reset").on_hover_text("Restart at time 0 with switches off").clicked() {
                 self.reset_simulation();
@@ -370,6 +402,9 @@ impl EditorApp {
         }
         if ui.add(egui::Button::new("Step").shortcut_text(".")).clicked() {
             self.step_simulation();
+        }
+        if ui.add(egui::Button::new("Step clock").shortcut_text(",")).clicked() {
+            self.step_clock_simulation();
         }
         if ui.button("Reset").clicked() {
             self.reset_simulation();

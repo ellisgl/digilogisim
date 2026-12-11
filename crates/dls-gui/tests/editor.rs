@@ -420,3 +420,19 @@ fn run_and_record_tests() {
     h.run();
     assert_eq!(h.state().document().file().tests.len(), 2, "deleting can be undone");
 }
+
+#[test]
+fn step_clock_runs_to_each_rising_edge() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("counter.ron"));
+    h.run();
+    let count = |h: &Harness<'_, EditorApp>| h.state().net_value("count").and_then(|v| v.to_u64());
+    assert_eq!(count(&h), Some(0));
+    h.key_press(Key::Comma);
+    h.run();
+    assert_eq!(count(&h), Some(1));
+    h.get_by_label("Step clock").click();
+    h.run();
+    assert_eq!(count(&h), Some(2));
+}
