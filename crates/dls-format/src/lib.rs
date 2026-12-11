@@ -309,7 +309,7 @@ impl CircuitFile {
         }
         for (name, entry) in &self.parts {
             let part_err = |message: String| LoadError::Part { part: name.clone(), message };
-            let component = instantiate(&entry.kind).map_err(part_err)?;
+            let component = entry.kind.instantiate().map_err(part_err)?;
             let mut conns = Vec::with_capacity(entry.pins.len());
             for (pin, net) in &entry.pins {
                 let id = c.net(net).ok_or_else(|| LoadError::UnknownNet {
@@ -357,6 +357,14 @@ fn check_width(width: u32) -> Result<u32, String> {
 
 fn parse_value(text: &str, width: u32) -> Result<Value, String> {
     Value::parse(text, width).map_err(|e| e.to_string())
+}
+
+impl PartKind {
+    /// Creates the simulation component for this part kind, or explains
+    /// why the parameters are invalid.
+    pub fn instantiate(&self) -> Result<Box<dyn dls_core::Component>, String> {
+        instantiate(self)
+    }
 }
 
 fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> {
