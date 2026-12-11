@@ -8,7 +8,7 @@ Circuits are built and debugged in an interactive simulator that is slower but f
 
 ## Getting started
 
-With a [Rust toolchain](https://rustup.rs/) installed:
+Binaries for Linux, Windows and macOS are on the [releases page](https://github.com/ellisgl/digilogisim/releases). To build from source, with a [Rust toolchain](https://rustup.rs/) installed:
 
 ```sh
 cargo build --release
