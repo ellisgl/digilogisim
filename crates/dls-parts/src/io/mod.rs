@@ -9,6 +9,7 @@ pub mod i2c;
 pub mod keyboard;
 pub mod lamps;
 pub mod monitor;
+pub mod oled;
 pub mod speaker;
 pub mod text_screen;
 
@@ -16,5 +17,6 @@ pub use char_lcd::CharLcd;
 pub use keyboard::Keyboard;
 pub use lamps::{LedMatrix, SevenSegment};
 pub use monitor::{Frame, Monitor, MonitorConfig};
+pub use oled::Oled;
 pub use speaker::Speaker;
 pub use text_screen::TextScreen;

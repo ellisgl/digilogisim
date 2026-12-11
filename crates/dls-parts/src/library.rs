@@ -227,14 +227,7 @@ static CHIPS: &[ChipInfo] = &[
         build: |p| {
             let address = match p.get("bus") {
                 "parallel" => None,
-                "i2c" => {
-                    let text = p.get("address");
-                    let parsed = match text.strip_prefix("0x") {
-                        Some(hex) => u8::from_str_radix(hex, 16),
-                        None => text.parse(),
-                    };
-                    Some(parsed.map_err(|_| format!("address: expected a number like 0x27, got {text:?}"))?)
-                }
+                "i2c" => Some(i2c_address(p)?),
                 other => return Err(format!("bus: {other:?} is not parallel or i2c")),
             };
             let name = p.get("color");
@@ -242,6 +235,39 @@ static CHIPS: &[ChipInfo] = &[
                 .ok_or_else(|| format!("color: {name:?} is not green, blue, amber or white"))?;
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
             Ok(Box::new(crate::io::CharLcd::new(cols, rows, address, colors)?))
+        },
+    },
+    ChipInfo {
+        name: "oled",
+        category: "Displays",
+        description: "SSD1306 graphic OLED, like the 128x64 modules: I2C or 4-wire SPI",
+        params: &[
+            ParamInfo { name: "width", default: "128", description: "pixels across, up to 128" },
+            ParamInfo { name: "height", default: "64", description: "pixels down: 64, 32 or 16" },
+            ParamInfo {
+                name: "bus",
+                default: "i2c",
+                description: "i2c (scl, sda: needs a pull-up) or spi (cs, dc, sck, mosi)",
+            },
+            ParamInfo { name: "address", default: "0x3C", description: "I2C address" },
+            ParamInfo {
+                name: "color",
+                default: "white",
+                description: "white, blue, yellow, or yellow_blue (top 16 rows yellow)",
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let address = match p.get("bus") {
+                "i2c" => Some(i2c_address(p)?),
+                "spi" => None,
+                other => return Err(format!("bus: {other:?} is not i2c or spi")),
+            };
+            let name = p.get("color");
+            let color = crate::io::oled::OledColor::parse(name)
+                .ok_or_else(|| format!("color: {name:?} is not white, blue, yellow or yellow_blue"))?;
+            let (w, h) = (p.number("width")? as usize, p.number("height")? as usize);
+            Ok(Box::new(crate::io::Oled::new(w, h, address, color)?))
         },
     },
     ChipInfo {
@@ -382,6 +408,16 @@ fn timer(p: &ChipParams, units: usize) -> Result<Box<dyn Component>, String> {
     }
     let seed = p.number("seed")?;
     Ok(Box::new(crate::timer555::Timer555::new(configs, share(p, "tolerance")?, seed)?))
+}
+
+/// The `address` parameter of an I2C part: decimal, or hex with `0x`.
+fn i2c_address(p: &ChipParams) -> Result<u8, String> {
+    let text = p.get("address");
+    let parsed = match text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+        Some(hex) => u8::from_str_radix(hex, 16),
+        None => text.parse(),
+    };
+    parsed.map_err(|_| format!("address: expected a number like 0x27, got {text:?}"))
 }
 
 /// The `color` parameter of a lamp display.
