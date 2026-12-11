@@ -1,0 +1,50 @@
+// A 16x2 character LCD written by a counter stepping through a ROM, with
+// no processor: each ROM word is a byte for the LCD's data bus, the RS
+// bit (0 instruction, 1 character) and a done bit that stops the count.
+// The clock is the LCD's E: the counter moves on its rising edge and the
+// LCD takes the byte on the falling edge, 1 ms later, with time for its
+// slowest instruction (clear, 1.52 ms) before the next.
+// The words: function set (8 bits, two lines) twice, display on, clear,
+// entry mode; "Hello, world!"; line 2; "Digilogisim"; then display on
+// with a blinking cursor, repeated once the count stops.
+Circuit(
+    format_version: 2,
+    name: "lcd_hello",
+    nets: {
+        "clk": 1, "low": 1, "step": 5, "word": 10,
+        "data": 8, "rs": 1, "done": 1, "run": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "500Hz"), pins: { "out": "clk" }, pos: (0, 4)),
+        "gnd": (kind: Constant(width: 1, value: "0"), pins: { "out": "low" }, pos: (24, 16)),
+        "stop": (kind: Not(), pins: { "in": "done", "out": "run" }, pos: (0, 12)),
+        "counter": (kind: Counter(width: 5, initial: "0"), pins: { "clk": "clk", "en": "run", "q": "step" }, pos: (6, 2)),
+        "program": (
+            kind: Rom(
+                addr_width: 5,
+                data_width: 10,
+                contents: "038 038 00C 001 006 148 165 16C 16C 16F 12C 120 177 16F 172 16C 164 121 0C0 144 169 167 169 16C 16F 167 169 173 169 16D 20F",
+            ),
+            pins: { "addr": "step", "data": "word" },
+            pos: (14, 2),
+        ),
+        "fields": (kind: Split(fields: [8, 1, 1]), pins: { "in": "word", "out0": "data", "out1": "rs", "out2": "done" }, pos: (22, 2)),
+        "lcd": (
+            kind: Chip(name: "char_lcd", params: { "cols": "16", "rows": "2" }),
+            pins: { "rs": "rs", "rw": "low", "e": "clk", "d": "data" },
+            pos: (30, 0),
+        ),
+        "count": (kind: Probe(width: 5), pins: { "in": "step" }, pos: (14, 12)),
+    },
+    tests: [
+        Script(
+            name: "steps through the program and stops",
+            steps: [
+                Run("500us"),
+                Expect({ "step": "0", "done": "0" }),
+                Run("70ms"),
+                Expect({ "step": "30", "done": "1", "rs": "0", "data": "0x0F" }),
+            ],
+        ),
+    ],
+)
