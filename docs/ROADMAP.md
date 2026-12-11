@@ -57,7 +57,7 @@ The foundation. No GUI.
 ## M2: Building real circuits
 
 - [x] Subcircuits / hierarchy, with instance paths in errors and probes
-- [ ] Parameterized subcircuits (width, delay)
+- [x] Parameterized subcircuits (width, delay)
 - [x] Buses, splitters / mergers, tunnels / labels
 - [x] Flip-flops (D, JK, T, SR), latches, registers, counters
 - [x] Muxes, decoders, encoders, adders, comparators, ALU
@@ -65,7 +65,7 @@ The foundation. No GUI.
 - [x] Probes and waveform viewer
 - [x] Breakpoints on signal conditions; step by clock edge
 - [x] Test vectors / truth-table tests, runnable from the GUI and the CLI
-- [ ] Wire auto-routing
+- [x] Wire auto-routing
 
 **Done when:** [Ben Eater's 8-bit computer](https://eater.net/8bit) runs a program, with a test bench passing in CI.
 
