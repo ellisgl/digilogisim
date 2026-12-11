@@ -152,6 +152,11 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
             let (cols, rows) = matrix_size(params);
             Some((cols as i32 + 3, (rows as i32 + 2) / 2 * 2))
         }
+        "char_lcd" => {
+            let (cols, rows) = lcd_size(params);
+            let (w, h) = (cols as f32 * LCD_CELL.0, rows as f32 * LCD_CELL.1);
+            Some((w.ceil() as i32 + LCD_LEFT as i32 + 1, ((h + 2.0) / 2.0).ceil() as i32 * 2))
+        }
         _ => None,
     }
 }
@@ -160,6 +165,28 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
 pub fn matrix_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
     let get = |k: &str, d: usize| params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(1, 64);
     (get("cols", 8), get("rows", 1))
+}
+
+/// A character LCD's cell, in grid units: five dots and a gap across,
+/// eight dots and a gap down.
+pub const LCD_CELL: (f32, f32) = (6.0 * LCD_DOT, 9.0 * LCD_DOT);
+/// The pitch of an LCD's dots, in grid units.
+pub const LCD_DOT: f32 = 0.25;
+/// Where an LCD's glass starts, right of its pin names.
+pub const LCD_LEFT: f32 = 2.5;
+
+/// Columns and rows of a character LCD chip, from its parameters.
+pub fn lcd_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
+    let get = |k: &str, d: usize, max: usize| {
+        params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(1, max)
+    };
+    (get("cols", 16, 40), get("rows", 2, 4))
+}
+
+/// The dot and glass colors a character LCD chip is set to.
+pub fn lcd_colors(params: &std::collections::BTreeMap<String, String>) -> (u32, u32) {
+    let name = params.get("color").map_or("green", |c| c.trim());
+    dls_format::parts_lcd_colors(name).unwrap_or((0x1c2810, 0x9ec23a))
 }
 
 /// The lamp color a display chip is set to.

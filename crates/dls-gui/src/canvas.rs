@@ -152,6 +152,9 @@ pub enum Face {
     Segments { lit: u8, color: u32 },
     /// A grid of LEDs, row by row.
     Leds { cols: usize, rows: usize, lit: Vec<bool>, color: u32 },
+    /// A character LCD: five by eight dots per character, row by row,
+    /// true for a dark dot; dot and glass colors; the backlight.
+    Lcd { dots: Vec<bool>, ink: u32, paper: u32, backlight: bool },
 }
 
 fn rgb(color: u32) -> Color32 {
@@ -416,6 +419,17 @@ impl Scene<'_> {
                 };
                 self.draw_leds(painter, local, cols, rows, &lit, color);
             }
+            PartKind::Chip { name: chip, params } if chip == "char_lcd" => {
+                let (cols, rows) = crate::symbol::lcd_size(params);
+                let face = match (self.part_face)(name) {
+                    Some(Face::Lcd { dots, ink, paper, backlight }) => (dots, ink, paper, backlight),
+                    _ => {
+                        let (ink, paper) = crate::symbol::lcd_colors(params);
+                        (vec![false; cols * rows * 40], ink, paper, true)
+                    }
+                };
+                self.draw_lcd(painter, local, (cols, rows), face);
+            }
             PartKind::Chip { name, .. } => {
                 self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
                 if !placed.symbol.package.is_empty() {
@@ -508,6 +522,44 @@ impl Scene<'_> {
                 let at = local.to_screen(x0 + c as f32, y0 + r as f32);
                 let l = lit.get(r * cols + c).copied().unwrap_or(false);
                 painter.circle_filled(at, self.px(0.35), if l { on } else { off });
+            }
+        }
+    }
+
+    /// The glass of a character LCD with its dots.
+    fn draw_lcd(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        (cols, rows): (usize, usize),
+        (dots, ink, paper, backlight): (Vec<bool>, u32, u32, bool),
+    ) {
+        use crate::symbol::{LCD_CELL, LCD_DOT, LCD_LEFT};
+        let paper = if backlight { rgb(paper) } else { rgb(paper).gamma_multiply(0.45).to_opaque() };
+        let ink = rgb(ink);
+        // An unlit dot shows faintly, as on a real panel.
+        let faint = paper.lerp_to_gamma(ink, 0.1);
+        let (w, h) = (cols as f32 * LCD_CELL.0, rows as f32 * LCD_CELL.1);
+        let x0 = LCD_LEFT + (local.w - LCD_LEFT - 0.5 - w) / 2.0;
+        let y0 = (local.h - h) / 2.0;
+        let glass =
+            Rect::from_two_pos(local.to_screen(x0 - LCD_DOT, y0 - LCD_DOT), local.to_screen(x0 + w, y0 + h));
+        painter.rect_filled(glass, self.px(0.15), paper);
+        // Zoomed in, dots on whole pixels with a one-pixel gap, so every
+        // dot looks the same; too small for that, smooth dots almost
+        // touching, which read better.
+        let pitch = self.px(LCD_DOT);
+        let snap = pitch >= 5.0;
+        let size = Vec2::splat(if snap { pitch.floor() - 1.0 } else { pitch * 0.9 });
+        let width = cols * 5;
+        for r in 0..rows * 8 {
+            for c in 0..width {
+                let dark = dots.get(r * width + c).copied().unwrap_or(false);
+                let x = x0 + (c / 5) as f32 * LCD_CELL.0 + (c % 5) as f32 * LCD_DOT;
+                let y = y0 + (r / 8) as f32 * LCD_CELL.1 + (r % 8) as f32 * LCD_DOT;
+                let at = local.to_screen(x + LCD_DOT / 2.0, y + LCD_DOT / 2.0);
+                let min = if snap { (at - size / 2.0).round() } else { at - size / 2.0 };
+                painter.rect_filled(Rect::from_min_size(min, size), 0.0, if dark { ink } else { faint });
             }
         }
     }
