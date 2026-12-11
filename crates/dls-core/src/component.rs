@@ -106,7 +106,11 @@ impl Delay {
 
     /// The delay for an output changing to `value`. Single bits use rise
     /// or fall; anything else uses the longer of the two.
+    #[inline]
     pub fn for_value(&self, value: &Value) -> Time {
+        if self.rise == self.fall {
+            return self.rise;
+        }
         if value.width() == 1 {
             match value.get(0) {
                 Logic::One => return self.rise,

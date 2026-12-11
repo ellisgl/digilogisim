@@ -59,6 +59,7 @@ impl Logic {
         matches!(self, Logic::Zero | Logic::One)
     }
 
+    #[inline]
     fn planes(self) -> (bool, bool) {
         match self {
             Logic::Zero => (false, false),
@@ -68,6 +69,7 @@ impl Logic {
         }
     }
 
+    #[inline]
     fn from_planes(val: bool, mask: bool) -> Logic {
         match (val, mask) {
             (false, false) => Logic::Zero,
@@ -110,6 +112,7 @@ fn word_count(width: u32) -> usize {
 }
 
 /// Mask of the valid bits in the last word.
+#[inline]
 fn last_word_mask(width: u32) -> u64 {
     match width % 64 {
         0 => !0,
@@ -152,7 +155,16 @@ impl Value {
     }
 
     /// A value with every bit set to `bit`.
+    #[inline]
     pub fn filled(width: u32, bit: Logic) -> Value {
+        if width <= 64 {
+            assert!(width >= 1, "value width must be at least 1");
+            let (v, m) = bit.planes();
+            let lm = last_word_mask(width);
+            let val = if v { lm } else { 0 };
+            let mask = if m { lm } else { 0 };
+            return Value { width, storage: Storage::Inline { val, mask } };
+        }
         let mut out = Value::raw(width);
         let (v, m) = bit.planes();
         let (vals, masks) = out.planes_mut();
@@ -162,29 +174,39 @@ impl Value {
         out
     }
 
+    #[inline]
     pub fn zero(width: u32) -> Value {
         Value::raw(width)
     }
 
+    #[inline]
     pub fn ones(width: u32) -> Value {
         Value::filled(width, Logic::One)
     }
 
+    #[inline]
     pub fn x(width: u32) -> Value {
         Value::filled(width, Logic::X)
     }
 
+    #[inline]
     pub fn z(width: u32) -> Value {
         Value::filled(width, Logic::Z)
     }
 
     /// A single-bit value.
+    #[inline]
     pub fn bit(bit: Logic) -> Value {
         Value::filled(1, bit)
     }
 
     /// A fully known value from the low bits of `v`; higher bits are dropped.
+    #[inline]
     pub fn from_u64(width: u32, v: u64) -> Value {
+        if width <= 64 {
+            assert!(width >= 1, "value width must be at least 1");
+            return Value { width, storage: Storage::Inline { val: v & last_word_mask(width), mask: 0 } };
+        }
         let mut out = Value::raw(width);
         out.planes_mut().0[0] = v;
         out.normalize();
@@ -202,11 +224,13 @@ impl Value {
         out
     }
 
+    #[inline]
     pub fn width(&self) -> u32 {
         self.width
     }
 
     /// The value plane, little-endian words.
+    #[inline]
     pub fn val_words(&self) -> &[u64] {
         match &self.storage {
             Storage::Inline { val, .. } => std::slice::from_ref(val),
@@ -215,6 +239,7 @@ impl Value {
     }
 
     /// The mask plane, little-endian words.
+    #[inline]
     pub fn mask_words(&self) -> &[u64] {
         match &self.storage {
             Storage::Inline { mask, .. } => std::slice::from_ref(mask),
@@ -222,6 +247,7 @@ impl Value {
         }
     }
 
+    #[inline]
     fn planes_mut(&mut self) -> (&mut [u64], &mut [u64]) {
         match &mut self.storage {
             Storage::Inline { val, mask } => (std::slice::from_mut(val), std::slice::from_mut(mask)),
@@ -233,6 +259,7 @@ impl Value {
     }
 
     /// Restores the invariant that bits above `width` are zero.
+    #[inline]
     fn normalize(&mut self) {
         let lm = last_word_mask(self.width);
         let (vals, masks) = self.planes_mut();
@@ -242,8 +269,12 @@ impl Value {
     }
 
     /// The state of bit `index` (0 = least significant).
+    #[inline]
     pub fn get(&self, index: u32) -> Logic {
         assert!(index < self.width, "bit {index} out of range for width {}", self.width);
+        if let Storage::Inline { val, mask } = self.storage {
+            return Logic::from_planes((val >> index) & 1 == 1, (mask >> index) & 1 == 1);
+        }
         let (w, b) = ((index / 64) as usize, index % 64);
         let v = (self.val_words()[w] >> b) & 1 == 1;
         let m = (self.mask_words()[w] >> b) & 1 == 1;
@@ -261,7 +292,11 @@ impl Value {
     }
 
     /// True when no bit is `X` or `Z`.
+    #[inline]
     pub fn is_known(&self) -> bool {
+        if let Storage::Inline { mask, .. } = self.storage {
+            return mask == 0;
+        }
         self.mask_words().iter().all(|&m| m == 0)
     }
 
@@ -271,8 +306,16 @@ impl Value {
     }
 
     /// Bits `lo .. lo + width` as a new value.
+    #[inline]
     pub fn slice(&self, lo: u32, width: u32) -> Value {
         assert!(lo + width <= self.width, "bits {lo}..{} out of range for width {}", lo + width, self.width);
+        if let Storage::Inline { val, mask } = self.storage {
+            let lm = last_word_mask(width);
+            return Value {
+                width,
+                storage: Storage::Inline { val: (val >> lo) & lm, mask: (mask >> lo) & lm },
+            };
+        }
         let mut out = Value::raw(width);
         let (sv, sm) = (self.val_words(), self.mask_words());
         let (vals, masks) = out.planes_mut();
@@ -318,15 +361,28 @@ impl Value {
     }
 
     /// The value as an integer, if every bit is known and it fits in 64 bits.
+    #[inline]
     pub fn to_u64(&self) -> Option<u64> {
+        if let Storage::Inline { val, mask } = self.storage {
+            return (mask == 0).then_some(val);
+        }
         if !self.is_known() || self.val_words()[1..].iter().any(|&w| w != 0) {
             return None;
         }
         Some(self.val_words()[0])
     }
 
+    #[inline]
     fn zip_assign(&mut self, other: &Value, mut f: impl FnMut(u64, u64, u64, u64) -> (u64, u64)) {
         assert_eq!(self.width, other.width, "width mismatch");
+        if let (Storage::Inline { val, mask }, Storage::Inline { val: ov, mask: om }) =
+            (&mut self.storage, &other.storage)
+        {
+            let lm = last_word_mask(self.width);
+            let (v, m) = f(*val, *mask, *ov, *om);
+            (*val, *mask) = (v & lm, m & lm);
+            return;
+        }
         let (ov, om) = (other.val_words(), other.mask_words());
         let (vals, masks) = self.planes_mut();
         for i in 0..vals.len() {
@@ -338,7 +394,12 @@ impl Value {
     }
 
     /// Bitwise NOT. `X` and `Z` become `X`.
+    #[inline]
     pub fn not(&self) -> Value {
+        if let Storage::Inline { val, mask } = self.storage {
+            let lm = last_word_mask(self.width);
+            return Value { width: self.width, storage: Storage::Inline { val: (!val | mask) & lm, mask } };
+        }
         let mut out = self.clone();
         let (vals, masks) = out.planes_mut();
         for i in 0..vals.len() {
@@ -350,6 +411,7 @@ impl Value {
 
     /// Bitwise AND. A known `0` on either side gives `0`; otherwise any `X`
     /// or `Z` gives `X`.
+    #[inline]
     pub fn and_assign(&mut self, other: &Value) {
         self.zip_assign(other, |va, ma, vb, mb| {
             let zero = (!ma & !va) | (!mb & !vb);
@@ -361,6 +423,7 @@ impl Value {
 
     /// Bitwise OR. A known `1` on either side gives `1`; otherwise any `X`
     /// or `Z` gives `X`.
+    #[inline]
     pub fn or_assign(&mut self, other: &Value) {
         self.zip_assign(other, |va, ma, vb, mb| {
             let one = (!ma & va) | (!mb & vb);
@@ -371,6 +434,7 @@ impl Value {
     }
 
     /// Bitwise XOR. Any `X` or `Z` gives `X`.
+    #[inline]
     pub fn xor_assign(&mut self, other: &Value) {
         self.zip_assign(other, |va, ma, vb, mb| {
             let m = ma | mb;
@@ -384,6 +448,7 @@ impl Value {
     ///
     /// Returns true if any bit had *contention*: one driver driving `0` and
     /// the other `1`.
+    #[inline]
     pub fn resolve_assign(&mut self, other: &Value) -> bool {
         let mut contention = false;
         self.zip_assign(other, |va, ma, vb, mb| {
@@ -401,6 +466,7 @@ impl Value {
 
     /// Replaces every `Z` bit with the corresponding bit of `weak` (used for
     /// pull-up / pull-down resistors).
+    #[inline]
     pub fn fill_z_from(&mut self, weak: &Value) {
         self.zip_assign(weak, |v, m, wv, wm| {
             let z = m & !v;
