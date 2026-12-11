@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec
 
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
-use crate::symbol::{GridPos, Placed, Side};
+use crate::symbol::{GridPos, Placed, Side, has_pin_labels};
 use crate::theme::Palette;
 
 /// Maps grid coordinates to screen pixels.
@@ -571,31 +571,6 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::Alu { .. } => "ALU",
         _ => return None,
     })
-}
-
-/// True for box-shaped parts whose pins need names: everything except
-/// gates, buffers and single-pin sources and indicators.
-fn has_pin_labels(kind: &PartKind) -> bool {
-    !matches!(
-        kind,
-        PartKind::And { .. }
-            | PartKind::Or { .. }
-            | PartKind::Xor { .. }
-            | PartKind::Nand { .. }
-            | PartKind::Nor { .. }
-            | PartKind::Xnor { .. }
-            | PartKind::Not { .. }
-            | PartKind::Buffer { .. }
-            | PartKind::TriState { .. }
-            | PartKind::Constant { .. }
-            | PartKind::Input { .. }
-            | PartKind::Button
-            | PartKind::Clock { .. }
-            | PartKind::PullUp { .. }
-            | PartKind::PullDown { .. }
-            | PartKind::Led
-            | PartKind::Probe { .. }
-    )
 }
 
 #[cfg(test)]

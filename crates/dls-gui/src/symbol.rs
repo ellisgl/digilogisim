@@ -5,7 +5,7 @@
 
 use std::ops::{Add, Sub};
 
-use dls_core::PinDir;
+use dls_core::{PinDir, PinSpec};
 use dls_format::{PartEntry, PartKind};
 
 /// A point on the schematic grid.
@@ -125,6 +125,31 @@ fn body_width(kind: &PartKind) -> i32 {
     }
 }
 
+/// True for box-shaped parts whose pins need names: everything except
+/// gates, buffers and single-pin sources and indicators.
+pub fn has_pin_labels(kind: &PartKind) -> bool {
+    !matches!(
+        kind,
+        PartKind::And { .. }
+            | PartKind::Or { .. }
+            | PartKind::Xor { .. }
+            | PartKind::Nand { .. }
+            | PartKind::Nor { .. }
+            | PartKind::Xnor { .. }
+            | PartKind::Not { .. }
+            | PartKind::Buffer { .. }
+            | PartKind::TriState { .. }
+            | PartKind::Constant { .. }
+            | PartKind::Input { .. }
+            | PartKind::Button
+            | PartKind::Clock { .. }
+            | PartKind::PullUp { .. }
+            | PartKind::PullDown { .. }
+            | PartKind::Led
+            | PartKind::Probe { .. }
+    )
+}
+
 /// Pins that go on the bottom edge rather than the sides.
 fn is_bottom_pin(name: &str) -> bool {
     matches!(name, "en" | "cin" | "set" | "reset" | "sel" | "op" | "load" | "clr")
@@ -156,7 +181,15 @@ pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
             left.push(spec);
         }
     }
-    let w = body_width(kind).max(2 * bottom.len() as i32 + 1);
+    // Labelled parts are wide enough for the longest names on each side,
+    // with room between them.
+    let longest = |pins: &[&PinSpec]| pins.iter().map(|p| p.name.len()).max().unwrap_or(0) as f32;
+    let labels = if has_pin_labels(kind) {
+        ((longest(&left) + longest(&right)) * 0.45 + 2.0).ceil() as i32
+    } else {
+        0
+    };
+    let w = body_width(kind).max(2 * bottom.len() as i32 + 1).max(labels);
     let h = 2 * left.len().max(right.len()).max(1) as i32;
 
     let mut pins = Vec::with_capacity(specs.len());
