@@ -624,3 +624,53 @@ fn a_joystick_window_presses_the_circuits_switches() {
     h.run();
     assert_eq!(on(&h, "west_on"), Some(1));
 }
+
+#[test]
+fn a_front_panel_shows_its_parts_to_play_and_arrange() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/front_panel.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    assert!(h.state().showing_panel());
+    let value = |h: &Harness<'_, EditorApp>, net| h.state().net_value(net).and_then(|v| v.to_u64());
+
+    // Play it: LOAD copies the switches into the count.
+    h.get_by_label("Interact").click();
+    h.run();
+    let load = screen(&h, 11, 19);
+    press(&mut h, load, true);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    press(&mut h, load, false);
+    h.run();
+    assert_eq!(value(&h, "count"), Some(0o1234));
+    // The leftmost paddle is the top bit.
+    let paddle = screen(&h, 5, 12);
+    click(&mut h, paddle);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(value(&h, "switches"), Some(0o5234));
+
+    // Arrange it: a drag moves a part on the panel only.
+    h.key_press(Key::E);
+    h.run();
+    let schematic = pos_of(&h, "carry_light");
+    let (from, to) = (screen(&h, 33, 5), screen(&h, 36, 7));
+    drag(&mut h, from, to);
+    let at = |h: &Harness<'_, EditorApp>| {
+        h.state().document().file().panel.as_ref().unwrap().parts["carry_light"].pos
+    };
+    assert_eq!(at(&h), (35, 6));
+    assert_eq!(pos_of(&h, "carry_light"), schematic);
+    // Delete takes it off the panel and keeps it in the circuit.
+    h.key_press(Key::Delete);
+    h.run();
+    assert!(!h.state().document().on_panel("carry_light"));
+    pos_of(&h, "carry_light");
+
+    h.key_press(Key::P);
+    h.run();
+    assert!(!h.state().showing_panel());
+}

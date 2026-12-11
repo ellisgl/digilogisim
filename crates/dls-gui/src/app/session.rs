@@ -573,7 +573,7 @@ impl EditorApp {
             return None;
         }
         let (x, y) = self.view.to_grid(canvas, at);
-        let (lx, _) = crate::symbol::Placed::of(entry).local(x, y);
+        let (lx, _) = self.doc.placed_in(name, self.panel)?.local(x, y);
         Some(crate::symbol::switch_at(bits, lx))
     }
 
@@ -681,6 +681,20 @@ impl EditorApp {
             ui.selectable_value(tool, Tool::Edit, "Edit").on_hover_text("Select, move and wire parts (E)");
             ui.selectable_value(tool, Tool::Interact, "Interact")
                 .on_hover_text("Flip switches and press buttons (I)");
+            ui.separator();
+            if ui.selectable_label(!self.panel, "Schematic").on_hover_text("Show the circuit (P)").clicked()
+                && self.panel
+            {
+                self.toggle_panel();
+            }
+            if ui
+                .selectable_label(self.panel, "Front panel")
+                .on_hover_text("Show only the parts on the front panel (P)")
+                .clicked()
+                && !self.panel
+            {
+                self.toggle_panel();
+            }
             ui.separator();
             let label = if self.session.running { "Pause" } else { "Run" };
             if ui.button(label).on_hover_text("Run or pause the simulation (Space)").clicked() {

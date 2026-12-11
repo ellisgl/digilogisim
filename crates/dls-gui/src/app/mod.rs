@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use dls_format::CircuitFile;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Sense, ViewportCommand};
 
-use crate::canvas::{Scene, View, document_bounds};
+use crate::canvas::{Scene, View, document_bounds, panel_bounds};
 use crate::model::Document;
 use crate::route::{NetRoute, route_all};
 use crate::theme::ThemeChoice;
@@ -70,6 +70,10 @@ pub struct EditorApp {
     audio_failed: bool,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
+    /// Showing the front panel instead of the schematic.
+    panel: bool,
+    /// The view of the other one, kept while this one shows.
+    other_view: Option<View>,
 }
 
 /// Preferences kept between sessions.
@@ -120,6 +124,8 @@ impl EditorApp {
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
+            panel: false,
+            other_view: None,
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
@@ -161,6 +167,8 @@ impl EditorApp {
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
+            panel: false,
+            other_view: None,
         }
     }
 
@@ -191,6 +199,24 @@ impl EditorApp {
         self.fit_pending = true;
     }
 
+    /// Switches between the schematic and the front panel, each keeping
+    /// its own view.
+    pub fn toggle_panel(&mut self) {
+        self.panel = !self.panel;
+        self.edit.placing = None;
+        self.edit.selected_wire = None;
+        self.edit.drag = Default::default();
+        match self.other_view.replace(self.view) {
+            Some(view) => self.view = view,
+            None => self.fit_pending = true,
+        }
+    }
+
+    /// True while the front panel shows.
+    pub fn showing_panel(&self) -> bool {
+        self.panel
+    }
+
     /// The nets shown in the waveform panel and their history.
     pub fn waves(&self) -> &crate::waves::Waves {
         &self.session.waves
@@ -219,6 +245,8 @@ impl EditorApp {
                 self.edit = edit::EditState::default();
                 self.path = Some(path.to_path_buf());
                 self.fit_pending = true;
+                self.panel = false;
+                self.other_view = None;
                 self.set_status(format!("Opened {}", path.display()));
             }
             Err(e) => self.set_error(format!("Could not open {}: {e}", path.display())),
@@ -367,6 +395,10 @@ impl EditorApp {
                 if ui.add(egui::Button::new("Fit circuit").shortcut_text("F")).clicked() {
                     self.fit_pending = true;
                 }
+                let label = if self.panel { "Show schematic" } else { "Show front panel" };
+                if ui.add(egui::Button::new(label).shortcut_text("P")).clicked() {
+                    self.toggle_panel();
+                }
                 let label = if self.waves_view.open { "Hide waveforms" } else { "Show waveforms" };
                 if ui.add(egui::Button::new(label).shortcut_text("W")).clicked() {
                     self.toggle_waves();
@@ -459,7 +491,8 @@ impl EditorApp {
         self.canvas_rect = canvas;
 
         if self.fit_pending {
-            if let Some((min, max)) = document_bounds(&self.doc) {
+            let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(&self.doc) };
+            if let Some((min, max)) = bounds {
                 self.view.fit(canvas, min, max);
             }
             self.fit_pending = false;
@@ -502,6 +535,7 @@ impl EditorApp {
             net_look: &|net| self.session.look(net),
             part_value: &|name| self.session.part_value(self.doc.file(), name),
             part_face: &|name| self.session.part_face(name),
+            panel: self.panel,
         };
         scene.draw(&painter);
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
@@ -581,10 +615,12 @@ impl EditorApp {
                 .default_size(180.0)
                 .show(ui, |ui| self.waves_panel(ui));
         }
-        egui::Panel::left("palette")
-            .resizable(true)
-            .default_size(130.0)
-            .show(ui, |ui| self.palette_panel(ui));
+        if !self.panel {
+            egui::Panel::left("palette")
+                .resizable(true)
+                .default_size(130.0)
+                .show(ui, |ui| self.palette_panel(ui));
+        }
         egui::Panel::right("properties")
             .resizable(true)
             .default_size(220.0)
@@ -639,6 +675,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         "View",
         &[
             ("F", "Fit the circuit in the window"),
+            ("P", "Show the front panel, or the schematic again"),
             ("Scroll, right or middle drag", "Pan"),
             ("Ctrl + scroll", "Zoom the schematic"),
             ("Ctrl + / Ctrl - / Ctrl 0", "Larger / smaller / normal text and icons"),

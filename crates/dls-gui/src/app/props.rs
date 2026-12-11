@@ -1,6 +1,6 @@
 //! The properties panel: edits the parameters of the selected part.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dls_format::{Form, PartKind, PortDir};
 use eframe::egui;
@@ -23,6 +23,7 @@ pub(super) enum Field {
     Image,
     Path,
     Label,
+    PanelLabel,
 }
 
 impl Field {
@@ -41,6 +42,7 @@ impl Field {
             Field::Image => "Image file",
             Field::Path => "Circuit file",
             Field::Label => "Label",
+            Field::PanelLabel => "Panel label",
         }
     }
 
@@ -58,7 +60,7 @@ impl Field {
             Field::Image => "path, relative to the circuit",
             Field::Path => "path, relative to this circuit",
             Field::Label => "tunnels with one label connect",
-            Field::Name => "",
+            Field::Name | Field::PanelLabel => "",
         }
     }
 }
@@ -263,6 +265,12 @@ impl EditorApp {
             }
             n => {
                 ui.weak(format!("{n} parts selected."));
+                let selection = self.edit.selection.clone();
+                let all_on = selection.iter().all(|n| self.doc.on_panel(n));
+                let label = if all_on { "Take off the front panel" } else { "Put on the front panel" };
+                if ui.button(label).clicked() {
+                    self.doc.set_on_panel(&selection, !all_on);
+                }
                 return;
             }
         };
@@ -461,6 +469,37 @@ impl EditorApp {
                 }
             });
             ui.end_row();
+
+            let label = ui.label("Panel");
+            let mut on = self.doc.on_panel(&name);
+            let changed = ui
+                .checkbox(&mut on, "On the front panel")
+                .labelled_by(label.id)
+                .on_hover_text("Show the part on the front panel (View > Show front panel, P)")
+                .changed();
+            ui.end_row();
+            if changed {
+                self.doc.set_on_panel(&BTreeSet::from([name.clone()]), on);
+            }
+            if on {
+                let label = ui.label("Panel label");
+                let current = self.doc.file().panel.as_ref().and_then(|p| p.parts.get(&name)?.label.clone());
+                let text = self
+                    .props
+                    .text
+                    .entry(Field::PanelLabel)
+                    .or_insert_with(|| current.unwrap_or(name.clone()));
+                let response = ui
+                    .text_edit_singleline(text)
+                    .labelled_by(label.id)
+                    .on_hover_text("The text under the part on the panel; clear it for none");
+                ui.end_row();
+                if response.lost_focus() {
+                    let text = text.trim().to_string();
+                    let label = (text != name).then_some(text);
+                    self.doc.set_panel_label(&name, label);
+                }
+            }
         });
 
         if let Some(field) = commit {

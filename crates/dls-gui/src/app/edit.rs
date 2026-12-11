@@ -301,6 +301,15 @@ impl EditorApp {
     /// The thing under a screen point: pins first, then parts, then wires.
     pub(super) fn hit_test(&mut self, canvas: Rect, at: Pos2) -> Hit {
         let (x, y) = self.view.to_grid(canvas, at);
+        // A front panel shows parts only: no pins or wires to pick.
+        if self.panel {
+            for (name, placed) in self.doc.layout(true).into_iter().rev() {
+                if placed.contains(x, y) {
+                    return Hit::Part(name);
+                }
+            }
+            return Hit::Nothing;
+        }
         let pin_radius = (6.0 / self.view.scale).max(0.4);
         let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
         for (name, entry) in &self.doc.file().parts {
@@ -507,7 +516,7 @@ impl EditorApp {
         {
             let now = self.view.snap(canvas, p);
             let selection = self.edit.selection.clone();
-            self.doc.move_parts_by(&selection, now - last);
+            self.move_selection_by(&selection, now - last);
             self.edit.drag = Drag::Move { last: now };
         }
 
@@ -526,14 +535,13 @@ impl EditorApp {
                         let rect = Rect::from_two_pos(start, end);
                         let (x0, y0) = self.view.to_grid(canvas, rect.min);
                         let (x1, y1) = self.view.to_grid(canvas, rect.max);
-                        for (name, entry) in &self.doc.file().parts {
-                            let p = Placed::of(entry);
+                        for (name, p) in self.doc.layout(self.panel) {
                             let inside = p.pos.x as f32 >= x0
                                 && p.pos.y as f32 >= y0
                                 && (p.pos.x + p.symbol.size.x) as f32 <= x1
                                 && (p.pos.y + p.symbol.size.y) as f32 <= y1;
                             if inside {
-                                self.edit.selection.insert(name.clone());
+                                self.edit.selection.insert(name);
                             }
                         }
                     }
@@ -606,7 +614,7 @@ impl EditorApp {
         }
         // Selection outlines.
         for name in &self.edit.selection {
-            if let Some(p) = self.doc.placed(name) {
+            if let Some(p) = self.doc.placed_in(name, self.panel) {
                 let r = Rect::from_two_pos(
                     self.view.grid_to_screen(canvas, p.pos),
                     self.view.grid_to_screen(canvas, p.pos + p.symbol.size),
@@ -622,7 +630,7 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (esc, enter, delete, rotate, fit, next, prev, arrows, big) = ctx.input(|i| {
+        let (esc, enter, delete, rotate, fit, next, prev, arrows, big, panel) = ctx.input(|i| {
             let plain = i.modifiers.is_none() || i.modifiers.shift_only();
             let d = |k| i.key_pressed(k) && plain;
             (
@@ -638,8 +646,12 @@ impl EditorApp {
                     d(Key::ArrowDown) as i32 - d(Key::ArrowUp) as i32,
                 ),
                 i.modifiers.shift,
+                i.modifiers.is_none() && i.key_pressed(Key::P),
             )
         });
+        if panel {
+            self.toggle_panel();
+        }
         if esc {
             if self.edit.placing.take().is_some() {
                 self.set_status("Placement cancelled");
@@ -668,13 +680,23 @@ impl EditorApp {
             let step = if big { 5 } else { 1 };
             self.doc.checkpoint();
             let selection = self.edit.selection.clone();
-            self.doc.move_parts_by(&selection, GridPos::new(arrows.x * step, arrows.y * step));
+            self.move_selection_by(&selection, GridPos::new(arrows.x * step, arrows.y * step));
+        }
+    }
+
+    /// Moves parts on whichever of the schematic and the panel shows.
+    fn move_selection_by(&mut self, names: &BTreeSet<String>, delta: GridPos) {
+        if self.panel {
+            self.doc.move_panel_parts_by(names, delta);
+        } else {
+            self.doc.move_parts_by(names, delta);
         }
     }
 
     /// Selects the next / previous part by name (keyboard navigation).
     fn cycle_selection(&mut self, forward: bool) {
-        let names: Vec<&String> = self.doc.file().parts.keys().collect();
+        let layout = self.doc.layout(self.panel);
+        let names: Vec<&String> = layout.iter().map(|(n, _)| n).collect();
         if names.is_empty() {
             return;
         }
@@ -695,6 +717,11 @@ impl EditorApp {
         if let Some(sink) = self.edit.selected_wire.take() {
             self.doc.disconnect(&sink);
             self.set_status(format!("Disconnected {sink}"));
+        } else if self.panel && !self.edit.selection.is_empty() {
+            // On the panel, Delete takes parts off it but keeps them.
+            let selection = std::mem::take(&mut self.edit.selection);
+            self.doc.set_on_panel(&selection, false);
+            self.set_status(format!("Took {} part(s) off the panel", selection.len()));
         } else if !self.edit.selection.is_empty() {
             let selection = std::mem::take(&mut self.edit.selection);
             self.doc.delete_parts(&selection);

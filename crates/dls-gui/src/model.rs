@@ -191,6 +191,34 @@ impl Document {
         self.part(name).map(Placed::of)
     }
 
+    /// Where a part is drawn: on the schematic, or on the front panel
+    /// (`None` there for a part not on the panel).
+    pub fn placed_in(&self, name: &str, panel: bool) -> Option<Placed> {
+        if !panel {
+            return self.placed(name);
+        }
+        let at = self.file.panel.as_ref()?.parts.get(name)?;
+        let mut entry = self.part(name)?.clone();
+        entry.pos = Some(at.pos);
+        Some(Placed::of(&entry))
+    }
+
+    /// The parts drawn on the schematic, or on the front panel, with
+    /// where they are.
+    pub fn layout(&self, panel: bool) -> Vec<(String, Placed)> {
+        let names: Vec<&String> = if panel {
+            self.file.panel.as_ref().map(|p| p.parts.keys().collect()).unwrap_or_default()
+        } else {
+            self.file.parts.keys().collect()
+        };
+        names.into_iter().filter_map(|n| Some((n.clone(), self.placed_in(n, panel)?))).collect()
+    }
+
+    /// True if the part is on the front panel.
+    pub fn on_panel(&self, name: &str) -> bool {
+        self.file.panel.as_ref().is_some_and(|p| p.parts.contains_key(name))
+    }
+
     /// The net a pin is connected to.
     pub fn net_of(&self, pin: &PinRef) -> Option<&str> {
         self.part(&pin.part)?.pins.get(&pin.pin).map(String::as_str)
@@ -254,6 +282,64 @@ impl Document {
         self.changed();
     }
 
+    /// Moves parts on the front panel, like [`Document::move_parts_by`].
+    pub fn move_panel_parts_by(&mut self, names: &BTreeSet<String>, delta: GridPos) {
+        if delta == GridPos::default() {
+            return;
+        }
+        let Some(panel) = self.file.panel.as_mut() else { return };
+        for name in names {
+            if let Some(at) = panel.parts.get_mut(name) {
+                at.pos = (at.pos.0 + delta.x, at.pos.1 + delta.y);
+            }
+        }
+        self.changed();
+    }
+
+    /// Puts parts on the front panel, below what is already there, or
+    /// takes them off. A panel left empty is removed.
+    pub fn set_on_panel(&mut self, names: &BTreeSet<String>, on: bool) {
+        let names: Vec<&String> =
+            names.iter().filter(|n| self.file.parts.contains_key(*n) && self.on_panel(n) != on).collect();
+        if names.is_empty() {
+            return;
+        }
+        self.checkpoint();
+        if on {
+            let bottom =
+                self.layout(true).iter().map(|(_, p)| p.pos.y + p.symbol.size.y + 3).max().unwrap_or(2);
+            let mut x = 2;
+            for name in names {
+                let size = symbol_of(&self.file.parts[name]).size;
+                let panel = self.file.panel.get_or_insert_default();
+                panel.parts.insert(name.clone(), dls_format::PanelPart { pos: (x, bottom), label: None });
+                x += size.x + 3;
+            }
+        } else if let Some(panel) = self.file.panel.as_mut() {
+            for name in names {
+                panel.parts.remove(name);
+            }
+            if panel.parts.is_empty() && panel.labels.is_empty() {
+                self.file.panel = None;
+            }
+        }
+        self.changed();
+    }
+
+    /// Sets the text under a part on the front panel: `None` for its
+    /// name, empty for none.
+    pub fn set_panel_label(&mut self, name: &str, label: Option<String>) {
+        let current = self.file.panel.as_ref().and_then(|p| p.parts.get(name)).map(|at| at.label.clone());
+        if current.is_none_or(|c| c == label) {
+            return;
+        }
+        self.checkpoint();
+        if let Some(at) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
+            at.label = label;
+        }
+        self.changed();
+    }
+
     /// Rotates a part 90 degrees clockwise about its center.
     pub fn rotate(&mut self, name: &str) {
         let Some(e) = self.file.parts.get(name) else { return };
@@ -312,6 +398,12 @@ impl Document {
         self.checkpoint();
         for n in names {
             self.file.parts.remove(n);
+            if let Some(panel) = self.file.panel.as_mut() {
+                panel.parts.remove(n);
+            }
+        }
+        if self.file.panel.as_ref().is_some_and(|p| p.parts.is_empty() && p.labels.is_empty()) {
+            self.file.panel = None;
         }
         self.prune_nets();
         self.changed();
@@ -433,6 +525,11 @@ impl Document {
         self.checkpoint();
         let entry = self.file.parts.remove(old).ok_or("no such part")?;
         self.file.parts.insert(new.to_string(), entry);
+        if let Some(panel) = self.file.panel.as_mut()
+            && let Some(at) = panel.parts.remove(old)
+        {
+            panel.parts.insert(new.to_string(), at);
+        }
         self.changed();
         Ok(())
     }

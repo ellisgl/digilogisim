@@ -69,6 +69,26 @@ impl View {
     }
 }
 
+/// Bounds of the front panel's parts and labels, if any.
+pub fn panel_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
+    let panel = doc.file().panel.as_ref()?;
+    let mut boxes: Vec<(GridPos, GridPos)> = doc
+        .layout(true)
+        .into_iter()
+        .map(|(_, p)| (p.pos, p.pos + p.symbol.size + GridPos::new(0, 2)))
+        .collect();
+    for l in &panel.labels {
+        let size = l.size.unwrap_or(1.0);
+        let w = (size * 0.6 * l.text.len() as f32).ceil() as i32;
+        let at = GridPos::new(l.pos.0, l.pos.1);
+        boxes.push((at, at + GridPos::new(w, size.ceil() as i32)));
+    }
+    let first = *boxes.first()?;
+    Some(boxes.iter().fold(first, |(lo, hi), &(a, b)| {
+        (GridPos::new(lo.x.min(a.x), lo.y.min(a.y)), GridPos::new(hi.x.max(b.x), hi.y.max(b.y)))
+    }))
+}
+
 /// Bounds of all parts, if any.
 pub fn document_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
     let mut it = doc.file().parts.values().map(Placed::of);
@@ -143,6 +163,9 @@ pub struct Scene<'a> {
     pub part_value: &'a dyn Fn(&str) -> Option<Value>,
     /// What a display part shows, by part name.
     pub part_face: &'a dyn Fn(&str) -> Option<Face>,
+    /// Draw the front panel: only its parts, at their panel places,
+    /// without pins or wires.
+    pub panel: bool,
 }
 
 /// What a display part shows right now.
@@ -160,25 +183,29 @@ pub enum Face {
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
 }
 
+/// A color by name or as `#rrggbb`.
+pub fn parse_color(name: &str) -> Option<u32> {
+    let name = name.trim();
+    if let Some(hex) = name.strip_prefix('#') {
+        return u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6);
+    }
+    Some(match name {
+        "orange" => 0xe86a10,
+        "purple" => 0x8040c0,
+        "magenta" => 0xc03080,
+        "black" => 0x202020,
+        "grey" | "gray" => 0x808488,
+        "brown" => 0x7a4a20,
+        "beige" => 0xd8ccb0,
+        "navy" => 0x1c2a4a,
+        other => return dls_format::parts_lamp_color(other),
+    })
+}
+
 /// The colors of a styled switch: from its `color` setting (names or
 /// `#rrggbb`, comma-separated), or the style's own.
 fn switch_colors(style: SwitchStyle, color: Option<&str>) -> Vec<u32> {
-    let parse = |name: &str| {
-        let name = name.trim();
-        if let Some(hex) = name.strip_prefix('#') {
-            return u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6);
-        }
-        Some(match name {
-            "orange" => 0xe86a10,
-            "purple" => 0x8040c0,
-            "magenta" => 0xc03080,
-            "black" => 0x202020,
-            "grey" | "gray" => 0x808488,
-            "brown" => 0x7a4a20,
-            other => return dls_format::parts_lamp_color(other),
-        })
-    };
-    let given: Vec<u32> = color.map(|c| c.split(',').filter_map(parse).collect()).unwrap_or_default();
+    let given: Vec<u32> = color.map(|c| c.split(',').filter_map(parse_color).collect()).unwrap_or_default();
     if !given.is_empty() {
         return given;
     }
@@ -207,6 +234,10 @@ impl Scene<'_> {
     }
 
     pub fn draw(&self, painter: &egui::Painter) {
+        if self.panel {
+            self.draw_panel(painter);
+            return;
+        }
         painter.rect_filled(self.canvas, 0.0, self.palette.background);
         self.draw_grid(painter);
         for route in self.routes {
@@ -214,6 +245,72 @@ impl Scene<'_> {
         }
         for (name, entry) in &self.doc.file().parts {
             self.draw_part(painter, name, &Placed::of(entry), &entry.kind);
+        }
+    }
+
+    /// The front panel: a plate in the panel's color under its parts and
+    /// labels.
+    fn draw_panel(&self, painter: &egui::Painter) {
+        painter.rect_filled(self.canvas, 0.0, self.palette.background);
+        let parts = self.doc.layout(true);
+        let Some(panel) = &self.doc.file().panel else {
+            let text = "No parts on the front panel yet: select parts on the schematic and tick \
+                        \"On the front panel\" in Properties.";
+            self.label(painter, self.canvas.center(), text, Align2::CENTER_CENTER, 0.9, self.palette.text);
+            return;
+        };
+        let plate = panel.color.as_deref().and_then(parse_color).map(rgb);
+        let text = match plate {
+            Some(c) if c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32 > 1300 => Color32::from_gray(20),
+            Some(_) => Color32::from_gray(235),
+            None => self.palette.text,
+        };
+        if let Some(plate) = plate {
+            let mut bounds: Option<Rect> = None;
+            let mut add = |r: Rect| bounds = Some(bounds.map_or(r, |b| b.union(r)));
+            for (_, placed) in &parts {
+                let (x, y) = (placed.pos.x as f32, placed.pos.y as f32);
+                let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
+                add(Rect::from_min_max(egui::pos2(x, y - 1.0), egui::pos2(x + w, y + h + 1.5)));
+            }
+            for label in &panel.labels {
+                let size = label.size.unwrap_or(1.0);
+                let (x, y) = (label.pos.0 as f32, label.pos.1 as f32);
+                add(Rect::from_min_size(egui::pos2(x, y), vec2(size * 0.6 * label.text.len() as f32, size)));
+            }
+            if let Some(b) = bounds {
+                let b = b.expand(2.0);
+                let r = Rect::from_min_max(
+                    self.view.to_screen(self.canvas, b.min.x, b.min.y),
+                    self.view.to_screen(self.canvas, b.max.x, b.max.y),
+                );
+                painter.rect(
+                    r,
+                    self.px(0.6),
+                    plate,
+                    Stroke::new(1.0, plate.gamma_multiply(0.6)),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        for label in &panel.labels {
+            let at = self.view.to_screen(self.canvas, label.pos.0 as f32, label.pos.1 as f32);
+            self.label(painter, at, &label.text, Align2::LEFT_TOP, label.size.unwrap_or(1.0), text);
+        }
+        for (name, placed) in &parts {
+            self.draw_part(painter, name, placed, &self.doc.file().parts[name].kind);
+            let caption = match panel.parts.get(name).and_then(|at| at.label.as_deref()) {
+                None => name.as_str(),
+                Some(label) => label,
+            };
+            if !caption.is_empty() {
+                let at = self.view.to_screen(
+                    self.canvas,
+                    placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
+                    (placed.pos.y + placed.symbol.size.y) as f32 + 0.3,
+                );
+                self.label(painter, at, caption, Align2::CENTER_TOP, 0.75, text);
+            }
         }
     }
 
@@ -350,7 +447,9 @@ impl Scene<'_> {
             painter.circle(c, self.px(0.25), p.body_fill, stroke);
         }
         self.draw_part_face(painter, name, placed, kind, &local, stroke);
-        self.draw_pins(painter, name, placed);
+        if !self.panel {
+            self.draw_pins(painter, name, placed);
+        }
     }
 
     /// The text / glyphs inside box-shaped parts.
@@ -521,8 +620,8 @@ impl Scene<'_> {
             .collect();
             painter.add(Shape::line(tri, stroke));
         }
-        // Part name above the body.
-        if self.view.scale >= 7.0 {
+        // Part name above the body (on a panel, its label goes below).
+        if self.view.scale >= 7.0 && !self.panel {
             let top = self.view.to_screen(
                 self.canvas,
                 placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
