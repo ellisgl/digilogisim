@@ -348,6 +348,14 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Via6522::new(true))),
     },
     ChipInfo {
+        name: "6532",
+        category: "Interfaces",
+        description: "6532 RIOT: 128 bytes of RAM, two 8-bit ports, an interval timer and a PA7 edge interrupt",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::Riot6532::new())),
+    },
+    ChipInfo {
         name: "6850",
         category: "Interfaces",
         description: "6850 ACIA: serial interface for 6800 / 6502 buses; txd and rxd to a serial part",
