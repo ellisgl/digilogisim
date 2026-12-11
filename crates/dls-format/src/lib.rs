@@ -202,8 +202,9 @@ pub struct PartEntry {
     /// Clockwise rotation in degrees: 0, 90, 180 or 270.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: u16,
-    /// Draw a 7400 or 4000 series chip as its package, pins in datasheet
-    /// order, instead of as a block with inputs on the left.
+    /// Draw a chip as its package, pins in datasheet order, instead of
+    /// as a block with inputs on the left. A chip with buses is then wired
+    /// a pin per bit (`d3`, bit 3 of `d`).
     #[serde(default, skip_serializing_if = "is_false")]
     pub package: bool,
     /// How a switch or button looks: a toggle, a front-panel paddle, and

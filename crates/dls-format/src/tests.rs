@@ -93,6 +93,67 @@ fn a_65c02_greets_and_echoes_through_a_6551() {
     assert_eq!(port(&mut sim, terminal).take_received(), b"ABC!");
 }
 
+/// The 6551 echo system again, with the 65C02 and the 6551 drawn as
+/// packages: the address and data buses run a net per bit.
+#[test]
+fn packaged_chips_run_a_pin_per_bit() {
+    let echo = CircuitFile::from_ron(&example("acia_echo.ron")).unwrap();
+    let PartKind::Rom { contents: Some(ref contents), .. } = echo.parts["rom"].kind else {
+        panic!("the ROM")
+    };
+    let bits = |prefix: &str, n: usize| -> Vec<String> { (0..n).map(|i| format!("{prefix}{i}")).collect() };
+    let pin_map = |pins: &[String], nets: &[String]| -> String {
+        pins.iter().zip(nets).map(|(p, n)| format!("\"{p}\": \"{n}\", ")).collect()
+    };
+    let (a, d) = (bits("a", 16), bits("d", 8));
+    let mut nets: String = a.iter().chain(&d).map(|n| format!("\"{n}\": 1, ")).collect();
+    nets.push_str("\"clk\": 1, \"rw\": 1, \"rom_addr\": 12, \"rom_data\": 8, \"io_sel\": 1, \"rom_oe\": 1, \"txd\": 1, \"rxd\": 1");
+    let text = format!(
+        r#"Circuit(format_version: 2, name: "packaged", nets: {{ {nets} }}, parts: {{
+            "clock": (kind: Clock(frequency: "1MHz"), pins: {{ "out": "clk" }}),
+            "cpu": (kind: Chip(name: "65C02"), package: true,
+                pins: {{ "clk": "clk", "rw": "rw", {cpu_a}{cpu_d} }}),
+            "rom_a": (kind: Merge(fields: [1,1,1,1,1,1,1,1,1,1,1,1]), pins: {{ {merge}"out": "rom_addr" }}),
+            "rom_d": (kind: Split(fields: [1,1,1,1,1,1,1,1]), pins: {{ "in": "rom_data", {split} }}),
+            "io_decode": (kind: Not(), pins: {{ "in": "a15", "out": "io_sel" }}),
+            "rom_enable": (kind: And(), pins: {{ "in0": "a15", "in1": "clk", "out": "rom_oe" }}),
+            "rom": (kind: Rom(addr_width: 12, data_width: 8, contents: "{contents}"),
+                pins: {{ "addr": "rom_addr", "oe": "rom_oe", "data": "rom_data" }}),
+            "acia": (kind: Chip(name: "6551"), package: true,
+                pins: {{ "phi2": "clk", "cs0": "io_sel", "rs0": "a0", "rs1": "a1", "rw": "rw", {acia_d}"txd": "txd", "rxd": "rxd" }}),
+            "terminal": (kind: Chip(name: "serial", params: {{ "baud": "9600" }}), pins: {{ "rx": "txd", "tx": "rxd" }}),
+        }})"#,
+        cpu_a = pin_map(&bits("addr", 16), &a),
+        cpu_d = pin_map(&bits("data", 8), &d),
+        merge = pin_map(&bits("in", 12), &a[..12]),
+        split = pin_map(&bits("out", 8), &d),
+        acia_d = pin_map(&d, &d),
+    );
+    let circuit = CircuitFile::from_ron(&text).unwrap().build().unwrap();
+    let mut sim = Simulator::new(circuit);
+    assert!(sim.net("cpu:data").is_some(), "the hidden bus");
+    let terminal = sim.part("terminal").unwrap();
+    fn port(sim: &mut Simulator, id: dls_core::PartId) -> &mut dls_parts::io::SerialPort {
+        sim.component_mut(id).and_then(|c| c.downcast_mut::<dls_parts::io::SerialPort>()).unwrap()
+    }
+    sim.run_until(70 * MS, &mut NullObserver).unwrap();
+    let text = String::from_utf8(port(&mut sim, terminal).take_received()).unwrap();
+    assert_eq!(text, "Hello from the 6551! Type, and I echo in capitals.\r\n");
+    port(&mut sim, terminal).send(b"abc!");
+    sim.wake(terminal);
+    sim.run_until(80 * MS, &mut NullObserver).unwrap();
+    assert_eq!(port(&mut sim, terminal).take_received(), b"ABC!");
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
+
+#[test]
+fn a_package_pin_must_exist() {
+    let err = load_err(&minimal(r#""v": (kind: Chip(name: "6522"), package: true, pins: { "pq3": "a" })"#));
+    assert!(err.contains("no pin \"pq3\""), "{err}");
+    let err = load_err(&minimal(r#""v": (kind: Chip(name: "6522"), package: true, pins: { "pa3": "b" })"#));
+    assert!(err.contains("4-bit net"), "{err}");
+}
+
 #[test]
 fn saved_form_is_readable() {
     let file = CircuitFile::from_ron(&example("half_adder.ron")).unwrap();

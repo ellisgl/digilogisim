@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use dls_core::{Circuit, DelayMode, NetId};
+use dls_core::{Circuit, Component, DelayMode, NetId, PinDir};
 
 use crate::{CircuitFile, DelayModeDef, Form, LoadError, PartEntry, PartKind, PortDir, parse_delay};
 
@@ -29,6 +29,9 @@ struct Part {
     entry: PartEntry,
     dir: PathBuf,
     pins: Vec<(String, usize)>,
+    /// The part, if it was built already; otherwise it is made from
+    /// `entry`.
+    built: Option<Box<dyn Component>>,
 }
 
 #[derive(Default)]
@@ -94,9 +97,12 @@ pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
     for (label, net) in &flat.labels {
         let _ = c.add_alias(label, ids[roots[*net]].expect("root net"));
     }
-    for part in &flat.parts {
+    for part in std::mem::take(&mut flat.parts) {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
-        let component = part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?;
+        let component = match part.built {
+            Some(c) => c,
+            None => part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?,
+        };
         let conns: Vec<(&str, NetId)> =
             part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[roots[*net]].expect("root net"))).collect();
         let id = c.add_part(&part.name, component, &conns)?;
@@ -227,14 +233,29 @@ fn add(
                     let mut part_entry = PartEntry::new(kind);
                     part_entry.delay = entry.delay.clone();
                     part_entry.delay_mode = entry.delay_mode;
-                    flat.parts.push(Part { name: full, entry: part_entry, dir: child_dir, pins });
+                    flat.parts.push(Part {
+                        name: full,
+                        entry: part_entry,
+                        dir: child_dir,
+                        pins,
+                        built: None,
+                    });
                     continue;
                 }
                 stack.push(canonical);
                 add(flat, &child, &child_dir, &format!("{full}/"), &child_bindings, stack)?;
                 stack.pop();
             }
-            _ => flat.parts.push(Part { name: full, entry: entry.clone(), dir: dir.to_path_buf(), pins }),
+            PartKind::Chip { name: chip, params } if entry.package => {
+                add_package(flat, full.clone(), entry, chip, params, pins).map_err(part_err)?
+            }
+            _ => flat.parts.push(Part {
+                name: full,
+                entry: entry.clone(),
+                dir: dir.to_path_buf(),
+                pins,
+                built: None,
+            }),
         }
     }
     // Join the nets of tunnels with the same label.
@@ -256,5 +277,80 @@ fn add(
             }
         }
     }
+    Ok(())
+}
+
+/// Adds a chip drawn as its package. A chip with buses is wired a pin per
+/// bit: each bus goes to a hidden net, joined to the package pins' nets
+/// by a merge (inputs), a split (outputs) or a bus tap (both ways). A
+/// chip whose pins are all one bit, such as a 7400, is added as it is.
+fn add_package(
+    flat: &mut Flat,
+    name: String,
+    entry: &PartEntry,
+    chip: &str,
+    params: &BTreeMap<String, String>,
+    wired: Vec<(String, usize)>,
+) -> Result<(), String> {
+    let info = dls_parts::library::chip(chip).ok_or_else(|| format!("there is no chip called {chip:?}"))?;
+    let component = info.build(params)?;
+    let specs = component.pins();
+    let plain =
+        Part { name: name.clone(), entry: entry.clone(), dir: PathBuf::new(), pins: Vec::new(), built: None };
+    if info.dip.is_none() || specs.iter().all(|p| p.width == 1) {
+        flat.parts.push(Part { pins: wired, built: Some(component), ..plain });
+        return Ok(());
+    }
+    // The nets wired to each bit of each pin.
+    let mut bits: Vec<Vec<Option<usize>>> = specs.iter().map(|p| vec![None; p.width as usize]).collect();
+    for (pin, net) in wired {
+        let (i, bit) = dls_parts::library::package_pin(&specs, &pin)
+            .ok_or_else(|| format!("the {chip} package has no pin {pin:?}"))?;
+        if flat.nets[net].width != 1 {
+            return Err(format!("package pin {pin:?} is wired to a {}-bit net", flat.nets[net].width));
+        }
+        bits[i][bit as usize] = Some(net);
+    }
+    let mut pins = Vec::new();
+    for (spec, bits) in specs.iter().zip(bits) {
+        if spec.width == 1 {
+            if let Some(net) = bits[0] {
+                pins.push((spec.name.to_string(), net));
+            }
+            continue;
+        }
+        if bits.iter().all(Option::is_none) {
+            continue;
+        }
+        let hidden = flat.nets.len();
+        let path = format!("{name}:{}", spec.name);
+        flat.nets.push(Net { name: path.clone(), width: spec.width, parent: hidden });
+        pins.push((spec.name.to_string(), hidden));
+        let ones = vec![1; spec.width as usize];
+        let wired_bits = |prefix: &str| -> Vec<(String, usize)> {
+            bits.iter().enumerate().filter_map(|(b, n)| n.map(|n| (format!("{prefix}{b}"), n))).collect()
+        };
+        let (kind, bus_pin, prefix, built): (PartKind, &str, &str, Option<Box<dyn Component>>) =
+            match spec.dir {
+                PinDir::In => (PartKind::Merge { fields: ones }, "out", "in", None),
+                PinDir::Out => (PartKind::Split { fields: ones }, "in", "out", None),
+                PinDir::InOut | PinDir::Pass => (
+                    PartKind::Merge { fields: ones },
+                    "bus",
+                    "b",
+                    Some(Box::new(dls_parts::BusTap::new(spec.width))),
+                ),
+            };
+        let mut adapter_pins = wired_bits(prefix);
+        adapter_pins.push((bus_pin.to_string(), hidden));
+        flat.parts.push(Part {
+            name: path,
+            entry: PartEntry::new(kind),
+            dir: PathBuf::new(),
+            pins: adapter_pins,
+            built,
+        });
+    }
+    flat.parts.push(Part { pins, built: Some(component), ..plain });
     Ok(())
 }
