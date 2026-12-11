@@ -184,6 +184,115 @@ static CHIPS: &[ChipInfo] = &[
     },
 ];
 
+const TIMER_PARAMS: &[ParamInfo] = &[
+    ParamInfo {
+        name: "mode",
+        default: "astable",
+        description: "astable (oscillator), monostable (one pulse) or bistable (latch)",
+    },
+    ParamInfo {
+        name: "r1",
+        default: "1k",
+        description: "R1 in ohms, e.g. 4k7 (astable: VCC to DIS; monostable: R)",
+    },
+    ParamInfo { name: "r2", default: "10k", description: "R2 in ohms (astable: DIS to THRES)" },
+    ParamInfo { name: "c", default: "10n", description: "timing capacitor, e.g. 100n or 1u" },
+    ParamInfo {
+        name: "frequency",
+        default: "",
+        description: "astable: set the frequency directly instead of R and C",
+    },
+    ParamInfo {
+        name: "duty",
+        default: "50%",
+        description: "with frequency: the time high, as a share of the period",
+    },
+    ParamInfo {
+        name: "cv",
+        default: "",
+        description: "control voltage as a share of the supply (open: 2/3)",
+    },
+    ParamInfo { name: "tolerance", default: "0%", description: "random spread of each interval, e.g. 5%" },
+    ParamInfo { name: "seed", default: "1", description: "seed for the tolerance, so runs repeat" },
+];
+
+const TIMER2_PARAMS: &[ParamInfo] = &[
+    ParamInfo { name: "mode", default: "astable", description: "timer 1: astable, monostable or bistable" },
+    ParamInfo { name: "r1", default: "1k", description: "timer 1: R1 in ohms" },
+    ParamInfo { name: "r2", default: "10k", description: "timer 1: R2 in ohms" },
+    ParamInfo { name: "c", default: "10n", description: "timer 1: timing capacitor" },
+    ParamInfo { name: "frequency", default: "", description: "timer 1: frequency instead of R and C" },
+    ParamInfo { name: "duty", default: "50%", description: "timer 1: share of the period high" },
+    ParamInfo { name: "cv", default: "", description: "timer 1: control voltage (open: 2/3)" },
+    ParamInfo { name: "mode_2", default: "astable", description: "timer 2: astable, monostable or bistable" },
+    ParamInfo { name: "r1_2", default: "1k", description: "timer 2: R1 in ohms" },
+    ParamInfo { name: "r2_2", default: "10k", description: "timer 2: R2 in ohms" },
+    ParamInfo { name: "c_2", default: "10n", description: "timer 2: timing capacitor" },
+    ParamInfo { name: "frequency_2", default: "", description: "timer 2: frequency instead of R and C" },
+    ParamInfo { name: "duty_2", default: "50%", description: "timer 2: share of the period high" },
+    ParamInfo { name: "cv_2", default: "", description: "timer 2: control voltage (open: 2/3)" },
+    ParamInfo { name: "tolerance", default: "0%", description: "random spread of each interval, e.g. 5%" },
+    ParamInfo { name: "seed", default: "1", description: "seed for the tolerance, so runs repeat" },
+];
+
+static TIMER_555: DipDef = DipDef {
+    name: "555",
+    description: "Timer: oscillator, one-shot or latch, timed by R and C",
+    pinout: "GND TRIG >OUT ~RESET -CV THRES %DIS VCC",
+    delay_ns: 100,
+    eval: |_| {},
+};
+
+static TIMER_556: DipDef = DipDef {
+    name: "556",
+    description: "Dual timer: two 555s in one package",
+    pinout: "%1DIS 1THRES -1CV ~1RESET >1OUT 1TRIG GND 2TRIG >2OUT ~2RESET -2CV 2THRES %2DIS VCC",
+    delay_ns: 100,
+    eval: |_| {},
+};
+
+/// A share such as `50%` or `0.5`.
+fn share(p: &ChipParams, name: &str) -> Result<f64, String> {
+    let text = p.get(name);
+    let (number, scale) = match text.strip_suffix('%') {
+        Some(n) => (n.trim(), 0.01),
+        None => (text, 1.0),
+    };
+    number.parse::<f64>().map(|v| v * scale).map_err(|_| format!("{name}: expected a share like 50% or 0.5"))
+}
+
+/// One timer's settings from parameters named with `suffix`.
+fn timer_config(p: &ChipParams, suffix: &str) -> Result<crate::timer555::TimerConfig, String> {
+    use crate::timer555::{Mode, TimerConfig, parse_component};
+    let key = |n: &str| format!("{n}{suffix}");
+    let mode = match p.get(&key("mode")) {
+        "astable" => Mode::Astable,
+        "monostable" => Mode::Monostable,
+        "bistable" => Mode::Bistable,
+        other => return Err(format!("{}: {other:?} is not astable, monostable or bistable", key("mode"))),
+    };
+    if !p.get(&key("frequency")).is_empty() {
+        if mode != Mode::Astable {
+            return Err(format!("{}: only for astable mode", key("frequency")));
+        }
+        let hz = parse_frequency(p.get(&key("frequency"))).map(|period| dls_core::SEC as f64 / period as f64);
+        let hz = hz.map_err(|e| format!("{}: {e}", key("frequency")))?;
+        return TimerConfig::from_frequency(hz, share(p, &key("duty"))?);
+    }
+    let value = |n: &str| parse_component(p.get(&key(n))).map_err(|e| format!("{}: {e}", key(n)));
+    let cv = if p.get(&key("cv")).is_empty() { 2.0 / 3.0 } else { share(p, &key("cv"))? };
+    TimerConfig::from_rc(mode, value("r1")?, value("r2")?, value("c")?, cv)
+}
+
+fn timer(p: &ChipParams, units: usize) -> Result<Box<dyn Component>, String> {
+    let mut configs = vec![timer_config(p, "")?];
+    if units == 2 {
+        configs.push(timer_config(p, "_2")?);
+    }
+    let seed = p.number("seed")?;
+    Ok(Box::new(crate::timer555::Timer555::new(configs, share(p, "tolerance")?, seed)?))
+}
+
 /// A monitor: a standard, with any setting overridden.
 fn monitor(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     use crate::io::monitor::{Color, Sync};
@@ -267,6 +376,22 @@ pub fn chips() -> &'static [ChipInfo] {
     static ALL: OnceLock<Vec<ChipInfo>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut all: Vec<ChipInfo> = CHIPS.iter().map(|c| ChipInfo { ..*c }).collect();
+        all.push(ChipInfo {
+            name: "555",
+            category: "Timers",
+            description: TIMER_555.description,
+            params: TIMER_PARAMS,
+            dip: Some(&TIMER_555),
+            build: |p| timer(p, 1),
+        });
+        all.push(ChipInfo {
+            name: "556",
+            category: "Timers",
+            description: TIMER_556.description,
+            params: TIMER2_PARAMS,
+            dip: Some(&TIMER_556),
+            build: |p| timer(p, 2),
+        });
         for def in dip::all() {
             let ttl = def.name.starts_with("74");
             all.push(ChipInfo {

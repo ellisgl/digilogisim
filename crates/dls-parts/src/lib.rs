@@ -19,6 +19,7 @@ pub mod library;
 mod memory;
 pub mod mos6502;
 mod sequential;
+pub mod timer555;
 
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};

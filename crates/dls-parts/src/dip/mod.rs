@@ -182,9 +182,10 @@ pub struct DipDef {
     pub description: &'static str,
     /// Pin names from pin 1 up, separated by spaces. A name starting with
     /// `>` is an output, `}` a tri-state output, `%` an open-collector
-    /// output and `=` a bidirectional pin; the marker is not part of the
-    /// name. `VCC`, `GND`, `VDD` and `VSS` are supply pins and `NC` is not
-    /// connected. Anything else is an input.
+    /// output, `=` a bidirectional pin, and `-` a pin that is drawn but
+    /// not simulated; the marker is not part of the name. `VCC`, `GND`,
+    /// `VDD` and `VSS` are supply pins and `NC` is not connected. Anything
+    /// else is an input.
     pub pinout: &'static str,
     /// Typical propagation delay in the reference family (74LS, or a 4000
     /// part at 5 V), in nanoseconds.
@@ -206,6 +207,7 @@ impl DipDef {
                     b'}' => (DipPinKind::TriState, &token[1..]),
                     b'%' => (DipPinKind::OpenCollector, &token[1..]),
                     b'=' => (DipPinKind::Bidir, &token[1..]),
+                    b'-' => (DipPinKind::NoConnect, &token[1..]),
                     _ => match token {
                         "VCC" | "GND" | "VDD" | "VSS" => (DipPinKind::Power, token),
                         "NC" => (DipPinKind::NoConnect, token),
