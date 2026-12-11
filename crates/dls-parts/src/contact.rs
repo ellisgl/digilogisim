@@ -73,6 +73,48 @@ impl Component for Throw {
     }
 }
 
+/// Joins a bus to one net per bit, both ways: what the rest of the bus
+/// drives reaches the bit nets, and what each bit net carries reaches
+/// its bit of the bus. Weak drivers (pull-ups) pass through as weak.
+///
+/// Pins: `bus` (`width` bits), then `b0` .. `b{width-1}`. Used to draw
+/// a chip with buses as its package, a pin per bit.
+pub struct BusTap {
+    width: u32,
+}
+
+impl BusTap {
+    pub fn new(width: u32) -> BusTap {
+        BusTap { width: width.max(1) }
+    }
+}
+
+impl Component for BusTap {
+    fn type_name(&self) -> &'static str {
+        "bus tap"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let mut pins = vec![PinSpec::pass("bus", self.width)];
+        pins.extend((0..self.width).map(|i| PinSpec::pass(format!("b{i}"), 1)));
+        pins
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let (bus_strong, bus_weak) = ctx.others(0);
+        let mut strong = Value::z(self.width);
+        let mut weak = Value::z(self.width);
+        for i in 0..self.width {
+            let pin = 1 + i as usize;
+            let (s, w) = ctx.others(pin);
+            strong.splice(i, &s);
+            weak.splice(i, &w);
+            ctx.drive_pass(pin, bus_strong.slice(i, 1), bus_weak.slice(i, 1), 0);
+        }
+        ctx.drive_pass(0, strong, weak, 0);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,5 +218,35 @@ mod tests {
             (value(&sim, "p"), value(&sim, "y"), value(&sim, "q")),
             ("0".into(), "1".into(), "Z".into())
         );
+    }
+
+    #[test]
+    fn a_bus_tap_joins_a_bus_to_its_bit_nets_both_ways() {
+        let mut c = Circuit::new("tap");
+        let bus = c.add_net("bus", 3).unwrap();
+        let bits: Vec<_> = (0..3).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        c.add_part("drv", Box::new(Input::new(Value::z(3))), &[("out", bus)]).unwrap();
+        c.add_part("b1", Box::new(Input::new(Value::z(1))), &[("out", bits[1])]).unwrap();
+        c.add_part("pull", Box::new(Pull::up(1)), &[("out", bits[2])]).unwrap();
+        let pins = [("bus", bus), ("b0", bits[0]), ("b1", bits[1]), ("b2", bits[2])];
+        c.add_part("tap", Box::new(BusTap::new(3)), &pins).unwrap();
+        let mut sim = Simulator::new(c);
+        assert!(combinational_loops(&sim).is_empty());
+        settle(&mut sim);
+        assert_eq!(value(&sim, "bus"), "0b1ZZ", "the pull-up reaches the bus");
+        let b1 = sim.part("b1").unwrap();
+        sim.set_input(b1, bit(0)).unwrap();
+        settle(&mut sim);
+        assert_eq!(value(&sim, "bus"), "0b10Z");
+        sim.set_input(b1, Value::z(1)).unwrap();
+        let drv = sim.part("drv").unwrap();
+        sim.set_input(drv, Value::from_u64(3, 0b001)).unwrap();
+        settle(&mut sim);
+        assert_eq!(
+            (value(&sim, "n0"), value(&sim, "n1"), value(&sim, "n2")),
+            ("1".into(), "0".into(), "0".into()),
+            "the bus drives its bits, over the pull-up"
+        );
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
     }
 }

@@ -23,7 +23,7 @@ mod sequential;
 pub mod timer555;
 
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
-pub use contact::Throw;
+pub use contact::{BusTap, Throw};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;
