@@ -1,7 +1,8 @@
 //! Digilogisim built-in parts.
 //!
 //! Logic gates, buffers, tri-state buffers, constants, external inputs,
-//! clocks, pull resistors, an adder, a register, flip-flops and latches,
+//! clocks, pull resistors, an adder, a register, a counter, flip-flops and
+//! latches,
 //! multiplexers, decoders, a comparator, an ALU, bus splitters / mergers,
 //! and LED / probe indicators. Pin names are listed on each part.
 
@@ -11,9 +12,11 @@ use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
 mod combinational;
 mod flipflop;
+mod sequential;
 
 pub use combinational::{Alu, Comparator, Decoder, Merge, Mux, Split};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
+pub use sequential::{Counter, Register};
 
 /// Default propagation delay for logic, roughly a 74LS gate.
 pub const GATE_DELAY: Time = 10 * NS;
@@ -461,62 +464,6 @@ impl Component for Adder {
         let (sum, cout) = ctx.input(0).add(ctx.input(1), cin);
         ctx.drive(3, sum);
         ctx.drive(4, Value::bit(cout));
-    }
-}
-
-// ---- Sequential ----------------------------------------------------------
-
-/// Edge-triggered register: on each rising edge of `clk` (`0` to `1`),
-/// `q` takes the value of `d`. `q` starts at `initial`, or `X` if none
-/// is given.
-///
-/// Pins: `d`, `clk` (1 bit), `q`.
-pub struct Register {
-    width: u32,
-    initial: Option<Value>,
-    prev_clk: Logic,
-}
-
-impl Register {
-    pub fn new(width: u32, initial: Option<Value>) -> Register {
-        if let Some(v) = &initial {
-            assert_eq!(v.width(), width, "initial value width must match register width");
-        }
-        Register { width, initial, prev_clk: Logic::X }
-    }
-}
-
-impl Component for Register {
-    fn type_name(&self) -> &'static str {
-        "register"
-    }
-
-    fn pins(&self) -> Vec<PinSpec> {
-        vec![PinSpec::input("d", self.width), PinSpec::input("clk", 1), PinSpec::output("q", self.width)]
-    }
-
-    fn default_delay(&self) -> Delay {
-        Delay::uniform(GATE_DELAY)
-    }
-
-    fn is_sequential(&self) -> bool {
-        true
-    }
-
-    fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_clk = ctx.input(1).get(0);
-        let q = self.initial.clone().unwrap_or_else(|| Value::x(self.width));
-        ctx.drive_after(2, q, 0);
-    }
-
-    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let clk = ctx.input(1).get(0);
-        if self.prev_clk == Logic::Zero && clk == Logic::One {
-            let mut d = ctx.input(0).clone();
-            d.and_assign(&Value::ones(self.width)); // Z on d latches as X
-            ctx.drive(2, d);
-        }
-        self.prev_clk = clk;
     }
 }
 

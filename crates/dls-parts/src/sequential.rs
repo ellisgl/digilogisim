@@ -1,0 +1,250 @@
+//! Registers and counters.
+
+use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+
+use crate::GATE_DELAY;
+
+/// Edge-triggered register: on each rising edge of `clk` (`0` to `1`)
+/// while `en` is 1, `q` takes the value of `d`. `clr` sets `q` to 0 at
+/// once, whatever the clock. `q` starts at `initial`, or `X` if none is
+/// given.
+///
+/// Pins: `d`, `clk` (1 bit), `q`, `en` (1 bit; unconnected means enabled),
+/// `clr` (1 bit; unconnected means inactive).
+pub struct Register {
+    width: u32,
+    initial: Option<Value>,
+    prev_clk: Logic,
+    state: Value,
+}
+
+impl Register {
+    pub fn new(width: u32, initial: Option<Value>) -> Register {
+        if let Some(v) = &initial {
+            assert_eq!(v.width(), width, "initial value width must match register width");
+        }
+        Register { width, initial, prev_clk: Logic::X, state: Value::x(width) }
+    }
+}
+
+impl Component for Register {
+    fn type_name(&self) -> &'static str {
+        "register"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![
+            PinSpec::input("d", self.width),
+            PinSpec::input("clk", 1),
+            PinSpec::output("q", self.width),
+            PinSpec::input("en", 1),
+            PinSpec::input("clr", 1),
+        ]
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(GATE_DELAY)
+    }
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
+
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.prev_clk = ctx.input(1).get(0);
+        self.state = self.initial.clone().unwrap_or_else(|| Value::x(self.width));
+        ctx.drive_after(2, self.state.clone(), 0);
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let clk = ctx.input(1).get(0);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let before = self.state.clone();
+        match ctx.input(4).get(0) {
+            Logic::One => self.state = Value::zero(self.width),
+            Logic::X => {
+                if self.state != Value::zero(self.width) {
+                    self.state = Value::x(self.width);
+                }
+            }
+            _ => {
+                if edge {
+                    let mut d = ctx.input(0).clone();
+                    d.and_assign(&Value::ones(self.width)); // Z on d latches as X
+                    match ctx.input(3).get(0) {
+                        Logic::One | Logic::Z => self.state = d,
+                        Logic::Zero => {}
+                        Logic::X => {
+                            if d != self.state {
+                                self.state = Value::x(self.width);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if self.state != before {
+            ctx.drive(2, self.state.clone());
+        }
+    }
+}
+
+/// A synchronous binary counter (like a 74x161, any width). On each
+/// rising edge of `clk`: if `load` is 1, `q` takes `d`; otherwise, if `en`
+/// is 1, `q` counts up, wrapping to 0. `clr` sets `q` to 0 at once.
+/// `carry` is 1 while `en` is 1 and `q` is all ones.
+///
+/// Pins: `d`, `clk`, `q`, `carry`, `load`, `en`, `clr` (control pins 1 bit;
+/// unconnected `load` and `clr` are inactive, unconnected `en` enables).
+pub struct Counter {
+    width: u32,
+    initial: Option<Value>,
+    prev_clk: Logic,
+    state: Value,
+}
+
+impl Counter {
+    pub fn new(width: u32, initial: Option<Value>) -> Counter {
+        if let Some(v) = &initial {
+            assert_eq!(v.width(), width, "initial value width must match counter width");
+        }
+        Counter { width, initial, prev_clk: Logic::X, state: Value::x(width) }
+    }
+
+    fn outputs(&self, ctx: &mut EvalContext<'_>) {
+        let en = match ctx.input(5).get(0) {
+            Logic::Z => Logic::One,
+            l => l,
+        };
+        let full = if self.state == Value::ones(self.width) {
+            Logic::One
+        } else if self.state.is_known() {
+            Logic::Zero
+        } else {
+            Logic::X
+        };
+        let carry = match (en, full) {
+            (Logic::Zero, _) | (_, Logic::Zero) => Logic::Zero,
+            (Logic::One, Logic::One) => Logic::One,
+            _ => Logic::X,
+        };
+        ctx.drive(2, self.state.clone());
+        ctx.drive(3, Value::bit(carry));
+    }
+}
+
+impl Component for Counter {
+    fn type_name(&self) -> &'static str {
+        "counter"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![
+            PinSpec::input("d", self.width),
+            PinSpec::input("clk", 1),
+            PinSpec::output("q", self.width),
+            PinSpec::output("carry", 1),
+            PinSpec::input("load", 1),
+            PinSpec::input("en", 1),
+            PinSpec::input("clr", 1),
+        ]
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(2 * GATE_DELAY)
+    }
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
+
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.prev_clk = ctx.input(1).get(0);
+        self.state = self.initial.clone().unwrap_or_else(|| Value::x(self.width));
+        ctx.drive_after(2, self.state.clone(), 0);
+        ctx.drive_after(3, Value::x(1), 0);
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let clk = ctx.input(1).get(0);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let w = self.width;
+        match ctx.input(6).get(0) {
+            Logic::One => self.state = Value::zero(w),
+            Logic::X => {
+                if self.state != Value::zero(w) {
+                    self.state = Value::x(w);
+                }
+            }
+            _ if edge => {
+                let load = ctx.input(4).get(0);
+                let en = ctx.input(5).get(0);
+                let incremented = self.state.add(&Value::zero(w), Logic::One).0;
+                self.state = match (load, en) {
+                    (Logic::One, _) => {
+                        let mut d = ctx.input(0).clone();
+                        d.and_assign(&Value::ones(w));
+                        d
+                    }
+                    (Logic::Zero | Logic::Z, Logic::One | Logic::Z) => incremented,
+                    (Logic::Zero | Logic::Z, Logic::Zero) => self.state.clone(),
+                    _ => Value::x(w),
+                };
+            }
+            _ => {}
+        }
+        self.outputs(ctx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench::Bench;
+
+    #[test]
+    fn register_enable_and_clear() {
+        let mut b = Bench::new(Register::new(4, Some(Value::from_u64(4, 9))), &[]);
+        assert_eq!(b.get("q"), "1001");
+        b.set(&[("d", "5"), ("en", "1")]).clock("clk");
+        assert_eq!(b.get("q"), "0101");
+        b.set(&[("d", "7"), ("en", "0")]).clock("clk");
+        assert_eq!(b.get("q"), "0101", "disabled");
+        b.set(&[("clr", "1")]);
+        assert_eq!(b.get("q"), "0000", "cleared without a clock");
+        b.set(&[("en", "1")]).clock("clk");
+        assert_eq!(b.get("q"), "0000", "clear wins");
+        b.set(&[("clr", "0")]).clock("clk");
+        assert_eq!(b.get("q"), "0111");
+        // Unconnected en and clr: a plain register.
+        let mut b = Bench::new(Register::new(2, None), &["en", "clr"]);
+        b.set(&[("d", "2")]).clock("clk");
+        assert_eq!(b.get("q"), "10");
+    }
+
+    #[test]
+    fn counter_counts_loads_and_clears() {
+        let mut b = Bench::new(Counter::new(4, Some(Value::from_u64(4, 13))), &["d", "load", "en"]);
+        let mut seen = Vec::new();
+        for _ in 0..4 {
+            seen.push((b.get("q"), b.get("carry")));
+            b.clock("clk");
+        }
+        let s = |q: &str, c: &str| (q.to_string(), c.to_string());
+        assert_eq!(seen, [s("1101", "0"), s("1110", "0"), s("1111", "1"), s("0000", "0")]);
+        b.set(&[("clr", "1")]).set(&[("clr", "0")]);
+
+        let mut b = Bench::new(Counter::new(4, None), &[]);
+        assert_eq!(b.get("q"), "xxxx", "unknown until cleared or loaded");
+        b.set(&[("d", "0xa"), ("load", "1")]).clock("clk");
+        assert_eq!(b.get("q"), "1010");
+        b.set(&[("load", "0"), ("en", "0")]).clock("clk");
+        assert_eq!(b.get("q"), "1010", "disabled");
+        b.set(&[("en", "1")]).clock("clk");
+        assert_eq!(b.get("q"), "1011");
+        b.set(&[("clr", "1")]);
+        assert_eq!(b.get("q"), "0000");
+    }
+}
