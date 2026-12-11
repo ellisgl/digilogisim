@@ -383,7 +383,10 @@ fn input_width(kind: &PartKind) -> Option<u32> {
 /// The measured speed, as simulated time per second, and as a multiple
 /// of real time when near or above it.
 fn rate_text(rate: f64) -> String {
-    let per_sec = dls_core::format_time((rate * dls_core::SEC as f64).round() as Time);
+    // Three significant digits: the measurement is not more exact.
+    let ps = rate * dls_core::SEC as f64;
+    let step = if ps >= 100.0 { 10f64.powi(ps.log10().floor() as i32 - 2) } else { 1.0 };
+    let per_sec = dls_core::format_time(((ps / step).round() * step) as Time);
     if rate >= 0.01 { format!("{per_sec}/s ({rate:.2}x real time)") } else { format!("{per_sec}/s") }
 }
 
@@ -710,6 +713,7 @@ mod tests {
         assert!((rate - 0.5).abs() < 0.01, "{rate}");
         assert_eq!(rate_text(0.5), "500ms/s (0.50x real time)");
         assert_eq!(rate_text(0.000_01), "10us/s");
+        assert_eq!(rate_text(0.430_840_735_26), "431ms/s (0.43x real time)");
     }
 
     #[test]
