@@ -84,10 +84,11 @@ The foundation. No GUI.
 
 ## M4: Parts library and I/O
 
-- [ ] 7400 series (prioritize the parts used by common hobbyist CPUs first) - Block and chip visuals
-- [ ] 4000 series - Block and chip visuals
-- [ ] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance - Block and chip visuals
-- [ ] Displays: 7-segment, character LCD (HD44780-style, I2C), graphic LCDs, LED arrays
+- [x] 7400 series (prioritize the parts used by common hobbyist CPUs first) - Block and chip visuals
+- [x] 4000 series - Block and chip visuals
+- [x] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance - Block and chip visuals
+- [x] Displays: 7-segment, character LCD (HD44780-style, I2C), graphic LCDs, LED arrays
+  - HD44780 on an 8- or 4-bit bus or a PCF8574 I2C backpack; SSD1306 OLED (I2C, SPI); PCD8544 (Nokia 5110) LCD
 - [ ] Stylable buttons and switches (Let's you add retro esthetics, like the old PDP type switches)
   - PDP paddle switches: https://forum.vcfed.org/index.php?threads/reproduction-pdp-8e-toggle-switches.77767
   - Stereo toggle switches: https://github.com/ellisgl/SAP-1-CPU/raw/main/SAP-1-Interface.png
