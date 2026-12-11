@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use dls_parts::io::{Frame, Keyboard, Monitor};
+use dls_core::{PartId, Simulator};
+use dls_parts::io::{Frame, Keyboard, Monitor, TextScreen};
 use eframe::egui;
 
 use super::EditorApp;
@@ -14,6 +15,24 @@ pub(super) struct Screens {
     textures: BTreeMap<String, (egui::TextureHandle, u64)>,
     /// Monitors whose windows the user closed.
     closed: BTreeMap<String, bool>,
+}
+
+/// A display's picture, its frame count (`u64::MAX` for a picture still
+/// being drawn) and the width-to-height ratio to show it at.
+fn picture(sim: &Simulator, id: PartId) -> Option<(&Frame, u64, f32)> {
+    let part = sim.component(id)?;
+    if let Some(m) = part.downcast_ref::<Monitor>() {
+        // Until a whole picture is drawn, show the one in progress. A CRT
+        // is 4:3 whatever its pixel count.
+        return Some(match m.frames() {
+            0 => (m.drawing(), u64::MAX, 4.0 / 3.0),
+            n => (m.frame(), n, 4.0 / 3.0),
+        });
+    }
+    let t = part.downcast_ref::<TextScreen>()?;
+    let f = t.frame();
+    // Square pixels, doubled up.
+    Some((f, t.frames(), f.width as f32 / f.height as f32))
 }
 
 fn image(frame: &Frame) -> egui::ColorImage {
@@ -33,16 +52,12 @@ impl EditorApp {
         };
         let mut typed: Vec<u8> = Vec::new();
         let has_keyboard = !sim.parts_of_type("keyboard").is_empty();
-        let monitors: Vec<_> =
-            sim.parts_of_type("monitor").into_iter().map(|id| (sim.part_name(id).to_string(), id)).collect();
+        let mut ids = sim.parts_of_type("monitor");
+        ids.extend(sim.parts_of_type("text_screen"));
+        let monitors: Vec<_> = ids.into_iter().map(|id| (sim.part_name(id).to_string(), id)).collect();
         self.screens.textures.retain(|name, _| monitors.iter().any(|(n, _)| n == name));
         for (i, (name, id)) in monitors.into_iter().enumerate() {
-            let Some(monitor) = sim.component(id).and_then(|c| c.downcast_ref::<Monitor>()) else { continue };
-            // Until a whole picture is drawn, show the one in progress.
-            let (frame, count) = match monitor.frames() {
-                0 => (monitor.drawing(), u64::MAX),
-                n => (monitor.frame(), n),
-            };
+            let Some((frame, count, aspect)) = picture(sim, id) else { continue };
             let texture = match self.screens.textures.get_mut(&name) {
                 Some((texture, shown)) => {
                     if *shown != count || count == u64::MAX {
@@ -65,9 +80,8 @@ impl EditorApp {
             if !*open {
                 continue;
             }
-            // A 4:3 picture, whatever its pixel count.
             let at = self.canvas_rect.left_top() + egui::vec2(16.0 + 24.0 * i as f32, 16.0 + 24.0 * i as f32);
-            egui::Window::new(format!("Monitor: {name}"))
+            egui::Window::new(format!("Screen: {name}"))
                 .id(egui::Id::unique(("monitor", &name)))
                 .open(open)
                 .default_pos(at)
@@ -78,7 +92,7 @@ impl EditorApp {
                     let response = ui.add(
                         egui::Image::new(&texture)
                             .maintain_aspect_ratio(false)
-                            .fit_to_exact_size(egui::vec2(w, w * 3.0 / 4.0))
+                            .fit_to_exact_size(egui::vec2(w, w / aspect))
                             .sense(egui::Sense::click()),
                     );
                     if !has_keyboard {
