@@ -271,6 +271,14 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "nokia_lcd",
+        category: "Displays",
+        description: "84x48 graphic LCD with a PCD8544 (Nokia 5110 / 3310) on its serial bus",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::NokiaLcd::new())),
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
