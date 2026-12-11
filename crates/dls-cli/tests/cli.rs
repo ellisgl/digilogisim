@@ -92,3 +92,30 @@ fn helpful_errors() {
         assert!(stderr.contains(expected), "expected {expected:?} in {stderr}");
     }
 }
+
+#[test]
+fn test_runs_stored_tests() {
+    let out =
+        dls(&["test", "examples/full_adder.ron", "examples/ripple_counter.ron", "examples/half_adder.ron"]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("  ok      truth table (16 checks)"), "{stdout}");
+    assert!(stdout.contains("examples/half_adder.ron: no tests"), "{stdout}");
+    assert!(stdout.contains("2 passed, 0 failed"), "{stdout}");
+}
+
+#[test]
+fn test_fails_on_a_wrong_value() {
+    let dir = std::env::temp_dir().join(format!("dls-cli-test-fail-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron"))
+        .unwrap();
+    let path = dir.join("bad.ron");
+    std::fs::write(&path, src.replace("\"1 1 1 | 1 1\"", "\"1 1 1 | 0 1\"")).unwrap();
+    let out = dls(&["test", path.to_str().unwrap()]);
+    std::fs::remove_dir_all(&dir).ok();
+    let (stdout, _) = text(&out);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stdout.contains("FAILED  truth table (1 failed, 16 checks)"), "{stdout}");
+    assert!(stdout.contains("row 8 (1 1 1): sum = 1, expected 0"), "{stdout}");
+}

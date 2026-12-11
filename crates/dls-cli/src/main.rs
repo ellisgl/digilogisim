@@ -28,6 +28,13 @@ enum Command {
     },
     /// Simulate a circuit.
     Run(RunArgs),
+    /// Run the tests stored in circuit files. Exits with status 1 if any
+    /// test fails.
+    Test {
+        /// Circuit files (.ron).
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+    },
 }
 
 #[derive(clap::Args)]
@@ -72,6 +79,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Check { file } => check(file),
         Command::Run(args) => run(args),
+        Command::Test { files } => test(files),
     };
     match result {
         Ok(code) => code,
@@ -110,6 +118,28 @@ fn check(file: PathBuf) -> Result<ExitCode, String> {
         loops
     );
     Ok(ExitCode::SUCCESS)
+}
+
+fn test(files: Vec<PathBuf>) -> Result<ExitCode, String> {
+    let (mut passed, mut failed) = (0, 0);
+    for path in &files {
+        let file = CircuitFile::load(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        if file.tests.is_empty() {
+            println!("{}: no tests", path.display());
+            continue;
+        }
+        println!("{}:", path.display());
+        for report in file.run_tests() {
+            println!("  {report}");
+            if report.passed() {
+                passed += 1;
+            } else {
+                failed += 1;
+            }
+        }
+    }
+    println!("{passed} passed, {failed} failed");
+    Ok(if failed == 0 { ExitCode::SUCCESS } else { ExitCode::FAILURE })
 }
 
 /// Prints net changes, one line per net per timestep: changes within the
