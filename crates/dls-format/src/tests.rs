@@ -367,3 +367,21 @@ fn tests_round_trip() {
     assert_eq!(file.tests.len(), 1);
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
 }
+
+#[test]
+fn recorded_table_matches_the_hand_written_one() {
+    let mut file =
+        CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron")).unwrap();
+    let recorded = file.record_truth_table("recorded").unwrap();
+    let TestCase::Table { inputs, outputs, rows, .. } = &recorded else { panic!() };
+    assert_eq!(inputs, &["a", "b", "cin"]);
+    assert_eq!(outputs, &["cout", "sum"]);
+    assert_eq!(rows[3], "0 1 1 | 1 0");
+    assert_eq!(TestCase::from_ron(&recorded.to_ron()).unwrap(), recorded);
+    file.tests = vec![recorded];
+    assert!(file.run_tests()[0].passed());
+
+    let alu = CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/alu.ron")).unwrap();
+    let err = alu.record_truth_table("t").unwrap_err();
+    assert!(err.contains("at most 10 can be recorded"), "{err}");
+}

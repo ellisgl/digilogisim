@@ -384,7 +384,7 @@ pub enum LoadError {
     Build(#[from] BuildError),
 }
 
-fn ron_options() -> ron::Options {
+pub(crate) fn ron_options() -> ron::Options {
     ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
 }
 

@@ -11,7 +11,10 @@ use dls_core::time::FormatTime;
 use dls_core::{NetId, NullObserver, PartId, Simulator, Time, Value, parse_time};
 use serde::{Deserialize, Serialize};
 
-use crate::CircuitFile;
+use crate::{CircuitFile, PartKind, PortDir, ron_options};
+
+/// Most input bits [`CircuitFile::record_truth_table`] will enumerate.
+pub const MAX_RECORD_BITS: u32 = 10;
 
 /// How long the circuit may take to settle after inputs change.
 pub const SETTLE_LIMIT: Time = 1_000_000;
@@ -43,6 +46,16 @@ impl TestCase {
         match self {
             TestCase::Table { name, .. } | TestCase::Script { name, .. } => name,
         }
+    }
+
+    /// The test as it appears in a circuit file.
+    pub fn to_ron(&self) -> String {
+        let config = ron::ser::PrettyConfig::new().indentor("    ").new_line("\n");
+        ron_options().to_string_pretty(self, config).expect("tests always serialize")
+    }
+
+    pub fn from_ron(text: &str) -> Result<TestCase, String> {
+        ron_options().from_str(text).map_err(|e| e.to_string())
     }
 }
 
@@ -117,6 +130,66 @@ impl CircuitFile {
             report.fail(msg);
         }
         report
+    }
+}
+
+impl CircuitFile {
+    /// Builds a truth table from what the circuit does now: every
+    /// combination of its input parts (switches and input ports), with the
+    /// values seen on its outputs (probes, LEDs and output ports).
+    pub fn record_truth_table(&self, name: &str) -> Result<TestCase, String> {
+        let mut inputs = Vec::new();
+        let mut outputs = Vec::new();
+        for (part, entry) in &self.parts {
+            match &entry.kind {
+                PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => {
+                    inputs.push((part.clone(), *width))
+                }
+                PartKind::Probe { .. } | PartKind::Led | PartKind::Port { dir: PortDir::Out, .. } => {
+                    outputs.push(part.clone())
+                }
+                _ => {}
+            }
+        }
+        if inputs.is_empty() || outputs.is_empty() {
+            return Err(
+                "a truth table needs switches or input ports, and probes, LEDs or output ports".into()
+            );
+        }
+        let bits: u32 = inputs.iter().map(|(_, w)| w).sum();
+        if bits > MAX_RECORD_BITS {
+            return Err(format!("the inputs have {bits} bits; at most {MAX_RECORD_BITS} can be recorded"));
+        }
+        let mut bench = Bench::new(self)?;
+        let probes: Vec<Probe> = outputs.iter().map(|o| bench.probe(o)).collect::<Result<_, _>>()?;
+        let mut rows = Vec::new();
+        for n in 0..1u64 << bits {
+            let mut cells = Vec::new();
+            let mut shift = bits;
+            for (part, width) in &inputs {
+                shift -= width;
+                let v = (n >> shift) & ((1 << width) - 1);
+                let text = if *width == 1 { v.to_string() } else { format!("0x{v:X}") };
+                bench.set(part, &text)?;
+                cells.push(text);
+            }
+            bench.settle()?;
+            cells.push("|".into());
+            for probe in &probes {
+                let value = bench.sim.value(probe.net);
+                cells.push(match value.to_u64() {
+                    Some(v) if probe.width > 1 => format!("0x{v:X}"),
+                    _ => value.to_string(),
+                });
+            }
+            rows.push(cells.join(" "));
+        }
+        Ok(TestCase::Table {
+            name: name.to_string(),
+            inputs: inputs.into_iter().map(|(p, _)| p).collect(),
+            outputs,
+            rows,
+        })
     }
 }
 
