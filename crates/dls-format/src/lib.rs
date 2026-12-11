@@ -29,10 +29,15 @@
 //! * 2: adds `pos` and `rotation`. Version 1 files load unchanged.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+pub mod image;
 
 use dls_core::{BuildError, Circuit, Delay, DelayMode, Value, parse_frequency, parse_time};
 use dls_parts as parts;
+
+/// Largest memory address width, in bits.
+pub use dls_parts::MAX_ADDR_WIDTH;
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +56,10 @@ pub struct CircuitFile {
     pub nets: BTreeMap<String, u32>,
     /// Part name to part.
     pub parts: BTreeMap<String, PartEntry>,
+    /// The directory the file was loaded from or saved to. Memory image
+    /// paths are relative to it. Not stored in the file.
+    #[serde(skip)]
+    pub base_dir: Option<PathBuf>,
 }
 
 /// One part in a circuit file.
@@ -241,6 +250,26 @@ pub enum PartKind {
     Split { fields: Vec<u32> },
     /// Joins fields into a bus, least significant first.
     Merge { fields: Vec<u32> },
+    /// Read-only memory. Contents come from `contents` (hex words, see
+    /// [`image`]) or an `image` file, relative to the circuit file.
+    Rom {
+        addr_width: u32,
+        data_width: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contents: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+    },
+    /// Read-write memory, written on rising clock edges. Optional initial
+    /// contents as for [`PartKind::Rom`]; other words start unknown.
+    Ram {
+        addr_width: u32,
+        data_width: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        contents: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        image: Option<String>,
+    },
     /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
     DFlipFlop {
         /// Power-on state, `"0"` or `"1"`; default `X`.
@@ -313,6 +342,7 @@ impl CircuitFile {
             description: String::new(),
             nets: BTreeMap::new(),
             parts: BTreeMap::new(),
+            base_dir: None,
         }
     }
 
@@ -343,7 +373,9 @@ impl CircuitFile {
         let path = path.as_ref();
         let text = std::fs::read_to_string(path)
             .map_err(|source| LoadError::Io { path: path.display().to_string(), source })?;
-        CircuitFile::from_ron(&text)
+        let mut file = CircuitFile::from_ron(&text)?;
+        file.base_dir = Some(path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf));
+        Ok(file)
     }
 
     /// Formats as RON. The output is deterministic.
@@ -365,7 +397,8 @@ impl CircuitFile {
         }
         for (name, entry) in &self.parts {
             let part_err = |message: String| LoadError::Part { part: name.clone(), message };
-            let component = entry.kind.instantiate().map_err(part_err)?;
+            let dir = self.base_dir.as_deref().unwrap_or(Path::new("."));
+            let component = entry.kind.instantiate_in(Some(dir)).map_err(part_err)?;
             let mut conns = Vec::with_capacity(entry.pins.len());
             for (pin, net) in &entry.pins {
                 let id = c.net(net).ok_or_else(|| LoadError::UnknownNet {
@@ -430,13 +463,39 @@ fn flip_flop(
 
 impl PartKind {
     /// Creates the simulation component for this part kind, or explains
-    /// why the parameters are invalid.
+    /// why the parameters are invalid. Memory image files are read relative
+    /// to the current directory.
     pub fn instantiate(&self) -> Result<Box<dyn dls_core::Component>, String> {
-        instantiate(self)
+        instantiate(self, Some(Path::new(".")))
+    }
+
+    /// Like [`PartKind::instantiate`], reading memory image files relative
+    /// to `dir`, or not at all if `dir` is `None` (enough to learn the
+    /// part's pins).
+    pub fn instantiate_in(&self, dir: Option<&Path>) -> Result<Box<dyn dls_core::Component>, String> {
+        instantiate(self, dir)
     }
 }
 
-fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> {
+/// The initial contents of a memory: inline words or an image file.
+fn memory_image(
+    data_width: u32,
+    contents: &Option<String>,
+    image: &Option<String>,
+    dir: Option<&Path>,
+) -> Result<Vec<u64>, String> {
+    match (contents, image) {
+        (Some(_), Some(_)) => Err("give `contents` or `image`, not both".into()),
+        (Some(text), None) => image::parse_text(text, data_width).map_err(|e| format!("contents: {e}")),
+        (None, Some(path)) => match dir {
+            Some(dir) => image::load(&dir.join(path), data_width),
+            None => Ok(Vec::new()),
+        },
+        (None, None) => Ok(Vec::new()),
+    }
+}
+
+fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
     let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
         if inputs == 0 {
@@ -494,6 +553,14 @@ fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> 
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
+        PartKind::Rom { addr_width, data_width, ref contents, ref image } => {
+            let words = memory_image(data_width, contents, image, dir)?;
+            Box::new(parts::Rom::new(addr_width, data_width, &words)?)
+        }
+        PartKind::Ram { addr_width, data_width, ref contents, ref image } => {
+            let words = memory_image(data_width, contents, image, dir)?;
+            Box::new(parts::Ram::new(addr_width, data_width, &words)?)
+        }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
         PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,

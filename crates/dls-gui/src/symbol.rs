@@ -152,7 +152,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
 
 /// Pins that go on the bottom edge rather than the sides.
 fn is_bottom_pin(name: &str) -> bool {
-    matches!(name, "en" | "cin" | "set" | "reset" | "sel" | "op" | "load" | "clr")
+    matches!(name, "en" | "cin" | "set" | "reset" | "sel" | "op" | "load" | "clr" | "we" | "oe")
 }
 
 /// Rotates `p` within a `w` x `h` box by `quarters` clockwise turns,
@@ -168,7 +168,7 @@ fn rotate(p: GridPos, w: i32, h: i32, quarters: u8) -> GridPos {
 
 /// The geometry of a part of `kind` rotated by `rotation` degrees.
 pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
-    let specs = kind.instantiate().map(|c| c.pins()).unwrap_or_default();
+    let specs = kind.instantiate_in(None).map(|c| c.pins()).unwrap_or_default();
     let mut left = Vec::new();
     let mut right = Vec::new();
     let mut bottom = Vec::new();

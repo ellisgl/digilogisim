@@ -565,6 +565,8 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::DLatch => "D LATCH",
         PartKind::SrLatch => "SR",
         PartKind::Counter { .. } => "CTR",
+        PartKind::Rom { .. } => "ROM",
+        PartKind::Ram { .. } => "RAM",
         PartKind::Mux { .. } => "MUX",
         PartKind::Decoder { .. } => "DEC",
         PartKind::Comparator { .. } => "CMP",

@@ -183,6 +183,7 @@ impl EditorApp {
     pub fn save_to(&mut self, path: &Path) -> bool {
         match std::fs::write(path, self.doc.file().to_ron()) {
             Ok(()) => {
+                self.doc.set_base_dir(path.parent().map(Path::to_path_buf));
                 self.doc.mark_saved();
                 self.path = Some(path.to_path_buf());
                 self.set_status(format!("Saved {}", path.display()));

@@ -52,6 +52,8 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Adder { .. } => "adder",
         PartKind::Register { .. } => "reg",
         PartKind::Counter { .. } => "counter",
+        PartKind::Rom { .. } => "rom",
+        PartKind::Ram { .. } => "ram",
         PartKind::Mux { .. } => "mux",
         PartKind::Decoder { .. } => "decoder",
         PartKind::Comparator { .. } => "cmp",
@@ -105,6 +107,14 @@ impl Document {
         self.revision != self.saved_revision
     }
 
+    /// Sets the directory memory image paths are relative to (after Save
+    /// As). Not an edit: no undo step, and the document stays clean.
+    pub fn set_base_dir(&mut self, dir: Option<std::path::PathBuf>) {
+        self.file.base_dir = dir;
+        self.revision += 1;
+        self.saved_revision += 1;
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.revision;
     }
@@ -133,14 +143,16 @@ impl Document {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(prev) = self.undo.pop() else { return false };
+        let Some(mut prev) = self.undo.pop() else { return false };
+        prev.base_dir = self.file.base_dir.clone(); // where the file is now
         self.redo.push(std::mem::replace(&mut self.file, prev));
         self.changed();
         true
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else { return false };
+        let Some(mut next) = self.redo.pop() else { return false };
+        next.base_dir = self.file.base_dir.clone();
         self.undo.push(std::mem::replace(&mut self.file, next));
         self.changed();
         true
@@ -298,7 +310,7 @@ impl Document {
     /// Changes a part's kind (its parameters). Connections to pins that no
     /// longer exist, or whose width changed, are removed.
     pub fn set_kind(&mut self, name: &str, kind: PartKind) -> Result<(), String> {
-        kind.instantiate()?;
+        kind.instantiate_in(None)?;
         let Some(entry) = self.file.parts.get(name) else { return Err("no such part".into()) };
         if entry.kind == kind {
             return Ok(());
@@ -470,7 +482,7 @@ fn flow_levels<'a>(file: &CircuitFile, parts: &'a [String]) -> BTreeMap<&'a str,
     let mut sequential = vec![false; n];
     for (i, name) in parts.iter().enumerate() {
         let e = &file.parts[name];
-        let Ok(component) = e.kind.instantiate() else { continue };
+        let Ok(component) = e.kind.instantiate_in(None) else { continue };
         let pins = component.pins();
         sequential[i] = component.is_sequential() && pins.iter().any(|p| p.is_input());
         for spec in pins {

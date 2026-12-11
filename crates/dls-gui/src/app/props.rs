@@ -19,6 +19,8 @@ pub(super) enum Field {
     Duty,
     Phase,
     Fields,
+    Contents,
+    Image,
 }
 
 impl Field {
@@ -33,6 +35,8 @@ impl Field {
             Field::Duty => "Duty",
             Field::Phase => "Phase",
             Field::Fields => "Fields",
+            Field::Contents => "Contents",
+            Field::Image => "Image file",
         }
     }
 
@@ -46,6 +50,8 @@ impl Field {
             Field::Duty => "0.5",
             Field::Phase => "default",
             Field::Fields => "bit widths, low first: 4, 4",
+            Field::Contents => "hex words: 1e 2f 3*0",
+            Field::Image => "path, relative to the circuit",
             Field::Name => "",
         }
     }
@@ -87,6 +93,8 @@ fn type_label(kind: &PartKind) -> &'static str {
         DLatch => "D latch",
         SrLatch => "SR latch",
         Counter { .. } => "Counter",
+        Rom { .. } => "ROM",
+        Ram { .. } => "RAM",
         Mux { .. } => "Multiplexer",
         Decoder { .. } => "Decoder",
         Comparator { .. } => "Comparator",
@@ -121,6 +129,8 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | Mux { width, .. }
         | Comparator { width }
         | Alu { width }
+        | Rom { data_width: width, .. }
+        | Ram { data_width: width, .. }
         | Probe { width } => Some(width),
         Button
         | Clock { .. }
@@ -133,6 +143,14 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | Decoder { .. }
         | Split { .. }
         | Merge { .. } => None,
+    }
+}
+
+/// The number of address bits, for memories.
+pub(super) fn addr_width_mut(kind: &mut PartKind) -> Option<&mut u32> {
+    match kind {
+        PartKind::Rom { addr_width, .. } | PartKind::Ram { addr_width, .. } => Some(addr_width),
+        _ => None,
     }
 }
 
@@ -169,6 +187,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
         PartKind::Split { .. } | PartKind::Merge { .. } => &[Field::Fields],
+        PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -195,6 +214,8 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
             fields.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
         }
+        (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => opt(contents),
+        (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
         _ => String::new(),
     }
 }
@@ -244,6 +265,10 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             };
         }
         (PartKind::Clock { phase, .. }, Field::Phase) => *phase = opt(),
+        (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => {
+            *contents = opt()
+        }
+        (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => *image = opt(),
         (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
             *fields = text
                 .split(|c: char| c == ',' || c.is_whitespace())
@@ -319,6 +344,17 @@ impl EditorApp {
                 ui.end_row();
                 if r.changed() {
                     self.apply_kind(&name, kind.clone());
+                }
+            }
+            let mut kind = entry.kind.clone();
+            if let Some(addr) = addr_width_mut(&mut kind) {
+                let label = ui.label("Address bits");
+                let r = ui
+                    .add(egui::DragValue::new(addr).range(1..=dls_format::MAX_ADDR_WIDTH).speed(0.05))
+                    .labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind);
                 }
             }
             let mut kind = entry.kind.clone();

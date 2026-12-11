@@ -186,3 +186,37 @@ fn combinational_parts_load() {
     assert!(PartKind::Split { fields: vec![] }.instantiate().is_err());
     assert!(PartKind::Mux { width: 1, select: 0 }.instantiate().is_err());
 }
+
+#[test]
+fn memories_load_inline_contents_and_image_files() {
+    let dir = std::env::temp_dir().join(format!("dls-image-test-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("roms")).unwrap();
+    std::fs::write(dir.join("roms/prog.hex"), "v2.0 raw\n1e 2f\n").unwrap();
+    std::fs::write(dir.join("roms/data.bin"), [0x34, 0x12]).unwrap();
+    let circuit = r#"Circuit(
+        format_version: 2,
+        name: "mem",
+        nets: {},
+        parts: {
+            "inline": (kind: Rom(addr_width: 4, data_width: 8, contents: "01 02 3*ff")),
+            "hex": (kind: Rom(addr_width: 4, data_width: 8, image: "roms/prog.hex")),
+            "bin": (kind: Ram(addr_width: 2, data_width: 16, image: "roms/data.bin")),
+        },
+    )"#;
+    std::fs::write(dir.join("mem.ron"), circuit).unwrap();
+    let file = CircuitFile::load(dir.join("mem.ron")).unwrap();
+    file.build().expect("images found next to the circuit file");
+
+    // Errors name the part and the problem.
+    let mut bad = file.clone();
+    bad.parts.get_mut("hex").unwrap().kind =
+        PartKind::Rom { addr_width: 4, data_width: 8, contents: None, image: Some("missing.hex".into()) };
+    let err = bad.build().err().unwrap().to_string();
+    assert!(err.contains("hex") && err.contains("missing.hex"), "{err}");
+    let both =
+        PartKind::Rom { addr_width: 1, data_width: 8, contents: Some("1".into()), image: Some("x".into()) };
+    assert!(both.instantiate().err().unwrap().contains("not both"));
+    // Without a directory, image files are not read (enough for pins).
+    assert_eq!(bad.parts["hex"].kind.instantiate_in(None).unwrap().pins().len(), 3);
+    std::fs::remove_dir_all(&dir).ok();
+}

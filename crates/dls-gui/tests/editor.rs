@@ -345,3 +345,23 @@ fn palette_search_from_the_keyboard() {
     let doc = h.state().document();
     assert_eq!(doc.file().parts.keys().collect::<Vec<_>>(), ["jkff1"]);
 }
+
+#[test]
+fn rom_contents_from_the_properties_panel() {
+    let mut h = harness();
+    place(&mut h, "ROM", 10, 10);
+    set_field(&mut h, "Contents", "de ad 2*be");
+    let rom = h.state().document().part("rom1").unwrap().clone();
+    assert_eq!(
+        rom.kind,
+        dls_format::PartKind::Rom {
+            addr_width: 4,
+            data_width: 8,
+            contents: Some("de ad 2*be".into()),
+            image: None
+        }
+    );
+    // A word too wide for the data bits is refused.
+    set_field(&mut h, "Contents", "1ff");
+    assert_eq!(h.state().document().part("rom1").unwrap().kind, rom.kind);
+}

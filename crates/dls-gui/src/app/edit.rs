@@ -105,6 +105,16 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
                 help: "Binary counter with load, enable, clear and carry out",
             },
             PaletteItem {
+                label: "ROM",
+                kind: || PartKind::Rom { addr_width: 4, data_width: 8, contents: None, image: None },
+                help: "Read-only memory; contents as hex words or an image file",
+            },
+            PaletteItem {
+                label: "RAM",
+                kind: || PartKind::Ram { addr_width: 4, data_width: 8, contents: None, image: None },
+                help: "Memory written on the rising clock edge while we is 1",
+            },
+            PaletteItem {
                 label: "ALU",
                 kind: || PartKind::Alu { width: 8 },
                 help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
