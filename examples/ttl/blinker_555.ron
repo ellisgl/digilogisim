@@ -1,0 +1,29 @@
+// A 555 in astable mode blinking an LED about once a second:
+// f = 1.44 / ((R1 + 2 R2) C) = 1.44 / ((1k + 1M36) x 1u) = 1.06 Hz.
+// Run it at "1 s/s (real time)".
+Circuit(
+    format_version: 2,
+    name: "blinker_555",
+    nets: { "out": 1 },
+    parts: {
+        "timer": (
+            kind: Chip(name: "555", params: { "r1": "1k", "r2": "680k", "c": "1u" }),
+            pins: { "OUT": "out" },
+            pos: (0, 0),
+            package: true,
+        ),
+        "led": (kind: Led, pins: { "in": "out" }, pos: (14, 4)),
+    },
+    tests: [
+        Script(
+            name: "blinks about once a second",
+            steps: [
+                Run("1ms"),
+                Expect({ "out": "1" }),
+                Until(name: "out", value: "0", within: "1s"),
+                Until(name: "out", value: "1", within: "1s"),
+                Until(name: "out", value: "0", within: "1s"),
+            ],
+        ),
+    ],
+)
