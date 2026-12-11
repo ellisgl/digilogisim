@@ -571,6 +571,27 @@ impl Simulator {
         self.run_until(self.sched.now + duration, obs)
     }
 
+    /// Lets the circuit settle after power-on or a change of inputs: runs
+    /// events until none are pending, the next one is a clock edge, or the
+    /// next one is more than `limit` from now. Time only advances as far as
+    /// the last event processed. Returns true if the circuit is quiet apart
+    /// from its clocks.
+    pub fn settle<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
+        let end = self.now().saturating_add(limit);
+        loop {
+            let Some(Reverse(next)) = self.sched.queue.peek() else { return Ok(true) };
+            if let EventKind::Wake { part } = next.kind
+                && self.components[part as usize].is_clock_source()
+            {
+                return Ok(true);
+            }
+            if next.time > end {
+                return Ok(false);
+            }
+            self.step(obs)?;
+        }
+    }
+
     /// Processes every event at the next pending time (all its delta
     /// cycles). Returns false if no events were pending.
     pub fn step<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {

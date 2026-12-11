@@ -395,3 +395,43 @@ $end
 ";
     assert!(text.ends_with(expected), "got:\n{text}");
 }
+
+#[test]
+fn settle_stops_at_the_first_clock_edge() {
+    // A clock and an inverter chain fed by a constant: settling runs the
+    // chain's delays, then stops before the clock's first rising edge.
+    let mut c = Circuit::new("settle");
+    let k = c.add_net("k", 1).unwrap();
+    let a = c.add_net("a", 1).unwrap();
+    let b = c.add_net("b", 1).unwrap();
+    let clk = c.add_net("clk", 1).unwrap();
+    c.add_part("one", Box::new(Constant::new(bit(true))), &[("out", k)]).unwrap();
+    c.add_part("n1", Box::new(Not::new(1)), &[("in", k), ("out", a)]).unwrap();
+    c.add_part("n2", Box::new(Not::new(1)), &[("in", a), ("out", b)]).unwrap();
+    c.add_part("clock", Box::new(Clock::new(US, 0.5, US / 2).unwrap()), &[("out", clk)]).unwrap();
+    let mut sim = Simulator::new(c);
+    assert!(sim.settle(10 * US, &mut NullObserver).unwrap());
+    let b = sim.net("b").unwrap();
+    assert_eq!(sim.value(b), &bit(true));
+    assert_eq!(sim.now(), 2 * GATE_DELAY, "stopped after the last gate, not at the clock edge");
+    assert_eq!(sim.value(sim.net("clk").unwrap()), &bit(false));
+}
+
+#[test]
+fn settle_gives_up_on_oscillation_after_the_limit() {
+    // A NAND feeding itself: an inverter loop while `en` is 1, held still
+    // while it is 0.
+    let mut c = Circuit::new("ring");
+    let en = c.add_net("en", 1).unwrap();
+    let a = c.add_net("a", 1).unwrap();
+    let input = c.add_part("en", Box::new(Input::new(bit(false))), &[("out", en)]).unwrap();
+    c.add_part("nand", Box::new(Gate::new(GateOp::Nand, 2, 1)), &[("in0", a), ("in1", en), ("out", a)])
+        .unwrap();
+    let mut sim = Simulator::new(c);
+    sim.config_mut().oscillation_limit = None;
+    assert!(sim.settle(US, &mut NullObserver).unwrap(), "still while disabled");
+    sim.set_input(input, bit(true)).unwrap();
+    let start = sim.now();
+    assert!(!sim.settle(US, &mut NullObserver).unwrap(), "never quiet");
+    assert!(sim.now() <= start + US);
+}
