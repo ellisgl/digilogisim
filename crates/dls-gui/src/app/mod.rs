@@ -178,7 +178,9 @@ impl EditorApp {
         }
     }
 
-    fn save_to(&mut self, path: &Path) -> bool {
+    /// Saves the document to `path`. Returns false (and reports why) on
+    /// failure.
+    pub fn save_to(&mut self, path: &Path) -> bool {
         match std::fs::write(path, self.doc.file().to_ron()) {
             Ok(()) => {
                 self.doc.mark_saved();

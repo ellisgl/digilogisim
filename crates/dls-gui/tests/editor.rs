@@ -269,3 +269,59 @@ fn shortcuts_window() {
     h.get_by_label("Keyboard shortcuts");
     assert!(h.query_by_label("Run / pause").is_some());
 }
+
+/// Drags a wire between two pins, found from the document.
+fn wire(h: &mut Harness<'_, EditorApp>, a: (&str, &str), b: (&str, &str)) {
+    let at = |h: &Harness<'_, EditorApp>, (part, pin): (&str, &str)| {
+        let p = h.state().document().placed(part).unwrap().pin_pos(pin).unwrap();
+        h.state().screen_pos(p)
+    };
+    let (from, to) = (at(h, a), at(h, b));
+    drag(h, from, to);
+    let doc = h.state().document();
+    let net = doc.net_of(&PinRef::new(a.0, a.1));
+    assert!(net.is_some() && net == doc.net_of(&PinRef::new(b.0, b.1)), "{a:?} not wired to {b:?}");
+}
+
+/// The milestone 1 check: build a 4-bit counter with the mouse and
+/// keyboard alone, save it, load it again and run it.
+#[test]
+fn build_save_reload_and_run_a_counter() {
+    let mut h = harness();
+    place(&mut h, "Clock", 4, 4);
+    place(&mut h, "Constant", 4, 14);
+    set_field(&mut h, "Value", "1");
+    h.get_by_label("Width").set_value_accesskit(4.0);
+    h.run();
+    place(&mut h, "Adder", 16, 10);
+    place(&mut h, "Register", 28, 8);
+    place(&mut h, "Probe", 40, 8);
+    set_field(&mut h, "Name", "count");
+    h.key_press(Key::Escape);
+    h.run();
+
+    wire(&mut h, ("const1", "out"), ("adder1", "b"));
+    wire(&mut h, ("adder1", "sum"), ("reg1", "d"));
+    wire(&mut h, ("clock1", "out"), ("reg1", "clk"));
+    wire(&mut h, ("reg1", "q"), ("count", "in"));
+    wire(&mut h, ("reg1", "q"), ("adder1", "a"));
+    h.state().document().file().build().expect("the counter simulates");
+
+    let path = std::env::temp_dir().join(format!("dls-counter-{}.ron", std::process::id()));
+    assert!(h.state_mut().save_to(&path));
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.run();
+    std::fs::remove_file(&path).ok();
+    assert_eq!(h.state().document().file().parts.len(), 5);
+
+    // The 1 MHz clock rises first at 0.5 us, then every 1 us.
+    let net = h.state().document().part("count").unwrap().pins["in"].clone();
+    let count = |h: &Harness<'_, EditorApp>| h.state().net_value(&net).and_then(|v| v.to_u64());
+    for _ in 0..30 {
+        h.key_press(Key::Period);
+        h.run();
+    }
+    let n = count(&h).expect("count is known");
+    assert!(n >= 3, "counted to {n}");
+}
