@@ -1,0 +1,246 @@
+//! ROM and RAM.
+//!
+//! Words are at most 64 bits wide, and addresses at most 24 bits.
+
+use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+
+use crate::GATE_DELAY;
+
+/// Largest address width.
+pub const MAX_ADDR_WIDTH: u32 = 24;
+
+fn check(addr_width: u32, data_width: u32) -> Result<(), String> {
+    if !(1..=MAX_ADDR_WIDTH).contains(&addr_width) {
+        return Err(format!("address width must be 1 to {MAX_ADDR_WIDTH} bits"));
+    }
+    if !(1..=64).contains(&data_width) {
+        return Err("data width must be 1 to 64 bits".into());
+    }
+    Ok(())
+}
+
+/// Memory contents: known words, or unknown (never written) ones.
+#[derive(Clone)]
+struct Cells {
+    words: Vec<u64>,
+    /// One bit per word: set when the word is unknown.
+    unknown: Vec<u64>,
+    data_width: u32,
+}
+
+impl Cells {
+    fn new(addr_width: u32, data_width: u32, unknown: bool) -> Cells {
+        let n = 1usize << addr_width;
+        let fill = if unknown { !0 } else { 0 };
+        Cells { words: vec![0; n], unknown: vec![fill; n.div_ceil(64)], data_width }
+    }
+
+    fn get(&self, addr: usize) -> Value {
+        if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 {
+            Value::x(self.data_width)
+        } else {
+            Value::from_u64(self.data_width, self.words[addr])
+        }
+    }
+
+    fn set(&mut self, addr: usize, value: &Value) {
+        match value.to_u64() {
+            Some(v) => {
+                self.words[addr] = v;
+                self.unknown[addr / 64] &= !(1 << (addr % 64));
+            }
+            None => self.unknown[addr / 64] |= 1 << (addr % 64),
+        }
+    }
+
+    fn load(&mut self, image: &[u64]) -> Result<(), String> {
+        if image.len() > self.words.len() {
+            return Err(format!("image has {} words; the memory holds {}", image.len(), self.words.len()));
+        }
+        let mask = if self.data_width == 64 { !0 } else { (1u64 << self.data_width) - 1 };
+        for (addr, &w) in image.iter().enumerate() {
+            if w & !mask != 0 {
+                return Err(format!("word {addr} ({w:#x}) does not fit in {} bits", self.data_width));
+            }
+            self.set(addr, &Value::from_u64(self.data_width, w));
+        }
+        Ok(())
+    }
+}
+
+/// Drives `data` with the word at `addr` while output is enabled, else `Z`.
+fn read(cells: &Cells, addr: &Value, oe: Logic) -> Value {
+    match oe {
+        Logic::Zero => Value::z(cells.data_width),
+        Logic::One | Logic::Z => match addr.to_u64() {
+            Some(a) => cells.get(a as usize),
+            None => Value::x(cells.data_width),
+        },
+        Logic::X => Value::x(cells.data_width),
+    }
+}
+
+/// Read-only memory. Words past the end of the image read as 0.
+///
+/// Pins: `addr`, `oe` (output enable, 1 bit; unconnected means enabled),
+/// `data` (`Z` while not enabled).
+pub struct Rom {
+    addr_width: u32,
+    cells: Cells,
+}
+
+impl Rom {
+    pub fn new(addr_width: u32, data_width: u32, image: &[u64]) -> Result<Rom, String> {
+        check(addr_width, data_width)?;
+        let mut cells = Cells::new(addr_width, data_width, false);
+        cells.load(image)?;
+        Ok(Rom { addr_width, cells })
+    }
+}
+
+impl Component for Rom {
+    fn type_name(&self) -> &'static str {
+        "rom"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![
+            PinSpec::input("addr", self.addr_width),
+            PinSpec::input("oe", 1),
+            PinSpec::output("data", self.cells.data_width),
+        ]
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(10 * GATE_DELAY)
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let out = read(&self.cells, ctx.input(0), ctx.input(1).get(0));
+        ctx.drive(2, out);
+    }
+}
+
+/// Read-write memory with separate data in and out, written on the rising
+/// edge of `clk` while `we` is 1. Reading is combinational. Contents start
+/// unknown, except for words given in an image.
+///
+/// Pins: `addr`, `d` (data in), `we` (write enable), `clk`, `oe` (output
+/// enable; unconnected means enabled), `q` (data out, `Z` while not
+/// enabled).
+pub struct Ram {
+    addr_width: u32,
+    cells: Cells,
+    prev_clk: Logic,
+}
+
+impl Ram {
+    pub fn new(addr_width: u32, data_width: u32, image: &[u64]) -> Result<Ram, String> {
+        check(addr_width, data_width)?;
+        let mut cells = Cells::new(addr_width, data_width, true);
+        cells.load(image)?;
+        Ok(Ram { addr_width, cells, prev_clk: Logic::X })
+    }
+}
+
+impl Component for Ram {
+    fn type_name(&self) -> &'static str {
+        "ram"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let w = self.cells.data_width;
+        vec![
+            PinSpec::input("addr", self.addr_width),
+            PinSpec::input("d", w),
+            PinSpec::input("we", 1),
+            PinSpec::input("clk", 1),
+            PinSpec::input("oe", 1),
+            PinSpec::output("q", w),
+        ]
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(10 * GATE_DELAY)
+    }
+
+    fn is_sequential(&self) -> bool {
+        // Reads are combinational, but a write only happens on a clock
+        // edge, so q -> d paths through the RAM are not loops.
+        true
+    }
+
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.prev_clk = ctx.input(3).get(0);
+        self.evaluate(ctx);
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let clk = ctx.input(3).get(0);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        if edge {
+            let we = ctx.input(2).get(0);
+            match (we, ctx.input(0).to_u64()) {
+                (Logic::One, Some(a)) => self.cells.set(a as usize, ctx.input(1)),
+                (Logic::One | Logic::X, None) => {
+                    // Unknown address: any word may have changed.
+                    self.cells = Cells::new(self.addr_width, self.cells.data_width, true);
+                }
+                (Logic::X, Some(a)) if self.cells.get(a as usize) != *ctx.input(1) => {
+                    self.cells.set(a as usize, &Value::x(self.cells.data_width));
+                }
+                _ => {}
+            }
+        }
+        let out = read(&self.cells, ctx.input(0), ctx.input(4).get(0));
+        ctx.drive(5, out);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::bench::Bench;
+
+    #[test]
+    fn rom_reads_its_image() {
+        let mut b = Bench::new(Rom::new(4, 8, &[0x10, 0x2f, 0xff]).unwrap(), &["oe"]);
+        for (addr, data) in [("0", "00010000"), ("1", "00101111"), ("2", "11111111"), ("15", "00000000")] {
+            b.set(&[("addr", addr)]);
+            assert_eq!(b.get("data"), data, "addr {addr}");
+        }
+        b.set(&[("addr", "0bx000")]);
+        assert_eq!(b.get("data"), "xxxxxxxx");
+        let mut b = Bench::new(Rom::new(2, 4, &[5]).unwrap(), &[]);
+        b.set(&[("oe", "0")]);
+        assert_eq!(b.get("data"), "zzzz", "output disabled");
+        b.set(&[("oe", "1")]);
+        assert_eq!(b.get("data"), "0101");
+    }
+
+    #[test]
+    fn rom_rejects_bad_images() {
+        assert!(Rom::new(1, 8, &[1, 2, 3]).is_err(), "too many words");
+        assert!(Rom::new(2, 4, &[0x10]).is_err(), "word too wide");
+        assert!(Rom::new(25, 8, &[]).is_err());
+        assert!(Rom::new(4, 65, &[]).is_err());
+    }
+
+    #[test]
+    fn ram_writes_on_clock_edges() {
+        let mut b = Bench::new(Ram::new(4, 8, &[7]).unwrap(), &["oe"]);
+        b.set(&[("addr", "3")]);
+        assert_eq!(b.get("q"), "xxxxxxxx", "never written");
+        b.set(&[("addr", "0")]);
+        assert_eq!(b.get("q"), "00000111", "from the image");
+        b.set(&[("addr", "3"), ("d", "0x42"), ("we", "1")]);
+        assert_eq!(b.get("q"), "xxxxxxxx", "not until the clock edge");
+        b.clock("clk");
+        assert_eq!(b.get("q"), "01000010");
+        b.set(&[("we", "0"), ("d", "0x99")]).clock("clk");
+        assert_eq!(b.get("q"), "01000010", "write disabled");
+        b.set(&[("addr", "0")]);
+        assert_eq!(b.get("q"), "00000111");
+    }
+}
