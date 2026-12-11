@@ -171,6 +171,21 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
         ],
     ),
     (
+        "Subcircuits",
+        &[
+            PaletteItem {
+                label: "Input port",
+                kind: || PartKind::Port { dir: dls_format::PortDir::In, width: 1 },
+                help: "An input pin of this circuit when another circuit uses it",
+            },
+            PaletteItem {
+                label: "Output port",
+                kind: || PartKind::Port { dir: dls_format::PortDir::Out, width: 1 },
+                help: "An output pin of this circuit when another circuit uses it",
+            },
+        ],
+    ),
+    (
         "Wiring",
         &[
             PaletteItem {
@@ -304,6 +319,13 @@ impl EditorApp {
             self.edit.palette_filter.clear();
             return;
         }
+        if ui
+            .button("Use a circuit file...")
+            .on_hover_text("Place another circuit as a part (its ports become pins)")
+            .clicked()
+        {
+            self.pick_subcircuit();
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (group, items) in PALETTE {
                 if !items.iter().any(matches) {
@@ -329,6 +351,31 @@ impl EditorApp {
                 }
             }
         });
+    }
+
+    /// Asks for a circuit file and starts placing it as a subcircuit.
+    fn pick_subcircuit(&mut self) {
+        let Some(chosen) = super::pick_open_path() else { return };
+        let base = self.doc.file().base_dir.clone();
+        self.place_subcircuit(&chosen, base.as_deref());
+    }
+
+    /// Starts placing `file` as a subcircuit. The path is stored relative
+    /// to `base` (the circuit's folder) when the file is inside it.
+    pub fn place_subcircuit(&mut self, file: &std::path::Path, base: Option<&std::path::Path>) {
+        let relative = base
+            .and_then(|b| file.strip_prefix(b.canonicalize().unwrap_or_else(|_| b.to_path_buf())).ok())
+            .or_else(|| base.and_then(|b| file.strip_prefix(b).ok()));
+        let path = relative.unwrap_or(file).to_string_lossy().replace('\\', "/");
+        let mut kind = PartKind::Subcircuit { path, ports: Vec::new() };
+        let dir = base.unwrap_or(std::path::Path::new("."));
+        match kind.resolve_ports(dir) {
+            Ok(()) => {
+                self.set_status(format!("Placing {}: click on the canvas", file.display()));
+                self.edit.placing = Some(kind);
+            }
+            Err(e) => self.set_error(e),
+        }
     }
 
     fn start_placing(&mut self, item: &PaletteItem) {

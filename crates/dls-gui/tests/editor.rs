@@ -365,3 +365,31 @@ fn rom_contents_from_the_properties_panel() {
     set_field(&mut h, "Contents", "1ff");
     assert_eq!(h.state().document().part("rom1").unwrap().kind, rom.kind);
 }
+
+#[test]
+fn subcircuits_show_their_ports_and_simulate() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("adder4.ron"));
+    h.run();
+    let mut pins: Vec<String> =
+        h.state().document().placed("fa0").unwrap().symbol.pins.iter().map(|p| p.name.clone()).collect();
+    pins.sort();
+    assert_eq!(pins, ["a", "b", "cin", "cout", "sum"]);
+    // Inside nets simulate under their instance paths (after the gate
+    // delays: step through the first events).
+    for _ in 0..10 {
+        h.key_press(Key::Period);
+        h.run();
+    }
+    assert_eq!(h.state().net_value("fa0/p").and_then(|v| v.to_u64()), Some(0));
+
+    // Place another full adder from its file.
+    h.state_mut().place_subcircuit(&examples.join("full_adder.ron").canonicalize().unwrap(), Some(examples));
+    h.run();
+    let at = screen(&h, 60, 10);
+    click(&mut h, at);
+    let doc = h.state().document();
+    let entry = doc.part("full_adder1").expect("named after the file");
+    assert!(matches!(&entry.kind, dls_format::PartKind::Subcircuit { path, .. } if path == "full_adder.ron"));
+}

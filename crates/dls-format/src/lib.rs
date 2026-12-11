@@ -31,6 +31,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod flatten;
 pub mod image;
 
 use dls_core::{BuildError, Circuit, Delay, DelayMode, Value, parse_frequency, parse_time};
@@ -60,6 +61,32 @@ pub struct CircuitFile {
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
     pub base_dir: Option<PathBuf>,
+}
+
+/// Which way a port carries signals, seen from inside the circuit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PortDir {
+    In,
+    Out,
+}
+
+/// A subcircuit's port, as seen from the circuit using it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PortInfo {
+    pub name: String,
+    pub width: u32,
+    pub dir: PortDir,
+}
+
+/// The ports a circuit offers when used as a subcircuit, by name.
+pub fn ports_of(file: &CircuitFile) -> Vec<PortInfo> {
+    file.parts
+        .iter()
+        .filter_map(|(name, e)| match e.kind {
+            PartKind::Port { dir, width } => Some(PortInfo { name: name.clone(), width, dir }),
+            _ => None,
+        })
+        .collect()
 }
 
 /// One part in a circuit file.
@@ -270,6 +297,24 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
     },
+    /// One pin of this circuit's interface when it is used as a
+    /// subcircuit; the part's name is the pin's name. On its own (at the
+    /// top level) an input port works like an `Input` and an output port
+    /// like a `Probe`. Pins: `out` for an input port, `in` for an output.
+    Port {
+        dir: PortDir,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    /// Another circuit file used as a part, relative to this file. Its pins
+    /// are that circuit's ports.
+    Subcircuit {
+        path: String,
+        /// The ports, read from the file when the circuit is loaded (see
+        /// [`CircuitFile::resolve_subcircuits`]).
+        #[serde(skip)]
+        ports: Vec<PortInfo>,
+    },
     /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
     DFlipFlop {
         /// Power-on state, `"0"` or `"1"`; default `X`.
@@ -370,7 +415,14 @@ impl CircuitFile {
 
     /// Reads and parses a file.
     pub fn load(path: impl AsRef<Path>) -> Result<CircuitFile, LoadError> {
-        let path = path.as_ref();
+        let mut file = CircuitFile::load_unresolved(path.as_ref())?;
+        // Problems surface again, with context, when the circuit is built.
+        file.resolve_subcircuits();
+        Ok(file)
+    }
+
+    /// Loads a file without reading its subcircuits' ports.
+    pub(crate) fn load_unresolved(path: &Path) -> Result<CircuitFile, LoadError> {
         let text = std::fs::read_to_string(path)
             .map_err(|source| LoadError::Io { path: path.display().to_string(), source })?;
         let mut file = CircuitFile::from_ron(&text)?;
@@ -391,39 +443,21 @@ impl CircuitFile {
 
     /// Builds a simulatable circuit.
     pub fn build(&self) -> Result<Circuit, LoadError> {
-        let mut c = Circuit::new(&self.name);
-        for (name, &width) in &self.nets {
-            c.add_net(name, width)?;
-        }
-        for (name, entry) in &self.parts {
-            let part_err = |message: String| LoadError::Part { part: name.clone(), message };
-            let dir = self.base_dir.as_deref().unwrap_or(Path::new("."));
-            let component = entry.kind.instantiate_in(Some(dir)).map_err(part_err)?;
-            let mut conns = Vec::with_capacity(entry.pins.len());
-            for (pin, net) in &entry.pins {
-                let id = c.net(net).ok_or_else(|| LoadError::UnknownNet {
-                    part: name.clone(),
-                    pin: pin.clone(),
-                    net: net.clone(),
-                })?;
-                conns.push((pin.as_str(), id));
-            }
-            let id = c.add_part(name, component, &conns)?;
-            if entry.delay.is_some() || entry.delay_mode.is_some() {
-                let mut delay = match &entry.delay {
-                    Some(text) => parse_delay(text).map_err(part_err)?,
-                    None => c.part_delay(id),
-                };
-                if let Some(mode) = entry.delay_mode {
-                    delay.mode = match mode {
-                        DelayModeDef::Inertial => DelayMode::Inertial,
-                        DelayModeDef::Transport => DelayMode::Transport,
-                    };
-                }
-                c.set_delay(id, delay);
+        flatten::build(self)
+    }
+
+    /// Reads the ports of every subcircuit this file uses, so their pins
+    /// are known before building. Returns the problems found, by part
+    /// (those parts are left without ports).
+    pub fn resolve_subcircuits(&mut self) -> Vec<(String, String)> {
+        let dir = self.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        let mut problems = Vec::new();
+        for (name, entry) in &mut self.parts {
+            if let Err(e) = entry.kind.resolve_ports(&dir) {
+                problems.push((name.clone(), e));
             }
         }
-        Ok(c)
+        problems
     }
 }
 
@@ -462,6 +496,32 @@ fn flip_flop(
 }
 
 impl PartKind {
+    /// For a subcircuit: reads its ports from the file, relative to `dir`
+    /// (on failure it is left with none). Other kinds are unchanged.
+    pub fn resolve_ports(&mut self, dir: &Path) -> Result<(), String> {
+        if let PartKind::Subcircuit { path, ports } = self {
+            ports.clear();
+            let (_, child) = flatten::load_child(dir, path)?;
+            *ports = ports_of(&child);
+        }
+        Ok(())
+    }
+
+    /// The part's pins. For a subcircuit these are its resolved ports;
+    /// other parts are instantiated without reading memory images.
+    pub fn pin_specs(&self) -> Result<Vec<dls_core::PinSpec>, String> {
+        match self {
+            PartKind::Subcircuit { ports, .. } => Ok(ports
+                .iter()
+                .map(|p| match p.dir {
+                    PortDir::In => dls_core::PinSpec::input(p.name.clone(), p.width),
+                    PortDir::Out => dls_core::PinSpec::output(p.name.clone(), p.width),
+                })
+                .collect()),
+            _ => Ok(self.instantiate_in(None)?.pins()),
+        }
+    }
+
     /// Creates the simulation component for this part kind, or explains
     /// why the parameters are invalid. Memory image files are read relative
     /// to the current directory.
@@ -560,6 +620,13 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         PartKind::Ram { addr_width, data_width, ref contents, ref image } => {
             let words = memory_image(data_width, contents, image, dir)?;
             Box::new(parts::Ram::new(addr_width, data_width, &words)?)
+        }
+        PartKind::Port { dir: PortDir::In, width } => {
+            Box::new(parts::Input::new(Value::zero(check_width(width)?)))
+        }
+        PartKind::Port { dir: PortDir::Out, width } => Box::new(parts::Indicator::probe(check_width(width)?)),
+        PartKind::Subcircuit { .. } => {
+            return Err("a subcircuit is not a single part; build the circuit that uses it".into());
         }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,

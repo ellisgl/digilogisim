@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use dls_core::{Logic, NullObserver, Simulator, Time, Value};
-use dls_format::{CircuitFile, PartKind};
+use dls_format::{CircuitFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
@@ -163,10 +163,12 @@ impl Session {
         self.sim.as_ref()?;
         let entry = file.parts.get(name)?;
         match &entry.kind {
-            PartKind::Input { .. } | PartKind::Button => {
+            PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button => {
                 Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
             }
-            PartKind::Led | PartKind::Probe { .. } => self.net_value(entry.pins.get("in")?).cloned(),
+            PartKind::Led | PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
+                self.net_value(entry.pins.get("in")?).cloned()
+            }
             _ => None,
         }
     }
@@ -179,7 +181,7 @@ impl Session {
 /// The width of the value a switch or button takes.
 fn input_width(kind: &PartKind) -> Option<u32> {
     match kind {
-        PartKind::Input { width, .. } => Some(*width),
+        PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => Some(*width),
         PartKind::Button => Some(1),
         _ => None,
     }
@@ -232,7 +234,9 @@ impl EditorApp {
     /// Flips a switch (a multi-bit switch counts up) or reports why not.
     pub(super) fn poke(&mut self, name: &str) {
         let Some(entry) = self.doc.part(name) else { return };
-        let PartKind::Input { width, .. } = entry.kind else { return };
+        let (PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width }) = entry.kind else {
+            return;
+        };
         let current =
             self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
         let next = if width == 1 {
@@ -267,7 +271,7 @@ impl EditorApp {
         {
             match self.doc.part(&name).map(|e| &e.kind) {
                 Some(PartKind::Button) => self.press_button(&name, true),
-                Some(PartKind::Input { .. }) => self.poke(&name),
+                Some(PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. }) => self.poke(&name),
                 _ => {}
             }
         }

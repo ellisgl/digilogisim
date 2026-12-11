@@ -21,6 +21,7 @@ pub(super) enum Field {
     Fields,
     Contents,
     Image,
+    Path,
 }
 
 impl Field {
@@ -37,6 +38,7 @@ impl Field {
             Field::Fields => "Fields",
             Field::Contents => "Contents",
             Field::Image => "Image file",
+            Field::Path => "Circuit file",
         }
     }
 
@@ -52,6 +54,7 @@ impl Field {
             Field::Fields => "bit widths, low first: 4, 4",
             Field::Contents => "hex words: 1e 2f 3*0",
             Field::Image => "path, relative to the circuit",
+            Field::Path => "path, relative to this circuit",
             Field::Name => "",
         }
     }
@@ -94,6 +97,9 @@ fn type_label(kind: &PartKind) -> &'static str {
         SrLatch => "SR latch",
         Counter { .. } => "Counter",
         Rom { .. } => "ROM",
+        Port { dir: dls_format::PortDir::In, .. } => "Input port",
+        Port { dir: dls_format::PortDir::Out, .. } => "Output port",
+        Subcircuit { .. } => "Subcircuit",
         Ram { .. } => "RAM",
         Mux { .. } => "Multiplexer",
         Decoder { .. } => "Decoder",
@@ -130,6 +136,7 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | Comparator { width }
         | Alu { width }
         | Rom { data_width: width, .. }
+        | Port { width, .. }
         | Ram { data_width: width, .. }
         | Probe { width } => Some(width),
         Button
@@ -142,7 +149,8 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | SrLatch
         | Decoder { .. }
         | Split { .. }
-        | Merge { .. } => None,
+        | Merge { .. }
+        | Subcircuit { .. } => None,
     }
 }
 
@@ -188,6 +196,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
         PartKind::Split { .. } | PartKind::Merge { .. } => &[Field::Fields],
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
+        PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -216,6 +225,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         }
         (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => opt(contents),
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
+        (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         _ => String::new(),
     }
 }
@@ -269,6 +279,12 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             *contents = opt()
         }
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => *image = opt(),
+        (PartKind::Subcircuit { path, .. }, Field::Path) => {
+            if text.is_empty() {
+                return Err("give the circuit file to use".into());
+            }
+            *path = text.to_string();
+        }
         (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
             *fields = text
                 .split(|c: char| c == ',' || c.is_whitespace())
@@ -388,6 +404,14 @@ impl EditorApp {
 
         if let Some(field) = commit {
             self.commit_field(&name, field);
+        }
+
+        if let PartKind::Subcircuit { path, .. } = &entry.kind {
+            ui.add_space(4.0);
+            if ui.button("Open subcircuit").on_hover_text("Edit the circuit this part uses").clicked() {
+                let dir = self.doc.file().base_dir.clone().unwrap_or_else(|| ".".into());
+                self.request(super::Pending::Open(Some(dir.join(path))));
+            }
         }
 
         ui.add_space(8.0);

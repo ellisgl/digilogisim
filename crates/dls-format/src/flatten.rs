@@ -1,0 +1,197 @@
+//! Building a simulatable circuit from a file, with its subcircuits
+//! flattened in.
+//!
+//! A subcircuit's parts and nets are added under its instance path
+//! (`cpu/alu/carry`). Its ports are not parts: each port's inside net is
+//! joined to the outside net wired to that pin of the instance, and the
+//! joined net keeps the outermost name.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use dls_core::{Circuit, DelayMode, NetId};
+
+use crate::{CircuitFile, DelayModeDef, LoadError, PartEntry, PartKind, PortDir, parse_delay};
+
+/// Subcircuits nested deeper than this are reported as an error.
+const MAX_DEPTH: usize = 64;
+
+struct Net {
+    name: String,
+    width: u32,
+    /// Union-find parent; a root is its own parent.
+    parent: usize,
+}
+
+struct Part {
+    name: String,
+    entry: PartEntry,
+    dir: PathBuf,
+    pins: Vec<(String, usize)>,
+}
+
+#[derive(Default)]
+struct Flat {
+    nets: Vec<Net>,
+    parts: Vec<Part>,
+    /// Subcircuit files already read, by the path they were found at: the
+    /// canonical path and the file.
+    cache: BTreeMap<PathBuf, (PathBuf, Rc<CircuitFile>)>,
+}
+
+impl Flat {
+    fn find(&mut self, mut n: usize) -> usize {
+        while self.nets[n].parent != n {
+            let up = self.nets[n].parent;
+            self.nets[n].parent = self.nets[up].parent;
+            n = up;
+        }
+        n
+    }
+}
+
+/// The path of the port's pin inside the subcircuit: `out` for inputs
+/// (the port drives the inside), `in` for outputs.
+pub(crate) fn port_pin(dir: PortDir) -> &'static str {
+    match dir {
+        PortDir::In => "out",
+        PortDir::Out => "in",
+    }
+}
+
+/// Loads a subcircuit file, relative to `dir`.
+pub(crate) fn load_child(dir: &Path, path: &str) -> Result<(PathBuf, CircuitFile), String> {
+    let full = dir.join(path);
+    let canonical = full.canonicalize().map_err(|e| format!("cannot open subcircuit {path:?}: {e}"))?;
+    let file = CircuitFile::load_unresolved(&canonical).map_err(|e| format!("subcircuit {path:?}: {e}"))?;
+    Ok((canonical, file))
+}
+
+pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
+    let mut flat = Flat::default();
+    let dir = file.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+    let mut stack = Vec::new();
+    add(&mut flat, file, &dir, "", &BTreeMap::new(), &mut stack)?;
+
+    let mut c = Circuit::new(&file.name);
+    let roots: Vec<usize> = (0..flat.nets.len()).map(|i| flat.find(i)).collect();
+    let mut ids: Vec<Option<NetId>> = vec![None; flat.nets.len()];
+    for (i, net) in flat.nets.iter().enumerate() {
+        if roots[i] == i {
+            ids[i] = Some(c.add_net(&net.name, net.width)?);
+        }
+    }
+    for part in &flat.parts {
+        let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
+        let component = part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?;
+        let conns: Vec<(&str, NetId)> =
+            part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[roots[*net]].expect("root net"))).collect();
+        let id = c.add_part(&part.name, component, &conns)?;
+        let entry = &part.entry;
+        if entry.delay.is_some() || entry.delay_mode.is_some() {
+            let mut delay = match &entry.delay {
+                Some(text) => parse_delay(text).map_err(part_err)?,
+                None => c.part_delay(id),
+            };
+            if let Some(mode) = entry.delay_mode {
+                delay.mode = match mode {
+                    DelayModeDef::Inertial => DelayMode::Inertial,
+                    DelayModeDef::Transport => DelayMode::Transport,
+                };
+            }
+            c.set_delay(id, delay);
+        }
+    }
+    Ok(c)
+}
+
+/// Adds `file`'s nets and parts under `prefix`. `bindings` maps this
+/// circuit's port names to outside nets (empty at the top level, where
+/// ports are ordinary input / output parts).
+fn add(
+    flat: &mut Flat,
+    file: &CircuitFile,
+    dir: &Path,
+    prefix: &str,
+    bindings: &BTreeMap<String, usize>,
+    stack: &mut Vec<PathBuf>,
+) -> Result<(), LoadError> {
+    let top = prefix.is_empty();
+    let mut local: BTreeMap<&str, usize> = BTreeMap::new();
+    for (name, &width) in &file.nets {
+        local.insert(name.as_str(), flat.nets.len());
+        let id = flat.nets.len();
+        flat.nets.push(Net { name: format!("{prefix}{name}"), width, parent: id });
+    }
+    for (name, entry) in &file.parts {
+        let full = format!("{prefix}{name}");
+        let part_err = |message: String| LoadError::Part { part: full.clone(), message };
+        let mut pins = Vec::with_capacity(entry.pins.len());
+        for (pin, net) in &entry.pins {
+            let &id = local.get(net.as_str()).ok_or_else(|| LoadError::UnknownNet {
+                part: full.clone(),
+                pin: pin.clone(),
+                net: format!("{prefix}{net}"),
+            })?;
+            pins.push((pin.clone(), id));
+        }
+        match &entry.kind {
+            PartKind::Port { dir: port_dir, width } if !top => {
+                // Join the inside net to the outside one.
+                let inside = pins.iter().find(|(p, _)| p == port_pin(*port_dir)).map(|&(_, n)| n);
+                if let (Some(inside), Some(&outside)) = (inside, bindings.get(name)) {
+                    let (a, b) = (flat.find(inside), flat.find(outside));
+                    if flat.nets[a].width != *width || flat.nets[b].width != *width {
+                        return Err(part_err(format!(
+                            "port is {width} bit(s) but is wired to {} bit(s) outside",
+                            flat.nets[b].width
+                        )));
+                    }
+                    flat.nets[a].parent = b; // the outside name wins
+                }
+            }
+            PartKind::Subcircuit { path, .. } => {
+                if stack.len() >= MAX_DEPTH {
+                    return Err(part_err(format!("subcircuits nested more than {MAX_DEPTH} deep")));
+                }
+                let (canonical, child) = match flat.cache.get(&dir.join(path)) {
+                    Some((canonical, f)) => (canonical.clone(), Rc::clone(f)),
+                    None => {
+                        let (canonical, loaded) = load_child(dir, path).map_err(part_err)?;
+                        let loaded = Rc::new(loaded);
+                        flat.cache.insert(dir.join(path), (canonical.clone(), Rc::clone(&loaded)));
+                        (canonical, loaded)
+                    }
+                };
+                if stack.contains(&canonical) {
+                    return Err(part_err(format!("subcircuit {path:?} contains itself")));
+                }
+                // Check the instance's pins against the child's ports.
+                let ports = crate::ports_of(&child);
+                let mut child_bindings = BTreeMap::new();
+                for (pin, net) in &pins {
+                    let (pin, net) = (pin.as_str(), *net);
+                    let port = ports
+                        .iter()
+                        .find(|p| p.name == pin)
+                        .ok_or_else(|| part_err(format!("{path:?} has no port named {pin:?}")))?;
+                    let width = flat.nets[net].width;
+                    if width != port.width {
+                        return Err(part_err(format!(
+                            "pin {pin:?} is {} bit(s) but is wired to a {width}-bit net",
+                            port.width
+                        )));
+                    }
+                    child_bindings.insert(pin.to_string(), net);
+                }
+                let child_dir = child.base_dir.clone().unwrap_or_else(|| dir.to_path_buf());
+                stack.push(canonical);
+                add(flat, &child, &child_dir, &format!("{full}/"), &child_bindings, stack)?;
+                stack.pop();
+            }
+            _ => flat.parts.push(Part { name: full, entry: entry.clone(), dir: dir.to_path_buf(), pins }),
+        }
+    }
+    Ok(())
+}

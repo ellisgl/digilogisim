@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use dls_format::{CircuitFile, PartEntry, PartKind};
+use dls_format::{CircuitFile, PartEntry, PartKind, PortDir};
 
 use crate::symbol::{GridPos, Placed, symbol};
 
@@ -45,6 +45,9 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::TriState { .. } => "tri",
         PartKind::Constant { .. } => "const",
         PartKind::Input { .. } => "switch",
+        PartKind::Port { dir: PortDir::In, .. } => "in",
+        PartKind::Port { dir: PortDir::Out, .. } => "out",
+        PartKind::Subcircuit { .. } => "sub",
         PartKind::Button => "button",
         PartKind::Clock { .. } => "clock",
         PartKind::PullUp { .. } => "pullup",
@@ -201,7 +204,14 @@ impl Document {
     /// Adds a part at `pos` and returns its name.
     pub fn add_part(&mut self, kind: PartKind, pos: GridPos) -> String {
         self.checkpoint();
-        let name = Self::unique_name(&self.file.parts, kind_prefix(&kind));
+        let prefix = match &kind {
+            // Named after the circuit it uses: full_adder1, full_adder2, ...
+            PartKind::Subcircuit { path, .. } => std::path::Path::new(path)
+                .file_stem()
+                .map_or_else(|| "sub".to_string(), |s| s.to_string_lossy().into_owned()),
+            _ => kind_prefix(&kind).to_string(),
+        };
+        let name = Self::unique_name(&self.file.parts, &prefix);
         let mut entry = PartEntry::new(kind);
         entry.pos = Some((pos.x, pos.y));
         self.file.parts.insert(name.clone(), entry);
@@ -309,8 +319,9 @@ impl Document {
 
     /// Changes a part's kind (its parameters). Connections to pins that no
     /// longer exist, or whose width changed, are removed.
-    pub fn set_kind(&mut self, name: &str, kind: PartKind) -> Result<(), String> {
-        kind.instantiate_in(None)?;
+    pub fn set_kind(&mut self, name: &str, mut kind: PartKind) -> Result<(), String> {
+        kind.resolve_ports(self.file.base_dir.as_deref().unwrap_or(std::path::Path::new(".")))?;
+        kind.pin_specs()?;
         let Some(entry) = self.file.parts.get(name) else { return Err("no such part".into()) };
         if entry.kind == kind {
             return Ok(());
@@ -482,9 +493,9 @@ fn flow_levels<'a>(file: &CircuitFile, parts: &'a [String]) -> BTreeMap<&'a str,
     let mut sequential = vec![false; n];
     for (i, name) in parts.iter().enumerate() {
         let e = &file.parts[name];
-        let Ok(component) = e.kind.instantiate_in(None) else { continue };
-        let pins = component.pins();
-        sequential[i] = component.is_sequential() && pins.iter().any(|p| p.is_input());
+        let Ok(pins) = e.kind.pin_specs() else { continue };
+        let is_sequential = e.kind.instantiate_in(None).is_ok_and(|c| c.is_sequential());
+        sequential[i] = is_sequential && pins.iter().any(|p| p.is_input());
         for spec in pins {
             let Some(net) = e.pins.get(spec.name.as_ref()) else { continue };
             if spec.is_output() {

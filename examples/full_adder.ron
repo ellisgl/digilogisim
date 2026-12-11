@@ -1,0 +1,20 @@
+// A one-bit full adder from gates. Its Port parts make it usable as a
+// subcircuit (see adder4.ron); on its own, the input ports act as switches.
+Circuit(
+    format_version: 2,
+    name: "full_adder",
+    description: "sum = a XOR b XOR cin, cout = majority(a, b, cin)",
+    nets: { "a": 1, "b": 1, "cin": 1, "p": 1, "g": 1, "pc": 1, "sum": 1, "cout": 1 },
+    parts: {
+        "a": (kind: Port(dir: In), pins: { "out": "a" }),
+        "b": (kind: Port(dir: In), pins: { "out": "b" }),
+        "cin": (kind: Port(dir: In), pins: { "out": "cin" }),
+        "x1": (kind: Xor(), pins: { "in0": "a", "in1": "b", "out": "p" }),
+        "x2": (kind: Xor(), pins: { "in0": "p", "in1": "cin", "out": "sum" }),
+        "a1": (kind: And(), pins: { "in0": "a", "in1": "b", "out": "g" }),
+        "a2": (kind: And(), pins: { "in0": "p", "in1": "cin", "out": "pc" }),
+        "o1": (kind: Or(), pins: { "in0": "g", "in1": "pc", "out": "cout" }),
+        "sum": (kind: Port(dir: Out), pins: { "in": "sum" }),
+        "cout": (kind: Port(dir: Out), pins: { "in": "cout" }),
+    },
+)

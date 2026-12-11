@@ -1,0 +1,29 @@
+// A 4-bit ripple-carry adder from four full_adder.ron subcircuits.
+//   dls run examples/adder4.ron --set a=0b1011 --set b=0b0110 --until 1us
+// Nets inside the subcircuits are named by instance path, e.g. fa2/p.
+Circuit(
+    format_version: 2,
+    name: "adder4",
+    description: "4-bit ripple-carry adder built from full adder subcircuits",
+    nets: {
+        "a": 4, "b": 4, "sum": 4, "cin": 1, "cout": 1,
+        "a0": 1, "a1": 1, "a2": 1, "a3": 1,
+        "b0": 1, "b1": 1, "b2": 1, "b3": 1,
+        "s0": 1, "s1": 1, "s2": 1, "s3": 1,
+        "c1": 1, "c2": 1, "c3": 1,
+    },
+    parts: {
+        "a": (kind: Input(width: 4), pins: { "out": "a" }),
+        "b": (kind: Input(width: 4), pins: { "out": "b" }),
+        "cin": (kind: Input(), pins: { "out": "cin" }),
+        "split_a": (kind: Split(fields: [1, 1, 1, 1]), pins: { "in": "a", "out0": "a0", "out1": "a1", "out2": "a2", "out3": "a3" }),
+        "split_b": (kind: Split(fields: [1, 1, 1, 1]), pins: { "in": "b", "out0": "b0", "out1": "b1", "out2": "b2", "out3": "b3" }),
+        "fa0": (kind: Subcircuit(path: "full_adder.ron"), pins: { "a": "a0", "b": "b0", "cin": "cin", "sum": "s0", "cout": "c1" }),
+        "fa1": (kind: Subcircuit(path: "full_adder.ron"), pins: { "a": "a1", "b": "b1", "cin": "c1", "sum": "s1", "cout": "c2" }),
+        "fa2": (kind: Subcircuit(path: "full_adder.ron"), pins: { "a": "a2", "b": "b2", "cin": "c2", "sum": "s2", "cout": "c3" }),
+        "fa3": (kind: Subcircuit(path: "full_adder.ron"), pins: { "a": "a3", "b": "b3", "cin": "c3", "sum": "s3", "cout": "cout" }),
+        "join": (kind: Merge(fields: [1, 1, 1, 1]), pins: { "in0": "s0", "in1": "s1", "in2": "s2", "in3": "s3", "out": "sum" }),
+        "result": (kind: Probe(width: 4), pins: { "in": "sum" }),
+        "carry": (kind: Led, pins: { "in": "cout" }),
+    },
+)

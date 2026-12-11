@@ -220,3 +220,55 @@ fn memories_load_inline_contents_and_image_files() {
     assert_eq!(bad.parts["hex"].kind.instantiate_in(None).unwrap().pins().len(), 3);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn subcircuits_flatten_with_instance_paths() {
+    use dls_core::{NullObserver, Simulator, Value};
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/adder4.ron");
+    let file = CircuitFile::load(path).unwrap();
+    // Ports were read when the file was loaded.
+    let PartKind::Subcircuit { ports, .. } = &file.parts["fa0"].kind else { panic!() };
+    let names: Vec<&str> = ports.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["a", "b", "cin", "cout", "sum"]);
+
+    let mut sim = Simulator::new(file.build().unwrap());
+    assert!(sim.net("fa3/g").is_some(), "inside nets are named by instance path");
+    assert!(sim.part("fa1/x2").is_some());
+    assert!(sim.net("fa0/a").is_none(), "port nets join the outside net");
+    let (a, b, sum, cout) =
+        (sim.part("a").unwrap(), sim.part("b").unwrap(), sim.net("sum").unwrap(), sim.net("cout").unwrap());
+    for (x, y) in [(0, 0), (3, 5), (15, 1), (11, 6), (15, 15)] {
+        sim.set_input(a, Value::from_u64(4, x)).unwrap();
+        sim.set_input(b, Value::from_u64(4, y)).unwrap();
+        sim.run_for(dls_core::US, &mut NullObserver).unwrap();
+        let total = sim.value(sum).to_u64().unwrap() + 16 * sim.value(cout).to_u64().unwrap();
+        assert_eq!(total, x + y, "{x} + {y}");
+    }
+}
+
+#[test]
+fn subcircuit_errors_name_the_instance() {
+    let dir = std::env::temp_dir().join(format!("dls-sub-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, parts: &str, nets: &str| {
+        let text =
+            format!("Circuit(format_version: 2, name: \"{name}\", nets: {{ {nets} }}, parts: {{ {parts} }})");
+        std::fs::write(dir.join(format!("{name}.ron")), text).unwrap();
+    };
+    write("child", r#""p": (kind: Port(dir: In, width: 4), pins: { "out": "x" })"#, r#""x": 4"#);
+    write("loop_a", r#""b": (kind: Subcircuit(path: "loop_b.ron"))"#, "");
+    write("loop_b", r#""a": (kind: Subcircuit(path: "loop_a.ron"))"#, "");
+    let err = |parts: &str, nets: &str| {
+        write("top", parts, nets);
+        CircuitFile::load(dir.join("top.ron")).unwrap().build().err().unwrap().to_string()
+    };
+    let e = err(r#""c": (kind: Subcircuit(path: "child.ron"), pins: { "q": "n" })"#, r#""n": 4"#);
+    assert!(e.contains("\"c\"") && e.contains("no port named \"q\""), "{e}");
+    let e = err(r#""c": (kind: Subcircuit(path: "child.ron"), pins: { "p": "n" })"#, r#""n": 1"#);
+    assert!(e.contains("4") && e.contains("1-bit"), "{e}");
+    let e = err(r#""l": (kind: Subcircuit(path: "loop_a.ron"))"#, "");
+    assert!(e.contains("contains itself"), "{e}");
+    let e = err(r#""m": (kind: Subcircuit(path: "missing.ron"))"#, "");
+    assert!(e.contains("\"m\"") && e.contains("missing.ron"), "{e}");
+    std::fs::remove_dir_all(&dir).ok();
+}

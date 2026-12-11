@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::PartKind;
+use dls_format::{PartKind, PortDir};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::model::{Document, PinRef};
@@ -319,11 +319,11 @@ impl Scene<'_> {
             PartKind::Constant { value: text, .. } => {
                 self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, p.text)
             }
-            PartKind::Input { width, .. } if *width > 1 => {
+            PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width > 1 => {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
             }
-            PartKind::Input { .. } | PartKind::Button => {
+            PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button => {
                 let on = lit(&value) == Some(Logic::One);
                 let knob = Rect::from_center_size(center, Vec2::splat(self.px(1.2)));
                 let fill = if on { p.one } else { p.body_fill };
@@ -351,7 +351,7 @@ impl Scene<'_> {
                 };
                 painter.circle(center, self.px(0.8), color, Stroke::new(stroke.width, p.text));
             }
-            PartKind::Probe { .. } => {
+            PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
                 let text = value.map_or("-".to_string(), |v| format_value(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
             }
@@ -375,6 +375,17 @@ impl Scene<'_> {
                     .line_segment([local.to_screen(ax, tip), local.to_screen(ax - 0.3, tip + 0.35 * dir)], s);
                 painter
                     .line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
+            }
+            PartKind::Subcircuit { path, .. } => {
+                let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());
+                self.label(
+                    painter,
+                    center,
+                    stem.as_deref().unwrap_or("?"),
+                    Align2::CENTER_CENTER,
+                    0.7,
+                    p.text,
+                );
             }
             _ => {
                 if let Some(text) = face_text(kind) {

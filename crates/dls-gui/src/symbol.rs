@@ -6,7 +6,7 @@
 use std::ops::{Add, Sub};
 
 use dls_core::{PinDir, PinSpec};
-use dls_format::{PartEntry, PartKind};
+use dls_format::{PartEntry, PartKind, PortDir};
 
 /// A point on the schematic grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -113,14 +113,16 @@ fn body_width(kind: &PartKind) -> i32 {
     match kind {
         PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => 3,
         PartKind::Input { .. }
+        | PartKind::Port { dir: PortDir::In, .. }
         | PartKind::Button
         | PartKind::Clock { .. }
         | PartKind::Constant { .. }
         | PartKind::PullUp { .. }
         | PartKind::PullDown { .. }
         | PartKind::Led => 3,
-        PartKind::Probe { width } if *width > 16 => 8,
-        PartKind::Probe { width } if *width > 4 => 5,
+        PartKind::Probe { width } | PartKind::Port { dir: PortDir::Out, width } if *width > 16 => 8,
+        PartKind::Probe { width } | PartKind::Port { dir: PortDir::Out, width } if *width > 4 => 5,
+        PartKind::Port { dir: PortDir::Out, .. } => 3,
         _ => 4,
     }
 }
@@ -141,6 +143,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::TriState { .. }
             | PartKind::Constant { .. }
             | PartKind::Input { .. }
+            | PartKind::Port { .. }
             | PartKind::Button
             | PartKind::Clock { .. }
             | PartKind::PullUp { .. }
@@ -168,7 +171,7 @@ fn rotate(p: GridPos, w: i32, h: i32, quarters: u8) -> GridPos {
 
 /// The geometry of a part of `kind` rotated by `rotation` degrees.
 pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
-    let specs = kind.instantiate_in(None).map(|c| c.pins()).unwrap_or_default();
+    let specs = kind.pin_specs().unwrap_or_default();
     let mut left = Vec::new();
     let mut right = Vec::new();
     let mut bottom = Vec::new();
