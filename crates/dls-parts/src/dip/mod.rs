@@ -5,6 +5,7 @@
 //! pins, addressed by pin number. Every pin is one bit wide and named as
 //! on the datasheet, with active-low names starting with `~`.
 
+pub mod bus;
 mod cmos;
 mod ttl;
 

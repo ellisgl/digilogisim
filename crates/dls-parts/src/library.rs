@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 
 use std::sync::OnceLock;
 
-use dls_core::{Component, Time, parse_frequency, parse_time};
+use dls_core::{Component, PinSpec, Time, parse_frequency, parse_time};
 
 use crate::dip::{self, CMOS_SUPPLIES, DipChip, Family, TTL_FAMILIES};
 pub use crate::dip::{DipDef, DipPin, DipPinKind};
@@ -96,7 +96,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Processors",
         description: "NMOS 6502 processor: one bus cycle per clock, as the real chip",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::MOS6502),
         build: |_| Ok(Box::new(crate::Mos6502::new())),
     },
     ChipInfo {
@@ -104,7 +104,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Processors",
         description: "CMOS 65C02 processor (WDC W65C02S): the 6502 with new instructions, bit instructions, WAI and STP",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::W65C02),
         build: |_| Ok(Box::new(crate::Mos6502::cmos())),
     },
     ChipInfo {
@@ -320,7 +320,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6520 PIA: two 8-bit ports, each with two handshake / interrupt lines",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::PIA),
         build: |_| Ok(Box::new(crate::io::Pia6821::new())),
     },
     ChipInfo {
@@ -328,7 +328,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6821 PIA: the 6800 bus's two-port interface, the same as the 6520",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::PIA),
         build: |_| Ok(Box::new(crate::io::Pia6821::new())),
     },
     ChipInfo {
@@ -336,7 +336,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6522 VIA: two 8-bit ports with handshake lines, two timers and a shift register",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::VIA),
         build: |_| Ok(Box::new(crate::io::Via6522::new(false))),
     },
     ChipInfo {
@@ -344,7 +344,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "WDC W65C22S VIA: the 6522 with a push-pull irq_n output",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::VIA),
         build: |_| Ok(Box::new(crate::io::Via6522::new(true))),
     },
     ChipInfo {
@@ -352,7 +352,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6532 RIOT: 128 bytes of RAM, two 8-bit ports, an interval timer and a PA7 edge interrupt",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::RIOT),
         build: |_| Ok(Box::new(crate::io::Riot6532::new())),
     },
     ChipInfo {
@@ -360,7 +360,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "MC6845 CRTC: character display timing; ma / ra address the screen RAM and character ROM",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::CRTC),
         build: |_| Ok(Box::new(crate::io::Crtc6845::new(false))),
     },
     ChipInfo {
@@ -368,7 +368,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6545 CRTC: the 6845 with a programmable vsync width and a status register",
         params: &[],
-        dip: None,
+        dip: Some(&dip::bus::CRTC),
         build: |_| Ok(Box::new(crate::io::Crtc6845::new(true))),
     },
     ChipInfo {
@@ -380,7 +380,7 @@ static CHIPS: &[ChipInfo] = &[
             default: "1.8432MHz",
             description: "the TxC / RxC clock, divided by 1, 16 or 64 for the baud rate",
         }],
-        dip: None,
+        dip: Some(&dip::bus::ACIA6850),
         build: |p| Ok(Box::new(crate::io::Acia6850::new(p.frequency("clock")?))),
     },
     ChipInfo {
@@ -388,7 +388,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "6551 ACIA: serial interface with its own baud rate generator; txd and rxd to a serial part",
         params: &[ParamInfo { name: "xtal", default: "1.8432MHz", description: "crystal frequency" }],
-        dip: None,
+        dip: Some(&dip::bus::ACIA6551),
         build: |p| Ok(Box::new(crate::io::Acia6551::new(p.frequency("xtal")?, false))),
     },
     ChipInfo {
@@ -396,7 +396,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Interfaces",
         description: "WDC W65C51N ACIA: a 6551 whose TDRE always reads 1, so software waits a character time between bytes",
         params: &[ParamInfo { name: "xtal", default: "1.8432MHz", description: "crystal frequency" }],
-        dip: None,
+        dip: Some(&dip::bus::ACIA6551),
         build: |p| Ok(Box::new(crate::io::Acia6551::new(p.frequency("xtal")?, true))),
     },
     ChipInfo {
@@ -689,6 +689,20 @@ const TTL_PARAMS: &[ParamInfo] = &[ParamInfo {
 const CMOS_PARAMS: &[ParamInfo] =
     &[ParamInfo { name: "supply", default: "5V", description: "5V, 10V or 15V: higher is faster" }];
 
+/// Where package pin `name` goes among a part's `pins`: the index of the
+/// part's pin and the bit of it. A 1-bit pin of that name comes first, so
+/// `ca1` is the pin `ca1`; otherwise trailing digits pick a bit, so `d3`
+/// is bit 3 of `d`.
+pub fn package_pin(pins: &[PinSpec], name: &str) -> Option<(usize, u32)> {
+    if let Some(i) = pins.iter().position(|p| p.name == name && p.width == 1) {
+        return Some((i, 0));
+    }
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let bit: u32 = name[stem.len()..].parse().ok()?;
+    let i = pins.iter().position(|p| p.name == stem && p.width > 1)?;
+    (bit < pins[i].width).then_some((i, bit))
+}
+
 /// Builds a 7400 or 4000 series chip in its chosen family.
 fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     let def = p.info.dip.expect("DIP chips have a definition");
@@ -769,5 +783,43 @@ mod tests {
         let params = BTreeMap::from([("speed".to_string(), "fast".to_string())]);
         let err = chip("6502").unwrap().build(&params).err().unwrap();
         assert!(err.contains("no parameters"), "{err}");
+    }
+
+    #[test]
+    fn every_package_pin_is_one_bit_of_the_part_and_every_bit_has_a_pin() {
+        use dls_core::PinDir;
+        for c in chips() {
+            let Some(def) = c.dip else { continue };
+            let pins = c.build(&BTreeMap::new()).unwrap().pins();
+            let mut seen: Vec<Vec<bool>> = pins.iter().map(|p| vec![false; p.width as usize]).collect();
+            for p in def.pins() {
+                if matches!(p.kind, DipPinKind::Power | DipPinKind::NoConnect) {
+                    continue;
+                }
+                let (i, bit) = package_pin(&pins, p.name).unwrap_or_else(|| {
+                    panic!("{}: pin {} ({}) is not on the part", c.name, p.number, p.name)
+                });
+                assert!(!seen[i][bit as usize], "{}: {} twice", c.name, p.name);
+                seen[i][bit as usize] = true;
+                let fits = match pins[i].dir {
+                    PinDir::In => p.kind == DipPinKind::Input,
+                    PinDir::InOut | PinDir::Pass => p.kind == DipPinKind::Bidir,
+                    PinDir::Out => {
+                        matches!(
+                            p.kind,
+                            DipPinKind::Output | DipPinKind::OpenCollector | DipPinKind::TriState
+                        )
+                    }
+                };
+                assert!(
+                    fits,
+                    "{}: pin {} is {:?} but the part's {} is {:?}",
+                    c.name, p.name, p.kind, pins[i].name, pins[i].dir
+                );
+            }
+            for (pin, bits) in pins.iter().zip(&seen) {
+                assert!(bits.iter().all(|&b| b), "{}: {} has bits with no package pin", c.name, pin.name);
+            }
+        }
     }
 }

@@ -1,0 +1,73 @@
+//! Package pinouts of the chips with buses: the processors and their
+//! support chips. Each package pin is a bit of one of the part's pins
+//! (`d3` is bit 3 of `d`) or a whole 1-bit pin (`ca1`); see
+//! [`crate::library::package_pin`]. The parts are simulated whole, so
+//! these definitions only draw and wire the package.
+
+use super::{DipDef, Pins};
+
+fn none(_: &mut Pins) {}
+
+pub static MOS6502: DipDef = DipDef {
+    name: "6502",
+    description: "NMOS 6502 CPU",
+    pinout: "VSS rdy -phi1 irq_n NC nmi_n >sync VCC >addr0 >addr1 >addr2 >addr3 >addr4 >addr5 >addr6 >addr7 >addr8 >addr9 >addr10 >addr11 VSS >addr12 >addr13 >addr14 >addr15 =data7 =data6 =data5 =data4 =data3 =data2 =data1 =data0 >rw NC NC clk -so -phi2 reset_n",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static W65C02: DipDef = DipDef {
+    name: "65C02",
+    description: "WDC W65C02S CPU",
+    pinout: "-vpb_n rdy -phi1o irq_n -mlb_n nmi_n >sync VDD >addr0 >addr1 >addr2 >addr3 >addr4 >addr5 >addr6 >addr7 >addr8 >addr9 >addr10 >addr11 VSS >addr12 >addr13 >addr14 >addr15 =data7 =data6 =data5 =data4 =data3 =data2 =data1 =data0 >rw NC -be clk -so_n -phi2o reset_n",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static PIA: DipDef = DipDef {
+    name: "6821",
+    description: "6520 / 6821 PIA",
+    pinout: "VSS =pa0 =pa1 =pa2 =pa3 =pa4 =pa5 =pa6 =pa7 =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 cb1 =cb2 VCC rw cs0 cs2_n cs1 e =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 res_n rs1 rs0 %irqb_n %irqa_n =ca2 ca1",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static VIA: DipDef = DipDef {
+    name: "6522",
+    description: "6522 VIA",
+    pinout: "VSS =pa0 =pa1 =pa2 =pa3 =pa4 =pa5 =pa6 =pa7 =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 =cb1 =cb2 VCC %irq_n rw cs2_n cs1 phi2 =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 res_n rs3 rs2 rs1 rs0 =ca2 ca1",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static RIOT: DipDef = DipDef {
+    name: "6532",
+    description: "6532 RIOT",
+    pinout: "VSS a5 a4 a3 a2 a1 a0 =pa0 =pa1 =pa2 =pa3 =pa4 =pa5 =pa6 =pa7 =pb7 =pb6 =pb5 =pb4 VDD =pb3 =pb2 =pb1 =pb0 %irq_n =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 res_n rw rs_n cs2_n cs1 phi2 a6",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static ACIA6551: DipDef = DipDef {
+    name: "6551",
+    description: "6551 ACIA",
+    pinout: "VSS cs0 cs1_n -res_n -rxc -xtal1 -xtal2 >rts_n cts_n >txd >dtr_n rxd rs0 rs1 VDD dcd_n dsr_n =d0 =d1 =d2 =d3 =d4 =d5 =d6 =d7 %irq_n phi2 rw",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static ACIA6850: DipDef = DipDef {
+    name: "6850",
+    description: "6850 ACIA",
+    pinout: "VSS rxd -rxclk -txclk >rts_n >txd %irq_n cs0 cs2_n cs1 rs VCC rw e =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 dcd_n cts_n",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static CRTC: DipDef = DipDef {
+    name: "6845",
+    description: "6845 / 6545 CRTC",
+    pinout: "VSS res_n -lpstb >ma0 >ma1 >ma2 >ma3 >ma4 >ma5 >ma6 >ma7 >ma8 >ma9 >ma10 >ma11 >ma12 >ma13 >de >cursor VCC clk rw e rs cs_n =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 >ra4 >ra3 >ra2 >ra1 >ra0 >hsync >vsync",
+    delay_ns: 0,
+    eval: none,
+};
