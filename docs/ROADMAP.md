@@ -95,6 +95,7 @@ The foundation. No GUI.
   - Standard metal toggle switches: https://altex.com/cdn/shop/files/miniature-toggle-switch-spdt-on-on-609946.jpg?v=1733278496&width=600
   - Lightup rocker switches: https://5.imimg.com/data5/SELLER/Default/2024/1/375814689/MI/PM/KY/115134670/led-illuminated-rectangular-push-button-1000x1000.jpg
   - Push button with LED indicator(s): https://www.led-tact-switch.com/uploads/202236264/audio-electronics-illuminated-tactile-push53127826993.jpg
+- [ ] SPDT switches: a common pin thrown to one of two pins, to pick between two signals or between high and low as on real hardware (and DPDT, two poles thrown together) - Stylable like the other switches
 - [x] Serial (psuedo host port or terminal window), MIDI in / out
   - UART part with terminal windows; MIDI out plays a built-in synth and logs messages, MIDI in from an on-screen keyboard. Hardware MIDI ports are not done yet.
 - [x] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
@@ -103,6 +104,13 @@ The foundation. No GUI.
 - [x] Joystick and controller input
   - Digital (Atari-style) and analog sticks, NES and SNES pads, played from on-screen controls or the keyboard. Real gamepads are not done yet.
 - [x] Front panels: user-facing view that hides the logic
+- [ ] 65C02 CPU: the CMOS 6502 as a variant of the 6502 part (new instructions and addressing modes, decimal mode fixes, `BBR` / `BBS` / `RMB` / `SMB`, `WAI` / `STP`)
+- [ ] 6502 / 65C02 support chips - Block and chip visuals
+  - 6520 / 6821 PIA (parallel ports)
+  - 6522 / W65C22 VIA (parallel ports, timers, shift register)
+  - 6532 RIOT (RAM, I/O, timer)
+  - 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
+  - 6545 / 6845 CRTC (video timing for character displays)
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
 
