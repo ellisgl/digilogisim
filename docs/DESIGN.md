@@ -221,6 +221,10 @@ params: { "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"] },
 
 An instance sets values by name: `Subcircuit(path: "register.ron", params: { "width": "16" })`. See `examples/params`.
 
+### Chips
+
+Behavioral parts written in Rust are kept in a library by name and placed with `Chip(name: "6502")`, plus `params: { ... }` for chips that take parameters. A subcircuit parameter can target a chip's parameter as `part.param`. The editor lists the library's chips in the palette by category.
+
 ### Tests
 
 A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.

@@ -48,6 +48,7 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Port { dir: PortDir::In, .. } => "in",
         PartKind::Port { dir: PortDir::Out, .. } => "out",
         PartKind::Subcircuit { .. } => "sub",
+        PartKind::Chip { .. } => "chip",
         PartKind::Tunnel { .. } => "tunnel",
         PartKind::Button => "button",
         PartKind::Clock { .. } => "clock",

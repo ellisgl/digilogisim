@@ -13,6 +13,7 @@ use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
 mod combinational;
 mod flipflop;
+pub mod library;
 mod memory;
 pub mod mos6502;
 mod sequential;

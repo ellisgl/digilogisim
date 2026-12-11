@@ -40,6 +40,8 @@ use dls_parts as parts;
 
 /// Largest memory address width, in bits.
 pub use dls_parts::MAX_ADDR_WIDTH;
+/// The library of behavioral chips, for [`PartKind::Chip`].
+pub use dls_parts::library;
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 pub use testbench::{Step, TestCase, TestReport};
@@ -61,7 +63,8 @@ pub struct CircuitFile {
     pub parts: BTreeMap<String, PartEntry>,
     /// Parameters, for use as a subcircuit: each name lists the settings it
     /// changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`
-    /// or `delay`) or `nets.name` (a net's width). The values in this file
+    /// or `delay`, or any parameter of a chip) or `nets.name` (a net's
+    /// width). The values in this file
     /// are the defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Vec<String>>,
@@ -344,6 +347,15 @@ pub enum PartKind {
         #[serde(skip)]
         param_names: Vec<String>,
     },
+    /// A behavioral part from the library (see [`dls_parts::library`]),
+    /// such as a processor, by name.
+    Chip {
+        name: String,
+        /// Values for the chip's parameters, by name; the rest take their
+        /// defaults.
+        #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+        params: BTreeMap<String, String>,
+    },
     /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
     DFlipFlop {
         /// Power-on state, `"0"` or `"1"`; default `X`.
@@ -484,6 +496,13 @@ impl CircuitFile {
         let (part, field) =
             target.rsplit_once('.').ok_or_else(|| format!("{target:?}: expected part.field or nets.name"))?;
         let entry = self.parts.get_mut(part).ok_or_else(|| format!("{target}: no part named {part:?}"))?;
+        if let PartKind::Chip { params, .. } = &mut entry.kind
+            && field != "delay"
+        {
+            // Checked against the chip's own parameters when it is built.
+            params.insert(field.to_string(), value.trim().to_string());
+            return Ok(());
+        }
         let kind_name = entry_kind_name(&entry.kind);
         let missing = || format!("{target}: a {kind_name} part has no {field}");
         match field {
@@ -633,7 +652,8 @@ impl PartKind {
             | Encoder { .. }
             | Split { .. }
             | Merge { .. }
-            | Subcircuit { .. } => None,
+            | Subcircuit { .. }
+            | Chip { .. } => None,
         }
     }
 
@@ -805,6 +825,11 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             return Err("a subcircuit is not a single part; build the circuit that uses it".into());
         }
         PartKind::Tunnel { .. } => return Err("a tunnel is a connection, not a part".into()),
+        PartKind::Chip { ref name, ref params } => {
+            let chip =
+                parts::library::chip(name).ok_or_else(|| format!("there is no chip called {name:?}"))?;
+            chip.build(params)?
+        }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
         PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,

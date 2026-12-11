@@ -442,3 +442,28 @@ fn bad_parameters_are_reported() {
     assert_eq!(wide.nets["q"], 32);
     assert_eq!(file.nets["q"], 8, "the original is unchanged");
 }
+
+#[test]
+fn chips_come_from_the_library() {
+    let text = r#"Circuit(
+        format_version: 2,
+        name: "cpu",
+        nets: { "clk": 1, "addr": 16 },
+        parts: {
+            "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+            "cpu": (kind: Chip(name: "6502"), pins: { "clk": "clk", "addr": "addr" }),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file, "round trip");
+    let mut sim = Simulator::new(file.build().unwrap());
+    sim.run_for(10 * US, &mut NullObserver).unwrap();
+    assert!(sim.value(sim.net("addr").unwrap()).is_known(), "the processor drives its address bus");
+
+    let bad = text.replace("\"6502\"", "\"6809\"");
+    let err = CircuitFile::from_ron(&bad).unwrap().build().err().unwrap().to_string();
+    assert!(err.contains("no chip called \"6809\""), "{err}");
+    let bad = text.replace("Chip(name: \"6502\")", "Chip(name: \"6502\", params: { \"speed\": \"2\" })");
+    let err = CircuitFile::from_ron(&bad).unwrap().build().err().unwrap().to_string();
+    assert!(err.contains("no parameters"), "{err}");
+}

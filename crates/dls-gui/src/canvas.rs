@@ -385,6 +385,9 @@ impl Scene<'_> {
                 let at = local.to_screen((local.w + 1.0) / 2.0, local.h / 2.0);
                 self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, p.text);
             }
+            PartKind::Chip { name, .. } => {
+                self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
+            }
             PartKind::Subcircuit { path, .. } => {
                 let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());
                 self.label(

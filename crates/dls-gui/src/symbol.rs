@@ -180,7 +180,8 @@ pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
     for spec in &specs {
         if is_bottom_pin(&spec.name) {
             bottom.push(spec);
-        } else if spec.is_output() && !spec.is_input() {
+        } else if spec.is_output() {
+            // Outputs, and bidirectional pins such as a data bus.
             right.push(spec);
         } else {
             left.push(spec);

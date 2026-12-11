@@ -25,7 +25,7 @@ pub(super) struct PaletteItem {
     pub help: &'static str,
 }
 
-pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
+const BUILT_IN: &[(&str, &[PaletteItem])] = &[
     (
         "Inputs",
         &[
@@ -222,6 +222,42 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
     ),
 ];
 
+/// A part in the palette, built-in or from the chip library.
+pub(super) struct PaletteEntry {
+    pub label: String,
+    pub help: String,
+    pub kind: PartKind,
+}
+
+/// The palette: built-in parts, then the library's chips by category.
+pub(super) fn palette() -> &'static [(String, Vec<PaletteEntry>)] {
+    static PALETTE: std::sync::OnceLock<Vec<(String, Vec<PaletteEntry>)>> = std::sync::OnceLock::new();
+    PALETTE.get_or_init(|| {
+        let mut groups: Vec<(String, Vec<PaletteEntry>)> = BUILT_IN
+            .iter()
+            .map(|(group, items)| {
+                let entries = items
+                    .iter()
+                    .map(|i| PaletteEntry { label: i.label.into(), help: i.help.into(), kind: (i.kind)() })
+                    .collect();
+                (group.to_string(), entries)
+            })
+            .collect();
+        for chip in dls_format::library::chips() {
+            let entry = PaletteEntry {
+                label: chip.name.into(),
+                help: chip.description.into(),
+                kind: PartKind::Chip { name: chip.name.into(), params: Default::default() },
+            };
+            match groups.iter_mut().find(|(g, _)| g == chip.category) {
+                Some((_, entries)) => entries.push(entry),
+                None => groups.push((chip.category.into(), vec![entry])),
+            }
+        }
+        groups
+    })
+}
+
 /// What a primary-button drag on the canvas is doing.
 #[derive(Clone, Debug, Default)]
 pub(super) enum Drag {
@@ -316,14 +352,14 @@ impl EditorApp {
             )
             .labelled_by(label.id);
         let filter = self.edit.palette_filter.trim().to_lowercase();
-        let matches = |item: &PaletteItem| {
+        let matches = |item: &PaletteEntry| {
             filter.is_empty()
                 || item.label.to_lowercase().contains(&filter)
                 || item.help.to_lowercase().contains(&filter)
         };
         if search.lost_focus()
             && ui.input(|i| i.key_pressed(Key::Enter))
-            && let Some(item) = PALETTE.iter().flat_map(|(_, items)| items.iter()).find(|i| matches(i))
+            && let Some(item) = palette().iter().flat_map(|(_, items)| items.iter()).find(|i| matches(i))
         {
             self.start_placing(item);
             self.edit.palette_filter.clear();
@@ -337,20 +373,20 @@ impl EditorApp {
             self.pick_subcircuit();
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (group, items) in PALETTE {
+            for (group, items) in palette() {
                 if !items.iter().any(matches) {
                     continue;
                 }
                 ui.add_space(4.0);
-                ui.strong(*group);
+                ui.strong(group.as_str());
                 for item in items.iter().filter(|i| matches(i)) {
-                    let selected = self.edit.placing.as_ref() == Some(&(item.kind)());
+                    let selected = self.edit.placing.as_ref() == Some(&item.kind);
                     let response = ui
                         .add_sized(
                             [ui.available_width(), 0.0],
-                            egui::Button::selectable(selected, item.label),
+                            egui::Button::selectable(selected, item.label.as_str()),
                         )
-                        .on_hover_text(item.help);
+                        .on_hover_text(item.help.as_str());
                     if response.clicked() {
                         if selected {
                             self.edit.placing = None;
@@ -393,8 +429,8 @@ impl EditorApp {
         }
     }
 
-    fn start_placing(&mut self, item: &PaletteItem) {
-        self.edit.placing = Some((item.kind)());
+    fn start_placing(&mut self, item: &PaletteEntry) {
+        self.edit.placing = Some(item.kind.clone());
         self.set_status(format!(
             "Placing {}: click on the canvas (Enter places at the pointer or center, Esc cancels)",
             item.label

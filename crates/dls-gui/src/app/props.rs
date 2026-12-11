@@ -105,6 +105,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Port { dir: dls_format::PortDir::In, .. } => "Input port",
         Port { dir: dls_format::PortDir::Out, .. } => "Output port",
         Subcircuit { .. } => "Subcircuit",
+        Chip { .. } => "Chip",
         Tunnel { .. } => "Tunnel",
         Ram { .. } => "RAM",
         Mux { .. } => "Multiplexer",
@@ -274,12 +275,27 @@ impl EditorApp {
                     .iter()
                     .map(|p| (p.clone(), params.get(p).cloned().unwrap_or_default()))
                     .collect(),
+                PartKind::Chip { name, params } => dls_format::library::chip(name)
+                    .map(|chip| {
+                        chip.params
+                            .iter()
+                            .map(|p| (p.name.to_string(), params.get(p.name).cloned().unwrap_or_default()))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 _ => BTreeMap::new(),
             };
             self.props = PropsState { loaded: Some(key), text, params };
         }
 
         ui.label(format!("Type: {}", type_label(&entry.kind)));
+        let chip = match &entry.kind {
+            PartKind::Chip { name, .. } => dls_format::library::chip(name),
+            _ => None,
+        };
+        if let Some(chip) = chip {
+            ui.label(chip.description);
+        }
         ui.add_space(4.0);
         let mut commit: Option<Field> = None;
         let mut commit_params = false;
@@ -305,10 +321,14 @@ impl EditorApp {
             }
             for (param, value) in &mut self.props.params {
                 let label = ui.label(param.as_str());
+                let (hint, help) = match chip.and_then(|c| c.params.iter().find(|p| p.name == param)) {
+                    Some(p) => (p.default, p.description),
+                    None => ("default", "A parameter of the subcircuit; leave empty for its own value"),
+                };
                 let response = ui
-                    .add(egui::TextEdit::singleline(value).hint_text("default").desired_width(120.0))
+                    .add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(120.0))
                     .labelled_by(label.id)
-                    .on_hover_text("A parameter of the subcircuit; leave empty for its own value");
+                    .on_hover_text(help);
                 if response.lost_focus() {
                     commit_params = true;
                 }
@@ -367,19 +387,23 @@ impl EditorApp {
         if let Some(field) = commit {
             self.commit_field(&name, field);
         }
-        if commit_params && let PartKind::Subcircuit { path, .. } = &entry.kind {
-            let params = self
+        if commit_params {
+            let params: BTreeMap<String, String> = self
                 .props
                 .params
                 .iter()
                 .filter(|(_, v)| !v.trim().is_empty())
                 .map(|(k, v)| (k.clone(), v.trim().to_string()))
                 .collect();
-            let kind = PartKind::Subcircuit {
-                path: path.clone(),
-                params,
-                ports: Vec::new(),
-                param_names: Vec::new(),
+            let kind = match &entry.kind {
+                PartKind::Subcircuit { path, .. } => PartKind::Subcircuit {
+                    path: path.clone(),
+                    params,
+                    ports: Vec::new(),
+                    param_names: Vec::new(),
+                },
+                PartKind::Chip { name, .. } => PartKind::Chip { name: name.clone(), params },
+                other => other.clone(),
             };
             if let Err(e) = self.doc.set_kind(&name, kind) {
                 self.set_error(format!("{name}: {e}"));
