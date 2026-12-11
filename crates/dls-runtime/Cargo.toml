@@ -1,0 +1,9 @@
+[package]
+name = "dls-runtime"
+description = "Digilogisim run-time for compiled circuits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true

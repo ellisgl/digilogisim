@@ -41,9 +41,11 @@ pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
         .collect()
 }
 
-/// Tarjan's algorithm, iterative so a million-part chain cannot overflow
-/// the stack.
-fn strongly_connected_components(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
+/// Strongly connected components of a directed graph given as adjacency
+/// lists, each component listed after every component it reaches (sinks
+/// first). Tarjan's algorithm, iterative so a million-part chain cannot
+/// overflow the stack.
+pub fn strongly_connected_components(adj: &[Vec<u32>]) -> Vec<Vec<u32>> {
     const UNVISITED: u32 = u32::MAX;
     let n = adj.len();
     let mut index = vec![UNVISITED; n];

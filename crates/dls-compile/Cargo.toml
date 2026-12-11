@@ -1,0 +1,12 @@
+[package]
+name = "dls-compile"
+description = "Digilogisim circuit compiler: circuits to Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-parts.workspace = true
+dls-format.workspace = true
+dls-runtime.workspace = true

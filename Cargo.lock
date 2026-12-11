@@ -977,6 +977,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dls-compile"
+version = "0.4.0"
+dependencies = [
+ "dls-core",
+ "dls-format",
+ "dls-parts",
+ "dls-runtime",
+]
+
+[[package]]
 name = "dls-core"
 version = "0.4.0"
 dependencies = [
@@ -1011,6 +1021,13 @@ dependencies = [
 
 [[package]]
 name = "dls-parts"
+version = "0.4.0"
+dependencies = [
+ "dls-core",
+]
+
+[[package]]
+name = "dls-runtime"
 version = "0.4.0"
 dependencies = [
  "dls-core",
