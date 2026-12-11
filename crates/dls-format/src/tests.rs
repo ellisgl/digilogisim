@@ -71,6 +71,34 @@ fn load_err(text: &str) -> String {
 }
 
 #[test]
+fn version_1_files_load_and_save_as_current() {
+    let v1 = minimal(r#""x": (kind: Not(), pins: { "in": "a" })"#);
+    assert!(v1.contains("format_version: 1"));
+    let file = CircuitFile::from_ron(&v1).unwrap();
+    assert_eq!(file.format_version, FORMAT_VERSION);
+    assert!(file.to_ron().contains(&format!("format_version: {FORMAT_VERSION}")));
+    assert_eq!(file.parts["x"].pos, None);
+}
+
+#[test]
+fn layout_fields() {
+    let text = minimal(r#""x": (kind: Not(), pos: (3, -2), rotation: 90)"#);
+    let file = CircuitFile::from_ron(&text).unwrap();
+    assert_eq!((file.parts["x"].pos, file.parts["x"].rotation), (Some((3, -2)), 90));
+    let saved = file.to_ron();
+    assert!(saved.contains("pos: (3, -2)") && saved.contains("rotation: 90"), "{saved}");
+    assert!(
+        !CircuitFile::from_ron(&saved.replace("rotation: 90", "rotation: 0"))
+            .unwrap()
+            .to_ron()
+            .contains("rotation")
+    );
+
+    let bad = minimal(r#""x": (kind: Not(), rotation: 45)"#);
+    assert!(load_err(&bad).contains("rotation must be 0, 90, 180 or 270"));
+}
+
+#[test]
 fn version_checks() {
     let newer = minimal("").replace("format_version: 1", "format_version: 99");
     assert!(load_err(&newer).contains("newer than this build"), "{}", load_err(&newer));

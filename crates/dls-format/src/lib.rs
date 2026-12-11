@@ -19,6 +19,14 @@
 //! * Every file carries `format_version`. Files from older versions are
 //!   upgraded on load; files from newer versions are refused.
 //! * `Option` fields can be written without `Some(...)`.
+//! * Parts may carry a schematic position (`pos`, in grid units) and a
+//!   `rotation` in degrees (0, 90, 180 or 270, clockwise). Both are layout
+//!   only: connectivity always comes from `pins`.
+//!
+//! # Versions
+//!
+//! * 1: netlist only.
+//! * 2: adds `pos` and `rotation`. Version 1 files load unchanged.
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -29,7 +37,7 @@ use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 
 /// The format version this build writes and the newest it reads.
-pub const FORMAT_VERSION: u32 = 1;
+pub const FORMAT_VERSION: u32 = 2;
 
 /// A circuit file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -59,6 +67,23 @@ pub struct PartEntry {
     pub delay: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delay_mode: Option<DelayModeDef>,
+    /// Schematic position of the part's origin, in grid units.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pos: Option<(i32, i32)>,
+    /// Clockwise rotation in degrees: 0, 90, 180 or 270.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: u16,
+}
+
+impl PartEntry {
+    /// A part with no connections, default delay and no position.
+    pub fn new(kind: PartKind) -> PartEntry {
+        PartEntry { kind, pins: BTreeMap::new(), delay: None, delay_mode: None, pos: None, rotation: 0 }
+    }
+}
+
+fn is_zero(n: &u16) -> bool {
+    *n == 0
 }
 
 /// Serde mirror of [`DelayMode`].
@@ -194,6 +219,8 @@ pub enum LoadError {
     TooNew { found: u32, supported: u32 },
     #[error("unsupported file format version {0}")]
     BadVersion(u32),
+    #[error("part {part:?}: rotation must be 0, 90, 180 or 270, got {rotation}")]
+    BadRotation { part: String, rotation: u16 },
     #[error("part {part:?}: {message}")]
     Part { part: String, message: String },
     #[error("part {part:?} pin {pin:?} refers to unknown net {net:?}")]
@@ -234,10 +261,17 @@ impl CircuitFile {
                 return Err(LoadError::TooNew { found: v, supported: FORMAT_VERSION });
             }
             0 => return Err(LoadError::BadVersion(0)),
-            // Future: migrate older versions here, one step at a time.
             _ => {}
         }
-        opts.from_str(text).map_err(|e| LoadError::Parse(e.to_string()))
+        let mut file: CircuitFile = opts.from_str(text).map_err(|e| LoadError::Parse(e.to_string()))?;
+        // Version 1 -> 2 only added optional layout fields: nothing to convert.
+        file.format_version = FORMAT_VERSION;
+        for (name, part) in &file.parts {
+            if !matches!(part.rotation, 0 | 90 | 180 | 270) {
+                return Err(LoadError::BadRotation { part: name.clone(), rotation: part.rotation });
+            }
+        }
+        Ok(file)
     }
 
     /// Reads and parses a file.
