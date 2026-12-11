@@ -279,6 +279,35 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::NokiaLcd::new())),
     },
     ChipInfo {
+        name: "serial",
+        category: "Input devices",
+        description: "Serial port to the host: rx from the circuit, tx to it; a terminal window, or telnet to a TCP port",
+        params: &[
+            ParamInfo { name: "baud", default: "9600", description: "bits per second" },
+            ParamInfo {
+                name: "format",
+                default: "8N1",
+                description: "data bits (5-8), parity (N, E, O), stop bits (1, 2)",
+            },
+            ParamInfo {
+                name: "tcp",
+                default: "",
+                description: "a TCP port to listen on (on this computer only) for telnet; empty for none",
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let baud = p.number("baud")?;
+            let config =
+                crate::io::serial::UartConfig::parse(baud.min(u32::MAX as u64) as u32, p.get("format"))?;
+            let tcp = p.get("tcp").trim();
+            if !tcp.is_empty() && tcp.parse::<u16>().is_err() {
+                return Err(format!("tcp: {tcp:?} is not a port number"));
+            }
+            Ok(Box::new(crate::io::SerialPort::new(config)))
+        },
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",

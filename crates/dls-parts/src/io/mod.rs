@@ -11,6 +11,7 @@ pub mod lamps;
 pub mod monitor;
 pub mod nokia_lcd;
 pub mod oled;
+pub mod serial;
 pub mod speaker;
 pub mod text_screen;
 
@@ -20,5 +21,6 @@ pub use lamps::{LedMatrix, SevenSegment};
 pub use monitor::{Frame, Monitor, MonitorConfig};
 pub use nokia_lcd::NokiaLcd;
 pub use oled::Oled;
+pub use serial::SerialPort;
 pub use speaker::Speaker;
 pub use text_screen::TextScreen;
