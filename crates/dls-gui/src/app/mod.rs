@@ -5,6 +5,7 @@ mod edit;
 mod props;
 mod session;
 mod testing;
+mod waves_panel;
 
 pub use session::Tool;
 
@@ -54,6 +55,7 @@ pub struct EditorApp {
     props: props::PropsState,
     session: session::Session,
     tests: testing::TestsState,
+    waves_view: waves_panel::WavesView,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -98,6 +100,7 @@ impl EditorApp {
             props: props::PropsState::default(),
             session: session::Session::default(),
             tests: testing::TestsState::default(),
+            waves_view: waves_panel::WavesView::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
         let settings: Settings =
@@ -132,6 +135,7 @@ impl EditorApp {
             props: props::PropsState::default(),
             session: session::Session::default(),
             tests: testing::TestsState::default(),
+            waves_view: waves_panel::WavesView::default(),
             canvas_rect: egui::Rect::NOTHING,
         }
     }
@@ -155,6 +159,11 @@ impl EditorApp {
     /// Fits the view to the circuit on the next frame.
     pub fn fit_on_next_frame(&mut self) {
         self.fit_pending = true;
+    }
+
+    /// The nets shown in the waveform panel and their history.
+    pub fn waves(&self) -> &crate::waves::Waves {
+        &self.session.waves
     }
 
     pub fn document(&self) -> &Document {
@@ -327,6 +336,10 @@ impl EditorApp {
             ui.menu_button("View", |ui| {
                 if ui.add(egui::Button::new("Fit circuit").shortcut_text("F")).clicked() {
                     self.fit_pending = true;
+                }
+                let label = if self.waves_view.open { "Hide waveforms" } else { "Show waveforms" };
+                if ui.add(egui::Button::new(label).shortcut_text("W")).clicked() {
+                    self.toggle_waves();
                 }
                 ui.separator();
                 ui.label("Theme");
@@ -507,6 +520,12 @@ impl EditorApp {
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
+        if self.waves_view.open {
+            egui::Panel::bottom("waves")
+                .resizable(true)
+                .default_size(180.0)
+                .show(ui, |ui| self.waves_panel(ui));
+        }
         egui::Panel::left("palette")
             .resizable(true)
             .default_size(130.0)
@@ -554,6 +573,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("E / I", "Edit tool / Interact tool"),
             ("Ctrl+T", "Show / hide the tests"),
             ("Ctrl+B", "Show / hide the breakpoints"),
+            ("W", "Show / hide the waveforms"),
         ],
     ),
     (

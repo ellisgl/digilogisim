@@ -468,3 +468,31 @@ fn breakpoint_pauses_the_run() {
     assert!(h.query_by_label("Run").is_some(), "paused");
     assert!(h.query_by_label_contains("count changed to").is_some(), "says why it stopped");
 }
+
+#[test]
+fn waveforms_record_the_chosen_nets() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("counter.ron"));
+    h.run();
+    h.key_press(Key::W);
+    h.run();
+    h.get_by_label("Net").click();
+    h.run();
+    h.get_by_label("Net").type_text("count");
+    h.run();
+    h.get_by_label("Add").click();
+    h.run();
+    assert_eq!(h.state().waves().tracks().len(), 1);
+    for _ in 0..4 {
+        h.key_press(Key::Comma);
+        h.run();
+    }
+    let track = &h.state().waves().tracks()[0];
+    let values: Vec<_> = track.changes.iter().filter_map(|(_, v)| v.to_u64()).collect();
+    assert_eq!(values, [0, 1, 2, 3, 4], "{:?}", track.changes);
+
+    h.get_by_label("Remove").click();
+    h.run();
+    assert!(h.state().waves().tracks().is_empty());
+}

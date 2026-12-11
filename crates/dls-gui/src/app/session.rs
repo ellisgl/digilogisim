@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{Logic, NetId, NullObserver, Observer, Simulator, Time, Value};
+use dls_core::{Logic, NetId, Observer, Simulator, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
 use crate::canvas::WireLook;
+use crate::waves::Waves;
 
 /// Simulated time per real second.
 pub(super) const SPEEDS: &[(Time, &str)] = &[
@@ -70,6 +71,21 @@ impl Observer for BreakWatch {
     }
 }
 
+/// Records waveforms and, during a run, checks breakpoints.
+struct Recorder<'a> {
+    waves: &'a mut Waves,
+    breaks: Option<&'a mut BreakWatch>,
+}
+
+impl Observer for Recorder<'_> {
+    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
+        self.waves.record(time, net, value);
+        if let Some(b) = &mut self.breaks {
+            b.net_changed(time, net, value);
+        }
+    }
+}
+
 /// The live simulation of the open document.
 pub(super) struct Session {
     sim: Option<Simulator>,
@@ -87,6 +103,7 @@ pub(super) struct Session {
     /// A button held down with the mouse.
     held: Option<String>,
     pub breakpoints: Vec<Breakpoint>,
+    pub waves: Waves,
 }
 
 impl Default for Session {
@@ -102,6 +119,7 @@ impl Default for Session {
             tool: Tool::Edit,
             held: None,
             breakpoints: Vec::new(),
+            waves: Waves::default(),
         }
     }
 }
@@ -124,8 +142,10 @@ impl Session {
                         let _ = sim.set_input(id, value.clone());
                     }
                 }
+                self.waves.rebind(&mut sim);
                 // Show settled values, not the X every output starts with.
-                let settled = sim.settle(SETTLE_LIMIT, &mut NullObserver);
+                let settled =
+                    sim.settle(SETTLE_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None });
                 self.build_error = settled.err().map(|e| e.to_string());
                 self.sim = Some(sim);
             }
@@ -202,7 +222,8 @@ impl Session {
         loop {
             match sim.next_event_time() {
                 Some(t) if t <= target => {
-                    sim.step(watch).map_err(|e| e.to_string())?;
+                    sim.step(&mut Recorder { waves: &mut self.waves, breaks: Some(watch) })
+                        .map_err(|e| e.to_string())?;
                     if watch.hit.is_some() {
                         return Ok(());
                     }
@@ -212,7 +233,10 @@ impl Session {
                         return Ok(());
                     }
                 }
-                _ => return sim.run_until(target, watch).map_err(|e| e.to_string()),
+                _ => {
+                    let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
+                    return sim.run_until(target, &mut rec).map_err(|e| e.to_string());
+                }
             }
         }
     }
@@ -220,14 +244,17 @@ impl Session {
     /// Processes the next pending time step.
     pub fn step(&mut self) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
-        sim.step(&mut NullObserver).map(|_| ()).map_err(|e| e.to_string())
+        sim.step(&mut Recorder { waves: &mut self.waves, breaks: None })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
     }
 
     /// Runs to the next rising clock edge and lets the circuit settle.
     /// Returns false if there was no edge to run to.
     pub fn step_clock(&mut self) -> Result<bool, String> {
         let Some(sim) = &mut self.sim else { return Ok(false) };
-        sim.step_clock(STEP_CLOCK_LIMIT, &mut NullObserver).map_err(|e| e.to_string())
+        sim.step_clock(STEP_CLOCK_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None })
+            .map_err(|e| e.to_string())
     }
 
     /// Sets a switch or button and settles the circuit.
@@ -236,13 +263,25 @@ impl Session {
         let Some(sim) = &mut self.sim else { return Ok(()) };
         let Some(id) = sim.part(name) else { return Ok(()) };
         sim.set_input(id, value).map_err(|e| e.to_string())?;
+        let mut rec = Recorder { waves: &mut self.waves, breaks: None };
         if self.running {
             // The next frame carries the change through.
             let now = sim.now();
-            sim.run_until(now, &mut NullObserver).map_err(|e| e.to_string())
+            sim.run_until(now, &mut rec).map_err(|e| e.to_string())
         } else {
-            sim.settle(SETTLE_LIMIT, &mut NullObserver).map(|_| ()).map_err(|e| e.to_string())
+            sim.settle(SETTLE_LIMIT, &mut rec).map(|_| ()).map_err(|e| e.to_string())
         }
+    }
+
+    /// Starts showing a net in the waveform panel.
+    pub fn add_wave(&mut self, name: &str) {
+        self.waves.add(name, self.sim.as_mut());
+    }
+
+    /// The width of a named net, if the circuit has one.
+    pub fn net_width(&self, net: &str) -> Option<u32> {
+        let sim = self.sim.as_ref()?;
+        Some(sim.net_width(sim.net(net)?))
     }
 
     /// The value of a named net.
@@ -393,7 +432,7 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (run, step, step_clock, toggle, edit, interact) = ctx.input(|i| {
+        let (run, step, step_clock, toggle, edit, interact, waves) = ctx.input(|i| {
             let plain = |k| i.modifiers.is_none() && i.key_pressed(k);
             (
                 plain(Key::Space),
@@ -402,8 +441,12 @@ impl EditorApp {
                 plain(Key::T),
                 plain(Key::E),
                 plain(Key::I),
+                plain(Key::W),
             )
         });
+        if waves {
+            self.toggle_waves();
+        }
         if step_clock {
             self.step_clock_simulation();
         }

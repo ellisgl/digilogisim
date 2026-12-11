@@ -89,6 +89,26 @@ fn screenshots() {
             h.step();
         }
     });
+    // Waveforms of the 8-bit computer.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("sap1/computer.ron"));
+    shoot("waveforms", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.key_press(eframe::egui::Key::W);
+        h.run();
+        for net in ["clk", "step", "bus", "a", "out", "hlt"] {
+            h.get_by_label("Net").click();
+            h.run();
+            h.get_by_label("Net").type_text(net);
+            h.run();
+            h.get_by_label("Add").click();
+            h.run();
+        }
+        for _ in 0..12 {
+            h.key_press(eframe::egui::Key::Comma);
+            h.run();
+        }
+    });
     // The counter after running for a while.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));
