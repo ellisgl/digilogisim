@@ -331,6 +331,51 @@ static CHIPS: &[ChipInfo] = &[
         build: |p| Ok(Box::new(crate::io::MidiIn::new(p.number("channel")?.min(255) as u8)?)),
     },
     ChipInfo {
+        name: "mouse",
+        category: "Input devices",
+        description: "Mouse: quadrature (Amiga, Atari ST, Macintosh) or Microsoft serial; move it in its window",
+        params: &[ParamInfo {
+            name: "protocol",
+            default: "quadrature",
+            description: "quadrature (xa, xb, ya, yb and buttons) or serial (tx, 1200 baud 7N1)",
+        }],
+        dip: None,
+        build: |p| {
+            use crate::io::mouse::Protocol;
+            let protocol = match p.get("protocol") {
+                "quadrature" => Protocol::Quadrature,
+                "serial" => Protocol::Serial,
+                other => return Err(format!("protocol: {other:?} is not quadrature or serial")),
+            };
+            Ok(Box::new(crate::io::Mouse::new(protocol)))
+        },
+    },
+    ChipInfo {
+        name: "joystick",
+        category: "Input devices",
+        description: "Joystick or controller: Atari-style digital, analog, NES or SNES; play it in its window",
+        params: &[ParamInfo {
+            name: "kind",
+            default: "digital",
+            description: "digital (switches pull low), digital_high, analog (8-bit x, y), nes or snes",
+        }],
+        dip: None,
+        build: |p| {
+            use crate::io::joystick::Kind;
+            let kind = match p.get("kind") {
+                "digital" => Kind::Digital { active_high: false },
+                "digital_high" => Kind::Digital { active_high: true },
+                "analog" => Kind::Analog,
+                "nes" => Kind::Nes,
+                "snes" => Kind::Snes,
+                other => {
+                    return Err(format!("kind: {other:?} is not digital, digital_high, analog, nes or snes"));
+                }
+            };
+            Ok(Box::new(crate::io::Joystick::new(kind)))
+        },
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
