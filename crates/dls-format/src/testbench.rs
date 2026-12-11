@@ -48,9 +48,9 @@ impl TestCase {
         }
     }
 
-    /// The test as it appears in a circuit file.
+    /// The test in RON, with each step or row on one line.
     pub fn to_ron(&self) -> String {
-        let config = ron::ser::PrettyConfig::new().indentor("    ").new_line("\n");
+        let config = ron::ser::PrettyConfig::new().indentor("    ").new_line("\n").depth_limit(2);
         ron_options().to_string_pretty(self, config).expect("tests always serialize")
     }
 
