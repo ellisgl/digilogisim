@@ -124,6 +124,26 @@ static CHIPS: &[ChipInfo] = &[
         build: monitor,
     },
     ChipInfo {
+        name: "text_screen",
+        category: "Displays",
+        description: "Memory-mapped text display: write characters over a bus; draws 60 frames a second",
+        params: &[
+            ParamInfo { name: "cols", default: "40", description: "characters across" },
+            ParamInfo { name: "rows", default: "25", description: "lines of characters" },
+            ParamInfo { name: "color", default: "green", description: "green, amber or white on black" },
+        ],
+        build: |p| {
+            let fg = match p.get("color") {
+                "green" => 0x33ff66,
+                "amber" => 0xffb000,
+                "white" => 0xe8e8e8,
+                other => return Err(format!("color: {other:?} is not green, amber or white")),
+            };
+            let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
+            Ok(Box::new(crate::io::TextScreen::new(cols, rows, fg, 0x000000)?))
+        },
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",

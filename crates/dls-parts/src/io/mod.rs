@@ -2,10 +2,13 @@
 //! keyboards. The editor reaches them through
 //! [`dls_core::Simulator::component`].
 
+mod font8x8;
 pub mod keyboard;
 pub mod monitor;
 pub mod speaker;
+pub mod text_screen;
 
 pub use keyboard::Keyboard;
 pub use monitor::{Frame, Monitor, MonitorConfig};
 pub use speaker::Speaker;
+pub use text_screen::TextScreen;

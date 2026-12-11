@@ -68,6 +68,19 @@ impl Bench {
         self.set(&[(pin, "1")]).set(&[(pin, "0")])
     }
 
+    /// Runs for `time` with the inputs as they are.
+    pub fn run(&mut self, time: dls_core::Time) -> &mut Bench {
+        self.sim.run_for(time, &mut NullObserver).unwrap();
+        self
+    }
+
+    /// The part under test, for parts that offer themselves through
+    /// [`Component::as_any`].
+    pub fn part<T: 'static>(&self) -> &T {
+        let id = self.sim.part("dut").unwrap();
+        self.sim.component(id).and_then(|c| c.downcast_ref::<T>()).expect("the part offers itself")
+    }
+
     /// A pin's value as binary digits, most significant first.
     pub fn get(&self, pin: &str) -> String {
         self.sim.value(self.nets[pin]).to_binary_string()
