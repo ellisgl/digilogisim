@@ -106,11 +106,12 @@ The foundation. No GUI.
 - [x] Front panels: user-facing view that hides the logic
 - [x] 65C02 CPU: the CMOS 6502 as a variant of the 6502 part (new instructions and addressing modes, decimal mode fixes, `BBR` / `BBS` / `RMB` / `SMB`, `WAI` / `STP`)
 - [ ] 6502 / 65C02 support chips - Block and chip visuals
-  - 6520 / 6821 PIA (parallel ports)
-  - 6522 / W65C22 VIA (parallel ports, timers, shift register)
-  - 6532 RIOT (RAM, I/O, timer)
-  - 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
-  - 6545 / 6845 CRTC (video timing for character displays)
+  - [ ] 6520 / 6821 PIA (parallel ports)
+  - [ ] 6522 / W65C22 VIA (parallel ports, timers, shift register)
+  - [ ] 6532 RIOT (RAM, I/O, timer)
+  - [x] 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
+  - [ ] 6545 / 6845 CRTC (video timing for character displays)
+  - [ ] Package views for chips with buses (the 6502s too): each bus bit on its own package pin
 - [ ] Z80 CPU
 - [ ] RCA CDP1802 CPU
 
