@@ -4,6 +4,7 @@
 //! This crate has no GUI or platform dependencies so it also builds for
 //! WebAssembly. Parts live in `dls-parts`; the file format in `dls-format`.
 
+pub mod analysis;
 pub mod circuit;
 pub mod component;
 pub mod sim;

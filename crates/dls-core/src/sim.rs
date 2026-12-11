@@ -773,4 +773,22 @@ impl Simulator {
         nets.truncate(10);
         SimError::DeltaLimit { time, deltas, nets }
     }
+
+    // ---- Topology access for analysis ----------------------------------
+
+    pub(crate) fn component(&self, part: usize) -> &dyn Component {
+        self.components[part].as_ref()
+    }
+
+    /// Nets driven by `part`.
+    pub(crate) fn part_output_nets(&self, part: usize) -> impl Iterator<Item = u32> + '_ {
+        let (s, e) = self.parts[part].pins;
+        (s..e).filter(|&i| self.pin_drivers[i as usize] != NONE).map(|i| self.pin_nets[i as usize])
+    }
+
+    /// Parts that read `net`.
+    pub(crate) fn net_readers(&self, net: u32) -> &[u32] {
+        let (r0, r1) = self.nets[net as usize].readers;
+        &self.net_readers[r0 as usize..r1 as usize]
+    }
 }
