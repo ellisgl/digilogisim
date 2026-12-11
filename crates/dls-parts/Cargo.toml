@@ -8,3 +8,6 @@ license.workspace = true
 [dependencies]
 dls-core.workspace = true
 
+[[bench]]
+name = "engine"
+harness = false
