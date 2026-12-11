@@ -1,0 +1,356 @@
+//! The properties panel: edits the parameters of the selected part.
+
+use std::collections::BTreeMap;
+
+use dls_format::PartKind;
+use eframe::egui;
+
+use super::EditorApp;
+
+/// A text property of a part.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Field {
+    Name,
+    Delay,
+    Value,
+    Initial,
+    Frequency,
+    Period,
+    Duty,
+    Phase,
+}
+
+impl Field {
+    fn label(self) -> &'static str {
+        match self {
+            Field::Name => "Name",
+            Field::Delay => "Delay",
+            Field::Value => "Value",
+            Field::Initial => "Initial",
+            Field::Frequency => "Frequency",
+            Field::Period => "Period",
+            Field::Duty => "Duty",
+            Field::Phase => "Phase",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Field::Delay => "default",
+            Field::Value => "e.g. 1, 0b1010, 0xFF",
+            Field::Initial => "e.g. 0",
+            Field::Frequency => "e.g. 1MHz",
+            Field::Period => "e.g. 1us",
+            Field::Duty => "0.5",
+            Field::Phase => "default",
+            Field::Name => "",
+        }
+    }
+}
+
+/// Text being edited in the panel. Reloaded from the document whenever the
+/// selected part or the document changes.
+#[derive(Default)]
+pub(super) struct PropsState {
+    /// (part, document revision) the buffers were loaded from.
+    loaded: Option<(String, u64)>,
+    text: BTreeMap<Field, String>,
+}
+
+/// Human-readable part type.
+fn type_label(kind: &PartKind) -> &'static str {
+    use PartKind::*;
+    match kind {
+        And { .. } => "AND gate",
+        Or { .. } => "OR gate",
+        Xor { .. } => "XOR gate",
+        Nand { .. } => "NAND gate",
+        Nor { .. } => "NOR gate",
+        Xnor { .. } => "XNOR gate",
+        Not { .. } => "Inverter",
+        Buffer { .. } => "Buffer",
+        TriState { .. } => "Tri-state buffer",
+        Constant { .. } => "Constant",
+        Input { .. } => "Switch",
+        Button => "Button",
+        Clock { .. } => "Clock",
+        PullUp { .. } => "Pull-up",
+        PullDown { .. } => "Pull-down",
+        Adder { .. } => "Adder",
+        Register { .. } => "Register",
+        Led => "LED",
+        Probe { .. } => "Probe",
+    }
+}
+
+/// The width parameter, for kinds that have one.
+pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
+    use PartKind::*;
+    match kind {
+        And { width, .. }
+        | Or { width, .. }
+        | Xor { width, .. }
+        | Nand { width, .. }
+        | Nor { width, .. }
+        | Xnor { width, .. }
+        | Not { width }
+        | Buffer { width }
+        | TriState { width }
+        | Constant { width, .. }
+        | Input { width, .. }
+        | PullUp { width }
+        | PullDown { width }
+        | Adder { width }
+        | Register { width, .. }
+        | Probe { width } => Some(width),
+        Button | Clock { .. } | Led => None,
+    }
+}
+
+/// The number of gate inputs, for gates.
+pub(super) fn inputs_mut(kind: &mut PartKind) -> Option<&mut usize> {
+    use PartKind::*;
+    match kind {
+        And { inputs, .. }
+        | Or { inputs, .. }
+        | Xor { inputs, .. }
+        | Nand { inputs, .. }
+        | Nor { inputs, .. }
+        | Xnor { inputs, .. } => Some(inputs),
+        _ => None,
+    }
+}
+
+/// The parameter text fields a kind has (besides name and delay).
+fn kind_fields(kind: &PartKind) -> &'static [Field] {
+    match kind {
+        PartKind::Constant { .. } => &[Field::Value],
+        PartKind::Input { .. } | PartKind::Register { .. } => &[Field::Initial],
+        PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
+        _ => &[],
+    }
+}
+
+/// Current text of a parameter field ("" when unset).
+fn get_text(kind: &PartKind, field: Field) -> String {
+    let opt = |o: &Option<String>| o.clone().unwrap_or_default();
+    match (kind, field) {
+        (PartKind::Constant { value, .. }, Field::Value) => value.clone(),
+        (PartKind::Input { initial, .. } | PartKind::Register { initial, .. }, Field::Initial) => {
+            opt(initial)
+        }
+        (PartKind::Clock { frequency, .. }, Field::Frequency) => opt(frequency),
+        (PartKind::Clock { period, .. }, Field::Period) => opt(period),
+        (PartKind::Clock { duty, .. }, Field::Duty) => duty.map(|d| d.to_string()).unwrap_or_default(),
+        (PartKind::Clock { phase, .. }, Field::Phase) => opt(phase),
+        _ => String::new(),
+    }
+}
+
+/// The kind with a parameter field set from text. Setting a clock's
+/// frequency clears its period and the other way round.
+pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<PartKind, String> {
+    let text = text.trim();
+    let opt = || (!text.is_empty()).then(|| text.to_string());
+    let mut kind = kind.clone();
+    match (&mut kind, field) {
+        (PartKind::Constant { value, .. }, Field::Value) => {
+            if text.is_empty() {
+                return Err("a constant needs a value".into());
+            }
+            *value = text.to_string();
+        }
+        (PartKind::Input { initial, .. } | PartKind::Register { initial, .. }, Field::Initial) => {
+            *initial = opt()
+        }
+        (PartKind::Clock { frequency, period, .. }, Field::Frequency) => {
+            *frequency = opt();
+            if frequency.is_some() {
+                *period = None;
+            }
+        }
+        (PartKind::Clock { frequency, period, .. }, Field::Period) => {
+            *period = opt();
+            if period.is_some() {
+                *frequency = None;
+            }
+        }
+        (PartKind::Clock { duty, .. }, Field::Duty) => {
+            *duty = if text.is_empty() {
+                None
+            } else {
+                Some(
+                    text.parse::<f64>()
+                        .map_err(|_| format!("bad duty cycle {text:?}: give a fraction like 0.5"))?,
+                )
+            };
+        }
+        (PartKind::Clock { phase, .. }, Field::Phase) => *phase = opt(),
+        _ => return Err(format!("{} does not apply to this part", field.label())),
+    }
+    Ok(kind)
+}
+
+impl EditorApp {
+    /// The properties panel (right). Shows the selected part, if exactly
+    /// one is selected.
+    pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
+        ui.heading("Properties");
+        let name = match self.edit.selection.len() {
+            1 => self.edit.selection.iter().next().cloned().unwrap(),
+            0 => {
+                ui.weak("Select a part to edit it.");
+                return;
+            }
+            n => {
+                ui.weak(format!("{n} parts selected."));
+                return;
+            }
+        };
+        let Some(entry) = self.doc.part(&name).cloned() else { return };
+
+        // Reload the text buffers when the part or document changed.
+        let key = (name.clone(), self.doc.revision());
+        if self.props.loaded.as_ref() != Some(&key) {
+            let mut text = BTreeMap::new();
+            text.insert(Field::Name, name.clone());
+            text.insert(Field::Delay, entry.delay.clone().unwrap_or_default());
+            for &f in kind_fields(&entry.kind) {
+                text.insert(f, get_text(&entry.kind, f));
+            }
+            self.props = PropsState { loaded: Some(key), text };
+        }
+
+        ui.label(format!("Type: {}", type_label(&entry.kind)));
+        ui.add_space(4.0);
+        let mut commit: Option<Field> = None;
+        egui::Grid::new("props").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
+            let mut fields = vec![Field::Name];
+            fields.extend_from_slice(kind_fields(&entry.kind));
+            fields.push(Field::Delay);
+            for f in fields {
+                let label = ui.label(f.label());
+                let buffer = self.props.text.entry(f).or_default();
+                let response = ui
+                    .add(egui::TextEdit::singleline(buffer).hint_text(f.hint()).desired_width(120.0))
+                    .labelled_by(label.id);
+                let response = if f == Field::Delay {
+                    response.on_hover_text("Propagation delay, e.g. 10ns, or rise/fall as 8ns/12ns")
+                } else {
+                    response
+                };
+                if response.lost_focus() {
+                    commit = Some(f);
+                }
+                ui.end_row();
+            }
+
+            let mut kind = entry.kind.clone();
+            if let Some(width) = width_mut(&mut kind) {
+                let label = ui.label("Width");
+                let r = ui.add(egui::DragValue::new(width).range(1..=4096).speed(0.1)).labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind.clone());
+                }
+            }
+            let mut kind = entry.kind.clone();
+            if let Some(inputs) = inputs_mut(&mut kind) {
+                let label = ui.label("Inputs");
+                let r = ui.add(egui::DragValue::new(inputs).range(2..=32).speed(0.1)).labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            ui.label("Rotation");
+            ui.horizontal(|ui| {
+                ui.label(format!("{} deg", entry.rotation));
+                if ui.button("Rotate").on_hover_text("Rotate 90 degrees clockwise (R)").clicked() {
+                    self.doc.rotate(&name);
+                }
+            });
+            ui.end_row();
+        });
+
+        if let Some(field) = commit {
+            self.commit_field(&name, field);
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.strong("Pins");
+        if let Some(placed) = self.doc.placed(&name) {
+            for pin in &placed.symbol.pins {
+                let net = entry.pins.get(&pin.name).map(String::as_str).unwrap_or("-");
+                ui.label(format!("{} [{}]: {net}", pin.name, pin.width));
+            }
+        }
+    }
+
+    fn apply_kind(&mut self, name: &str, kind: PartKind) {
+        match self.doc.set_kind(name, kind) {
+            Ok(()) => {}
+            Err(e) => self.set_error(format!("{name}: {e}")),
+        }
+    }
+
+    /// Applies an edited text field to the document.
+    fn commit_field(&mut self, name: &str, field: Field) {
+        let text = self.props.text.get(&field).cloned().unwrap_or_default();
+        let result = match field {
+            Field::Name => self.doc.rename_part(name, &text).map(|()| {
+                let new = text.trim().to_string();
+                if self.edit.selection.remove(name) {
+                    self.edit.selection.insert(new);
+                }
+            }),
+            Field::Delay => {
+                let t = text.trim();
+                self.doc.set_delay(name, (!t.is_empty()).then(|| t.to_string()))
+            }
+            _ => match self.doc.part(name).map(|e| with_text(&e.kind, field, &text)) {
+                Some(Ok(kind)) => self.doc.set_kind(name, kind),
+                Some(Err(e)) => Err(e),
+                None => Ok(()),
+            },
+        };
+        if let Err(e) = result {
+            self.set_error(format!("{}: {e}", field.label()));
+            // Show the document's value again.
+            self.props.loaded = None;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clock_frequency_and_period_exclude_each_other() {
+        let clock = PartKind::Clock { frequency: Some("1MHz".into()), period: None, duty: None, phase: None };
+        let k = with_text(&clock, Field::Period, "2us").unwrap();
+        assert_eq!(
+            k,
+            PartKind::Clock { frequency: None, period: Some("2us".into()), duty: None, phase: None }
+        );
+        let k = with_text(&k, Field::Frequency, "4MHz").unwrap();
+        assert_eq!(get_text(&k, Field::Frequency), "4MHz");
+        assert_eq!(get_text(&k, Field::Period), "");
+        assert!(with_text(&k, Field::Duty, "half").is_err());
+        assert_eq!(get_text(&with_text(&k, Field::Duty, "0.25").unwrap(), Field::Duty), "0.25");
+    }
+
+    #[test]
+    fn empty_text_clears_optional_fields() {
+        let reg = PartKind::Register { width: 4, initial: Some("0".into()) };
+        assert_eq!(
+            with_text(&reg, Field::Initial, " ").unwrap(),
+            PartKind::Register { width: 4, initial: None }
+        );
+        let c = PartKind::Constant { width: 1, value: "1".into() };
+        assert!(with_text(&c, Field::Value, "").is_err());
+    }
+}

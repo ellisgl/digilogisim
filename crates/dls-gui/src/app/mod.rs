@@ -1,6 +1,7 @@
 //! The editor window: menus, panels and the schematic canvas.
 
 mod edit;
+mod props;
 
 use std::path::{Path, PathBuf};
 
@@ -41,6 +42,7 @@ pub struct EditorApp {
     allow_close: bool,
     last_title: String,
     edit: edit::EditState,
+    props: props::PropsState,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -59,6 +61,7 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            props: props::PropsState::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
         app.theme.apply(&cc.egui_ctx);
@@ -82,6 +85,7 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            props: props::PropsState::default(),
             canvas_rect: egui::Rect::NOTHING,
         }
     }
@@ -411,6 +415,10 @@ impl EditorApp {
             .resizable(true)
             .default_size(130.0)
             .show(ui, |ui| self.palette_panel(ui));
+        egui::Panel::right("properties")
+            .resizable(true)
+            .default_size(220.0)
+            .show(ui, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);

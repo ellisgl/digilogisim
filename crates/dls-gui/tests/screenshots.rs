@@ -40,4 +40,11 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(ex.trim_end_matches(".ron"), app, |_| {});
     }
+    // A selected part, with the properties panel filled in.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("counter.ron"));
+    shoot("counter_selected", app, |h| {
+        h.key_press(eframe::egui::Key::CloseBracket);
+        h.key_press(eframe::egui::Key::CloseBracket);
+    });
 }

@@ -172,3 +172,51 @@ fn delete_selected_wire() {
     assert!(doc.file().nets.is_empty());
     assert_eq!(doc.file().parts.len(), 2, "deleting a wire keeps the parts");
 }
+
+/// Types into a labelled property field and presses Enter.
+fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
+    h.get_by_label(label).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.get_by_label(label).type_text(text);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+}
+
+#[test]
+fn properties_rename_and_parameters() {
+    let mut h = harness();
+    place(&mut h, "Register", 10, 10);
+    set_field(&mut h, "Name", "acc");
+    let doc = h.state().document();
+    assert!(doc.part("acc").is_some(), "{:?}", doc.file().parts.keys().collect::<Vec<_>>());
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["acc"]);
+
+    set_field(&mut h, "Initial", "0x5");
+    set_field(&mut h, "Delay", "3ns");
+    let reg = h.state().document().part("acc").unwrap().clone();
+    assert_eq!(reg.kind, dls_format::PartKind::Register { width: 4, initial: Some("0x5".into()) });
+    assert_eq!(reg.delay.as_deref(), Some("3ns"));
+
+    // A bad value is refused and the document is unchanged.
+    set_field(&mut h, "Delay", "soon");
+    assert_eq!(h.state().document().part("acc").unwrap().delay.as_deref(), Some("3ns"));
+}
+
+#[test]
+fn properties_clock_frequency() {
+    let mut h = harness();
+    place(&mut h, "Clock", 10, 10);
+    set_field(&mut h, "Period", "250ns");
+    assert_eq!(
+        h.state().document().part("clock1").unwrap().kind,
+        dls_format::PartKind::Clock {
+            frequency: None,
+            period: Some("250ns".into()),
+            duty: None,
+            phase: None
+        }
+    );
+}
