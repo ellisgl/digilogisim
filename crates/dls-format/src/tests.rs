@@ -395,3 +395,18 @@ fn recorded_table_matches_the_hand_written_one() {
     let err = alu.record_truth_table("t").unwrap_err();
     assert!(err.contains("at most 10 can be recorded"), "{err}");
 }
+
+#[test]
+fn tunnel_labels_name_their_nets() {
+    let file =
+        CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sap1/computer.ron")).unwrap();
+    let sim = Simulator::new(file.build().unwrap());
+    let bus = sim.net("BUS").expect("the label names the bus");
+    assert_eq!(sim.net("bus_pull_out"), Some(bus));
+    assert_eq!(sim.net_width(bus), 8);
+    // The tunnel example's "data" label finds the net its tunnels join.
+    let file =
+        CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/tunnel_bus.ron")).unwrap();
+    let sim = Simulator::new(file.build().unwrap());
+    assert_eq!(sim.net("data"), sim.net("src"));
+}

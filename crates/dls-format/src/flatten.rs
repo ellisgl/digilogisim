@@ -38,6 +38,8 @@ struct Flat {
     /// Subcircuit files already read, by the path they were found at: the
     /// canonical path and the file.
     cache: BTreeMap<PathBuf, (PathBuf, Rc<CircuitFile>)>,
+    /// Tunnel labels (with their instance prefix) and a net of each.
+    labels: Vec<(String, usize)>,
 }
 
 impl Flat {
@@ -87,6 +89,10 @@ pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
         if roots[i] != i {
             c.add_alias(&net.name, ids[roots[i]].expect("root net"))?;
         }
+    }
+    // A tunnel's label names its net too, unless a net has that name.
+    for (label, net) in &flat.labels {
+        let _ = c.add_alias(label, ids[roots[*net]].expect("root net"));
     }
     for part in &flat.parts {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
@@ -209,6 +215,7 @@ fn add(
     // Join the nets of tunnels with the same label.
     for (label, ends) in tunnels {
         let (first, width, _) = &ends[0];
+        flat.labels.push((format!("{prefix}{label}"), *first));
         for (net, w, part) in &ends {
             if w != width {
                 return Err(LoadError::Part {
