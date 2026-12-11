@@ -316,6 +316,22 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "6522",
+        category: "Interfaces",
+        description: "6522 VIA: two 8-bit ports with handshake lines, two timers and a shift register",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::Via6522::new(false))),
+    },
+    ChipInfo {
+        name: "W65C22",
+        category: "Interfaces",
+        description: "WDC W65C22S VIA: the 6522 with a push-pull irq_n output",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::Via6522::new(true))),
+    },
+    ChipInfo {
         name: "6850",
         category: "Interfaces",
         description: "6850 ACIA: serial interface for 6800 / 6502 buses; txd and rxd to a serial part",

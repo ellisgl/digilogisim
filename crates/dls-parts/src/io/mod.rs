@@ -3,6 +3,7 @@
 //! [`dls_core::Simulator::component`].
 
 pub mod acia;
+mod bus;
 pub mod char_lcd;
 mod font5x8;
 mod font8x8;
@@ -18,6 +19,7 @@ pub mod oled;
 pub mod serial;
 pub mod speaker;
 pub mod text_screen;
+pub mod via;
 
 pub use acia::{Acia6551, Acia6850};
 pub use char_lcd::CharLcd;
@@ -32,3 +34,4 @@ pub use oled::Oled;
 pub use serial::SerialPort;
 pub use speaker::Speaker;
 pub use text_screen::TextScreen;
+pub use via::Via6522;
