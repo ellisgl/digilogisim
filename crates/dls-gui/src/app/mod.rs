@@ -1,5 +1,6 @@
 //! The editor window: menus, panels and the schematic canvas.
 
+mod breakpoints;
 mod edit;
 mod props;
 mod session;
@@ -47,6 +48,7 @@ pub struct EditorApp {
     last_title: String,
     edit: edit::EditState,
     show_help: bool,
+    show_breakpoints: bool,
     /// The egui context, kept for saving settings.
     ctx: Option<egui::Context>,
     props: props::PropsState,
@@ -91,6 +93,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             show_help: false,
+            show_breakpoints: false,
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
@@ -124,6 +127,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             show_help: false,
+            show_breakpoints: false,
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
@@ -254,15 +258,19 @@ impl EditorApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (new, open, save_as, save, tests) = ctx.input_mut(|i| {
+        let (new, open, save_as, save, tests, breakpoints) = ctx.input_mut(|i| {
             (
                 i.consume_shortcut(&SHORTCUT_NEW),
                 i.consume_shortcut(&SHORTCUT_OPEN),
                 i.consume_shortcut(&SHORTCUT_SAVE_AS),
                 i.consume_shortcut(&SHORTCUT_SAVE),
                 i.consume_shortcut(&testing::SHORTCUT_TESTS),
+                i.consume_shortcut(&breakpoints::SHORTCUT_BREAKPOINTS),
             )
         });
+        if breakpoints {
+            self.toggle_breakpoints();
+        }
         if tests {
             self.toggle_tests();
         }
@@ -513,6 +521,7 @@ impl EditorApp {
         }
         self.help_window(&ctx);
         self.tests_window(&ctx);
+        self.breakpoints_window(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }
@@ -544,6 +553,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),
             ("Ctrl+T", "Show / hide the tests"),
+            ("Ctrl+B", "Show / hide the breakpoints"),
         ],
     ),
     (

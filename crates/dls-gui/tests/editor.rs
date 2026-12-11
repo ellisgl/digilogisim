@@ -436,3 +436,35 @@ fn step_clock_runs_to_each_rising_edge() {
     h.run();
     assert_eq!(count(&h), Some(2));
 }
+
+#[test]
+fn breakpoint_pauses_the_run() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("counter.ron"));
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::B);
+    h.run();
+    h.get_by_label("Add breakpoint").click();
+    h.run();
+    h.get_by_label("Net").click();
+    h.run();
+    h.get_by_label("Net").type_text("count");
+    h.run();
+    h.get_by_label("Value").click();
+    h.run();
+    h.get_by_label("Value").type_text("3");
+    h.run();
+    assert!(h.query_by_label_contains("no net named").is_none());
+    h.get_by_label("Run").click();
+    for _ in 0..200 {
+        h.step();
+        if h.state().net_value("count").and_then(|v| v.to_u64()) == Some(3) {
+            break;
+        }
+    }
+    h.run();
+    assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
+    assert!(h.query_by_label("Run").is_some(), "paused");
+    assert!(h.query_by_label_contains("count changed to").is_some(), "says why it stopped");
+}

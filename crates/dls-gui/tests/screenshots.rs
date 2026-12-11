@@ -66,6 +66,29 @@ fn screenshots() {
         h.get_by_label("PASS  counts to 8").click();
         h.run();
     });
+    // A breakpoint that stopped the 8-bit computer.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("sap1/computer.ron"));
+    shoot("breakpoints_window", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::B);
+        h.run();
+        h.get_by_label("Add breakpoint").click();
+        h.run();
+        h.get_by_label("Net").click();
+        h.run();
+        h.get_by_label("Net").type_text("out");
+        h.get_by_label("Value").click();
+        h.run();
+        h.get_by_label("Value").type_text("1");
+        h.run();
+        h.get_by_label("Add breakpoint").click();
+        h.run();
+        h.get_by_label_contains("Run").click();
+        for _ in 0..600 {
+            h.step();
+        }
+    });
     // The counter after running for a while.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));

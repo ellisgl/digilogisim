@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{Logic, NullObserver, Simulator, Time, Value};
+use dls_core::{Logic, NetId, NullObserver, Observer, Simulator, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
@@ -41,6 +41,35 @@ pub enum Tool {
     Interact,
 }
 
+/// Pauses a run when a net changes, or changes to a value.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Breakpoint {
+    pub net: String,
+    /// The value to wait for; empty for any change.
+    pub value: String,
+    pub enabled: bool,
+}
+
+/// Watches the nets of the enabled breakpoints during a run.
+struct BreakWatch {
+    targets: Vec<(NetId, Option<Value>, usize)>,
+    /// The first breakpoint hit, and when.
+    hit: Option<(usize, Time, Value)>,
+}
+
+impl Observer for BreakWatch {
+    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
+        if self.hit.is_some() {
+            return;
+        }
+        if let Some(&(_, _, i)) =
+            self.targets.iter().find(|(n, v, _)| *n == net && v.as_ref().is_none_or(|v| v == value))
+        {
+            self.hit = Some((i, time, value.clone()));
+        }
+    }
+}
+
 /// The live simulation of the open document.
 pub(super) struct Session {
     sim: Option<Simulator>,
@@ -57,6 +86,7 @@ pub(super) struct Session {
     pub tool: Tool,
     /// A button held down with the mouse.
     held: Option<String>,
+    pub breakpoints: Vec<Breakpoint>,
 }
 
 impl Default for Session {
@@ -71,6 +101,7 @@ impl Default for Session {
             build_error: None,
             tool: Tool::Edit,
             held: None,
+            breakpoints: Vec::new(),
         }
     }
 }
@@ -117,9 +148,51 @@ impl Session {
         self.sim.as_ref().map(Simulator::now)
     }
 
+    /// Why a breakpoint cannot be used, if it cannot: an unknown net or a
+    /// bad value.
+    pub fn breakpoint_problem(&self, bp: &Breakpoint) -> Option<String> {
+        let sim = self.sim.as_ref()?;
+        let Some(net) = sim.net(bp.net.trim()) else {
+            return Some(format!("no net named {:?}", bp.net.trim()));
+        };
+        if bp.value.trim().is_empty() {
+            return None;
+        }
+        Value::parse(&bp.value, sim.net_width(net)).err().map(|e| e.to_string())
+    }
+
+    /// Watches the enabled, usable breakpoints' nets.
+    fn break_watch(&mut self) -> BreakWatch {
+        let mut targets = Vec::new();
+        if let Some(sim) = &mut self.sim {
+            for (i, bp) in self.breakpoints.iter().enumerate().filter(|(_, bp)| bp.enabled) {
+                let Some(net) = sim.net(bp.net.trim()) else { continue };
+                let value = match bp.value.trim() {
+                    "" => None,
+                    text => match Value::parse(text, sim.net_width(net)) {
+                        Ok(v) => Some(v),
+                        Err(_) => continue,
+                    },
+                };
+                sim.watch(net);
+                targets.push((net, value, i));
+            }
+        }
+        BreakWatch { targets, hit: None }
+    }
+
     /// Advances by `dt` seconds of real time at the current speed, within
-    /// the frame budget.
-    pub fn advance(&mut self, dt: f32) -> Result<(), String> {
+    /// the frame budget. Returns a message if a breakpoint stopped the run.
+    pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
+        let mut watch = self.break_watch();
+        self.advance_watched(dt, &mut watch)?;
+        let Some((i, time, value)) = watch.hit else { return Ok(None) };
+        self.running = false;
+        let net = self.breakpoints[i].net.trim();
+        Ok(Some(format!("Stopped at {}: {net} changed to {value}", dls_core::format_time(time))))
+    }
+
+    fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
         let span = (self.speed as f64 * dt.clamp(0.0, 0.1) as f64).round() as Time;
         let target = sim.now().saturating_add(span.max(1));
@@ -129,14 +202,17 @@ impl Session {
         loop {
             match sim.next_event_time() {
                 Some(t) if t <= target => {
-                    sim.step(&mut NullObserver).map_err(|e| e.to_string())?;
+                    sim.step(watch).map_err(|e| e.to_string())?;
+                    if watch.hit.is_some() {
+                        return Ok(());
+                    }
                     steps += 1;
                     if steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET {
                         self.lagging = true;
                         return Ok(());
                     }
                 }
-                _ => return sim.run_until(target, &mut NullObserver).map_err(|e| e.to_string()),
+                _ => return sim.run_until(target, watch).map_err(|e| e.to_string()),
             }
         }
     }
@@ -221,9 +297,13 @@ impl EditorApp {
         self.session.sync(self.doc.file(), self.doc.revision());
         if self.session.running {
             let dt = ctx.input(|i| i.stable_dt);
-            if let Err(e) = self.session.advance(dt) {
-                self.session.running = false;
-                self.set_error(format!("Simulation stopped: {e}"));
+            match self.session.advance(dt) {
+                Ok(None) => {}
+                Ok(Some(msg)) => self.set_status(msg),
+                Err(e) => {
+                    self.session.running = false;
+                    self.set_error(format!("Simulation stopped: {e}"));
+                }
             }
             ctx.request_repaint();
         }
@@ -418,6 +498,9 @@ impl EditorApp {
         ui.separator();
         if ui.add(egui::Button::new("Tests...").shortcut_text("Ctrl+T")).clicked() {
             self.toggle_tests();
+        }
+        if ui.add(egui::Button::new("Breakpoints...").shortcut_text("Ctrl+B")).clicked() {
+            self.toggle_breakpoints();
         }
         ui.separator();
         ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
