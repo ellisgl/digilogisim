@@ -1,0 +1,161 @@
+//! The interface every part implements, built-in or plugin.
+
+use std::borrow::Cow;
+
+use crate::sim::EvalContext;
+use crate::time::Time;
+use crate::value::{Logic, Value};
+
+/// Direction of a pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PinDir {
+    /// Read by the part; a change wakes the part.
+    In,
+    /// Driven by the part.
+    Out,
+    /// Both read and driven (for example a bidirectional data bus).
+    InOut,
+}
+
+/// Drive strength of an output pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Strength {
+    /// A normal output.
+    #[default]
+    Strong,
+    /// A pull-up / pull-down resistor: only takes effect on bits that no
+    /// strong driver is driving.
+    Weak,
+}
+
+/// Description of one pin of a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinSpec {
+    pub name: Cow<'static, str>,
+    pub width: u32,
+    pub dir: PinDir,
+    pub strength: Strength,
+}
+
+impl PinSpec {
+    pub fn input(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::In, strength: Strength::Strong }
+    }
+
+    pub fn output(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Strong }
+    }
+
+    pub fn weak_output(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Weak }
+    }
+
+    pub fn inout(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::InOut, strength: Strength::Strong }
+    }
+
+    /// True if the part reads this pin.
+    pub fn is_input(&self) -> bool {
+        matches!(self.dir, PinDir::In | PinDir::InOut)
+    }
+
+    /// True if the part drives this pin.
+    pub fn is_output(&self) -> bool {
+        matches!(self.dir, PinDir::Out | PinDir::InOut)
+    }
+}
+
+/// How an output responds to input pulses shorter than its delay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum DelayMode {
+    /// Pulses shorter than the delay are swallowed, as in real gates. A new
+    /// output change cancels any change still pending on that output.
+    #[default]
+    Inertial,
+    /// Every change is passed through after the delay, however short the
+    /// pulse (like an ideal delay line).
+    Transport,
+}
+
+/// Propagation delay of a part's outputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct Delay {
+    /// Delay for an output changing to `1`.
+    pub rise: Time,
+    /// Delay for an output changing to `0`.
+    pub fall: Time,
+    pub mode: DelayMode,
+}
+
+impl Delay {
+    pub const ZERO: Delay = Delay { rise: 0, fall: 0, mode: DelayMode::Inertial };
+
+    /// The same inertial delay for rising and falling outputs.
+    pub const fn uniform(t: Time) -> Delay {
+        Delay { rise: t, fall: t, mode: DelayMode::Inertial }
+    }
+
+    /// The delay for an output changing to `value`. Single bits use rise
+    /// or fall; anything else uses the longer of the two.
+    pub fn for_value(&self, value: &Value) -> Time {
+        if value.width() == 1 {
+            match value.get(0) {
+                Logic::One => return self.rise,
+                Logic::Zero => return self.fall,
+                _ => {}
+            }
+        }
+        self.rise.max(self.fall)
+    }
+}
+
+/// A simulated part.
+///
+/// Pins are addressed by their index in [`Component::pins`]. A part reads
+/// its inputs and schedules output changes through the [`EvalContext`] it
+/// is given; it never touches nets directly.
+pub trait Component: Send {
+    /// Short type name used in messages, for example `"and"`.
+    fn type_name(&self) -> &'static str;
+
+    /// The part's pins. Called when the circuit is built, not during
+    /// simulation, so it may allocate.
+    fn pins(&self) -> Vec<PinSpec>;
+
+    /// Delay used unless the circuit overrides it for this instance.
+    fn default_delay(&self) -> Delay {
+        Delay::ZERO
+    }
+
+    /// Called once at time 0, before any events. Defaults to
+    /// [`Component::evaluate`], which suits combinational parts.
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.evaluate(ctx);
+    }
+
+    /// Called when any input changes, or when a wake-up requested with
+    /// [`EvalContext::wake_after`] arrives.
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>);
+
+    /// True if no output depends combinationally on an input (registers,
+    /// flip-flops, clocks). Paths through such parts do not count as
+    /// combinational loops.
+    fn is_sequential(&self) -> bool {
+        false
+    }
+
+    /// True for clock sources. Each clock edge starts a new window for
+    /// oscillation detection.
+    fn is_clock_source(&self) -> bool {
+        false
+    }
+
+    /// For parts whose value is set from outside the circuit (an input
+    /// switch, a test bench): the width of that value.
+    fn external_width(&self) -> Option<u32> {
+        None
+    }
+
+    /// Sets the external value. The part is evaluated right after.
+    fn set_external(&mut self, _value: &Value) {}
+}

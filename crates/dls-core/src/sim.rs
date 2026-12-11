@@ -1,0 +1,776 @@
+//! The event-driven simulation engine.
+//!
+//! # Model
+//!
+//! * Every output pin connected to a net is a *driver*. A net's value is
+//!   the resolution of all its drivers (see [`Value::resolve_assign`]);
+//!   weak drivers (pull-ups) only fill bits left at `Z`.
+//! * A part schedules a driver change with a delay. Pending changes sit in
+//!   a priority queue ordered by time, then by the order they were
+//!   scheduled.
+//! * Time advances to the next pending event. All events at that time are
+//!   processed in *delta cycles*: apply every pending change, re-resolve
+//!   the nets that changed, then evaluate every part that reads those nets.
+//!   Zero-delay changes made during a delta land in the next delta of the
+//!   same timestep.
+//!
+//! # Oscillation detection
+//!
+//! * More than [`SimConfig::max_deltas`] delta cycles in one timestep means
+//!   a zero-delay loop that never settles.
+//! * A net changing more than [`SimConfig::oscillation_limit`] times with no
+//!   clock edge or external input in between means a loop that oscillates
+//!   by itself (for example a ring of inverters).
+
+use std::cmp::Reverse;
+use std::collections::{BinaryHeap, HashMap};
+
+use crate::circuit::{Circuit, NetId, PartId};
+use crate::component::{Component, Delay, DelayMode, Strength};
+use crate::time::{FormatTime, Time};
+use crate::value::Value;
+
+/// Limits for oscillation detection.
+#[derive(Clone, Debug)]
+pub struct SimConfig {
+    /// Maximum delta cycles in a single timestep.
+    pub max_deltas: u32,
+    /// Maximum changes of one net without a clock edge or external input in
+    /// between. `None` disables the check (for circuits with intentional
+    /// free-running oscillators).
+    pub oscillation_limit: Option<u32>,
+}
+
+impl Default for SimConfig {
+    fn default() -> SimConfig {
+        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000) }
+    }
+}
+
+/// An error that stops the simulation.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SimError {
+    #[error(
+        "zero-delay loop did not settle after {deltas} delta cycles at {}; nets still changing: {}",
+        FormatTime(*time), nets.join(", ")
+    )]
+    DeltaLimit { time: Time, deltas: u32, nets: Vec<String> },
+    #[error(
+        "net {net:?} changed {changes} times with no clock edge or input change (at {}); \
+         the circuit is oscillating. Raise or disable the oscillation limit if this is intended",
+        FormatTime(*time)
+    )]
+    Oscillation { time: Time, net: String, changes: u32 },
+    #[error("part {part:?} does not take an external value")]
+    NotAnInput { part: String },
+    #[error("part {part:?} takes a {expected}-bit value, got {got} bit(s)")]
+    InputWidth { part: String, expected: u32, got: u32 },
+    #[error("cannot schedule at {} which is before the current time {}", FormatTime(*at), FormatTime(*now))]
+    InPast { at: Time, now: Time },
+}
+
+/// A non-fatal problem found during simulation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Diagnostic {
+    /// Two strong drivers drove opposite values onto a net.
+    Contention { time: Time, net: String },
+}
+
+impl std::fmt::Display for Diagnostic {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Diagnostic::Contention { time, net } => {
+                write!(f, "{}: contention on net {net:?} (drivers disagree)", FormatTime(*time))
+            }
+        }
+    }
+}
+
+/// Counters for performance measurement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SimStats {
+    /// Events taken from the queue (including cancelled ones).
+    pub events: u64,
+    /// Net value changes.
+    pub net_changes: u64,
+    /// Calls to [`Component::evaluate`].
+    pub evaluations: u64,
+    /// Timesteps processed.
+    pub timesteps: u64,
+}
+
+/// Receives net changes during a run. Only nets marked with
+/// [`Simulator::watch`] are reported.
+pub trait Observer {
+    fn net_changed(&mut self, time: Time, net: NetId, value: &Value);
+}
+
+/// An observer that ignores everything.
+pub struct NullObserver;
+
+impl Observer for NullObserver {
+    fn net_changed(&mut self, _: Time, _: NetId, _: &Value) {}
+}
+
+const NONE: u32 = u32::MAX;
+
+struct NetState {
+    value: Value,
+    /// Range into `net_drivers`.
+    drivers: (u32, u32),
+    /// Range into `net_readers`.
+    readers: (u32, u32),
+    has_weak: bool,
+    dirty: bool,
+    watched: bool,
+    in_contention: bool,
+    /// Oscillation window this net's `changes` counter belongs to.
+    epoch: u64,
+    changes: u32,
+}
+
+struct Driver {
+    net: u32,
+    strength: Strength,
+    /// Value currently applied to the net.
+    value: Value,
+    /// Value the driver will have once pending changes are applied.
+    scheduled: Value,
+    /// Generation counter; bumping it cancels pending inertial changes.
+    generation: u32,
+}
+
+struct PartState {
+    /// Range into `pin_nets` / `pin_drivers`.
+    pins: (u32, u32),
+    delay: Delay,
+    /// Equal to the simulator's stamp when queued for evaluation.
+    queued_stamp: u64,
+    wake: bool,
+}
+
+enum EventKind {
+    Drive { driver: u32, generation: u32, value: Value },
+    Wake { part: u32 },
+    External { part: u32, value: Value },
+}
+
+struct Event {
+    time: Time,
+    seq: u64,
+    kind: EventKind,
+}
+
+impl PartialEq for Event {
+    fn eq(&self, other: &Self) -> bool {
+        (self.time, self.seq) == (other.time, other.seq)
+    }
+}
+impl Eq for Event {}
+impl PartialOrd for Event {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+impl Ord for Event {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        (self.time, self.seq).cmp(&(other.time, other.seq))
+    }
+}
+
+/// The queue and driver state a part may touch while being evaluated.
+struct Scheduler {
+    now: Time,
+    seq: u64,
+    queue: BinaryHeap<Reverse<Event>>,
+    drivers: Vec<Driver>,
+}
+
+impl Scheduler {
+    fn push(&mut self, time: Time, kind: EventKind) {
+        self.seq += 1;
+        self.queue.push(Reverse(Event { time, seq: self.seq, kind }));
+    }
+
+    fn drive(&mut self, driver: u32, value: Value, delay: Time, mode: DelayMode) {
+        let d = &mut self.drivers[driver as usize];
+        assert_eq!(value.width(), d.value.width(), "part drove a value of the wrong width");
+        if value == d.scheduled {
+            return; // already heading there
+        }
+        if mode == DelayMode::Inertial {
+            // Cancel anything pending: a pulse shorter than the delay is
+            // swallowed.
+            d.generation = d.generation.wrapping_add(1);
+            if value == d.value {
+                d.scheduled = value;
+                return;
+            }
+        }
+        d.scheduled = value.clone();
+        let generation = d.generation;
+        let time = self.now + delay;
+        self.push(time, EventKind::Drive { driver, generation, value });
+    }
+}
+
+/// What a part sees while it is being evaluated.
+pub struct EvalContext<'a> {
+    sched: &'a mut Scheduler,
+    nets: &'a [NetState],
+    pin_nets: &'a [u32],
+    pin_drivers: &'a [u32],
+    delay: Delay,
+    part: u32,
+    wake: bool,
+}
+
+impl EvalContext<'_> {
+    /// Current simulation time.
+    pub fn now(&self) -> Time {
+        self.sched.now
+    }
+
+    /// True if this evaluation was caused by a wake-up the part requested.
+    pub fn is_wakeup(&self) -> bool {
+        self.wake
+    }
+
+    /// The current value of the net on input pin `pin`.
+    pub fn input(&self, pin: usize) -> &Value {
+        &self.nets[self.pin_nets[pin] as usize].value
+    }
+
+    /// Changes output `pin` to `value` after the part's propagation delay.
+    pub fn drive(&mut self, pin: usize, value: Value) {
+        let delay = self.delay.for_value(&value);
+        self.drive_after(pin, value, delay);
+    }
+
+    /// Changes output `pin` to `value` after `delay`. A delay of 0 takes
+    /// effect in the next delta cycle.
+    pub fn drive_after(&mut self, pin: usize, value: Value, delay: Time) {
+        let driver = self.pin_drivers[pin];
+        assert_ne!(driver, NONE, "pin {pin} is not an output");
+        self.sched.drive(driver, value, delay, self.delay.mode);
+    }
+
+    /// Asks to be evaluated again after `delay`, with
+    /// [`EvalContext::is_wakeup`] true.
+    pub fn wake_after(&mut self, delay: Time) {
+        let time = self.sched.now + delay;
+        self.sched.push(time, EventKind::Wake { part: self.part });
+    }
+}
+
+/// Groups `(net, item)` pairs by net. Returns each net's range into the
+/// returned item list. Items keep their original order within a net.
+fn group_by_net(net_count: usize, pairs: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec<u32>) {
+    let mut starts = vec![0u32; net_count + 1];
+    for &(net, _) in pairs {
+        starts[net as usize + 1] += 1;
+    }
+    for i in 0..net_count {
+        starts[i + 1] += starts[i];
+    }
+    let mut fill = starts.clone();
+    let mut items = vec![0u32; pairs.len()];
+    for &(net, item) in pairs {
+        items[fill[net as usize] as usize] = item;
+        fill[net as usize] += 1;
+    }
+    let ranges = (0..net_count).map(|i| (starts[i], starts[i + 1])).collect();
+    (ranges, items)
+}
+
+/// A running simulation of a [`Circuit`].
+pub struct Simulator {
+    name: String,
+    net_names: Vec<String>,
+    /// Nets created for unconnected pins; hidden from listings.
+    net_private: Vec<bool>,
+    part_names: Vec<String>,
+    net_index: HashMap<String, NetId>,
+    part_index: HashMap<String, PartId>,
+
+    nets: Vec<NetState>,
+    net_drivers: Vec<u32>,
+    net_readers: Vec<u32>,
+    parts: Vec<PartState>,
+    pin_nets: Vec<u32>,
+    pin_drivers: Vec<u32>,
+    components: Vec<Box<dyn Component>>,
+    sched: Scheduler,
+
+    config: SimConfig,
+    epoch: u64,
+    stamp: u64,
+    dirty: Vec<u32>,
+    eval_queue: Vec<u32>,
+    diagnostics: Vec<Diagnostic>,
+    stats: SimStats,
+}
+
+impl Simulator {
+    /// Builds a simulator and initializes every part at time 0.
+    pub fn new(circuit: Circuit) -> Simulator {
+        Simulator::with_config(circuit, SimConfig::default())
+    }
+
+    pub fn with_config(circuit: Circuit, config: SimConfig) -> Simulator {
+        let Circuit { name, nets: net_defs, parts: part_defs, net_index, part_index } = circuit;
+
+        let mut net_names: Vec<String> = Vec::with_capacity(net_defs.len());
+        let mut net_widths: Vec<u32> = Vec::with_capacity(net_defs.len());
+        for n in net_defs {
+            net_names.push(n.name);
+            net_widths.push(n.width);
+        }
+        let mut net_private = vec![false; net_names.len()];
+
+        let mut drivers: Vec<Driver> = Vec::new();
+        // (net, part) pairs; grouped by net below.
+        let mut reader_pairs: Vec<(u32, u32)> = Vec::new();
+        let mut pin_nets = Vec::new();
+        let mut pin_drivers = Vec::new();
+        let mut parts = Vec::with_capacity(part_defs.len());
+        let mut components = Vec::with_capacity(part_defs.len());
+        let mut part_names = Vec::with_capacity(part_defs.len());
+
+        for (pi, def) in part_defs.into_iter().enumerate() {
+            let start = pin_nets.len() as u32;
+            for (pin, conn) in def.pins.iter().zip(&def.connections) {
+                let net = match conn {
+                    Some(n) => n.0,
+                    None => {
+                        // Give every unconnected pin a private net so parts
+                        // never have to handle "no net".
+                        let id = net_names.len() as u32;
+                        net_names.push(format!("{}.{}", def.name, pin.name));
+                        net_widths.push(pin.width);
+                        net_private.push(true);
+                        id
+                    }
+                };
+                pin_nets.push(net);
+                if pin.is_input() {
+                    reader_pairs.push((net, pi as u32));
+                }
+                if pin.is_output() {
+                    let initial = match pin.strength {
+                        Strength::Strong => Value::x(pin.width),
+                        Strength::Weak => Value::z(pin.width),
+                    };
+                    pin_drivers.push(drivers.len() as u32);
+                    drivers.push(Driver {
+                        net,
+                        strength: pin.strength,
+                        value: initial.clone(),
+                        scheduled: initial,
+                        generation: 0,
+                    });
+                } else {
+                    pin_drivers.push(NONE);
+                }
+            }
+            parts.push(PartState {
+                pins: (start, pin_nets.len() as u32),
+                delay: def.delay,
+                queued_stamp: 0,
+                wake: false,
+            });
+            components.push(def.component);
+            part_names.push(def.name);
+        }
+
+        // Group drivers and readers by net (counting sort, so no
+        // per-net allocations).
+        let net_count = net_names.len();
+        let driver_pairs: Vec<(u32, u32)> =
+            drivers.iter().enumerate().map(|(i, d)| (d.net, i as u32)).collect();
+        let (driver_ranges, net_drivers) = group_by_net(net_count, &driver_pairs);
+        let (reader_ranges, net_readers) = group_by_net(net_count, &reader_pairs);
+        drop(reader_pairs);
+        let mut nets = Vec::with_capacity(net_count);
+        for i in 0..net_count {
+            let (d0, d1) = driver_ranges[i];
+            let has_weak = net_drivers[d0 as usize..d1 as usize]
+                .iter()
+                .any(|&d| drivers[d as usize].strength == Strength::Weak);
+            nets.push(NetState {
+                value: Value::z(net_widths[i]),
+                drivers: driver_ranges[i],
+                readers: reader_ranges[i],
+                has_weak,
+                dirty: false,
+                watched: false,
+                in_contention: false,
+                epoch: 0,
+                changes: 0,
+            });
+        }
+
+        let mut sim = Simulator {
+            name,
+            net_names,
+            net_private,
+            part_names,
+            net_index,
+            part_index,
+            nets,
+            net_drivers,
+            net_readers,
+            parts,
+            pin_nets,
+            pin_drivers,
+            components,
+            sched: Scheduler { now: 0, seq: 0, queue: BinaryHeap::new(), drivers },
+            config,
+            epoch: 1,
+            stamp: 0,
+            dirty: Vec::new(),
+            eval_queue: Vec::new(),
+            diagnostics: Vec::new(),
+            stats: SimStats::default(),
+        };
+
+        // Initial net values from the initial driver values.
+        for n in 0..sim.nets.len() {
+            let (value, _) = sim.resolve(n);
+            sim.nets[n].value = value;
+        }
+        // Initialize parts.
+        for p in 0..sim.parts.len() {
+            sim.call_part(p as u32, false, true);
+        }
+        sim
+    }
+
+    // ---- Queries -------------------------------------------------------
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Current simulation time.
+    pub fn now(&self) -> Time {
+        self.sched.now
+    }
+
+    /// Time of the next pending event, if any.
+    pub fn next_event_time(&self) -> Option<Time> {
+        self.sched.queue.peek().map(|e| e.0.time)
+    }
+
+    pub fn net(&self, name: &str) -> Option<NetId> {
+        self.net_index.get(name).copied()
+    }
+
+    pub fn part(&self, name: &str) -> Option<PartId> {
+        self.part_index.get(name).copied()
+    }
+
+    pub fn net_name(&self, net: NetId) -> &str {
+        &self.net_names[net.index()]
+    }
+
+    pub fn part_name(&self, part: PartId) -> &str {
+        &self.part_names[part.index()]
+    }
+
+    pub fn net_width(&self, net: NetId) -> u32 {
+        self.nets[net.index()].value.width()
+    }
+
+    /// The current value of a net.
+    pub fn value(&self, net: NetId) -> &Value {
+        &self.nets[net.index()].value
+    }
+
+    /// Named nets from the circuit, excluding the private nets created for
+    /// unconnected pins.
+    pub fn nets(&self) -> impl Iterator<Item = NetId> + '_ {
+        (0..self.nets.len()).filter(|&i| !self.net_private[i]).map(|i| NetId(i as u32))
+    }
+
+    pub fn part_count(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// The type name of a part, for example `"and"`.
+    pub fn part_type(&self, part: PartId) -> &'static str {
+        self.components[part.index()].type_name()
+    }
+
+    /// For input parts: the width of the value they take. See
+    /// [`Simulator::set_input`].
+    pub fn input_width(&self, part: PartId) -> Option<u32> {
+        self.components[part.index()].external_width()
+    }
+
+    /// Non-fatal problems found so far.
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
+    pub fn stats(&self) -> SimStats {
+        self.stats
+    }
+
+    pub fn config_mut(&mut self) -> &mut SimConfig {
+        &mut self.config
+    }
+
+    /// Reports changes on `net` to the observer passed to
+    /// [`Simulator::run_until`].
+    pub fn watch(&mut self, net: NetId) {
+        self.nets[net.index()].watched = true;
+    }
+
+    // ---- Stimulus ------------------------------------------------------
+
+    /// Sets the external value of an input part at the current time. It
+    /// takes effect on the next call to a run method.
+    pub fn set_input(&mut self, part: PartId, value: Value) -> Result<(), SimError> {
+        self.schedule_input(part, value, self.sched.now)
+    }
+
+    /// Sets the external value of an input part at time `at`.
+    pub fn schedule_input(&mut self, part: PartId, value: Value, at: Time) -> Result<(), SimError> {
+        let name = || self.part_names[part.index()].clone();
+        let Some(expected) = self.components[part.index()].external_width() else {
+            return Err(SimError::NotAnInput { part: name() });
+        };
+        if expected != value.width() {
+            return Err(SimError::InputWidth { part: name(), expected, got: value.width() });
+        }
+        if at < self.sched.now {
+            return Err(SimError::InPast { at, now: self.sched.now });
+        }
+        self.sched.push(at, EventKind::External { part: part.0, value });
+        Ok(())
+    }
+
+    // ---- Running -------------------------------------------------------
+
+    /// Processes every event up to and including time `end`, then sets the
+    /// current time to `end`.
+    pub fn run_until<O: Observer + ?Sized>(&mut self, end: Time, obs: &mut O) -> Result<(), SimError> {
+        while let Some(t) = self.next_event_time() {
+            if t > end {
+                break;
+            }
+            self.step(obs)?;
+        }
+        self.sched.now = self.sched.now.max(end);
+        Ok(())
+    }
+
+    /// Runs for `duration` from the current time.
+    pub fn run_for<O: Observer + ?Sized>(&mut self, duration: Time, obs: &mut O) -> Result<(), SimError> {
+        self.run_until(self.sched.now + duration, obs)
+    }
+
+    /// Processes every event at the next pending time (all its delta
+    /// cycles). Returns false if no events were pending.
+    pub fn step<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
+        let Some(t) = self.next_event_time() else { return Ok(false) };
+        self.sched.now = t;
+        self.stats.timesteps += 1;
+        let mut deltas = 0;
+        while self.next_event_time() == Some(t) {
+            deltas += 1;
+            if deltas > self.config.max_deltas {
+                return Err(self.delta_limit_error(t, deltas - 1));
+            }
+            self.delta(t, obs)?;
+        }
+        Ok(true)
+    }
+
+    fn delta<O: Observer + ?Sized>(&mut self, t: Time, obs: &mut O) -> Result<(), SimError> {
+        self.stamp += 1;
+
+        // 1. Apply every event at this time.
+        while let Some(Reverse(ev)) = self.sched.queue.peek() {
+            if ev.time != t {
+                break;
+            }
+            let Reverse(ev) = self.sched.queue.pop().unwrap();
+            self.stats.events += 1;
+            match ev.kind {
+                EventKind::Drive { driver, generation, value } => {
+                    let d = &mut self.sched.drivers[driver as usize];
+                    if d.generation != generation {
+                        continue; // cancelled by a later inertial change
+                    }
+                    d.value = value;
+                    let net = d.net;
+                    let n = &mut self.nets[net as usize];
+                    if !n.dirty {
+                        n.dirty = true;
+                        self.dirty.push(net);
+                    }
+                }
+                EventKind::Wake { part } => {
+                    if self.components[part as usize].is_clock_source() {
+                        self.epoch += 1;
+                    }
+                    self.parts[part as usize].wake = true;
+                    self.queue_eval(part);
+                }
+                EventKind::External { part, value } => {
+                    self.epoch += 1;
+                    self.components[part as usize].set_external(&value);
+                    self.queue_eval(part);
+                }
+            }
+        }
+
+        // 2. Re-resolve changed nets and queue their readers.
+        let mut dirty = std::mem::take(&mut self.dirty);
+        for &net in &dirty {
+            let n = net as usize;
+            self.nets[n].dirty = false;
+            let (value, contention) = self.resolve(n);
+            if contention && !self.nets[n].in_contention {
+                self.diagnostics.push(Diagnostic::Contention { time: t, net: self.net_names[n].clone() });
+            }
+            self.nets[n].in_contention = contention;
+            if value == self.nets[n].value {
+                continue;
+            }
+            self.stats.net_changes += 1;
+            let state = &mut self.nets[n];
+            state.value = value;
+            if state.epoch != self.epoch {
+                state.epoch = self.epoch;
+                state.changes = 0;
+            }
+            state.changes += 1;
+            if let Some(limit) = self.config.oscillation_limit
+                && state.changes > limit
+            {
+                return Err(SimError::Oscillation {
+                    time: t,
+                    net: self.net_names[n].clone(),
+                    changes: state.changes,
+                });
+            }
+            if state.watched {
+                obs.net_changed(t, NetId(net), &state.value);
+            }
+            let (r0, r1) = state.readers;
+            for i in r0..r1 {
+                let reader = self.net_readers[i as usize];
+                self.queue_eval(reader);
+            }
+        }
+        dirty.clear();
+        self.dirty = dirty;
+
+        // 3. Evaluate.
+        let mut queue = std::mem::take(&mut self.eval_queue);
+        for &part in &queue {
+            let wake = std::mem::take(&mut self.parts[part as usize].wake);
+            self.call_part(part, wake, false);
+        }
+        queue.clear();
+        self.eval_queue = queue;
+        Ok(())
+    }
+
+    fn queue_eval(&mut self, part: u32) {
+        let p = &mut self.parts[part as usize];
+        if p.queued_stamp != self.stamp {
+            p.queued_stamp = self.stamp;
+            self.eval_queue.push(part);
+        }
+    }
+
+    fn call_part(&mut self, part: u32, wake: bool, init: bool) {
+        let p = &self.parts[part as usize];
+        let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
+        let mut ctx = EvalContext {
+            sched: &mut self.sched,
+            nets: &self.nets,
+            pin_nets: &self.pin_nets[s..e],
+            pin_drivers: &self.pin_drivers[s..e],
+            delay: p.delay,
+            part,
+            wake,
+        };
+        let component = &mut self.components[part as usize];
+        if init {
+            component.init(&mut ctx);
+        } else {
+            self.stats.evaluations += 1;
+            component.evaluate(&mut ctx);
+        }
+    }
+
+    /// Resolves all drivers of net `n`. Returns the value and whether
+    /// strong drivers disagreed.
+    fn resolve(&self, n: usize) -> (Value, bool) {
+        let net = &self.nets[n];
+        let drivers = &self.net_drivers[net.drivers.0 as usize..net.drivers.1 as usize];
+        let all = &self.sched.drivers;
+        // Fast path: a single strong driver.
+        if let [d] = drivers
+            && all[*d as usize].strength == Strength::Strong
+        {
+            return (all[*d as usize].value.clone(), false);
+        }
+        let mut contention = false;
+        let mut strong: Option<Value> = None;
+        for &d in drivers {
+            let d = &all[d as usize];
+            if d.strength == Strength::Strong {
+                match &mut strong {
+                    None => strong = Some(d.value.clone()),
+                    Some(acc) => contention |= acc.resolve_assign(&d.value),
+                }
+            }
+        }
+        let mut value = strong.unwrap_or_else(|| Value::z(net.value.width()));
+        if net.has_weak && value.has_z() {
+            let mut weak: Option<Value> = None;
+            for &d in drivers {
+                let d = &all[d as usize];
+                if d.strength == Strength::Weak {
+                    match &mut weak {
+                        None => weak = Some(d.value.clone()),
+                        Some(acc) => {
+                            acc.resolve_assign(&d.value);
+                        }
+                    }
+                }
+            }
+            if let Some(w) = weak {
+                value.fill_z_from(&w);
+            }
+        }
+        (value, contention)
+    }
+
+    fn delta_limit_error(&self, time: Time, deltas: u32) -> SimError {
+        // Nets with changes waiting in the queue are the ones still moving.
+        let mut nets: Vec<String> = self
+            .sched
+            .queue
+            .iter()
+            .filter(|e| e.0.time == time)
+            .filter_map(|e| match &e.0.kind {
+                EventKind::Drive { driver, .. } => {
+                    let net = self.sched.drivers[*driver as usize].net as usize;
+                    Some(self.net_names[net].clone())
+                }
+                _ => None,
+            })
+            .collect();
+        nets.sort();
+        nets.dedup();
+        nets.truncate(10);
+        SimError::DeltaLimit { time, deltas, nets }
+    }
+}
