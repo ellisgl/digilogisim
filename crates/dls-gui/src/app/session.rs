@@ -15,7 +15,7 @@ use crate::waves::Waves;
 /// Simulated time per real second.
 pub(super) const SPEEDS: &[(Time, &str)] = &[
     (dls_core::US, "1 us/s"),
-    (10 * dls_core::US, "10 us/s"),
+    (10 * dls_core::US, "10us/s"),
     (100 * dls_core::US, "100 us/s"),
     (dls_core::MS, "1 ms/s"),
     (10 * dls_core::MS, "10 ms/s"),
@@ -31,6 +31,13 @@ const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
 
 /// Wall-clock time the simulation may use per frame.
 const FRAME_BUDGET: Duration = Duration::from_millis(12);
+
+/// The most real time, in seconds, one frame simulates, including time
+/// owed by earlier slow frames.
+const MAX_BEHIND: f64 = 0.1;
+
+/// How often the measured speed is updated.
+const RATE_WINDOW: Duration = Duration::from_millis(500);
 
 /// Which mouse tool the canvas uses.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -97,6 +104,14 @@ pub(super) struct Session {
     pub speed: Time,
     /// Set when the last frame could not keep up with the speed.
     pub lagging: bool,
+    /// Simulated time owed from earlier frames that ran out of budget.
+    behind: Time,
+    /// Wall-clock time of the last frame that ran the simulation.
+    last_frame: Option<Instant>,
+    /// Start of the current speed measurement: wall clock and sim time.
+    rate_mark: Option<(Instant, Time)>,
+    /// Measured speed, in simulated seconds per real second.
+    pub rate: Option<f64>,
     /// Why the circuit cannot be simulated, if it cannot.
     pub build_error: Option<String>,
     pub tool: Tool,
@@ -117,6 +132,10 @@ impl Default for Session {
             running: false,
             speed: 10 * dls_core::US,
             lagging: false,
+            behind: 0,
+            last_frame: None,
+            rate_mark: None,
+            rate: None,
             build_error: None,
             tool: Tool::Edit,
             held: None,
@@ -226,8 +245,14 @@ impl Session {
 
     fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
-        let span = (self.speed as f64 * dt.clamp(0.0, 0.1) as f64).round() as Time;
-        let target = sim.now().saturating_add(span.max(1));
+        let span = (self.speed as f64 * (dt as f64).clamp(0.0, MAX_BEHIND)).round() as Time;
+        // Catch up on time owed by slow frames, but never by more than
+        // MAX_BEHIND seconds' worth: past that, the run falls behind the
+        // wall clock instead of trying to catch up forever.
+        let cap = (self.speed as f64 * MAX_BEHIND).round() as Time;
+        let due = span.saturating_add(self.behind).min(cap.max(1));
+        let target = sim.now().saturating_add(due.max(1));
+        self.behind = 0;
         let start = Instant::now();
         let mut steps = 0u32;
         self.lagging = false;
@@ -242,6 +267,7 @@ impl Session {
                     steps += 1;
                     if steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET {
                         self.lagging = true;
+                        self.behind = target - sim.now();
                         return Ok(());
                     }
                 }
@@ -250,6 +276,20 @@ impl Session {
                     return sim.run_until(target, &mut rec).map_err(|e| e.to_string());
                 }
             }
+        }
+    }
+
+    /// Updates [`Session::rate`] about twice a second while running.
+    fn measure_rate(&mut self, now: Instant) {
+        let Some(sim_now) = self.now() else { return };
+        match self.rate_mark {
+            Some((wall, sim_then)) if now.duration_since(wall) >= RATE_WINDOW => {
+                let secs = now.duration_since(wall).as_secs_f64();
+                self.rate = Some(sim_now.saturating_sub(sim_then) as f64 / dls_core::SEC as f64 / secs);
+                self.rate_mark = Some((now, sim_now));
+            }
+            Some(_) => {}
+            None => self.rate_mark = Some((now, sim_now)),
         }
     }
 
@@ -338,6 +378,13 @@ fn input_width(kind: &PartKind) -> Option<u32> {
     }
 }
 
+/// The measured speed, as simulated time per second, and as a multiple
+/// of real time when near or above it.
+fn rate_text(rate: f64) -> String {
+    let per_sec = dls_core::format_time((rate * dls_core::SEC as f64).round() as Time);
+    if rate >= 0.01 { format!("{per_sec}/s ({rate:.2}x real time)") } else { format!("{per_sec}/s") }
+}
+
 /// A switch's or button's value before the user touches it.
 fn initial_input(kind: &PartKind) -> Value {
     match kind {
@@ -353,7 +400,12 @@ impl EditorApp {
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
         self.session.sync(self.doc.file(), self.doc.revision());
         if self.session.running {
-            let dt = ctx.input(|i| i.stable_dt);
+            let now = Instant::now();
+            let dt = match self.session.last_frame {
+                Some(last) => now.duration_since(last).as_secs_f32(),
+                None => ctx.input(|i| i.stable_dt),
+            };
+            self.session.last_frame = Some(now);
             match self.session.advance(dt) {
                 Ok(None) => {}
                 Ok(Some(msg)) => self.set_status(msg),
@@ -362,8 +414,14 @@ impl EditorApp {
                     self.set_error(format!("Simulation stopped: {e}"));
                 }
             }
+            self.session.measure_rate(now);
             self.play_sound();
             ctx.request_repaint();
+        } else {
+            self.session.last_frame = None;
+            self.session.rate_mark = None;
+            self.session.rate = None;
+            self.session.behind = 0;
         }
     }
 
@@ -558,8 +616,13 @@ impl EditorApp {
                 }
                 (None, Some(t)) => {
                     ui.monospace(format!("t = {}", dls_core::format_time(t)));
-                    if self.session.running && self.session.lagging {
-                        ui.weak("(slower than set: circuit too busy)");
+                    if self.session.running {
+                        if let Some(rate) = self.session.rate {
+                            ui.monospace(rate_text(rate)).on_hover_text("Simulated time per real second");
+                        }
+                        if self.session.lagging {
+                            ui.weak("(slower than set: circuit too busy)");
+                        }
                     }
                 }
                 (None, None) => {}
@@ -630,6 +693,36 @@ mod tests {
         assert_eq!(s.now(), Some(start + 10 * dls_core::US));
         let q = s.net_value("count").cloned();
         assert!(q.is_some_and(|v| v.is_known()), "counter is counting");
+    }
+
+    #[test]
+    fn measures_the_speed_it_reaches() {
+        let mut s = Session::default();
+        s.sync(&counter(), 1);
+        let t0 = Instant::now();
+        s.measure_rate(t0);
+        assert_eq!(s.rate, None, "needs a window first");
+        s.run_for(250 * dls_core::MS).unwrap();
+        s.measure_rate(t0 + Duration::from_millis(500));
+        let rate = s.rate.unwrap();
+        assert!((rate - 0.5).abs() < 0.01, "{rate}");
+        assert_eq!(rate_text(0.5), "500ms/s (0.50x real time)");
+        assert_eq!(rate_text(0.000_01), "10us/s");
+    }
+
+    #[test]
+    fn owed_time_is_caught_up_but_capped() {
+        let mut s = Session::default();
+        s.sync(&counter(), 1);
+        s.speed = dls_core::MS;
+        let start = s.now().unwrap();
+        s.behind = 20 * dls_core::US;
+        s.advance(0.01).unwrap();
+        assert_eq!(s.now(), Some(start + 30 * dls_core::US), "10 us for the frame plus 20 owed");
+        let mid = s.now().unwrap();
+        s.behind = dls_core::SEC;
+        s.advance(0.01).unwrap();
+        assert_eq!(s.now(), Some(mid + 100 * dls_core::US), "at most 0.1 s of real time");
     }
 
     #[test]
