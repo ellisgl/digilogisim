@@ -117,82 +117,6 @@ fn type_label(kind: &PartKind) -> &'static str {
     }
 }
 
-/// The width parameter, for kinds that have one.
-pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
-    use PartKind::*;
-    match kind {
-        And { width, .. }
-        | Or { width, .. }
-        | Xor { width, .. }
-        | Nand { width, .. }
-        | Nor { width, .. }
-        | Xnor { width, .. }
-        | Not { width }
-        | Buffer { width }
-        | TriState { width }
-        | Constant { width, .. }
-        | Input { width, .. }
-        | PullUp { width }
-        | PullDown { width }
-        | Adder { width }
-        | Register { width, .. }
-        | Counter { width, .. }
-        | Mux { width, .. }
-        | Comparator { width }
-        | Alu { width }
-        | Rom { data_width: width, .. }
-        | Port { width, .. }
-        | Tunnel { width, .. }
-        | Ram { data_width: width, .. }
-        | Probe { width } => Some(width),
-        Button
-        | Clock { .. }
-        | Led
-        | DFlipFlop { .. }
-        | TFlipFlop { .. }
-        | JkFlipFlop { .. }
-        | DLatch
-        | SrLatch
-        | Decoder { .. }
-        | Encoder { .. }
-        | Split { .. }
-        | Merge { .. }
-        | Subcircuit { .. } => None,
-    }
-}
-
-/// The number of address bits, for memories.
-pub(super) fn addr_width_mut(kind: &mut PartKind) -> Option<&mut u32> {
-    match kind {
-        PartKind::Rom { addr_width, .. } | PartKind::Ram { addr_width, .. } => Some(addr_width),
-        _ => None,
-    }
-}
-
-/// The number of select bits, for multiplexers and decoders.
-pub(super) fn select_mut(kind: &mut PartKind) -> Option<&mut u32> {
-    match kind {
-        PartKind::Mux { select, .. } | PartKind::Decoder { select } | PartKind::Encoder { select } => {
-            Some(select)
-        }
-        _ => None,
-    }
-}
-
-/// The number of gate inputs, for gates.
-pub(super) fn inputs_mut(kind: &mut PartKind) -> Option<&mut usize> {
-    use PartKind::*;
-    match kind {
-        And { inputs, .. }
-        | Or { inputs, .. }
-        | Xor { inputs, .. }
-        | Nand { inputs, .. }
-        | Nor { inputs, .. }
-        | Xnor { inputs, .. } => Some(inputs),
-        _ => None,
-    }
-}
-
 /// The parameter text fields a kind has (besides name and delay).
 fn kind_fields(kind: &PartKind) -> &'static [Field] {
     match kind {
@@ -371,7 +295,7 @@ impl EditorApp {
             }
 
             let mut kind = entry.kind.clone();
-            if let Some(width) = width_mut(&mut kind) {
+            if let Some(width) = kind.width_mut() {
                 let label = ui.label("Width");
                 let r = ui.add(egui::DragValue::new(width).range(1..=4096).speed(0.1)).labelled_by(label.id);
                 ui.end_row();
@@ -380,7 +304,7 @@ impl EditorApp {
                 }
             }
             let mut kind = entry.kind.clone();
-            if let Some(addr) = addr_width_mut(&mut kind) {
+            if let Some(addr) = kind.addr_width_mut() {
                 let label = ui.label("Address bits");
                 let r = ui
                     .add(egui::DragValue::new(addr).range(1..=dls_format::MAX_ADDR_WIDTH).speed(0.05))
@@ -391,7 +315,7 @@ impl EditorApp {
                 }
             }
             let mut kind = entry.kind.clone();
-            if let Some(select) = select_mut(&mut kind) {
+            if let Some(select) = kind.select_mut() {
                 let label = ui.label("Select bits");
                 let r = ui.add(egui::DragValue::new(select).range(1..=8).speed(0.05)).labelled_by(label.id);
                 ui.end_row();
@@ -400,7 +324,7 @@ impl EditorApp {
                 }
             }
             let mut kind = entry.kind.clone();
-            if let Some(inputs) = inputs_mut(&mut kind) {
+            if let Some(inputs) = kind.inputs_mut() {
                 let label = ui.label("Inputs");
                 let r = ui.add(egui::DragValue::new(inputs).range(2..=32).speed(0.1)).labelled_by(label.id);
                 ui.end_row();

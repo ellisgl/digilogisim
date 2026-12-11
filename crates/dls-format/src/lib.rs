@@ -514,6 +514,82 @@ fn flip_flop(
 }
 
 impl PartKind {
+    /// The width parameter, for kinds that have one.
+    pub fn width_mut(&mut self) -> Option<&mut u32> {
+        use PartKind::*;
+        match self {
+            And { width, .. }
+            | Or { width, .. }
+            | Xor { width, .. }
+            | Nand { width, .. }
+            | Nor { width, .. }
+            | Xnor { width, .. }
+            | Not { width }
+            | Buffer { width }
+            | TriState { width }
+            | Constant { width, .. }
+            | Input { width, .. }
+            | PullUp { width }
+            | PullDown { width }
+            | Adder { width }
+            | Register { width, .. }
+            | Counter { width, .. }
+            | Mux { width, .. }
+            | Comparator { width }
+            | Alu { width }
+            | Rom { data_width: width, .. }
+            | Port { width, .. }
+            | Tunnel { width, .. }
+            | Ram { data_width: width, .. }
+            | Probe { width } => Some(width),
+            Button
+            | Clock { .. }
+            | Led
+            | DFlipFlop { .. }
+            | TFlipFlop { .. }
+            | JkFlipFlop { .. }
+            | DLatch
+            | SrLatch
+            | Decoder { .. }
+            | Encoder { .. }
+            | Split { .. }
+            | Merge { .. }
+            | Subcircuit { .. } => None,
+        }
+    }
+
+    /// The number of address bits, for memories.
+    pub fn addr_width_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            PartKind::Rom { addr_width, .. } | PartKind::Ram { addr_width, .. } => Some(addr_width),
+            _ => None,
+        }
+    }
+
+    /// The number of select bits, for multiplexers and decoders.
+    pub fn select_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            PartKind::Mux { select, .. } | PartKind::Decoder { select } | PartKind::Encoder { select } => {
+                Some(select)
+            }
+            _ => None,
+        }
+    }
+
+    /// The number of gate inputs, for gates.
+    pub fn inputs_mut(&mut self) -> Option<&mut usize> {
+        use PartKind::*;
+        match self {
+            And { inputs, .. }
+            | Or { inputs, .. }
+            | Xor { inputs, .. }
+            | Nand { inputs, .. }
+            | Nor { inputs, .. }
+            | Xnor { inputs, .. } => Some(inputs),
+            _ => None,
+        }
+    }
+
     /// For a subcircuit: reads its ports from the file, relative to `dir`
     /// (on failure it is left with none). Other kinds are unchanged.
     pub fn resolve_ports(&mut self, dir: &Path) -> Result<(), String> {
