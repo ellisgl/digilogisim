@@ -547,34 +547,26 @@ impl Scene<'_> {
         (cols, rows): (usize, usize),
         (dots, ink, paper, backlight): (Vec<bool>, u32, u32, bool),
     ) {
-        use crate::symbol::{LCD_CELL, LCD_DOT, LCD_LEFT};
+        use crate::symbol::{LCD_DOT, LCD_LEFT};
         let paper = if backlight { rgb(paper) } else { rgb(paper).gamma_multiply(0.45).to_opaque() };
         let ink = rgb(ink);
         // An unlit dot shows faintly, as on a real panel.
         let faint = paper.lerp_to_gamma(ink, 0.1);
-        let (w, h) = (cols as f32 * LCD_CELL.0, rows as f32 * LCD_CELL.1);
-        let x0 = LCD_LEFT + (local.w - LCD_LEFT - 0.5 - w) / 2.0;
-        let y0 = (local.h - h) / 2.0;
-        let glass =
-            Rect::from_two_pos(local.to_screen(x0 - LCD_DOT, y0 - LCD_DOT), local.to_screen(x0 + w, y0 + h));
-        painter.rect_filled(glass, self.px(0.15), paper);
-        // Zoomed in, dots on whole pixels with a one-pixel gap, so every
-        // dot looks the same; too small for that, smooth dots almost
-        // touching, which read better.
-        let pitch = self.px(LCD_DOT);
-        let snap = pitch >= 5.0;
-        let size = Vec2::splat(if snap { pitch.floor() - 1.0 } else { pitch * 0.9 });
+        // Five dots and a gap across a character, eight and a gap down.
+        let (nx, ny) = (cols * 6 - 1, rows * 9 - 1);
+        let center = (LCD_LEFT + (local.w - LCD_LEFT - 0.5) / 2.0, local.h / 2.0);
+        let room = (self.px(local.w - LCD_LEFT - 0.5), self.px(local.h - 0.5));
+        let grid = DotGrid::new(local, center, (nx, ny), self.px(LCD_DOT), (1.0, room));
+        painter.rect_filled(grid.area(1.0), self.px(0.15), paper);
         let width = cols * 5;
+        let mut mesh = egui::Mesh::default();
         for r in 0..rows * 8 {
             for c in 0..width {
                 let dark = dots.get(r * width + c).copied().unwrap_or(false);
-                let x = x0 + (c / 5) as f32 * LCD_CELL.0 + (c % 5) as f32 * LCD_DOT;
-                let y = y0 + (r / 8) as f32 * LCD_CELL.1 + (r % 8) as f32 * LCD_DOT;
-                let at = local.to_screen(x + LCD_DOT / 2.0, y + LCD_DOT / 2.0);
-                let min = if snap { (at - size / 2.0).round() } else { at - size / 2.0 };
-                painter.rect_filled(Rect::from_min_size(min, size), 0.0, if dark { ink } else { faint });
+                grid.dot(&mut mesh, c / 5 * 6 + c % 5, r / 8 * 9 + r % 8, if dark { ink } else { faint });
             }
         }
+        painter.add(mesh);
     }
 
     /// A graphic panel with its lit pixels.
@@ -586,26 +578,20 @@ impl Scene<'_> {
         (lit, colors, back): (Vec<bool>, Vec<u32>, u32),
     ) {
         use crate::symbol::LCD_LEFT;
-        let (w, h) = (width as f32 * dot, height as f32 * dot);
-        let x0 = LCD_LEFT + (local.w - LCD_LEFT - 0.5 - w) / 2.0;
-        let y0 = (local.h - h) / 2.0;
-        let margin = dot * 2.0;
-        let panel = Rect::from_two_pos(
-            local.to_screen(x0 - margin, y0 - margin),
-            local.to_screen(x0 + w + margin, y0 + h + margin),
-        );
-        painter.rect_filled(panel, self.px(0.1), rgb(back));
-        let pitch = self.px(dot);
-        let size = Vec2::splat((pitch * 0.9).max(1.0));
+        let center = (LCD_LEFT + (local.w - LCD_LEFT - 0.5) / 2.0, local.h / 2.0);
+        let room = (self.px(local.w - LCD_LEFT - 0.5), self.px(local.h - 0.5));
+        let grid = DotGrid::new(local, center, (width, height), self.px(dot), (2.0, room));
+        painter.rect_filled(grid.area(2.0), self.px(0.1), rgb(back));
+        let mut mesh = egui::Mesh::default();
         for y in 0..height {
             let color = rgb(colors.get(y).copied().unwrap_or(0xffffff));
             for x in 0..width {
                 if lit.get(y * width + x).copied().unwrap_or(false) {
-                    let at = local.to_screen(x0 + (x as f32 + 0.5) * dot, y0 + (y as f32 + 0.5) * dot);
-                    painter.rect_filled(Rect::from_center_size(at, size), 0.0, color);
+                    grid.dot(&mut mesh, x, y, color);
                 }
             }
         }
+        painter.add(mesh);
     }
 
     /// The parts of a chip package that are not wired pins: the notch at
@@ -716,6 +702,62 @@ enum LineStyle {
     Solid,
     Dashed,
     Dotted,
+}
+
+/// The dots of a display panel on whole screen pixels: every dot the
+/// same size with the same gap, so the picture stays sharp at any zoom.
+struct DotGrid {
+    /// The screen corner of the first dot.
+    origin: Pos2,
+    /// One dot pitch across and down the panel, on screen.
+    across: Vec2,
+    down: Vec2,
+    /// How much of the pitch a dot fills.
+    fill: f32,
+    count: (usize, usize),
+}
+
+impl DotGrid {
+    /// `count` dots centered on `center` (in part units), `pitch` screen
+    /// pixels apart, rounded to whole pixels: to the nearest if the dots
+    /// with `margin` dots round them still fit `room` (in screen pixels),
+    /// else down.
+    fn new(
+        local: &LocalFrame,
+        center: (f32, f32),
+        count: (usize, usize),
+        pitch: f32,
+        (margin, room): (f32, (f32, f32)),
+    ) -> DotGrid {
+        let fits = (room.0 / (count.0 as f32 + 2.0 * margin)).min(room.1 / (count.1 as f32 + 2.0 * margin));
+        let pitch = pitch.round().min(fits.floor()).max(1.0);
+        let at = local.to_screen(center.0, center.1);
+        let across = (local.to_screen(center.0 + 1.0, center.1) - at).normalized() * pitch;
+        let down = (local.to_screen(center.0, center.1 + 1.0) - at).normalized() * pitch;
+        let origin = (at - across * count.0 as f32 / 2.0 - down * count.1 as f32 / 2.0).round();
+        // A one-pixel gap once dots are big enough to keep their shape.
+        let fill = if pitch >= 3.0 { (pitch - 1.0) / pitch } else { 1.0 };
+        DotGrid { origin, across, down, fill, count }
+    }
+
+    /// Adds dot `x`, `y` to `mesh`. A mesh is not anti-aliased, so even a
+    /// one-pixel dot shows at full strength.
+    fn dot(&self, mesh: &mut egui::Mesh, x: usize, y: usize, color: Color32) {
+        let corner = self.origin + self.across * x as f32 + self.down * y as f32;
+        mesh.add_colored_rect(
+            Rect::from_two_pos(corner, corner + (self.across + self.down) * self.fill),
+            color,
+        );
+    }
+
+    /// The panel behind the dots, with a margin of `margin` dots.
+    fn area(&self, margin: f32) -> Rect {
+        let (w, h) = (self.count.0 as f32, self.count.1 as f32);
+        Rect::from_two_pos(
+            self.origin - (self.across + self.down) * margin,
+            self.origin + self.across * (w + margin) + self.down * (h + margin),
+        )
+    }
 }
 
 /// A part's unrotated drawing frame: local coordinates (0..w, 0..h) are
