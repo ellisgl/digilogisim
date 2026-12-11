@@ -56,12 +56,12 @@ The foundation. No GUI.
 
 ## M2: Building real circuits
 
-- [ ] Subcircuits / hierarchy, with instance paths in errors and probes
+- [x] Subcircuits / hierarchy, with instance paths in errors and probes
 - [ ] Parameterized subcircuits (width, delay)
-- [ ] Buses, splitters / mergers, tunnels / labels
-- [ ] Flip-flops (D, JK, T, SR), latches, registers, counters
-- [ ] Muxes, decoders, encoders, adders, comparators, ALU
-- [ ] RAM, ROM and EEPROM with hex / binary image loading
+- [x] Buses, splitters / mergers, tunnels / labels
+- [x] Flip-flops (D, JK, T, SR), latches, registers, counters
+- [x] Muxes, decoders, encoders, adders, comparators, ALU
+- [x] RAM, ROM and EEPROM with hex / binary image loading
 - [ ] Probes and waveform viewer
 - [ ] Breakpoints on signal conditions; step by clock edge
 - [ ] Test vectors / truth-table tests, runnable from the GUI and the CLI
