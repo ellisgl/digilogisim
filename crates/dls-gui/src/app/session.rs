@@ -476,7 +476,9 @@ impl EditorApp {
 
     /// Queues the sound the circuit's speakers made since the last frame.
     fn play_sound(&mut self) {
-        let has_speakers = self.session.sim().is_some_and(|s| !s.parts_of_type("speaker").is_empty());
+        let has_speakers = self.session.sim().is_some_and(|s| {
+            !s.parts_of_type("speaker").is_empty() || !s.parts_of_type("midi_out").is_empty()
+        });
         if !self.session.sound || !has_speakers {
             return;
         }
@@ -499,6 +501,15 @@ impl EditorApp {
             {
                 samples.clear();
                 speaker.render(now, audio.rate(), &mut samples);
+                crate::audio::mix(&mut mixed, &samples);
+            }
+        }
+        for id in sim.parts_of_type("midi_out") {
+            if let Some(synth) =
+                sim.component_mut(id).and_then(|c| c.downcast_mut::<dls_parts::io::MidiOut>())
+            {
+                samples.clear();
+                synth.render(now, audio.rate(), &mut samples);
                 crate::audio::mix(&mut mixed, &samples);
             }
         }
@@ -744,7 +755,8 @@ impl EditorApp {
         if ui.add(egui::Button::new("Breakpoints...").shortcut_text("Ctrl+B")).clicked() {
             self.toggle_breakpoints();
         }
-        ui.checkbox(&mut self.session.sound, "Sound").on_hover_text("Play the circuit's speakers");
+        ui.checkbox(&mut self.session.sound, "Sound")
+            .on_hover_text("Play the circuit's speakers and MIDI instruments");
         ui.separator();
         ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
         ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");

@@ -2,6 +2,7 @@
 
 mod breakpoints;
 mod edit;
+mod midi;
 mod props;
 mod screens;
 mod serial;
@@ -60,6 +61,7 @@ pub struct EditorApp {
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
     terminals: serial::Terminals,
+    midi: midi::MidiWindows,
     /// Sound output, opened when a running circuit has a speaker.
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
@@ -111,6 +113,7 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            midi: midi::MidiWindows::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -150,6 +153,7 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            midi: midi::MidiWindows::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -373,6 +377,13 @@ impl EditorApp {
                 {
                     self.show_terminals();
                 }
+                if ui
+                    .button("Show MIDI windows")
+                    .on_hover_text("Reopen closed MIDI keyboard and log windows")
+                    .clicked()
+                {
+                    self.show_midi();
+                }
                 ui.separator();
                 ui.label("Theme");
                 for t in ThemeChoice::ALL {
@@ -576,6 +587,7 @@ impl EditorApp {
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
+        self.midi_windows(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }

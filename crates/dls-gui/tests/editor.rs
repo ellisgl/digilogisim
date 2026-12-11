@@ -562,3 +562,31 @@ fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     h.run();
     assert_eq!(h.state().terminal_text("port").as_deref(), Some("Echo!"));
 }
+
+#[test]
+fn a_midi_keyboard_window_plays_into_the_circuit() {
+    let mut h = harness();
+    let path = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/midi.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = h.get_by_label("Click or drag on the keys; click to play from the computer keyboard.").rect();
+    // The lowest C: the left of the keys, low down where the black keys
+    // end.
+    let at = hint.left_top() + eframe::egui::vec2(8.0, -15.0);
+    press(&mut h, at, true);
+    h.state_mut().run_for(2 * dls_core::MS).unwrap();
+    h.run();
+    press(&mut h, at, false);
+    h.run();
+    h.state_mut().run_for(2 * dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(h.state().midi_log("instrument"), ["ch1 note on C4 100", "ch1 note off C4"]);
+    // From the computer keyboard: with A as C, D is E.
+    h.get_by_label("Keys A to ; play white notes, W E T Y U O P black ones.");
+    h.key_press(Key::D);
+    h.run();
+    h.state_mut().run_for(3 * dls_core::MS).unwrap();
+    h.run();
+    let log = h.state().midi_log("instrument");
+    assert_eq!(log[2..], ["ch1 note on E4 100", "ch1 note off E4"]);
+}

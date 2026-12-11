@@ -1,0 +1,16 @@
+// A MIDI keyboard wired to a MIDI instrument, through a buffer as a
+// MIDI thru port would be. Play the keyboard in its window (click it,
+// then use the keys A to ; as a piano) with Sound on in the toolbar; the
+// instrument's window logs each message as it arrives over the line.
+// A MIDI byte is a serial frame at 31250 baud: watch the line's LED.
+Circuit(
+    format_version: 2,
+    name: "midi",
+    nets: { "line": 1, "thru": 1 },
+    parts: {
+        "keyboard": (kind: Chip(name: "midi_in"), pins: { "out": "line" }, pos: (0, 0)),
+        "thru_buffer": (kind: Buffer(), pins: { "in": "line", "out": "thru" }, pos: (12, 0)),
+        "instrument": (kind: Chip(name: "midi_out", params: { "volume": "0.5" }), pins: { "in": "thru" }, pos: (20, 0)),
+        "activity": (kind: Led, pins: { "in": "thru" }, pos: (20, 6)),
+    },
+)
