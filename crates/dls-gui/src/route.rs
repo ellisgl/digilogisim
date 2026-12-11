@@ -127,6 +127,222 @@ impl Occupancy {
     }
 }
 
+impl Occupancy {
+    /// True if the path's legs between its end stubs cross no part body
+    /// and run along no other net.
+    fn is_clean(&self, pts: &[GridPos], net: usize) -> bool {
+        if pts.len() < 2 {
+            return true;
+        }
+        // Trim one unit at each end: the stubs touch the parts' own edges.
+        let toward =
+            |a: GridPos, b: GridPos| GridPos::new(a.x + (b.x - a.x).signum(), a.y + (b.y - a.y).signum());
+        let mut legs = pts.to_vec();
+        let last = legs.len() - 1;
+        legs[0] = toward(pts[0], pts[1]);
+        legs[last] = toward(pts[last], pts[last - 1]);
+        legs.windows(2).all(|w| {
+            let (a, b) = (w[0], w[1]);
+            if a.x == b.x { self.column_free(a.x, a.y, b.y, net) } else { self.row_free(a.y, a.x, b.x, net) }
+        })
+    }
+}
+
+/// Grid search for a path around part bodies and other nets' wires, for
+/// when the usual shapes do not fit.
+struct Search {
+    min: GridPos,
+    w: i32,
+    h: i32,
+    /// Points inside or on the edge of a part body.
+    blocked: Vec<bool>,
+    /// Owner of each unit edge to the right / downward of a point: a net
+    /// index, NONE, or MANY.
+    right: Vec<u32>,
+    down: Vec<u32>,
+}
+
+const NONE: u32 = u32::MAX;
+const MANY: u32 = u32::MAX - 1;
+/// Grid points beyond the parts the search may use.
+const MARGIN: i32 = 12;
+/// Most points the search may visit for one wire.
+const MAX_VISITS: usize = 400_000;
+
+impl Search {
+    fn new(file_bodies: &[(GridPos, GridPos)], pins: impl Iterator<Item = GridPos>) -> Search {
+        let mut lo = GridPos::new(i32::MAX, i32::MAX);
+        let mut hi = GridPos::new(i32::MIN, i32::MIN);
+        let mut grow = |p: GridPos| {
+            lo = GridPos::new(lo.x.min(p.x), lo.y.min(p.y));
+            hi = GridPos::new(hi.x.max(p.x), hi.y.max(p.y));
+        };
+        for &(a, b) in file_bodies {
+            grow(a);
+            grow(b);
+        }
+        pins.for_each(&mut grow);
+        if lo.x > hi.x {
+            lo = GridPos::new(0, 0);
+            hi = lo;
+        }
+        let min = GridPos::new(lo.x - MARGIN, lo.y - MARGIN);
+        let (w, h) = (hi.x - lo.x + 2 * MARGIN + 1, hi.y - lo.y + 2 * MARGIN + 1);
+        let n = (w * h) as usize;
+        let mut search =
+            Search { min, w, h, blocked: vec![false; n], right: vec![NONE; n], down: vec![NONE; n] };
+        for &(a, b) in file_bodies {
+            for y in a.y..=b.y {
+                for x in a.x..=b.x {
+                    if let Some(i) = search.index(GridPos::new(x, y)) {
+                        search.blocked[i] = true;
+                    }
+                }
+            }
+        }
+        search
+    }
+
+    fn index(&self, p: GridPos) -> Option<usize> {
+        let (x, y) = (p.x - self.min.x, p.y - self.min.y);
+        (x >= 0 && y >= 0 && x < self.w && y < self.h).then(|| (y * self.w + x) as usize)
+    }
+
+    /// Records a drawn path's unit edges as `net`'s.
+    fn add(&mut self, pts: &[GridPos], net: usize) {
+        for seg in pts.windows(2) {
+            let (a, b) = (seg[0], seg[1]);
+            let (step, n) = if a.x == b.x {
+                (GridPos::new(0, (b.y - a.y).signum()), (b.y - a.y).abs())
+            } else {
+                (GridPos::new((b.x - a.x).signum(), 0), (b.x - a.x).abs())
+            };
+            let mut p = a;
+            for _ in 0..n {
+                let q = p + step;
+                // The edge is stored at its top / left end.
+                let (at, horizontal) = (GridPos::new(p.x.min(q.x), p.y.min(q.y)), step.y == 0);
+                if let Some(i) = self.index(at) {
+                    let owner = if horizontal { &mut self.right[i] } else { &mut self.down[i] };
+                    *owner = match *owner {
+                        NONE => net as u32,
+                        o if o == net as u32 => o,
+                        _ => MANY,
+                    };
+                }
+                p = q;
+            }
+        }
+    }
+
+    /// The owner of the unit edge from `p` one step along `d`.
+    fn edge(&self, p: GridPos, d: GridPos) -> u32 {
+        let at = GridPos::new(p.x.min(p.x + d.x), p.y.min(p.y + d.y));
+        match self.index(at) {
+            Some(i) if d.y == 0 => self.right[i],
+            Some(i) => self.down[i],
+            None => NONE,
+        }
+    }
+
+    /// The cheapest path from pin `from` to pin `to`, leaving and entering
+    /// along the pins' sides, or None if the search gives up.
+    fn route(
+        &self,
+        net: usize,
+        from: GridPos,
+        from_side: Side,
+        to: GridPos,
+        to_side: Side,
+    ) -> Option<Vec<GridPos>> {
+        use std::cmp::Reverse;
+        use std::collections::BinaryHeap;
+        const DIRS: [GridPos; 4] =
+            [GridPos::new(1, 0), GridPos::new(0, 1), GridPos::new(-1, 0), GridPos::new(0, -1)];
+        let start = from + from_side.normal();
+        let goal = to + to_side.normal();
+        let arrive = GridPos::new(-to_side.normal().x, -to_side.normal().y);
+        let dir_of = |d: GridPos| DIRS.iter().position(|&e| e == d).unwrap();
+        let start_dir = dir_of(from_side.normal());
+        let start_i = self.index(start)?;
+        self.index(goal)?;
+        let n = self.blocked.len();
+        let mut best = vec![u32::MAX; n * 4];
+        let mut prev = vec![u32::MAX; n * 4];
+        let mut heap = BinaryHeap::new();
+        let heuristic = |p: GridPos| ((p.x - goal.x).abs() + (p.y - goal.y).abs()) as u32 * 2;
+        let state = start_i * 4 + start_dir;
+        best[state] = 0;
+        heap.push(Reverse((heuristic(start), 0u32, state)));
+        let mut visits = 0;
+        while let Some(Reverse((_, cost, state))) = heap.pop() {
+            if cost > best[state] {
+                continue;
+            }
+            let (i, dir) = (state / 4, state % 4);
+            let p = GridPos::new(self.min.x + (i as i32 % self.w), self.min.y + (i as i32 / self.w));
+            if p == goal && (p == start || DIRS[dir] == arrive) {
+                // Walk back to the start.
+                let mut cells = vec![p];
+                let mut s = state;
+                while prev[s] != u32::MAX {
+                    s = prev[s] as usize;
+                    let i = s / 4;
+                    cells.push(GridPos::new(
+                        self.min.x + (i as i32 % self.w),
+                        self.min.y + (i as i32 / self.w),
+                    ));
+                }
+                cells.reverse();
+                let mut pts = vec![from];
+                pts.extend(cells);
+                pts.push(to);
+                return Some(simplify(pts));
+            }
+            visits += 1;
+            if visits > MAX_VISITS {
+                return None;
+            }
+            for (nd, &d) in DIRS.iter().enumerate() {
+                if nd == (dir + 2) % 4 {
+                    continue; // no turning back
+                }
+                let q = p + d;
+                let Some(j) = self.index(q) else { continue };
+                if self.blocked[j] && q != goal {
+                    continue;
+                }
+                let owner = self.edge(p, d);
+                let mut step = 2;
+                if owner == net as u32 {
+                    step = 1; // share the net's own wire
+                } else if owner != NONE {
+                    step += 40; // along another net's wire
+                }
+                if nd != dir {
+                    step += 6;
+                }
+                // Crossing another net's wire at q.
+                let across = [DIRS[(nd + 1) % 4], DIRS[(nd + 3) % 4]];
+                if across.iter().any(|&a| {
+                    let o = self.edge(q, a);
+                    o != NONE && o != net as u32
+                }) {
+                    step += 3;
+                }
+                let next = j * 4 + nd;
+                let c = cost + step;
+                if c < best[next] {
+                    best[next] = c;
+                    prev[next] = state as u32;
+                    heap.push(Reverse((c + heuristic(q), c, next)));
+                }
+            }
+        }
+        None
+    }
+}
+
 /// Candidates from `start` outward (start, +1, -1, +2, ...) within lo..=hi.
 fn outward(start: i32, lo: i32, hi: i32) -> impl Iterator<Item = i32> {
     let span = (hi - lo).max(0);
@@ -279,6 +495,7 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
         let placed = Placed::of(entry);
         occupied.bodies.push((placed.pos, placed.pos + placed.symbol.size));
     }
+    let mut search = Search::new(&occupied.bodies, ends.values().flatten().map(|e| e.pos));
     for (net_index, (net, mut ends)) in ends.into_iter().enumerate() {
         if ends.len() < 2 {
             continue;
@@ -338,7 +555,15 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
             } else {
                 path(root.pos, root.side, e.pos, e.side)
             };
+            // When the usual shapes run through a part or along another
+            // net, search the grid for a way around.
+            let points = if occupied.is_clean(&points, net_index) {
+                points
+            } else {
+                search.route(net_index, root.pos, root.side, e.pos, e.side).unwrap_or(points)
+            };
             occupied.add(&points, net_index);
+            search.add(&points, net_index);
             branches.push(Branch { points, sink: e.pin });
         }
         let junctions = junctions(&branches, root.pos);
@@ -492,5 +717,35 @@ mod tests {
     fn distance() {
         assert_eq!(distance_to_segment(2.0, 1.0, g(0, 0), g(4, 0)), 1.0);
         assert_eq!(distance_to_segment(7.0, 4.0, g(0, 0), g(4, 0)), 5.0);
+    }
+
+    #[test]
+    fn wires_find_a_way_around_parts_in_the_way() {
+        use dls_format::{CircuitFile, PartEntry, PartKind};
+        let mut file = CircuitFile::new("around");
+        file.nets.insert("n".into(), 1);
+        let mut add = |name: &str, kind: PartKind, pos: (i32, i32), pin: Option<&str>| {
+            let mut e = PartEntry::new(kind);
+            e.pos = Some(pos);
+            if let Some(pin) = pin {
+                e.pins.insert(pin.into(), "n".into());
+            }
+            file.parts.insert(name.into(), e);
+        };
+        add("src", PartKind::Input { width: 1, initial: None }, (0, 0), Some("out"));
+        add("dst", PartKind::Led, (20, 0), Some("in"));
+        // A register squarely across the straight line between them.
+        add("block", PartKind::Register { width: 1, initial: None }, (9, -2), None);
+        let routes = route_all(&file);
+        let pts = &routes[0].branches[0].points;
+        assert_eq!((pts[0], *pts.last().unwrap()), (g(3, 1), g(20, 1)));
+        let body = Placed::of(&file.parts["block"]);
+        let (lo, hi) = (body.pos, body.pos + body.symbol.size);
+        for w in pts.windows(2) {
+            assert!(w[0].x == w[1].x || w[0].y == w[1].y, "{pts:?}");
+            let (x0, x1) = (w[0].x.min(w[1].x), w[0].x.max(w[1].x));
+            let (y0, y1) = (w[0].y.min(w[1].y), w[0].y.max(w[1].y));
+            assert!(x1 < lo.x || x0 > hi.x || y1 < lo.y || y0 > hi.y, "{w:?} crosses the register: {pts:?}");
+        }
     }
 }
