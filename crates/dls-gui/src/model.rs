@@ -89,6 +89,14 @@ pub struct Document {
 
 const UNDO_LIMIT: usize = 200;
 
+/// A revision number no document has had before. Caches keyed by revision
+/// (wire routes, the simulator, test results) then also notice when one
+/// document replaces another.
+fn next_revision() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl Document {
     pub fn new(name: &str) -> Document {
         Document::from_file(CircuitFile::new(name))
@@ -97,7 +105,13 @@ impl Document {
     /// Wraps a loaded file. Parts without a position are laid out in rows.
     pub fn from_file(mut file: CircuitFile) -> Document {
         auto_place(&mut file);
-        Document { file, undo: Vec::new(), redo: Vec::new(), revision: 0, saved_revision: 0 }
+        Document::from_parts(file)
+    }
+
+    /// Wraps a file as it is, without laying out unplaced parts.
+    fn from_parts(file: CircuitFile) -> Document {
+        let revision = next_revision();
+        Document { file, undo: Vec::new(), redo: Vec::new(), revision, saved_revision: revision }
     }
 
     pub fn file(&self) -> &CircuitFile {
@@ -117,8 +131,11 @@ impl Document {
     /// As). Not an edit: no undo step, and the document stays clean.
     pub fn set_base_dir(&mut self, dir: Option<std::path::PathBuf>) {
         self.file.base_dir = dir;
-        self.revision += 1;
-        self.saved_revision += 1;
+        let clean = !self.is_dirty();
+        self.revision = next_revision();
+        if clean {
+            self.saved_revision = self.revision;
+        }
     }
 
     pub fn mark_saved(&mut self) {
@@ -145,7 +162,7 @@ impl Document {
 
     fn changed(&mut self) {
         // Saved revisions must never be reached again by new edits.
-        self.revision = self.revision.max(self.saved_revision) + 1;
+        self.revision = next_revision();
     }
 
     pub fn undo(&mut self) -> bool {
@@ -410,8 +427,7 @@ impl Document {
                 frag.parts.insert(n.clone(), e.clone());
             }
         }
-        let mut frag_doc =
-            Document { file: frag, undo: vec![], redo: vec![], revision: 0, saved_revision: 0 };
+        let mut frag_doc = Document::from_parts(frag);
         for (n, w) in &self.file.nets {
             frag_doc.file.nets.insert(n.clone(), *w);
         }

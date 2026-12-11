@@ -673,3 +673,16 @@ fn pick_open_path() -> Option<PathBuf> {
 fn pick_save_path(_name: &str) -> Option<PathBuf> {
     None
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opening_a_file_after_drawing_shows_its_wires() {
+        let mut app = EditorApp::for_tests();
+        assert!(app.routes().is_empty(), "the empty circuit has no wires");
+        app.open_path(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron")));
+        assert!(!app.routes().is_empty(), "wires of the opened file, not the cached empty ones");
+    }
+}
