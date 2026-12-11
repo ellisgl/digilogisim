@@ -1,0 +1,349 @@
+use super::core::*;
+use super::*;
+use crate::{Clock, Not, Ram};
+use dls_core::{Circuit, NullObserver, Simulator, US};
+
+/// 64 KiB of memory that records every access.
+struct Memory {
+    bytes: Vec<u8>,
+    trace: Vec<Access>,
+}
+
+impl Memory {
+    /// Memory with `program` at `org` and the reset vector pointing at it.
+    fn with_program(org: u16, program: &[u8]) -> Memory {
+        let mut bytes = vec![0; 0x10000];
+        bytes[org as usize..org as usize + program.len()].copy_from_slice(program);
+        bytes[0xfffc] = org as u8;
+        bytes[0xfffd] = (org >> 8) as u8;
+        Memory { bytes, trace: Vec::new() }
+    }
+}
+
+impl Bus for Memory {
+    fn access(&mut self, access: Access) -> u8 {
+        self.trace.push(access);
+        match access {
+            Access::Fetch(a) | Access::Read(a) => self.bytes[a as usize],
+            Access::Write(a, v) => {
+                self.bytes[a as usize] = v;
+                0
+            }
+        }
+    }
+}
+
+/// Resets, then runs until the program reaches an instruction that jumps
+/// to itself (`JMP *`), or `limit` instructions. Returns the core.
+fn run(mem: &mut Memory, limit: usize) -> Core {
+    let mut core = Core::new();
+    core.step(mem); // reset
+    for _ in 0..limit {
+        let pc = core.pc;
+        if mem.bytes[pc as usize] == 0x4c
+            && mem.bytes[pc as usize + 1] == pc as u8
+            && mem.bytes[pc as usize + 2] == (pc >> 8) as u8
+        {
+            return core;
+        }
+        core.step(mem);
+    }
+    panic!("program did not finish in {limit} instructions (pc {:04x})", core.pc);
+}
+
+/// Cycles taken by one instruction at 0x0200, with operands chosen so no
+/// page is crossed. After reset only I is set, so BPL, BVC, BCC and BNE
+/// branch (to the same page) and the other branches do not.
+fn cycles(opcode: u8) -> usize {
+    let mut mem = Memory::with_program(0x0200, &[opcode, 0x10, 0x03]);
+    let mut core = Core::new();
+    core.step(&mut mem);
+    mem.trace.clear();
+    core.step(&mut mem);
+    mem.trace.len()
+}
+
+#[test]
+fn documented_opcodes_take_the_datasheet_cycles() {
+    // (opcode, cycles), from the MOS programming manual.
+    #[rustfmt::skip]
+    let table: &[(u8, usize)] = &[
+        (0x69, 2), (0x65, 3), (0x75, 4), (0x6d, 4), (0x7d, 4), (0x79, 4), (0x61, 6), (0x71, 5),
+        (0x29, 2), (0x25, 3), (0x35, 4), (0x2d, 4), (0x3d, 4), (0x39, 4), (0x21, 6), (0x31, 5),
+        (0x0a, 2), (0x06, 5), (0x16, 6), (0x0e, 6), (0x1e, 7),
+        (0x24, 3), (0x2c, 4),
+        (0x10, 3), (0x30, 2), (0x50, 3), (0x70, 2), (0x90, 3), (0xb0, 2), (0xd0, 3), (0xf0, 2),
+        (0x00, 7),
+        (0x18, 2), (0xd8, 2), (0x58, 2), (0xb8, 2),
+        (0xc9, 2), (0xc5, 3), (0xd5, 4), (0xcd, 4), (0xdd, 4), (0xd9, 4), (0xc1, 6), (0xd1, 5),
+        (0xe0, 2), (0xe4, 3), (0xec, 4), (0xc0, 2), (0xc4, 3), (0xcc, 4),
+        (0xc6, 5), (0xd6, 6), (0xce, 6), (0xde, 7), (0xca, 2), (0x88, 2),
+        (0x49, 2), (0x45, 3), (0x55, 4), (0x4d, 4), (0x5d, 4), (0x59, 4), (0x41, 6), (0x51, 5),
+        (0xe6, 5), (0xf6, 6), (0xee, 6), (0xfe, 7), (0xe8, 2), (0xc8, 2),
+        (0x4c, 3), (0x6c, 5), (0x20, 6),
+        (0xa9, 2), (0xa5, 3), (0xb5, 4), (0xad, 4), (0xbd, 4), (0xb9, 4), (0xa1, 6), (0xb1, 5),
+        (0xa2, 2), (0xa6, 3), (0xb6, 4), (0xae, 4), (0xbe, 4),
+        (0xa0, 2), (0xa4, 3), (0xb4, 4), (0xac, 4), (0xbc, 4),
+        (0x4a, 2), (0x46, 5), (0x56, 6), (0x4e, 6), (0x5e, 7),
+        (0xea, 2),
+        (0x09, 2), (0x05, 3), (0x15, 4), (0x0d, 4), (0x1d, 4), (0x19, 4), (0x01, 6), (0x11, 5),
+        (0x48, 3), (0x08, 3), (0x68, 4), (0x28, 4),
+        (0x2a, 2), (0x26, 5), (0x36, 6), (0x2e, 6), (0x3e, 7),
+        (0x6a, 2), (0x66, 5), (0x76, 6), (0x6e, 6), (0x7e, 7),
+        (0x40, 6), (0x60, 6),
+        (0xe9, 2), (0xe5, 3), (0xf5, 4), (0xed, 4), (0xfd, 4), (0xf9, 4), (0xe1, 6), (0xf1, 5),
+        (0x38, 2), (0xf8, 2), (0x78, 2),
+        (0x85, 3), (0x95, 4), (0x8d, 4), (0x9d, 5), (0x99, 5), (0x81, 6), (0x91, 6),
+        (0x86, 3), (0x96, 4), (0x8e, 4), (0x84, 3), (0x94, 4), (0x8c, 4),
+        (0xaa, 2), (0xa8, 2), (0xba, 2), (0x8a, 2), (0x9a, 2), (0x98, 2),
+    ];
+    let wrong: Vec<String> = table
+        .iter()
+        .filter(|&&(op, n)| cycles(op) != n)
+        .map(|&(op, n)| format!("{op:02x}: {} not {n}", cycles(op)))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn page_crossings_and_taken_branches_add_cycles() {
+    // LDA $02f0,X with X = $20 crosses into page 3.
+    let mut mem = Memory::with_program(0x0200, &[0xa2, 0x20, 0xbd, 0xf0, 0x02]);
+    mem.bytes[0x0310] = 0x42;
+    let mut core = Core::new();
+    core.step(&mut mem);
+    core.step(&mut mem);
+    mem.trace.clear();
+    core.step(&mut mem);
+    assert_eq!(core.a, 0x42);
+    assert_eq!(
+        mem.trace,
+        [
+            Access::Fetch(0x202),
+            Access::Read(0x203),
+            Access::Read(0x204),
+            Access::Read(0x0210),
+            Access::Read(0x0310)
+        ],
+        "dummy read before the carry"
+    );
+    // A taken branch to the same page is 3 cycles; across a page, 4.
+    for (offset, n) in [(0x02u8, 3), (0x10, 4)] {
+        let mut mem = Memory::with_program(0x02f0, &[0xd0, offset]);
+        let mut core = Core::new();
+        core.step(&mut mem);
+        mem.trace.clear();
+        core.step(&mut mem);
+        assert_eq!(mem.trace.len(), n, "offset {offset:02x}");
+    }
+}
+
+#[test]
+fn reset_and_interrupt_sequences() {
+    let mut mem = Memory::with_program(0x1234, &[]);
+    let mut core = Core::new();
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x1234);
+    assert_eq!(core.s, 0xfa, "reset decrements S three times");
+    assert_eq!(mem.trace.len(), 7);
+    assert!(mem.trace.iter().all(|a| !matches!(a, Access::Write(..))), "reset does not write");
+
+    // BRK pushes the address after its padding byte, with B set.
+    let mut mem = Memory::with_program(0x0300, &[0x00, 0xff]);
+    mem.bytes[0xfffe] = 0x00;
+    mem.bytes[0xffff] = 0x04;
+    let mut core = Core::new();
+    core.step(&mut mem);
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x0400);
+    assert_eq!(&mem.bytes[0x1f8..0x1fb], [0x30 | FLAG_I, 0x02, 0x03], "P, PCL, PCH");
+    // RTI returns there.
+    mem.bytes[0x0400] = 0x40;
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x0302);
+
+    // An IRQ is taken only with I clear, and pushes B clear.
+    let mut mem = Memory::with_program(0x0300, &[0x58, 0xea, 0xea]);
+    mem.bytes[0xffff] = 0x05;
+    let mut core = Core::new();
+    core.step(&mut mem);
+    core.irq = true;
+    core.step(&mut mem); // CLI: I was set when the instruction started
+    assert_eq!(core.pc, 0x0301);
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x0500);
+    assert_eq!(mem.bytes[0x1f8] & FLAG_B, 0);
+    assert_eq!(&mem.bytes[0x1f9..0x1fb], [0x01, 0x03], "returns to the instruction it replaced");
+}
+
+#[test]
+fn programs_compute_the_right_results() {
+    // Sum 1..=10 into $10, call a subroutine that doubles it, and store
+    // the stack pointer at $11.
+    #[rustfmt::skip]
+    let program = [
+        0xa9, 0x00,       // lda #0
+        0xa2, 0x0a,       // ldx #10
+        0x86, 0x12,       // loop: stx $12
+        0x18,             // clc
+        0x65, 0x12,       // adc $12
+        0xca,             // dex
+        0xd0, 0xf8,       // bne loop
+        0x20, 0x17, 0x02, // jsr double
+        0x85, 0x10,       // sta $10
+        0xba,             // tsx
+        0x86, 0x11,       // stx $11
+        0x4c, 0x14, 0x02, // jmp *
+        0x0a,             // double: asl a
+        0x60,             // rts
+    ];
+    let mut mem = Memory::with_program(0x0200, &program);
+    let core = run(&mut mem, 1000);
+    assert_eq!(mem.bytes[0x10], 110);
+    assert_eq!(mem.bytes[0x11], 0xfa, "stack balanced");
+    assert_eq!(core.x, 0xfa);
+}
+
+#[test]
+fn decimal_mode_matches_the_nmos_chip() {
+    let adc = |a: u8, b: u8, carry: bool| {
+        let mut core = Core { a, p: FLAG_D | if carry { FLAG_C } else { 0 }, ..Core::new() };
+        let mut mem = Memory::with_program(0, &[0x69, b]);
+        core.reset = false;
+        core.step(&mut mem);
+        (core.a, core.p & (FLAG_C | FLAG_Z | FLAG_N | FLAG_V))
+    };
+    // N and V come from the sum before the high digit is adjusted.
+    assert_eq!(adc(0x58, 0x46, true), (0x05, FLAG_C | FLAG_N | FLAG_V), "58 + 46 + 1 = 105");
+    assert_eq!(adc(0x12, 0x34, false), (0x46, 0));
+    assert_eq!(
+        adc(0x99, 0x01, false),
+        (0x00, FLAG_C | FLAG_N),
+        "NMOS: N from the unadjusted sum, Z from binary"
+    );
+    assert_eq!(adc(0x79, 0x00, true), (0x80, FLAG_N | FLAG_V));
+    let sbc = |a: u8, b: u8, carry: bool| {
+        let mut core = Core { a, p: FLAG_D | if carry { FLAG_C } else { 0 }, ..Core::new() };
+        let mut mem = Memory::with_program(0, &[0xe9, b]);
+        core.reset = false;
+        core.step(&mut mem);
+        (core.a, core.p & FLAG_C)
+    };
+    assert_eq!(sbc(0x46, 0x12, true), (0x34, FLAG_C));
+    assert_eq!(sbc(0x40, 0x13, true), (0x27, FLAG_C));
+    assert_eq!(sbc(0x32, 0x02, false), (0x29, FLAG_C));
+    assert_eq!(sbc(0x12, 0x21, true), (0x91, 0), "borrow");
+}
+
+#[test]
+fn indirect_jump_wraps_within_its_page() {
+    let mut mem = Memory::with_program(0x0200, &[0x6c, 0xff, 0x03]);
+    mem.bytes[0x03ff] = 0x34;
+    mem.bytes[0x0300] = 0x12;
+    mem.bytes[0x0400] = 0x99;
+    let mut core = Core::new();
+    core.step(&mut mem);
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x1234);
+}
+
+/// The 6502 part in a circuit with 64 KiB of RAM: `rw` enables the RAM's
+/// output, and writes land as φ2 falls.
+fn computer(memory: &[u8]) -> Simulator {
+    let mut c = Circuit::new("computer");
+    let net = |c: &mut Circuit, name: &str, w| c.add_net(name, w).unwrap();
+    let (clk, nclk, addr, data, rw, nrw) = (
+        net(&mut c, "clk", 1),
+        net(&mut c, "nclk", 1),
+        net(&mut c, "addr", 16),
+        net(&mut c, "data", 8),
+        net(&mut c, "rw", 1),
+        net(&mut c, "nrw", 1),
+    );
+    let image: Vec<u64> = memory.iter().map(|&b| b as u64).collect();
+    c.add_part("clock", Box::new(Clock::with_period(US)), &[("out", clk)]).unwrap();
+    c.add_part("cpu", Box::new(Mos6502::new()), &[("clk", clk), ("addr", addr), ("data", data), ("rw", rw)])
+        .unwrap();
+    c.add_part("inv_clk", Box::new(Not::new(1)), &[("in", clk), ("out", nclk)]).unwrap();
+    c.add_part("inv_rw", Box::new(Not::new(1)), &[("in", rw), ("out", nrw)]).unwrap();
+    c.add_part(
+        "ram",
+        Box::new(Ram::new(16, 8, &image).unwrap()),
+        &[("addr", addr), ("d", data), ("we", nrw), ("clk", nclk), ("oe", rw), ("q", data)],
+    )
+    .unwrap();
+    Simulator::new(c)
+}
+
+#[test]
+fn the_part_makes_the_same_bus_cycles_as_the_core() {
+    #[rustfmt::skip]
+    let program = [
+        0xa2, 0x05,       // ldx #5
+        0xbd, 0xfd, 0x02, // loop: lda $02fd,x  (crosses a page)
+        0x9d, 0x00, 0x04, // sta $0400,x
+        0x48,             // pha
+        0x68,             // pla
+        0xca,             // dex
+        0xd0, 0xf5,       // bne loop
+        0x4c, 0x0d, 0x02, // jmp *
+    ];
+    let mut mem = Memory::with_program(0x0200, &program);
+    for i in 0..8 {
+        mem.bytes[0x0300 + i] = 0xa0 + i as u8;
+    }
+    let image = mem.bytes.clone();
+    let mut sim = computer(&image);
+
+    // The core on its own gives the expected cycles.
+    let mut core = Core::new();
+    while mem.trace.len() < 120 {
+        core.step(&mut mem);
+    }
+    let expected: Vec<(u16, bool, Option<u8>)> = mem.trace[..120]
+        .iter()
+        .map(|a| match *a {
+            Access::Fetch(x) | Access::Read(x) => (x, true, None),
+            Access::Write(x, v) => (x, false, Some(v)),
+        })
+        .collect();
+
+    // Sample the part's buses in the middle of each φ2-high phase.
+    let (addr, data, rw) = (sim.net("addr").unwrap(), sim.net("data").unwrap(), sim.net("rw").unwrap());
+    let mut seen = Vec::new();
+    sim.run_until(US * 3 / 4, &mut NullObserver).unwrap();
+    for _ in 0..120 {
+        let read = sim.value(rw).to_u64() == Some(1);
+        let a = sim.value(addr).to_u64().unwrap() as u16;
+        let d = if read { None } else { sim.value(data).to_u64().map(|v| v as u8) };
+        seen.push((a, read, d));
+        sim.run_for(US, &mut NullObserver).unwrap();
+    }
+    assert_eq!(seen, expected);
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
+
+/// Klaus Dormann's 6502 functional test
+/// (<https://github.com/Klaus2m5/6502_65C02_functional_tests>), not
+/// included here: set `DLS_6502_FUNCTIONAL_TEST` to the path of
+/// `bin_files/6502_functional_test.bin` and run with `--ignored`. It
+/// starts at $0400 and loops at $3469 on success, or elsewhere on failure.
+#[test]
+#[ignore]
+fn klaus_dormann_functional_test() {
+    let path = std::env::var("DLS_6502_FUNCTIONAL_TEST").expect("set DLS_6502_FUNCTIONAL_TEST");
+    let bytes = std::fs::read(path).unwrap();
+    let mut mem = Memory { bytes, trace: Vec::new() };
+    let mut core = Core { pc: 0x0400, reset: false, ..Core::new() };
+    let mut instructions = 0u64;
+    loop {
+        let pc = core.pc;
+        core.step(&mut mem);
+        mem.trace.clear();
+        instructions += 1;
+        if core.pc == pc {
+            assert_eq!(pc, 0x3469, "trapped at {pc:04x} after {instructions} instructions: {core:x?}");
+            break;
+        }
+    }
+}

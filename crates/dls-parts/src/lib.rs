@@ -14,11 +14,13 @@ use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 mod combinational;
 mod flipflop;
 mod memory;
+pub mod mos6502;
 mod sequential;
 
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
+pub use mos6502::Mos6502;
 pub use sequential::{Counter, Register};
 
 /// Default propagation delay for logic, roughly a 74LS gate.
