@@ -45,6 +45,7 @@ pub use dls_parts::io::char_lcd::lcd_colors as parts_lcd_colors;
 pub use dls_parts::io::lamps::lamp_color as parts_lamp_color;
 /// The library of behavioral chips, for [`PartKind::Chip`].
 pub use dls_parts::library;
+pub use flatten::{Netlist, NetlistNet, NetlistPart};
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 pub use testbench::{Step, TestCase, TestReport};
@@ -776,6 +777,12 @@ impl CircuitFile {
     /// Builds a simulatable circuit.
     pub fn build(&self) -> Result<Circuit, LoadError> {
         flatten::build(self)
+    }
+
+    /// Flattens the circuit to its nets and parts, as [`CircuitFile::build`]
+    /// would simulate them.
+    pub fn netlist(&self) -> Result<Netlist, LoadError> {
+        flatten::netlist(self)
     }
 
     /// Reads the ports of every subcircuit this file uses, so their pins

@@ -147,6 +147,26 @@ fn packaged_chips_run_a_pin_per_bit() {
 }
 
 #[test]
+fn a_netlist_lists_parts_with_their_kinds_and_wired_nets() {
+    let file = CircuitFile::from_ron(&example("acia_echo.ron")).unwrap();
+    let n = file.netlist().unwrap();
+    assert_eq!(n.parts.len(), file.parts.len());
+    let cpu = n.parts.iter().find(|p| p.name == "cpu").unwrap();
+    assert!(matches!(&cpu.kind, Some(PartKind::Chip { name, .. }) if name == "65C02"));
+    let (_, data) = cpu.pins.iter().find(|(p, _)| p == "data").unwrap();
+    assert_eq!((n.nets[*data].name.as_str(), n.nets[*data].width), ("data", 8));
+    assert_eq!(cpu.component.type_name(), "65c02");
+
+    let mut packaged = file.clone();
+    packaged.parts.get_mut("acia").unwrap().package = true;
+    let acia = packaged.parts.get_mut("acia").unwrap();
+    acia.pins.clear();
+    acia.pins.insert("d0".into(), "txd".into());
+    let n = packaged.netlist().unwrap();
+    assert!(n.parts.iter().any(|p| p.name == "acia:d" && p.kind.is_none()), "the data bus tap");
+}
+
+#[test]
 fn a_package_pin_must_exist() {
     let err = load_err(&minimal(r#""v": (kind: Chip(name: "6522"), package: true, pins: { "pq3": "a" })"#));
     assert!(err.contains("no pin \"pq3\""), "{err}");

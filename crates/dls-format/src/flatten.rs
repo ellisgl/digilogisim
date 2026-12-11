@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use dls_core::{Circuit, Component, DelayMode, NetId, PinDir};
+use dls_core::{Circuit, Component, Delay, DelayMode, NetId, PinDir};
 
 use crate::{CircuitFile, DelayModeDef, Form, LoadError, PartEntry, PartKind, PortDir, parse_delay};
 
@@ -32,6 +32,8 @@ struct Part {
     /// The part, if it was built already; otherwise it is made from
     /// `entry`.
     built: Option<Box<dyn Component>>,
+    /// Made while loading; `entry` only stands in for it.
+    stand_in: bool,
 }
 
 #[derive(Default)]
@@ -73,51 +75,116 @@ pub(crate) fn load_child(dir: &Path, path: &str) -> Result<(PathBuf, CircuitFile
     Ok((canonical, file))
 }
 
-pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
+/// A circuit flattened to its nets and parts, subcircuits and tunnels
+/// joined in: what [`CircuitFile::build`] simulates, and what the compiler
+/// compiles.
+pub struct Netlist {
+    pub name: String,
+    pub nets: Vec<NetlistNet>,
+    pub parts: Vec<NetlistPart>,
+}
+
+pub struct NetlistNet {
+    pub name: String,
+    pub width: u32,
+    /// Other names the net is known by: the inside names of joined
+    /// subcircuit ports.
+    pub aliases: Vec<String>,
+    /// Labels of tunnels on the net.
+    pub labels: Vec<String>,
+}
+
+pub struct NetlistPart {
+    /// The full name, with its subcircuit path (`cpu/alu/carry`).
+    pub name: String,
+    /// What the file says the part is; `None` for a part made while
+    /// loading, such as the bus tap of a chip drawn as its package.
+    pub kind: Option<PartKind>,
+    /// Pin name and net index, for the pins that are wired.
+    pub pins: Vec<(String, usize)>,
+    pub component: Box<dyn Component>,
+    /// The delay the file sets, if it sets one.
+    pub delay: Option<Delay>,
+}
+
+pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
     let mut flat = Flat::default();
     let dir = file.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let mut stack = Vec::new();
     add(&mut flat, file, &dir, "", &BTreeMap::new(), &mut stack)?;
 
-    let mut c = Circuit::new(&file.name);
     let roots: Vec<usize> = (0..flat.nets.len()).map(|i| flat.find(i)).collect();
-    let mut ids: Vec<Option<NetId>> = vec![None; flat.nets.len()];
+    let mut index: Vec<usize> = vec![usize::MAX; flat.nets.len()];
+    let mut nets = Vec::new();
     for (i, net) in flat.nets.iter().enumerate() {
         if roots[i] == i {
-            ids[i] = Some(c.add_net(&net.name, net.width)?);
+            index[i] = nets.len();
+            nets.push(NetlistNet {
+                name: net.name.clone(),
+                width: net.width,
+                aliases: Vec::new(),
+                labels: Vec::new(),
+            });
         }
     }
-    // Joined nets stay findable by every name.
     for (i, net) in flat.nets.iter().enumerate() {
         if roots[i] != i {
-            c.add_alias(&net.name, ids[roots[i]].expect("root net"))?;
+            nets[index[roots[i]]].aliases.push(net.name.clone());
         }
     }
-    // A tunnel's label names its net too, unless a net has that name.
     for (label, net) in &flat.labels {
-        let _ = c.add_alias(label, ids[roots[*net]].expect("root net"));
+        nets[index[roots[*net]]].labels.push(label.clone());
     }
+    let mut parts = Vec::with_capacity(flat.parts.len());
     for part in std::mem::take(&mut flat.parts) {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
         let component = match part.built {
             Some(c) => c,
             None => part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?,
         };
-        let conns: Vec<(&str, NetId)> =
-            part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[roots[*net]].expect("root net"))).collect();
-        let id = c.add_part(&part.name, component, &conns)?;
         let entry = &part.entry;
-        if entry.delay.is_some() || entry.delay_mode.is_some() {
-            let mut delay = match &entry.delay {
-                Some(text) => parse_delay(text).map_err(part_err)?,
-                None => c.part_delay(id),
+        let mut delay = match &entry.delay {
+            Some(text) => Some(parse_delay(text).map_err(part_err)?),
+            None => None,
+        };
+        if let Some(mode) = entry.delay_mode {
+            let d = delay.get_or_insert_with(|| component.default_delay());
+            d.mode = match mode {
+                DelayModeDef::Inertial => DelayMode::Inertial,
+                DelayModeDef::Transport => DelayMode::Transport,
             };
-            if let Some(mode) = entry.delay_mode {
-                delay.mode = match mode {
-                    DelayModeDef::Inertial => DelayMode::Inertial,
-                    DelayModeDef::Transport => DelayMode::Transport,
-                };
-            }
+        }
+        let pins = part.pins.iter().map(|(pin, net)| (pin.clone(), index[roots[*net]])).collect();
+        let kind = (!part.stand_in).then(|| part.entry.kind.clone());
+        parts.push(NetlistPart { name: part.name, kind, pins, component, delay });
+    }
+    Ok(Netlist { name: file.name.clone(), nets, parts })
+}
+
+pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
+    let netlist = netlist(file)?;
+    let mut c = Circuit::new(&netlist.name);
+    let mut ids = Vec::with_capacity(netlist.nets.len());
+    for net in &netlist.nets {
+        ids.push(c.add_net(&net.name, net.width)?);
+    }
+    // Joined nets stay findable by every name.
+    for (net, &id) in netlist.nets.iter().zip(&ids) {
+        for alias in &net.aliases {
+            c.add_alias(alias, id)?;
+        }
+    }
+    // A tunnel's label names its net too, unless a net has that name.
+    for (net, &id) in netlist.nets.iter().zip(&ids) {
+        for label in &net.labels {
+            let _ = c.add_alias(label, id);
+        }
+    }
+    for part in netlist.parts {
+        let conns: Vec<(&str, NetId)> =
+            part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[*net])).collect();
+        let id = c.add_part(&part.name, part.component, &conns)?;
+        if let Some(delay) = part.delay {
             c.set_delay(id, delay);
         }
     }
@@ -239,6 +306,7 @@ fn add(
                         dir: child_dir,
                         pins,
                         built: None,
+                        stand_in: false,
                     });
                     continue;
                 }
@@ -255,6 +323,7 @@ fn add(
                 dir: dir.to_path_buf(),
                 pins,
                 built: None,
+                stand_in: false,
             }),
         }
     }
@@ -295,8 +364,14 @@ fn add_package(
     let info = dls_parts::library::chip(chip).ok_or_else(|| format!("there is no chip called {chip:?}"))?;
     let component = info.build(params)?;
     let specs = component.pins();
-    let plain =
-        Part { name: name.clone(), entry: entry.clone(), dir: PathBuf::new(), pins: Vec::new(), built: None };
+    let plain = Part {
+        name: name.clone(),
+        entry: entry.clone(),
+        dir: PathBuf::new(),
+        pins: Vec::new(),
+        built: None,
+        stand_in: false,
+    };
     if info.dip.is_none() || specs.iter().all(|p| p.width == 1) {
         flat.parts.push(Part { pins: wired, built: Some(component), ..plain });
         return Ok(());
@@ -343,12 +418,14 @@ fn add_package(
             };
         let mut adapter_pins = wired_bits(prefix);
         adapter_pins.push((bus_pin.to_string(), hidden));
+        let stand_in = built.is_some();
         flat.parts.push(Part {
             name: path,
             entry: PartEntry::new(kind),
             dir: PathBuf::new(),
             pins: adapter_pins,
             built,
+            stand_in,
         });
     }
     flat.parts.push(Part { pins, built: Some(component), ..plain });
