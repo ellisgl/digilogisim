@@ -152,8 +152,8 @@ impl Component for Ram {
         let w = self.cells.data_width;
         vec![
             PinSpec::input("addr", self.addr_width),
-            PinSpec::input("d", w),
-            PinSpec::input("we", 1),
+            PinSpec::sampled("d", w),
+            PinSpec::sampled("we", 1),
             PinSpec::input("clk", 1),
             PinSpec::input("oe", 1),
             PinSpec::output("q", w),

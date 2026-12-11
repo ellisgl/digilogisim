@@ -35,23 +35,32 @@ pub struct PinSpec {
     pub width: u32,
     pub dir: PinDir,
     pub strength: Strength,
+    /// For inputs: true if a change does not evaluate the part. The part
+    /// reads the pin only when something else wakes it, like the `d` input
+    /// of a flip-flop, which matters only at a clock edge.
+    pub sampled: bool,
 }
 
 impl PinSpec {
     pub fn input(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
-        PinSpec { name: name.into(), width, dir: PinDir::In, strength: Strength::Strong }
+        PinSpec { name: name.into(), width, dir: PinDir::In, strength: Strength::Strong, sampled: false }
     }
 
+    /// An input read only when the part is evaluated for another reason
+    /// (see [`PinSpec::sampled`]).
+    pub fn sampled(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::In, strength: Strength::Strong, sampled: true }
+    }
     pub fn output(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
-        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Strong }
+        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Strong, sampled: false }
     }
 
     pub fn weak_output(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
-        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Weak }
+        PinSpec { name: name.into(), width, dir: PinDir::Out, strength: Strength::Weak, sampled: false }
     }
 
     pub fn inout(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
-        PinSpec { name: name.into(), width, dir: PinDir::InOut, strength: Strength::Strong }
+        PinSpec { name: name.into(), width, dir: PinDir::InOut, strength: Strength::Strong, sampled: false }
     }
 
     /// True if the part reads this pin.

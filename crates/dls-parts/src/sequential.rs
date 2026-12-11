@@ -34,10 +34,10 @@ impl Component for Register {
 
     fn pins(&self) -> Vec<PinSpec> {
         vec![
-            PinSpec::input("d", self.width),
+            PinSpec::sampled("d", self.width),
             PinSpec::input("clk", 1),
             PinSpec::output("q", self.width),
-            PinSpec::input("en", 1),
+            PinSpec::sampled("en", 1),
             PinSpec::input("clr", 1),
         ]
     }
@@ -141,11 +141,11 @@ impl Component for Counter {
 
     fn pins(&self) -> Vec<PinSpec> {
         vec![
-            PinSpec::input("d", self.width),
+            PinSpec::sampled("d", self.width),
             PinSpec::input("clk", 1),
             PinSpec::output("q", self.width),
             PinSpec::output("carry", 1),
-            PinSpec::input("load", 1),
+            PinSpec::sampled("load", 1),
             PinSpec::input("en", 1),
             PinSpec::input("clr", 1),
         ]

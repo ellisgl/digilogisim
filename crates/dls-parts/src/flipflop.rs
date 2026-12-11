@@ -87,9 +87,9 @@ impl Component for FlipFlop {
 
     fn pins(&self) -> Vec<PinSpec> {
         let mut pins = match self.kind {
-            FlipFlopKind::D => vec![PinSpec::input("d", 1)],
-            FlipFlopKind::T => vec![PinSpec::input("t", 1)],
-            FlipFlopKind::Jk => vec![PinSpec::input("j", 1), PinSpec::input("k", 1)],
+            FlipFlopKind::D => vec![PinSpec::sampled("d", 1)],
+            FlipFlopKind::T => vec![PinSpec::sampled("t", 1)],
+            FlipFlopKind::Jk => vec![PinSpec::sampled("j", 1), PinSpec::sampled("k", 1)],
         };
         pins.extend([
             PinSpec::input("clk", 1),

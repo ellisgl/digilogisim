@@ -97,6 +97,8 @@ pub trait Component: Send {
 
 `EvalContext` gives a part `input(pin)`, `drive(pin, value)` (after the part's delay), `drive_after(pin, value, delay)`, `wake_after(delay)` and `now()`. Pins are addressed by index for speed. Every unconnected pin gets a private net, so an unconnected input simply reads `Z`.
 
+An input pin can be **sampled**: a change on it does not evaluate the part, which reads it only when woken for another reason. Clocked parts mark their data inputs this way (a register's `d` matters only at a clock edge), so a busy data bus does not wake every register on it.
+
 Parts come in two kinds that can be mixed freely in one circuit:
 
 * **Structural**: built from other parts (a 74LS161 made from flip-flops and gates).

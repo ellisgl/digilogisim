@@ -505,3 +505,22 @@ fn net_aliases_find_the_same_net() {
     assert_eq!(sim.net("also_a"), sim.net("a"));
     assert_eq!(sim.nets().count(), 1, "an alias is not another net");
 }
+
+#[test]
+fn sampled_inputs_do_not_evaluate_their_part() {
+    let mut c = Circuit::new("reg");
+    let (d, clk, q) = (c.add_net("d", 4).unwrap(), c.add_net("clk", 1).unwrap(), c.add_net("q", 4).unwrap());
+    c.add_part("d_in", Box::new(Input::new(Value::zero(4))), &[("out", d)]).unwrap();
+    c.add_part("clk_in", Box::new(Input::new(bit(false))), &[("out", clk)]).unwrap();
+    c.add_part("reg", Box::new(Register::new(4, None)), &[("d", d), ("clk", clk), ("q", q)]).unwrap();
+    let mut sim = Simulator::new(c);
+    let (d_in, clk_in) = (sim.part("d_in").unwrap(), sim.part("clk_in").unwrap());
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let before = sim.stats().evaluations;
+    sim.set_input(d_in, Value::from_u64(4, 9)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.stats().evaluations, before + 1, "only the input part runs");
+    sim.set_input(clk_in, bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(q).to_u64(), Some(9), "d is read at the clock edge");
+}

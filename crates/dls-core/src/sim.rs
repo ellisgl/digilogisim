@@ -367,7 +367,7 @@ impl Simulator {
                     }
                 };
                 pin_nets.push(net);
-                if pin.is_input() {
+                if pin.is_input() && !pin.sampled {
                     reader_pairs.push((net, pi as u32));
                 }
                 if pin.is_output() {
