@@ -2,6 +2,8 @@
 //! keyboards. The editor reaches them through
 //! [`dls_core::Simulator::component`].
 
+pub mod keyboard;
 pub mod monitor;
 
+pub use keyboard::Keyboard;
 pub use monitor::{Frame, Monitor, MonitorConfig};

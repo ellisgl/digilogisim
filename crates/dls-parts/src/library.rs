@@ -64,6 +64,15 @@ impl ChipParams<'_> {
         text.parse().map_err(|_| format!("{name}: expected a number, got {text:?}"))
     }
 
+    /// `0` or `1`.
+    pub fn flag(&self, name: &str) -> Result<bool, String> {
+        match self.get(name) {
+            "0" => Ok(false),
+            "1" => Ok(true),
+            other => Err(format!("{name}: expected 0 or 1, got {other:?}")),
+        }
+    }
+
     pub fn time(&self, name: &str) -> Result<Time, String> {
         parse_time(self.get(name)).map_err(|e| format!("{name}: {e}"))
     }
@@ -113,6 +122,16 @@ static CHIPS: &[ChipInfo] = &[
             ParamInfo { name: "v_active", default: "", description: "visible lines" },
         ],
         build: monitor,
+    },
+    ChipInfo {
+        name: "keyboard",
+        category: "Input devices",
+        description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
+        params: &[
+            ParamInfo { name: "upper", default: "0", description: "1: letters as capitals" },
+            ParamInfo { name: "bit7", default: "0", description: "1: bit 7 set on every code" },
+        ],
+        build: |p| Ok(Box::new(crate::io::Keyboard::new(p.flag("upper")?, p.flag("bit7")?))),
     },
 ];
 
