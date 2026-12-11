@@ -1,0 +1,35 @@
+// A PAL-style test pattern from two counters. One pixel clock tick is 1 us,
+// so a 64-count line is the 64 us of a PAL line, and 312 lines make a 50 Hz
+// frame. Composite sync is low for the first 5 us of each line and for the
+// first 3 lines of each frame (which the monitor reads as vertical sync);
+// the picture is a checkerboard from bit 3 of each counter.
+Circuit(
+    format_version: 2,
+    name: "test_pattern",
+    description: "Counter-generated checkerboard on a PAL monitor",
+    nets: {
+        "clk": 1, "h": 6, "hcarry": 1, "v": 9, "v_wrap": 1,
+        "five": 6, "three": 9, "last_line": 9,
+        "hsync_on": 1, "vsync_on": 1, "sync_on": 1, "sync_n": 1,
+        "h_lo": 3, "h3": 1, "h_hi": 2, "v_lo": 3, "v3": 1, "v_hi": 5, "video": 1,
+    },
+    parts: {
+        "pixel_clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "hcount": (kind: Counter(width: 6, initial: "0"), pins: { "clk": "clk", "q": "h", "carry": "hcarry" }, pos: (8, 0)),
+        "vcount": (kind: Counter(width: 9, initial: "0"), pins: { "clk": "clk", "en": "hcarry", "q": "v", "clr": "v_wrap" }, pos: (8, 12)),
+        "c312": (kind: Constant(width: 9, value: "312"), pins: { "out": "last_line" }, pos: (8, 26)),
+        "wrap": (kind: Comparator(width: 9), pins: { "a": "v", "b": "last_line", "eq": "v_wrap" }, pos: (20, 24)),
+        "c5": (kind: Constant(width: 6, value: "5"), pins: { "out": "five" }, pos: (20, 4)),
+        "c3": (kind: Constant(width: 9, value: "3"), pins: { "out": "three" }, pos: (20, 16)),
+        "hsync": (kind: Comparator(width: 6), pins: { "a": "h", "b": "five", "lt": "hsync_on" }, pos: (26, 0)),
+        "vsync": (kind: Comparator(width: 9), pins: { "a": "v", "b": "three", "lt": "vsync_on" }, pos: (26, 12)),
+        "sync_or": (kind: Or(), pins: { "in0": "hsync_on", "in1": "vsync_on", "out": "sync_on" }, pos: (36, 4)),
+        "sync_inv": (kind: Not(), pins: { "in": "sync_on", "out": "sync_n" }, pos: (42, 4)),
+        "hbits": (kind: Split(fields: [3, 1, 2]), pins: { "in": "h", "out0": "h_lo", "out1": "h3", "out2": "h_hi" }, pos: (26, 30)),
+        "vbits": (kind: Split(fields: [3, 1, 5]), pins: { "in": "v", "out0": "v_lo", "out1": "v3", "out2": "v_hi" }, pos: (26, 38)),
+        "checker": (kind: Xor(), pins: { "in0": "h3", "in1": "v3", "out": "video" }, pos: (36, 32)),
+        "screen": (kind: Chip(name: "monitor", params: { "standard": "pal", "width": "208" }), pins: {
+            "sync": "sync_n", "video": "video",
+        }, pos: (48, 14)),
+    },
+)

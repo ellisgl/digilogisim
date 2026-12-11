@@ -486,3 +486,20 @@ fn an_instance_can_use_the_behavioral_form() {
     let err = CircuitFile::from_ron(&bad).err().unwrap().to_string();
     assert!(err.contains("does not match"), "{err}");
 }
+
+#[test]
+fn the_test_pattern_reaches_the_monitor() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/video/test_pattern.ron");
+    let mut sim = Simulator::new(CircuitFile::load(&path).unwrap().build().unwrap());
+    sim.run_for(3 * 20 * dls_core::MS, &mut NullObserver).unwrap();
+    let screen = sim.part("screen").unwrap();
+    let monitor = sim.component(screen).unwrap().downcast_ref::<dls_parts::io::Monitor>().unwrap();
+    assert!(monitor.frames() >= 2, "{} frames", monitor.frames());
+    let f = monitor.frame();
+    // A checkerboard: 8 us squares are 32 pixels across, 8 lines down.
+    let at = |x: usize, y: usize| f.pixels[y * f.width + x];
+    let (x, y) = (40, 40);
+    assert_ne!(at(x, y), at(x + 32, y), "neighbours across differ");
+    assert_ne!(at(x, y), at(x, y + 8), "neighbours down differ");
+    assert_eq!(at(x, y), at(x + 32, y + 8), "diagonals match");
+}

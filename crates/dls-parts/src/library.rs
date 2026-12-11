@@ -74,13 +74,103 @@ impl ChipParams<'_> {
     }
 }
 
-static CHIPS: &[ChipInfo] = &[ChipInfo {
-    name: "6502",
-    category: "Processors",
-    description: "NMOS 6502 processor: one bus cycle per clock, as the real chip",
-    params: &[],
-    build: |_| Ok(Box::new(crate::Mos6502::new())),
-}];
+static CHIPS: &[ChipInfo] = &[
+    ChipInfo {
+        name: "6502",
+        category: "Processors",
+        description: "NMOS 6502 processor: one bus cycle per clock, as the real chip",
+        params: &[],
+        build: |_| Ok(Box::new(crate::Mos6502::new())),
+    },
+    ChipInfo {
+        name: "monitor",
+        category: "Displays",
+        description: "CRT / VGA monitor that draws the sync and color signals it is given",
+        params: &[
+            ParamInfo { name: "standard", default: "vga", description: "vga, ntsc, pal or secam" },
+            ParamInfo {
+                name: "sync",
+                default: "",
+                description: "separate (hsync, vsync) or composite (sync)",
+            },
+            ParamInfo {
+                name: "polarity",
+                default: "",
+                description: "negative (sync pulses low) or positive",
+            },
+            ParamInfo { name: "color", default: "", description: "rgb (r, g, b pins) or mono (video pin)" },
+            ParamInfo { name: "bits", default: "", description: "bits per color" },
+            ParamInfo { name: "width", default: "", description: "pixels across" },
+            ParamInfo { name: "line", default: "", description: "time of a whole line, e.g. 64us" },
+            ParamInfo { name: "h_start", default: "", description: "from horizontal sync to the picture" },
+            ParamInfo { name: "h_active", default: "", description: "time of the visible part of a line" },
+            ParamInfo { name: "lines", default: "", description: "lines per frame" },
+            ParamInfo {
+                name: "v_start",
+                default: "",
+                description: "lines from vertical sync to the picture",
+            },
+            ParamInfo { name: "v_active", default: "", description: "visible lines" },
+        ],
+        build: monitor,
+    },
+];
+
+/// A monitor: a standard, with any setting overridden.
+fn monitor(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    use crate::io::monitor::{Color, Sync};
+    let standard = p.get("standard");
+    let mut c = crate::io::MonitorConfig::standard(standard)
+        .ok_or_else(|| format!("standard: {standard:?} is not vga, ntsc, pal or secam"))?;
+    let set = |name: &str| !p.get(name).is_empty();
+    if set("sync") {
+        c.sync = match p.get("sync") {
+            "separate" => Sync::Separate,
+            "composite" => Sync::Composite,
+            other => return Err(format!("sync: {other:?} is not separate or composite")),
+        };
+    }
+    if set("polarity") {
+        c.sync_active_low = match p.get("polarity") {
+            "negative" => true,
+            "positive" => false,
+            other => return Err(format!("polarity: {other:?} is not negative or positive")),
+        };
+    }
+    if set("color") {
+        c.color = match p.get("color") {
+            "rgb" => Color::Rgb,
+            "mono" => Color::Mono,
+            other => return Err(format!("color: {other:?} is not rgb or mono")),
+        };
+    }
+    if set("bits") {
+        c.bits = p.number("bits")? as u32;
+    }
+    if set("width") {
+        c.width = p.number("width")? as usize;
+    }
+    let t = &mut c.timing;
+    if set("line") {
+        t.line = p.time("line")?;
+    }
+    if set("h_start") {
+        t.h_start = p.time("h_start")?;
+    }
+    if set("h_active") {
+        t.h_active = p.time("h_active")?;
+    }
+    if set("lines") {
+        t.lines = p.number("lines")? as u32;
+    }
+    if set("v_start") {
+        t.v_start = p.number("v_start")? as u32;
+    }
+    if set("v_active") {
+        t.v_active = p.number("v_active")? as u32;
+    }
+    Ok(Box::new(crate::io::Monitor::new(c)?))
+}
 
 /// Every chip in the library.
 pub fn chips() -> &'static [ChipInfo] {
