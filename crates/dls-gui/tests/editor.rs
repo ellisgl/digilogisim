@@ -329,3 +329,19 @@ fn build_save_reload_and_run_a_counter() {
     let n = count(&h).expect("count is known");
     assert!(n >= 3, "counted to {n}");
 }
+
+#[test]
+fn palette_search_from_the_keyboard() {
+    let mut h = harness();
+    h.key_press(Key::Slash);
+    h.run();
+    h.get_by_label("Find a part (/)").type_text("jk");
+    h.run();
+    assert!(h.query_by_label("AND").is_none(), "filtered out");
+    h.key_press(Key::Enter);
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    let doc = h.state().document();
+    assert_eq!(doc.file().parts.keys().collect::<Vec<_>>(), ["jkff1"]);
+}

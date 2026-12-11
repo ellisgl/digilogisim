@@ -171,6 +171,8 @@ pub(super) struct EditState {
     pub placing: Option<PartKind>,
     pub clipboard: Option<CircuitFile>,
     pub hovered_pin: Option<PinRef>,
+    /// Text in the palette's search field.
+    pub palette_filter: String,
     /// Where the pointer was last seen on the canvas, in grid units.
     pub pointer_grid: Option<GridPos>,
 }
@@ -224,11 +226,42 @@ impl EditorApp {
 
     /// The parts palette (left panel).
     pub(super) fn palette_panel(&mut self, ui: &mut egui::Ui) {
+        // Search: "/" focuses it; Enter picks the first match.
+        let search_id = egui::Id::unique("palette_search");
+        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Slash)) {
+            ui.memory_mut(|m| m.request_focus(search_id));
+        }
+        let label = ui.label("Find a part (/)");
+        let search = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.edit.palette_filter)
+                    .id(search_id)
+                    .hint_text("e.g. flip")
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+        let filter = self.edit.palette_filter.trim().to_lowercase();
+        let matches = |item: &PaletteItem| {
+            filter.is_empty()
+                || item.label.to_lowercase().contains(&filter)
+                || item.help.to_lowercase().contains(&filter)
+        };
+        if search.lost_focus()
+            && ui.input(|i| i.key_pressed(Key::Enter))
+            && let Some(item) = PALETTE.iter().flat_map(|(_, items)| items.iter()).find(|i| matches(i))
+        {
+            self.start_placing(item);
+            self.edit.palette_filter.clear();
+            return;
+        }
         egui::ScrollArea::vertical().show(ui, |ui| {
             for (group, items) in PALETTE {
+                if !items.iter().any(matches) {
+                    continue;
+                }
                 ui.add_space(4.0);
                 ui.strong(*group);
-                for item in *items {
+                for item in items.iter().filter(|i| matches(i)) {
                     let selected = self.edit.placing.as_ref() == Some(&(item.kind)());
                     let response = ui
                         .add_sized(
@@ -237,15 +270,23 @@ impl EditorApp {
                         )
                         .on_hover_text(item.help);
                     if response.clicked() {
-                        self.edit.placing = if selected { None } else { Some((item.kind)()) };
-                        self.set_status(format!(
-                            "Placing {}: click on the canvas (Enter places at the center, Esc cancels)",
-                            item.label
-                        ));
+                        if selected {
+                            self.edit.placing = None;
+                        } else {
+                            self.start_placing(item);
+                        }
                     }
                 }
             }
         });
+    }
+
+    fn start_placing(&mut self, item: &PaletteItem) {
+        self.edit.placing = Some((item.kind)());
+        self.set_status(format!(
+            "Placing {}: click on the canvas (Enter places at the pointer or center, Esc cancels)",
+            item.label
+        ));
     }
 
     /// Places the part being placed with its top-left at `at`.
