@@ -111,6 +111,8 @@ The foundation. No GUI.
   - 6532 RIOT (RAM, I/O, timer)
   - 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
   - 6545 / 6845 CRTC (video timing for character displays)
+- [ ] Z80 CPU
+- [ ] RCA CDP1802 CPU
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
 
