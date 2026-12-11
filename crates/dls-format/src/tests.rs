@@ -419,7 +419,7 @@ fn parameters_set_each_instance() {
     assert!(ports.iter().any(|p| p.name == "q" && p.width == 16), "{ports:?}");
     let sim = Simulator::new(file.build().unwrap());
     assert_eq!(sim.net_width(sim.net("small/q").unwrap()), 4);
-    assert_eq!(sim.net_width(sim.net("big/q").unwrap()), 16);
+    assert_eq!(sim.net_width(sim.net("big_out").unwrap()), 16);
 }
 
 #[test]
@@ -466,4 +466,23 @@ fn chips_come_from_the_library() {
     let bad = text.replace("Chip(name: \"6502\")", "Chip(name: \"6502\", params: { \"speed\": \"2\" })");
     let err = CircuitFile::from_ron(&bad).unwrap().build().err().unwrap().to_string();
     assert!(err.contains("no parameters"), "{err}");
+}
+
+#[test]
+fn an_instance_can_use_the_behavioral_form() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/params/registers.ron");
+    let file = CircuitFile::load(&path).unwrap();
+    let sim = Simulator::new(file.build().unwrap());
+    let big = sim.part("big").expect("the behavioral instance is one part named after it");
+    assert_eq!(sim.part_type(big), "register");
+    assert!(sim.part("small/reg").is_some(), "the gate-level instance keeps its parts");
+
+    // The behavioral part's pins must match the ports.
+    let text = std::fs::read_to_string(path.with_file_name("register.ron")).unwrap();
+    let bad = text.replace(r#"pins: { "load": "en" }"#, "");
+    let err = CircuitFile::from_ron(&bad).err().unwrap().to_string();
+    assert!(err.contains(r#"port "load" has no pin "load""#), "{err}");
+    let bad = text.replace(r#"Register(width: 8"#, "Register(width: 4");
+    let err = CircuitFile::from_ron(&bad).err().unwrap().to_string();
+    assert!(err.contains("does not match"), "{err}");
 }

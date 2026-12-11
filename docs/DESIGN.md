@@ -225,6 +225,16 @@ An instance sets values by name: `Subcircuit(path: "register.ron", params: { "wi
 
 Behavioral parts written in Rust are kept in a library by name and placed with `Chip(name: "6502")`, plus `params: { ... }` for chips that take parameters. A subcircuit parameter can target a chip's parameter as `part.param`. The editor lists the library's chips in the palette by category.
 
+### Gate-level and behavioral forms
+
+A circuit file can name a behavioral part that does the same job, so a subcircuit can be simulated either way:
+
+```ron
+behavioral: (kind: Register(width: 8, initial: "0"), pins: { "load": "en" }),
+```
+
+`pins` maps ports to the part's pins where their names differ. Every port must meet a pin of the same width and direction, which is checked when the file loads. A subcircuit parameter reaches the behavioral part as `behavioral.field`. Each instance chooses: `Subcircuit(path: "register.ron", form: Behavioral)`, or the default gate level. The editor offers the choice in the properties panel for circuits that have a behavioral form.
+
 ### Tests
 
 A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.

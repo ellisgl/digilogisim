@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use dls_format::PartKind;
+use dls_format::{Form, PartKind};
 use eframe::egui;
 
 use super::EditorApp;
@@ -117,6 +117,13 @@ fn type_label(kind: &PartKind) -> &'static str {
         Merge { .. } => "Bus merger",
         Led => "LED",
         Probe { .. } => "Probe",
+    }
+}
+
+fn form_label(form: Form) -> &'static str {
+    match form {
+        Form::Gates => "Gate level",
+        Form::Behavioral => "Behavioral",
     }
 }
 
@@ -374,6 +381,29 @@ impl EditorApp {
                 }
             }
 
+            if let PartKind::Subcircuit { form, has_behavioral: true, .. } = &entry.kind {
+                let label = ui.label("Form");
+                let mut chosen = *form;
+                egui::ComboBox::from_id_salt("subcircuit_form")
+                    .selected_text(form_label(chosen))
+                    .show_ui(ui, |ui| {
+                        for f in [Form::Gates, Form::Behavioral] {
+                            ui.selectable_value(&mut chosen, f, form_label(f));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("Simulate this instance with its gates, or as its faster behavioral part");
+                ui.end_row();
+                if chosen != *form {
+                    let mut kind = entry.kind.clone();
+                    if let PartKind::Subcircuit { form, .. } = &mut kind {
+                        *form = chosen;
+                    }
+                    self.apply_kind(&name, kind);
+                }
+            }
+
             ui.label("Rotation");
             ui.horizontal(|ui| {
                 ui.label(format!("{} deg", entry.rotation));
@@ -396,11 +426,13 @@ impl EditorApp {
                 .map(|(k, v)| (k.clone(), v.trim().to_string()))
                 .collect();
             let kind = match &entry.kind {
-                PartKind::Subcircuit { path, .. } => PartKind::Subcircuit {
+                PartKind::Subcircuit { path, form, .. } => PartKind::Subcircuit {
                     path: path.clone(),
                     params,
+                    form: *form,
                     ports: Vec::new(),
                     param_names: Vec::new(),
+                    has_behavioral: false,
                 },
                 PartKind::Chip { name, .. } => PartKind::Chip { name: name.clone(), params },
                 other => other.clone(),

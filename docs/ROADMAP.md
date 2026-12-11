@@ -71,9 +71,9 @@ The foundation. No GUI.
 
 ## M3: Behavioral parts and the real-time target
 
-- [ ] Behavioral (Rust) parts mixed with structural parts in one circuit
-- [ ] Allow a part to have both a gate-level and a behavioral form, chosen per instance
-- [ ] Behavioral 6502-class CPU part
+- [x] Behavioral (Rust) parts mixed with structural parts in one circuit
+- [x] Allow a part to have both a gate-level and a behavioral form, chosen per instance
+- [x] Behavioral 6502-class CPU part
 - [ ] Video output part (CRT / VGA monitor) that samples video signals in Rust (NTSC / PAL / SECAM / Other standards)
 - [ ] Clock locked to wall-clock time (real-time mode)
 - [ ] Audio output: speaker / buzzer parts with samples stamped by simulation time

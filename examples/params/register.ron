@@ -1,6 +1,7 @@
 // A register with load enable, for use as a subcircuit. Its `width`
 // parameter sets the width of the register, its ports and its nets; this
-// file's 8 bits are the default.
+// file's 8 bits are the default. Its behavioral form is the built-in
+// register, with the `load` port on its `en` pin.
 Circuit(
     format_version: 2,
     name: "register",
@@ -14,6 +15,7 @@ Circuit(
         "q": (kind: Port(dir: Out, width: 8), pins: { "in": "q" }, pos: (18, 1)),
     },
     params: {
-        "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"],
+        "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q", "behavioral.width"],
     },
+    behavioral: (kind: Register(width: 8, initial: "0"), pins: { "load": "en" }),
 )

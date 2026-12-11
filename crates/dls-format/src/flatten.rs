@@ -12,7 +12,7 @@ use std::rc::Rc;
 
 use dls_core::{Circuit, DelayMode, NetId};
 
-use crate::{CircuitFile, DelayModeDef, LoadError, PartEntry, PartKind, PortDir, parse_delay};
+use crate::{CircuitFile, DelayModeDef, Form, LoadError, PartEntry, PartKind, PortDir, parse_delay};
 
 /// Subcircuits nested deeper than this are reported as an error.
 const MAX_DEPTH: usize = 64;
@@ -170,7 +170,7 @@ fn add(
                     flat.nets[a].parent = b; // the outside name wins
                 }
             }
-            PartKind::Subcircuit { path, params, .. } => {
+            PartKind::Subcircuit { path, params, form, .. } => {
                 if stack.len() >= MAX_DEPTH {
                     return Err(part_err(format!("subcircuits nested more than {MAX_DEPTH} deep")));
                 }
@@ -210,6 +210,26 @@ fn add(
                     child_bindings.insert(pin.to_string(), net);
                 }
                 let child_dir = child.base_dir.clone().unwrap_or_else(|| dir.to_path_buf());
+                if *form == Form::Behavioral {
+                    // One part in place of the circuit, its pins wired
+                    // where the instance's are.
+                    let (kind, map) = child
+                        .behavioral_pins()
+                        .map_err(part_err)?
+                        .ok_or_else(|| part_err(format!("{path:?} has no behavioral form")))?;
+                    let pins = child_bindings
+                        .iter()
+                        .map(|(port, &net)| {
+                            let pin = map.iter().find(|(p, _)| p == port).map_or(port, |(_, pin)| pin);
+                            (pin.clone(), net)
+                        })
+                        .collect();
+                    let mut part_entry = PartEntry::new(kind);
+                    part_entry.delay = entry.delay.clone();
+                    part_entry.delay_mode = entry.delay_mode;
+                    flat.parts.push(Part { name: full, entry: part_entry, dir: child_dir, pins });
+                    continue;
+                }
                 stack.push(canonical);
                 add(flat, &child, &child_dir, &format!("{full}/"), &child_bindings, stack)?;
                 stack.pop();

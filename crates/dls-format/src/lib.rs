@@ -68,6 +68,10 @@ pub struct CircuitFile {
     /// are the defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Vec<String>>,
+    /// The same circuit as one behavioral part, for subcircuit instances
+    /// that choose [`Form::Behavioral`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behavioral: Option<Behavioral>,
     /// Tests of the circuit, run by `dls test` and the editor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestCase>,
@@ -75,6 +79,35 @@ pub struct CircuitFile {
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
     pub base_dir: Option<PathBuf>,
+}
+
+/// A circuit's behavioral form: one part that does what the circuit does.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Behavioral {
+    pub kind: PartKind,
+    /// Port name to the part's pin name, for ports named differently from
+    /// the pin they connect to. Every port connects to a pin; pins no port
+    /// connects to are left unconnected.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pins: BTreeMap<String, String>,
+}
+
+/// Port name and pin name pairs.
+pub type PinMap = Vec<(String, String)>;
+
+/// Which form a subcircuit instance is simulated in.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Form {
+    /// The circuit's own parts.
+    #[default]
+    Gates,
+    /// The circuit's behavioral part (see [`CircuitFile::behavioral`]).
+    Behavioral,
+}
+
+fn is_gates(form: &Form) -> bool {
+    *form == Form::Gates
 }
 
 /// Which way a port carries signals, seen from inside the circuit.
@@ -339,6 +372,9 @@ pub enum PartKind {
         /// Values for the subcircuit's parameters, by name.
         #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
         params: BTreeMap<String, String>,
+        /// Gate level (the default) or the circuit's behavioral part.
+        #[serde(default, skip_serializing_if = "is_gates")]
+        form: Form,
         /// The ports, read from the file when the circuit is loaded (see
         /// [`CircuitFile::resolve_subcircuits`]).
         #[serde(skip)]
@@ -346,6 +382,9 @@ pub enum PartKind {
         /// The names of the subcircuit's parameters, read with its ports.
         #[serde(skip)]
         param_names: Vec<String>,
+        /// True if the circuit has a behavioral form, read with its ports.
+        #[serde(skip)]
+        has_behavioral: bool,
     },
     /// A behavioral part from the library (see [`dls_parts::library`]),
     /// such as a processor, by name.
@@ -431,6 +470,7 @@ impl CircuitFile {
             nets: BTreeMap::new(),
             parts: BTreeMap::new(),
             params: BTreeMap::new(),
+            behavioral: None,
             tests: Vec::new(),
             base_dir: None,
         }
@@ -465,6 +505,7 @@ impl CircuitFile {
                     .map_err(|message| LoadError::BadParam { param: param.clone(), message })?;
             }
         }
+        file.behavioral_pins().map_err(|message| LoadError::Part { part: "behavioral".into(), message })?;
         Ok(file)
     }
 
@@ -484,6 +525,39 @@ impl CircuitFile {
         Ok(file)
     }
 
+    /// For a circuit with a behavioral form: each port with the pin of the
+    /// behavioral part it connects to. Checks that every port has a pin of
+    /// its width and direction. `Ok(None)` without a behavioral form.
+    pub fn behavioral_pins(&self) -> Result<Option<(PartKind, PinMap)>, String> {
+        let Some(b) = &self.behavioral else { return Ok(None) };
+        let specs = b.kind.pin_specs()?;
+        let mut map = Vec::new();
+        for port in ports_of(self) {
+            let pin = b.pins.get(&port.name).unwrap_or(&port.name).clone();
+            let spec = specs
+                .iter()
+                .find(|s| s.name == pin)
+                .ok_or_else(|| format!("port {:?} has no pin {pin:?} on the behavioral part", port.name))?;
+            let direction_ok = match port.dir {
+                PortDir::In => spec.is_input(),
+                PortDir::Out => spec.is_output(),
+            };
+            if !direction_ok || spec.width != port.width {
+                return Err(format!(
+                    "port {:?} ({} bit(s), {:?}) does not match the behavioral part's pin {pin:?} ({} bit(s), {:?})",
+                    port.name, port.width, port.dir, spec.width, spec.dir
+                ));
+            }
+            map.push((port.name, pin));
+        }
+        for port in b.pins.keys() {
+            if !self.parts.get(port).is_some_and(|e| matches!(e.kind, PartKind::Port { .. })) {
+                return Err(format!("the behavioral part's pins list {port:?}, which is not a port"));
+            }
+        }
+        Ok(Some((b.kind.clone(), map)))
+    }
+
     /// Sets one parameter target: `nets.NAME` or `PART.FIELD`.
     fn set_param_target(&mut self, target: &str, value: &str) -> Result<(), String> {
         let number =
@@ -495,25 +569,37 @@ impl CircuitFile {
         }
         let (part, field) =
             target.rsplit_once('.').ok_or_else(|| format!("{target:?}: expected part.field or nets.name"))?;
-        let entry = self.parts.get_mut(part).ok_or_else(|| format!("{target}: no part named {part:?}"))?;
-        if let PartKind::Chip { params, .. } = &mut entry.kind
-            && field != "delay"
-        {
+        let kind = if part == "behavioral" && !self.parts.contains_key(part) {
+            let b = self
+                .behavioral
+                .as_mut()
+                .ok_or_else(|| format!("{target}: this circuit has no behavioral form"))?;
+            if field == "delay" {
+                return Err(format!("{target}: set the behavioral part's delay on the instance"));
+            }
+            &mut b.kind
+        } else {
+            let entry =
+                self.parts.get_mut(part).ok_or_else(|| format!("{target}: no part named {part:?}"))?;
+            if field == "delay" {
+                parse_delay(value).map_err(|e| format!("{target}: {e}"))?;
+                entry.delay = Some(value.trim().to_string());
+                return Ok(());
+            }
+            &mut entry.kind
+        };
+        if let PartKind::Chip { params, .. } = kind {
             // Checked against the chip's own parameters when it is built.
             params.insert(field.to_string(), value.trim().to_string());
             return Ok(());
         }
-        let kind_name = entry_kind_name(&entry.kind);
+        let kind_name = entry_kind_name(kind);
         let missing = || format!("{target}: a {kind_name} part has no {field}");
         match field {
-            "delay" => {
-                parse_delay(value).map_err(|e| format!("{target}: {e}"))?;
-                entry.delay = Some(value.trim().to_string());
-            }
-            "width" => *entry.kind.width_mut().ok_or_else(missing)? = number()?,
-            "addr_width" => *entry.kind.addr_width_mut().ok_or_else(missing)? = number()?,
-            "select" => *entry.kind.select_mut().ok_or_else(missing)? = number()?,
-            "inputs" => *entry.kind.inputs_mut().ok_or_else(missing)? = number()? as usize,
+            "width" => *kind.width_mut().ok_or_else(missing)? = number()?,
+            "addr_width" => *kind.addr_width_mut().ok_or_else(missing)? = number()?,
+            "select" => *kind.select_mut().ok_or_else(missing)? = number()?,
+            "inputs" => *kind.inputs_mut().ok_or_else(missing)? = number()? as usize,
             _ => {
                 return Err(format!(
                     "{target}: parameters can set width, addr_width, select, inputs or delay, not {field:?}"
@@ -692,10 +778,11 @@ impl PartKind {
     /// For a subcircuit: reads its ports from the file, relative to `dir`
     /// (on failure it is left with none). Other kinds are unchanged.
     pub fn resolve_ports(&mut self, dir: &Path) -> Result<(), String> {
-        if let PartKind::Subcircuit { path, params, ports, param_names } = self {
+        if let PartKind::Subcircuit { path, params, ports, param_names, has_behavioral, .. } = self {
             ports.clear();
             let (_, child) = flatten::load_child(dir, path)?;
             *param_names = child.params.keys().cloned().collect();
+            *has_behavioral = child.behavioral.is_some();
             *ports = ports_of(&child.with_params(params)?);
         }
         Ok(())

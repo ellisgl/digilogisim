@@ -1,4 +1,5 @@
-// One register file used at two widths through its `width` parameter.
+// One register file used at two widths through its `width` parameter. The
+// 16-bit one is simulated in its behavioral form.
 Circuit(
     format_version: 2,
     name: "registers",
@@ -12,7 +13,7 @@ Circuit(
         "small": (kind: Subcircuit(path: "register.ron", params: { "width": "4" }), pins: {
             "d": "small_in", "clk": "clk", "load": "load", "q": "small_out",
         }, pos: (10, 6)),
-        "big": (kind: Subcircuit(path: "register.ron", params: { "width": "16" }), pins: {
+        "big": (kind: Subcircuit(path: "register.ron", params: { "width": "16" }, form: Behavioral), pins: {
             "d": "big_in", "clk": "clk", "load": "load", "q": "big_out",
         }, pos: (10, 14)),
         "small_value": (kind: Probe(width: 4), pins: { "in": "small_out" }, pos: (22, 7)),

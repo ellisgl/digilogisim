@@ -416,8 +416,10 @@ impl EditorApp {
         let mut kind = PartKind::Subcircuit {
             path,
             params: Default::default(),
+            form: Default::default(),
             ports: Vec::new(),
             param_names: Vec::new(),
+            has_behavioral: false,
         };
         let dir = base.unwrap_or(std::path::Path::new("."));
         match kind.resolve_ports(dir) {
