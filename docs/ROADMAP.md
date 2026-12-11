@@ -30,20 +30,29 @@ The foundation. No GUI.
 - Building a circuit costs about 2µs per part (1M parts: about 2.4s), mostly name hashing and allocation. Optimize when the editor needs faster loads.
 - The event queue is a binary heap. Try a time wheel during the M3 performance pass.
 
-## M1: Minimal editor
+## M1: Minimal editor ✅
 
-- [ ] egui app shell (desktop first; keep the WASM build compiling)
-- [ ] Canvas: pan, zoom, grid
-- [ ] Place, move, rotate and delete parts; draw wires
-- [ ] Undo / redo, copy / paste
-- [ ] Run / pause / step controls
-- [ ] Live wire coloring by state (0 / 1 / X / Z / bus value)
-- [ ] Input switches, buttons, LEDs
-- [ ] Save / load RON
-- [ ] Dark mode
-- [ ] Accessibility baseline: UI scale (larger text and icons), high-contrast themes, wire states shown by line style as well as color, colorblind-safe palette, keyboard navigation
+- [x] egui app shell (desktop first; keep the WASM build compiling)
+- [x] Canvas: pan, zoom, grid
+- [x] Place, move, rotate and delete parts; draw wires (pin to pin, auto-routed)
+- [x] Undo / redo, copy / paste
+- [x] Run / pause / step controls
+- [x] Live wire coloring by state (0 / 1 / X / Z / bus value)
+- [x] Input switches, buttons, LEDs (and probes)
+- [x] Save / load RON
+- [x] Dark mode
+- [x] Accessibility baseline: UI scale (larger text and icons), high-contrast themes, wire states shown by line style as well as color, colorblind-safe palette, keyboard navigation
 
-**Done when:** a 4-bit counter can be built, saved, reloaded and run in the GUI.
+**Done when:** a 4-bit counter can be built, saved, reloaded and run in the GUI. ✅ (`build_save_reload_and_run_a_counter` in `crates/dls-gui/tests/editor.rs` does this through the UI)
+
+**Carried forward:**
+- Wiring needs the mouse. Add keyboard wiring (pick a pin, then a target pin) for keyboard-only editing.
+- Shortcuts are fixed; make them rebindable.
+- Scale part symbols and wire thickness separately from canvas zoom.
+- Screen readers get labelled menus, panels and fields, but not yet a text description of the canvas (the selected part and its connections).
+- Manual wire waypoints, and bus value labels placed clear of other wires.
+- The web build compiles but does not start an app yet; wire up `eframe::WebRunner` and file loading in M6.
+- Edits restart the simulation at time 0. Keep state across edits that do not change the netlist.
 
 ## M2: Building real circuits
 

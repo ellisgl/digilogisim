@@ -4,14 +4,18 @@ Yet another digital logic simulator, built in Rust. Besides being like the rest,
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** pre-alpha. Milestone M0 (headless engine and CLI) is done; M1 (editor) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** pre-alpha. Milestones M0 (headless engine and CLI) and M1 (minimal editor) are done; M2 (building real circuits) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Getting started
 
-The headless engine (milestone M0) works today. With a [Rust toolchain](https://rustup.rs/) installed:
+With a [Rust toolchain](https://rustup.rs/) installed:
 
 ```sh
 cargo build --release
+
+# The editor: build circuits from the palette, wire pins by dragging, and
+# press Space to run. F1 lists the keyboard shortcuts.
+target/release/digilogisim examples/counter.ron
 
 # Check a circuit for problems such as combinational loops
 target/release/dls check examples/ring_oscillator.ron

@@ -173,6 +173,16 @@ Benchmarks (tracked in CI from the first engine milestone):
 | Ben Eater 8-bit computer | Small real-world TTL design |
 | TTL 6502-class system | The real-time target |
 
+## Editor
+
+The editor (`dls-gui`) edits the same `CircuitFile` that the CLI runs; there is no separate schematic model.
+
+* **Wires are connections, not drawings.** Dragging from one pin to another joins them in a net (merging nets if needed, and refusing mismatched widths). The file stores only nets and pin mappings, plus part `pos` / `rotation`. Wire paths are routed automatically every time the circuit changes: orthogonal, one trunk per net, avoiding part bodies and other nets where it can, and routing feedback wires underneath. Manual waypoints are planned.
+* **Undo** keeps whole snapshots of the file (up to 200). Edits are small and files are small, so this is simpler and safer than command objects.
+* **Simulation in the editor** builds a `Simulator` from the document and rebuilds it after every edit, starting again at time 0 but keeping switch settings. Each frame advances simulated time by the chosen speed (simulated time per real second), within a wall-clock budget, so a busy circuit slows down rather than freezing the UI.
+* **Tools**: the Edit tool selects, moves and wires; the Interact tool flips switches and holds buttons. Most actions also have keys (F1 lists them).
+* **Testing**: UI tests drive the real app through simulated mouse and keyboard input with `egui_kittest`, no window or GPU needed. An ignored test renders screenshots for visual review.
+
 ## File format
 
 * RON, one file per circuit plus optional library files for parts.
@@ -257,9 +267,9 @@ The 555 only schedules events at its output edges, so it costs very little to si
 
 Accessibility is a requirement from M1 onward, not a later polish task:
 
-* **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor), remembered between sessions.
+* **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor, Ctrl + / Ctrl -), remembered between sessions. *(M1)*
 * **Separate canvas scaling**: part symbols, pin labels, and wire thickness can be made larger independently of canvas zoom.
-* **High-contrast themes** for both light and dark modes, beside the standard themes.
+* **High-contrast themes** for both light and dark modes, beside the standard themes. A test checks every theme's colors against WCAG contrast ratios. *(M1)*
 * **Color is never the only signal**: wire states also differ by line style, for example solid for 0 / 1, dashed for `Z`, and hatched or marked for `X`, with optional value labels on buses. The default palette is colorblind-safe.
 * **Keyboard-only editing**: place, wire, select, and run without a mouse; every action reachable from the keyboard and rebindable.
 * **Screen-reader support** through egui's [AccessKit](https://github.com/AccessKit/accesskit) integration for menus, panels, and dialogs, plus a text description of the selected part and its connections.
