@@ -2,26 +2,33 @@
 
 Milestones are ordered by dependency. Each one ends with something that can be used and tested. Architecture details are in [DESIGN.md](DESIGN.md).
 
-## M0: Core engine (headless)
+## M0: Core engine (headless) ✅
 
 The foundation. No GUI.
 
-- [ ] Cargo workspace and crate layout (`dls-core`, `dls-parts`, `dls-format`, `dls-cli`)
-- [ ] 4-state value type with arbitrary widths (inline up to 64 bits, heap-allocated beyond)
-- [ ] Wire resolution: multiple drivers, `Z`, contention to `X`, pull-up / pull-down
-- [ ] Netlist: components, pins, nets, width checking
-- [ ] Event-driven engine: time wheel, picosecond time, per-part inertial and transport delays
-- [ ] Component trait
-- [ ] Basic parts: gates (any input count and width), buffer / tri-state buffer, constant, clock
-- [ ] Multiple independent clocks
-- [ ] Static combinational loop detection (strongly connected components)
-- [ ] Run-time oscillation detection
-- [ ] RON file format with a version header
-- [ ] CLI: load a circuit, run for N time units, print or trace signals
-- [ ] VCD export
-- [ ] Benchmarks running in CI: inverter chain, 2048-bit adder
+- [x] Cargo workspace and crate layout (`dls-core`, `dls-parts`, `dls-format`, `dls-cli`)
+- [x] 4-state value type with arbitrary widths (inline up to 64 bits, heap-allocated beyond)
+- [x] Wire resolution: multiple drivers, `Z`, contention to `X` (reported as a diagnostic), pull-up / pull-down
+- [x] Netlist: components, pins, nets, width checking
+- [x] Event-driven engine: priority queue with delta cycles, picosecond time, per-part rise/fall delays, inertial and transport delay modes
+- [x] Component trait
+- [x] Basic parts: gates (any input count and width), inverter, buffer / tri-state buffer, constant, input, clock, pull-up / pull-down, adder, register
+- [x] Multiple independent clocks
+- [x] Static combinational loop detection (strongly connected components)
+- [x] Run-time oscillation detection (zero-delay loops and free-running oscillation)
+- [x] RON file format with a version header
+- [x] CLI: `dls check` and `dls run` (stimulus with `--set`, `--trace`, final values)
+- [x] VCD export
+- [x] Benchmarks running in CI: inverter chain, 64 / 2048 / 65536-bit accumulators
+- [x] CI: tests on Linux / Windows / macOS, rustfmt, clippy, WASM build check
 
-**Done when:** a hand-written RON circuit runs from the CLI and its VCD opens correctly in GTKWave.
+**Done when:** a hand-written RON circuit runs from the CLI and its VCD opens correctly in GTKWave. ✅ (checked with GTKWave's `vcd2fst`)
+
+**Baseline performance** (release build, one core): about 5–10 million events per second on 1–64-bit circuits, about 6 million per second with 2048-bit values.
+
+**Carried forward:**
+- Building a circuit costs about 2µs per part (1M parts: about 2.4s), mostly name hashing and allocation. Optimize when the editor needs faster loads.
+- The event queue is a binary heap. Try a time wheel during the M3 performance pass.
 
 ## M1: Minimal editor
 

@@ -4,7 +4,28 @@ Yet another digital logic simulator, built in Rust. Besides being like the rest,
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** planning / pre-alpha. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** pre-alpha. Milestone M0 (headless engine and CLI) is done; M1 (editor) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+
+## Getting started
+
+The headless engine (milestone M0) works today. With a [Rust toolchain](https://rustup.rs/) installed:
+
+```sh
+cargo build --release
+
+# Check a circuit for problems such as combinational loops
+target/release/dls check examples/ring_oscillator.ron
+
+# Simulate: set inputs (optionally at a time), print changes, write a waveform
+target/release/dls run examples/half_adder.ron --until 100ns \
+    --set in_a=1 --set in_b=1@50ns --trace
+target/release/dls run examples/counter.ron --until 20us --vcd counter.vcd
+gtkwave counter.vcd
+```
+
+See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
+
+Development: `cargo test --workspace`, and `cargo bench -p dls-parts` for the engine benchmarks.
 
 ## Goals
 
