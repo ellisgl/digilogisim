@@ -1,0 +1,32 @@
+// Switches and buttons in each style, each driving a probe or LED.
+// In the Interact tool, click a switch to flip it; in a row, click the
+// one to flip. Pick a style and color in the Properties panel.
+//   - A 12-bit front panel of paddles, colored in octal groups.
+//   - Toggles, a rocker, a slide switch, an 8-way DIP block, and lit
+//     push buttons: one latching (a switch) and one momentary (a button).
+Circuit(
+    format_version: 2,
+    name: "switches",
+    nets: {
+        "panel": 12, "dip": 8,
+        "t1": 1, "t2": 1, "rocker": 1, "slide": 1, "latch": 1, "push": 1,
+    },
+    parts: {
+        "switch_register": (kind: Input(width: 12, initial: "0b101010111100"), pins: { "out": "panel" }, pos: (0, 0), style: Paddle),
+        "data": (kind: Probe(width: 12), pins: { "in": "panel" }, pos: (30, 1)),
+        "power": (kind: Input(initial: "1"), pins: { "out": "t1" }, pos: (0, 8), style: Toggle),
+        "halt": (kind: Input(), pins: { "out": "t2" }, pos: (6, 8), style: Toggle),
+        "main": (kind: Input(initial: "1"), pins: { "out": "rocker" }, pos: (12, 8), style: Rocker, color: "red"),
+        "mode": (kind: Input(), pins: { "out": "slide" }, pos: (18, 8), style: Slide),
+        "address": (kind: Input(width: 8, initial: "0xA5"), pins: { "out": "dip" }, pos: (0, 16), style: Dip, color: "blue"),
+        "dip_value": (kind: Probe(width: 8), pins: { "in": "dip" }, pos: (22, 17)),
+        "run": (kind: Input(), pins: { "out": "latch" }, pos: (0, 24), style: Lit, color: "green"),
+        "step": (kind: Button, pins: { "out": "push" }, pos: (6, 24), style: Lit, color: "amber"),
+        "power_led": (kind: Led, pins: { "in": "t1" }, pos: (26, 8)),
+        "halt_led": (kind: Led, pins: { "in": "t2" }, pos: (26, 12)),
+        "main_led": (kind: Led, pins: { "in": "rocker" }, pos: (30, 8)),
+        "mode_led": (kind: Led, pins: { "in": "slide" }, pos: (30, 12)),
+        "run_led": (kind: Led, pins: { "in": "latch" }, pos: (14, 24)),
+        "step_led": (kind: Led, pins: { "in": "push" }, pos: (14, 28)),
+    },
+)

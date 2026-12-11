@@ -47,6 +47,18 @@ fn round_trip_is_stable() {
 }
 
 #[test]
+fn switch_styles_round_trip() {
+    let file = CircuitFile::from_ron(&example("switches.ron")).unwrap();
+    let panel = &file.parts["switch_register"];
+    assert_eq!(panel.style, Some(SwitchStyle::Paddle));
+    assert_eq!(file.parts["address"].color.as_deref(), Some("blue"));
+    assert_eq!(file.parts["data"].style, None);
+    let text = file.to_ron();
+    assert!(text.contains("style: Paddle,"), "{text}");
+    assert_eq!(CircuitFile::from_ron(&text).unwrap(), file);
+}
+
+#[test]
 fn saved_form_is_readable() {
     let file = CircuitFile::from_ron(&example("half_adder.ron")).unwrap();
     let text = file.to_ron();

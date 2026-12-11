@@ -163,6 +163,54 @@ pub struct PartEntry {
     /// order, instead of as a block with inputs on the left.
     #[serde(default, skip_serializing_if = "is_false")]
     pub package: bool,
+    /// How a switch or button looks: a toggle, a front-panel paddle, and
+    /// so on. Left out, a plain box. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub style: Option<SwitchStyle>,
+    /// The color of a styled switch: a name or `#rrggbb`. Several,
+    /// separated by commas, color a row of switches in groups of three
+    /// from the right, as on octal front panels.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// The look of a switch or button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SwitchStyle {
+    /// A metal bat toggle: up for 1.
+    Toggle,
+    /// A minicomputer front-panel paddle: up for 1.
+    Paddle,
+    /// A lit rocker: lit for 1.
+    Rocker,
+    /// A slide switch: up for 1.
+    Slide,
+    /// One position of a DIP switch block: up for 1.
+    Dip,
+    /// A round push button with a lit ring: lit for 1.
+    Lit,
+}
+
+impl SwitchStyle {
+    pub const ALL: [SwitchStyle; 6] = [
+        SwitchStyle::Toggle,
+        SwitchStyle::Paddle,
+        SwitchStyle::Rocker,
+        SwitchStyle::Slide,
+        SwitchStyle::Dip,
+        SwitchStyle::Lit,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            SwitchStyle::Toggle => "Toggle",
+            SwitchStyle::Paddle => "Paddle",
+            SwitchStyle::Rocker => "Rocker",
+            SwitchStyle::Slide => "Slide",
+            SwitchStyle::Dip => "DIP",
+            SwitchStyle::Lit => "Lit button",
+        }
+    }
 }
 
 impl PartEntry {
@@ -176,6 +224,8 @@ impl PartEntry {
             pos: None,
             rotation: 0,
             package: false,
+            style: None,
+            color: None,
         }
     }
 }
