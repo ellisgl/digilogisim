@@ -209,6 +209,16 @@ Circuit(
 
 Parts may also carry a schematic position, `pos: (x, y)` in grid units, and `rotation: 0 | 90 | 180 | 270` (degrees clockwise). These are layout only: connectivity always comes from `pins`, so a file without positions still simulates, and the editor places such parts automatically. Format version 2 added these fields; version 1 files load unchanged.
 
+### Subcircuits and parameters
+
+A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:
+
+```ron
+params: { "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"] },
+```
+
+An instance sets values by name: `Subcircuit(path: "register.ron", params: { "width": "16" })`. See `examples/params`.
+
 ### Tests
 
 A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.
