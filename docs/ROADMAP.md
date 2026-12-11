@@ -62,7 +62,7 @@ The foundation. No GUI.
 - [x] Flip-flops (D, JK, T, SR), latches, registers, counters
 - [x] Muxes, decoders, encoders, adders, comparators, ALU
 - [x] RAM, ROM and EEPROM with hex / binary image loading
-- [ ] Probes and waveform viewer
+- [x] Probes and waveform viewer
 - [x] Breakpoints on signal conditions; step by clock edge
 - [x] Test vectors / truth-table tests, runnable from the GUI and the CLI
 - [ ] Wire auto-routing
