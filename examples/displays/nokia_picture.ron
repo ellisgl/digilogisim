@@ -1,18 +1,18 @@
-// A 128x64 SSD1306 OLED on SPI, sent a picture by a counter stepping
-// through a ROM, with no processor. The ROM (picture.hex, written by
-// picture.py) holds the module's start-up commands and 1024 bytes of
+// An 84x48 PCD8544 LCD (Nokia 5110), sent a picture by a counter stepping
+// through a ROM, with no processor. The ROM (nokia.hex, written by
+// picture.py) holds the module's start-up commands and 504 bytes of
 // picture; each word is a byte, its D/C bit and a done bit.
 // The low 3 bits of the counter pick a bit of the byte, most significant
 // first, through a multiplexer; the rest address the ROM. The 1 MHz clock
-// is SCK: the OLED takes MOSI on its rising edge, and the counter moves on
-// its falling edge. At the done word the count and SCK stop.
-// Run it for 9 ms (8 us per byte).
+// is SCLK: the LCD takes SDIN on its rising edge, and the counter moves
+// on its falling edge. At the done word the count and SCLK stop.
+// Run it for 5 ms (8 us per byte).
 Circuit(
     format_version: 2,
-    name: "spi_picture",
+    name: "nokia_picture",
     nets: {
         "clk": 1, "nclk": 1, "low": 1, "run": 1, "sck": 1,
-        "pos": 14, "bit": 3, "byte": 11, "word": 10,
+        "pos": 13, "bit": 3, "byte": 10, "word": 10,
         "data": 8, "dc": 1, "done": 1, "mosi": 1,
         "d0": 1, "d1": 1, "d2": 1, "d3": 1, "d4": 1, "d5": 1, "d6": 1, "d7": 1,
     },
@@ -20,9 +20,9 @@ Circuit(
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 4)),
         "invert": (kind: Not(), pins: { "in": "clk", "out": "nclk" }, pos: (6, 4)),
         "stop": (kind: Not(), pins: { "in": "done", "out": "run" }, pos: (6, 16)),
-        "counter": (kind: Counter(width: 14, initial: "0"), pins: { "clk": "nclk", "en": "run", "q": "pos" }, pos: (12, 2)),
-        "address": (kind: Split(fields: [3, 11]), pins: { "in": "pos", "out0": "bit", "out1": "byte" }, pos: (20, 2)),
-        "program": (kind: Rom(addr_width: 11, data_width: 10, image: "picture.hex"), pins: { "addr": "byte", "data": "word" }, pos: (28, 4)),
+        "counter": (kind: Counter(width: 13, initial: "0"), pins: { "clk": "nclk", "en": "run", "q": "pos" }, pos: (12, 2)),
+        "address": (kind: Split(fields: [3, 10]), pins: { "in": "pos", "out0": "bit", "out1": "byte" }, pos: (20, 2)),
+        "program": (kind: Rom(addr_width: 10, data_width: 10, image: "nokia.hex"), pins: { "addr": "byte", "data": "word" }, pos: (28, 4)),
         "fields": (kind: Split(fields: [8, 1, 1]), pins: { "in": "word", "out0": "data", "out1": "dc", "out2": "done" }, pos: (36, 2)),
         "bits": (
             kind: Split(fields: [1, 1, 1, 1, 1, 1, 1, 1]),
@@ -36,9 +36,9 @@ Circuit(
         ),
         "gate": (kind: And(), pins: { "in0": "clk", "in1": "run", "out": "sck" }, pos: (52, 26)),
         "gnd": (kind: Constant(width: 1, value: "0"), pins: { "out": "low" }, pos: (52, 32)),
-        "oled": (
-            kind: Chip(name: "oled", params: { "bus": "spi", "color": "yellow_blue" }),
-            pins: { "cs": "low", "dc": "dc", "sck": "sck", "mosi": "mosi" },
+        "lcd": (
+            kind: Chip(name: "nokia_lcd"),
+            pins: { "sce": "low", "dc": "dc", "sclk": "sck", "sdin": "mosi" },
             pos: (62, 4),
         ),
     },
@@ -46,8 +46,8 @@ Circuit(
         Script(
             name: "streams the picture and stops",
             steps: [
-                Run("9ms"),
-                Expect({ "byte": "1055", "done": "1", "sck": "0" }),
+                Run("5ms"),
+                Expect({ "byte": "512", "done": "1", "sck": "0" }),
             ],
         ),
     ],

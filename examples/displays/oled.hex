@@ -1,4 +1,4 @@
-# OLED stream for spi_picture.ron, written by picture.py.
+# Display stream for oled_picture.ron, written by picture.py.
 0AE 0D5 080 0A8 03F 0D3 000 040 08D 014 020 000 0A1 0C8 0DA 012
 081 0CF 0D9 0F1 0DB 040 0A4 0A6 021 000 07F 022 000 007 0AF 100
 100 100 100 1FE 1FE 106 106 106 106 118 118 1E0 1E0 100 100 100
