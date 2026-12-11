@@ -89,17 +89,20 @@ The foundation. No GUI.
 - [x] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance - Block and chip visuals
 - [x] Displays: 7-segment, character LCD (HD44780-style, I2C), graphic LCDs, LED arrays
   - HD44780 on an 8- or 4-bit bus or a PCF8574 I2C backpack; SSD1306 OLED (I2C, SPI); PCD8544 (Nokia 5110) LCD
-- [ ] Stylable buttons and switches (Let's you add retro esthetics, like the old PDP type switches)
+- [x] Stylable buttons and switches (Let's you add retro esthetics, like the old PDP type switches)
   - PDP paddle switches: https://forum.vcfed.org/index.php?threads/reproduction-pdp-8e-toggle-switches.77767
   - Stereo toggle switches: https://github.com/ellisgl/SAP-1-CPU/raw/main/SAP-1-Interface.png
   - Standard metal toggle switches: https://altex.com/cdn/shop/files/miniature-toggle-switch-spdt-on-on-609946.jpg?v=1733278496&width=600
   - Lightup rocker switches: https://5.imimg.com/data5/SELLER/Default/2024/1/375814689/MI/PM/KY/115134670/led-illuminated-rectangular-push-button-1000x1000.jpg
   - Push button with LED indicator(s): https://www.led-tact-switch.com/uploads/202236264/audio-electronics-illuminated-tactile-push53127826993.jpg
-- [ ] Serial (psuedo host port or terminal window), MIDI in / out
-- [ ] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
-- [ ] Mouse input
-- [ ] Joystick and controller input
-- [ ] Front panels: user-facing view that hides the logic
+- [x] Serial (psuedo host port or terminal window), MIDI in / out
+  - UART part with terminal windows; MIDI out plays a built-in synth and logs messages, MIDI in from an on-screen keyboard. Hardware MIDI ports are not done yet.
+- [x] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
+- [x] Mouse input
+  - Quadrature or Microsoft serial mouse, played from a pad window
+- [x] Joystick and controller input
+  - Digital (Atari-style) and analog sticks, NES and SNES pads, played from on-screen controls or the keyboard. Real gamepads are not done yet.
+- [x] Front panels: user-facing view that hides the logic
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
 
