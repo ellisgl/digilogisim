@@ -33,6 +33,7 @@ use std::path::{Path, PathBuf};
 
 mod flatten;
 pub mod image;
+pub mod testbench;
 
 use dls_core::{BuildError, Circuit, Delay, DelayMode, Value, parse_frequency, parse_time};
 use dls_parts as parts;
@@ -41,6 +42,7 @@ use dls_parts as parts;
 pub use dls_parts::MAX_ADDR_WIDTH;
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
+pub use testbench::{Step, TestCase, TestReport};
 
 /// The format version this build writes and the newest it reads.
 pub const FORMAT_VERSION: u32 = 2;
@@ -57,6 +59,9 @@ pub struct CircuitFile {
     pub nets: BTreeMap<String, u32>,
     /// Part name to part.
     pub parts: BTreeMap<String, PartEntry>,
+    /// Tests of the circuit, run by `dls test` and the editor.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<TestCase>,
     /// The directory the file was loaded from or saved to. Memory image
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
@@ -399,6 +404,7 @@ impl CircuitFile {
             description: String::new(),
             nets: BTreeMap::new(),
             parts: BTreeMap::new(),
+            tests: Vec::new(),
             base_dir: None,
         }
     }

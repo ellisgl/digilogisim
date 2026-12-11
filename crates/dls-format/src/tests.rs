@@ -303,3 +303,67 @@ fn tunnels_join_nets_with_the_same_label() {
     let e = bad.build().err().unwrap().to_string();
     assert!(e.contains("tunnel \"data\""), "{e}");
 }
+
+#[test]
+fn example_tests_pass() {
+    let dir = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
+    let mut count = 0;
+    for entry in std::fs::read_dir(dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().is_some_and(|e| e == "ron") {
+            let file = CircuitFile::load(&path).unwrap();
+            for report in file.run_tests() {
+                assert!(report.passed(), "{}: {report}", path.display());
+                assert!(report.checks > 0, "{}: {report}", path.display());
+                count += 1;
+            }
+        }
+    }
+    assert!(count >= 2);
+}
+
+fn with_tests(tests: &str) -> CircuitFile {
+    let text = example("half_adder.ron");
+    let at = text.rfind(')').unwrap();
+    CircuitFile::from_ron(&format!("{}    tests: [{tests}],\n)", &text[..at])).unwrap()
+}
+
+#[test]
+fn table_failures_name_the_row() {
+    let file = with_tests(
+        r#"Table(name: "t", inputs: ["in_a", "in_b"], outputs: ["sum", "carry"],
+            rows: ["0 0 0 0", "1 1 1 -", "1 0 1 0"])"#,
+    );
+    let report = file.run_tests().remove(0);
+    assert_eq!((report.checks, report.failures), (5, 1), "{report}");
+    assert!(report.messages[0].contains("row 2 (1 1): sum = 0, expected 1"), "{report}");
+}
+
+#[test]
+fn bad_tests_stop_with_a_reason() {
+    let cases = [
+        (
+            r#"Table(name: "t", inputs: ["in_a"], outputs: [], rows: ["0 1"])"#,
+            "row 1: 2 values for 1 columns",
+        ),
+        (r#"Script(name: "t", steps: [Set({ "nope": "1" })])"#, "step 1: no input part named \"nope\""),
+        (r#"Script(name: "t", steps: [Set({ "xor": "1" })])"#, "\"xor\" is a xor, not an input part"),
+        (r#"Script(name: "t", steps: [Expect({ "zz": "1" })])"#, "no part or net named \"zz\""),
+        (
+            r#"Script(name: "t", steps: [Until(name: "sum", value: "1", within: "1us")])"#,
+            "still not 1 after 1us",
+        ),
+    ];
+    for (test, msg) in cases {
+        let report = with_tests(test).run_tests().remove(0);
+        assert!(!report.passed(), "{test}");
+        assert!(report.messages[0].contains(msg), "{test}: {report}");
+    }
+}
+
+#[test]
+fn tests_round_trip() {
+    let file = CircuitFile::from_ron(&example("full_adder.ron")).unwrap();
+    assert_eq!(file.tests.len(), 1);
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+}

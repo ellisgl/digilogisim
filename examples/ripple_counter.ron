@@ -17,4 +17,16 @@ Circuit(
         "led2": (kind: Led, pins: { "in": "q2" }),
         "led3": (kind: Led, pins: { "in": "q3" }),
     },
+    tests: [
+        Script(
+            name: "counts to 8",
+            steps: [
+                Expect({ "led3": "0", "led2": "0", "led1": "0", "led0": "0" }),
+                Until(name: "led3", value: "1", within: "10us"),
+                Expect({ "led2": "0", "led1": "0", "led0": "0" }),
+                Run("1us"),
+                Expect({ "led3": "1", "led0": "1" }),
+            ],
+        ),
+    ],
 )
