@@ -35,6 +35,28 @@ enum Command {
         #[arg(required = true)]
         files: Vec<PathBuf>,
     },
+    /// Compile a circuit to a Rust program: its gates as straight-line
+    /// code with no delay, its other parts as in `run`.
+    Compile(CompileArgs),
+}
+
+#[derive(clap::Args)]
+struct CompileArgs {
+    /// Circuit file (.ron).
+    file: PathBuf,
+
+    /// Directory to write the program's crate to.
+    #[arg(long, value_name = "DIR")]
+    out: PathBuf,
+
+    /// Then build it with `cargo build --release`.
+    #[arg(long)]
+    build: bool,
+
+    /// The Digilogisim source directory (with `crates/`) the program
+    /// builds against. Default: the one `dls` was built from.
+    #[arg(long, value_name = "DIR")]
+    crates: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -80,6 +102,7 @@ fn main() -> ExitCode {
         Command::Check { file } => check(file),
         Command::Run(args) => run(args),
         Command::Test { files } => test(files),
+        Command::Compile(args) => compile(args),
     };
     match result {
         Ok(code) => code,
@@ -279,5 +302,58 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
         "{} events, {} net changes, {} evaluations in {:.3}s wall time ({:.3}x real time)",
         stats.events, stats.net_changes, stats.evaluations, secs, ratio
     );
+    Ok(ExitCode::SUCCESS)
+}
+
+fn compile(args: CompileArgs) -> Result<ExitCode, String> {
+    let circuit = args.file.canonicalize().map_err(|e| format!("{}: {e}", args.file.display()))?;
+    let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
+    let netlist = file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))?;
+    let plan = dls_compile::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;
+    for warning in &plan.warnings {
+        eprintln!("warning: {warning}");
+    }
+    let crates = match args.crates {
+        Some(dir) => dir,
+        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+    };
+    let crates = crates.canonicalize().map_err(|e| format!("{}: {e}", crates.display()))?;
+    if !crates.join("crates/dls-runtime").is_dir() {
+        return Err(format!(
+            "{} has no crates/dls-runtime; give the source directory with --crates",
+            crates.display()
+        ));
+    }
+    for (path, text) in dls_compile::emit_crate(&plan, &circuit, &crates) {
+        let path = args.out.join(path);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    let lock = crates.join("Cargo.lock");
+    if lock.is_file() && !args.out.join("Cargo.lock").exists() {
+        // The same dependency versions as Digilogisim itself.
+        std::fs::copy(&lock, args.out.join("Cargo.lock")).map_err(|e| format!("{}: {e}", lock.display()))?;
+    }
+    let gates: usize = plan.groups.iter().map(|g| g.ops.len()).sum();
+    println!(
+        "{}: {gates} gates, {} other parts, written to {}",
+        circuit.display(),
+        plan.parts.len(),
+        args.out.display()
+    );
+    if args.build {
+        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+        let status = std::process::Command::new(cargo)
+            .args(["build", "--release"])
+            .current_dir(&args.out)
+            .status()
+            .map_err(|e| format!("cannot run cargo: {e}"))?;
+        if !status.success() {
+            return Err("cargo build failed".into());
+        }
+        println!("built: run it with `cargo run --release -- 1s` in {}", args.out.display());
+    }
     Ok(ExitCode::SUCCESS)
 }

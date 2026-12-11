@@ -12,4 +12,5 @@ path = "src/main.rs"
 [dependencies]
 dls-core.workspace = true
 dls-format.workspace = true
+dls-compile.workspace = true
 clap.workspace = true
