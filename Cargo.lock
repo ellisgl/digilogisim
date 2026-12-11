@@ -135,6 +135,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dls-gui"
+version = "0.1.0"
+dependencies = [
+ "dls-core",
+ "dls-format",
+]
+
+[[package]]
 name = "dls-parts"
 version = "0.1.0"
 dependencies = [

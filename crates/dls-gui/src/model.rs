@@ -1,0 +1,596 @@
+//! The document being edited, and every operation the editor can do on it.
+//!
+//! The document is a [`CircuitFile`]: connectivity is the netlist (pins
+//! mapped to named nets) and parts carry their schematic position. Each
+//! operation records an undo snapshot first, so undo / redo restore the
+//! exact previous file.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+
+use dls_format::{CircuitFile, PartEntry, PartKind};
+
+use crate::symbol::{GridPos, Placed, symbol};
+
+/// A pin of a named part.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PinRef {
+    pub part: String,
+    pub pin: String,
+}
+
+impl PinRef {
+    pub fn new(part: impl Into<String>, pin: impl Into<String>) -> PinRef {
+        PinRef { part: part.into(), pin: pin.into() }
+    }
+}
+
+impl fmt::Display for PinRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}.{}", self.part, self.pin)
+    }
+}
+
+/// Short name prefix for new parts of a kind ("and", "switch", ...).
+pub fn kind_prefix(kind: &PartKind) -> &'static str {
+    match kind {
+        PartKind::And { .. } => "and",
+        PartKind::Or { .. } => "or",
+        PartKind::Xor { .. } => "xor",
+        PartKind::Nand { .. } => "nand",
+        PartKind::Nor { .. } => "nor",
+        PartKind::Xnor { .. } => "xnor",
+        PartKind::Not { .. } => "not",
+        PartKind::Buffer { .. } => "buf",
+        PartKind::TriState { .. } => "tri",
+        PartKind::Constant { .. } => "const",
+        PartKind::Input { .. } => "switch",
+        PartKind::Button => "button",
+        PartKind::Clock { .. } => "clock",
+        PartKind::PullUp { .. } => "pullup",
+        PartKind::PullDown { .. } => "pulldown",
+        PartKind::Adder { .. } => "adder",
+        PartKind::Register { .. } => "reg",
+        PartKind::Led => "led",
+        PartKind::Probe { .. } => "probe",
+    }
+}
+
+/// An open circuit with undo history.
+pub struct Document {
+    file: CircuitFile,
+    undo: Vec<CircuitFile>,
+    redo: Vec<CircuitFile>,
+    /// Increases on every change (including undo / redo).
+    revision: u64,
+    /// Revision at the last save or load.
+    saved_revision: u64,
+}
+
+const UNDO_LIMIT: usize = 200;
+
+impl Document {
+    pub fn new(name: &str) -> Document {
+        Document::from_file(CircuitFile::new(name))
+    }
+
+    /// Wraps a loaded file. Parts without a position are laid out in rows.
+    pub fn from_file(mut file: CircuitFile) -> Document {
+        auto_place(&mut file);
+        Document { file, undo: Vec::new(), redo: Vec::new(), revision: 0, saved_revision: 0 }
+    }
+
+    pub fn file(&self) -> &CircuitFile {
+        &self.file
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    /// True if there are changes since the last save or load.
+    pub fn is_dirty(&self) -> bool {
+        self.revision != self.saved_revision
+    }
+
+    pub fn mark_saved(&mut self) {
+        self.saved_revision = self.revision;
+    }
+
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
+    /// Records the current state for undo. Call once before a change (for
+    /// a drag, once at the start).
+    pub fn checkpoint(&mut self) {
+        self.undo.push(self.file.clone());
+        if self.undo.len() > UNDO_LIMIT {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+    }
+
+    fn changed(&mut self) {
+        // Saved revisions must never be reached again by new edits.
+        self.revision = self.revision.max(self.saved_revision) + 1;
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo.pop() else { return false };
+        self.redo.push(std::mem::replace(&mut self.file, prev));
+        self.changed();
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
+        self.undo.push(std::mem::replace(&mut self.file, next));
+        self.changed();
+        true
+    }
+
+    // ---- Queries -------------------------------------------------------
+
+    pub fn part(&self, name: &str) -> Option<&PartEntry> {
+        self.file.parts.get(name)
+    }
+
+    pub fn placed(&self, name: &str) -> Option<Placed> {
+        self.part(name).map(Placed::of)
+    }
+
+    /// The net a pin is connected to.
+    pub fn net_of(&self, pin: &PinRef) -> Option<&str> {
+        self.part(&pin.part)?.pins.get(&pin.pin).map(String::as_str)
+    }
+
+    /// Width of a pin, if the part and pin exist.
+    pub fn pin_width(&self, pin: &PinRef) -> Option<u32> {
+        let entry = self.part(&pin.part)?;
+        symbol(&entry.kind, entry.rotation).pin(&pin.pin).map(|p| p.width)
+    }
+
+    /// Every pin connected to `net`.
+    pub fn pins_on(&self, net: &str) -> Vec<PinRef> {
+        let mut out = Vec::new();
+        for (part, entry) in &self.file.parts {
+            for (pin, n) in &entry.pins {
+                if n == net {
+                    out.push(PinRef::new(part, pin));
+                }
+            }
+        }
+        out
+    }
+
+    fn unique_name(existing: &BTreeMap<String, impl Sized>, prefix: &str) -> String {
+        (1..).map(|i| format!("{prefix}{i}")).find(|n| !existing.contains_key(n)).unwrap()
+    }
+
+    // ---- Edits ---------------------------------------------------------
+
+    /// Adds a part at `pos` and returns its name.
+    pub fn add_part(&mut self, kind: PartKind, pos: GridPos) -> String {
+        self.checkpoint();
+        let name = Self::unique_name(&self.file.parts, kind_prefix(&kind));
+        let mut entry = PartEntry::new(kind);
+        entry.pos = Some((pos.x, pos.y));
+        self.file.parts.insert(name.clone(), entry);
+        self.changed();
+        name
+    }
+
+    /// Moves parts by `delta` without recording undo (call
+    /// [`Document::checkpoint`] when the drag starts).
+    pub fn move_parts_by(&mut self, names: &BTreeSet<String>, delta: GridPos) {
+        if delta == GridPos::default() {
+            return;
+        }
+        for name in names {
+            if let Some(e) = self.file.parts.get_mut(name) {
+                let (x, y) = e.pos.unwrap_or_default();
+                e.pos = Some((x + delta.x, y + delta.y));
+            }
+        }
+        self.changed();
+    }
+
+    /// Rotates a part 90 degrees clockwise about its center.
+    pub fn rotate(&mut self, name: &str) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        let before = symbol(&e.kind, e.rotation).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.rotation = (e.rotation + 90) % 360;
+        let after = symbol(&e.kind, e.rotation).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
+    /// Deletes parts and their connections.
+    pub fn delete_parts(&mut self, names: &BTreeSet<String>) {
+        if !names.iter().any(|n| self.file.parts.contains_key(n)) {
+            return;
+        }
+        self.checkpoint();
+        for n in names {
+            self.file.parts.remove(n);
+        }
+        self.prune_nets();
+        self.changed();
+    }
+
+    /// Connects two pins. Their nets are merged; widths must match.
+    pub fn connect(&mut self, a: &PinRef, b: &PinRef) -> Result<(), String> {
+        if a == b {
+            return Ok(());
+        }
+        let (wa, wb) = match (self.pin_width(a), self.pin_width(b)) {
+            (Some(wa), Some(wb)) => (wa, wb),
+            _ => return Err("no such pin".into()),
+        };
+        if wa != wb {
+            return Err(format!("cannot connect {a} ({wa} bit) to {b} ({wb} bit): widths differ"));
+        }
+        let (na, nb) = (self.net_of(a).map(str::to_owned), self.net_of(b).map(str::to_owned));
+        if na.is_some() && na == nb {
+            return Ok(());
+        }
+        self.checkpoint();
+        match (na, nb) {
+            (None, None) => {
+                let net = Self::unique_name(&self.file.nets, "n");
+                self.file.nets.insert(net.clone(), wa);
+                self.set_pin(a, &net);
+                self.set_pin(b, &net);
+            }
+            (Some(n), None) => self.set_pin(b, &n),
+            (None, Some(n)) => self.set_pin(a, &n),
+            (Some(x), Some(y)) => {
+                // Keep a user-chosen name over an automatic one.
+                let auto = |n: &str| n.starts_with('n') && n[1..].parse::<u32>().is_ok();
+                let (keep, drop) = if auto(&x) && !auto(&y) { (y, x) } else { (x, y) };
+                for p in self.pins_on(&drop) {
+                    self.set_pin(&p, &keep);
+                }
+                self.file.nets.remove(&drop);
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
+    fn set_pin(&mut self, pin: &PinRef, net: &str) {
+        if let Some(e) = self.file.parts.get_mut(&pin.part) {
+            e.pins.insert(pin.pin.clone(), net.to_string());
+        }
+    }
+
+    /// Disconnects one pin from its net.
+    pub fn disconnect(&mut self, pin: &PinRef) {
+        if self.net_of(pin).is_none() {
+            return;
+        }
+        self.checkpoint();
+        self.file.parts.get_mut(&pin.part).unwrap().pins.remove(&pin.pin);
+        self.prune_nets();
+        self.changed();
+    }
+
+    /// Changes a part's kind (its parameters). Connections to pins that no
+    /// longer exist, or whose width changed, are removed.
+    pub fn set_kind(&mut self, name: &str, kind: PartKind) -> Result<(), String> {
+        kind.instantiate()?;
+        let Some(entry) = self.file.parts.get(name) else { return Err("no such part".into()) };
+        if entry.kind == kind {
+            return Ok(());
+        }
+        let new_symbol = symbol(&kind, entry.rotation);
+        self.checkpoint();
+        let entry = self.file.parts.get_mut(name).unwrap();
+        entry.kind = kind;
+        let nets = &self.file.nets;
+        entry.pins.retain(|pin, net| new_symbol.pin(pin).is_some_and(|g| nets.get(net) == Some(&g.width)));
+        self.prune_nets();
+        self.changed();
+        Ok(())
+    }
+
+    /// Sets a part's delay text (`None` for the part's default).
+    pub fn set_delay(&mut self, name: &str, delay: Option<String>) -> Result<(), String> {
+        if let Some(d) = &delay {
+            dls_core::parse_time(d.split('/').next().unwrap_or("")).map_err(|e| e.to_string())?;
+        }
+        if self.part(name).is_none_or(|e| e.delay == delay) {
+            return Ok(());
+        }
+        self.checkpoint();
+        self.file.parts.get_mut(name).unwrap().delay = delay;
+        self.changed();
+        Ok(())
+    }
+
+    /// Renames a part.
+    pub fn rename_part(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new == old {
+            return Ok(());
+        }
+        if new.is_empty() {
+            return Err("name cannot be empty".into());
+        }
+        if self.file.parts.contains_key(new) {
+            return Err(format!("a part named {new:?} already exists"));
+        }
+        self.checkpoint();
+        let entry = self.file.parts.remove(old).ok_or("no such part")?;
+        self.file.parts.insert(new.to_string(), entry);
+        self.changed();
+        Ok(())
+    }
+
+    /// Removes nets with fewer than two pins (and the dangling pin
+    /// mapping), and nets nothing refers to.
+    fn prune_nets(&mut self) {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+        for e in self.file.parts.values() {
+            for n in e.pins.values() {
+                *counts.entry(n.clone()).or_default() += 1;
+            }
+        }
+        let keep = |n: &String| counts.get(n).copied().unwrap_or(0) >= 2;
+        for e in self.file.parts.values_mut() {
+            e.pins.retain(|_, n| keep(n));
+        }
+        self.file.nets.retain(|n, _| keep(n));
+    }
+
+    // ---- Clipboard -----------------------------------------------------
+
+    /// Copies parts, and the connections between them, to a clipboard
+    /// fragment.
+    pub fn copy(&self, names: &BTreeSet<String>) -> CircuitFile {
+        let mut frag = CircuitFile::new("clipboard");
+        for n in names {
+            if let Some(e) = self.file.parts.get(n) {
+                frag.parts.insert(n.clone(), e.clone());
+            }
+        }
+        let mut frag_doc =
+            Document { file: frag, undo: vec![], redo: vec![], revision: 0, saved_revision: 0 };
+        for (n, w) in &self.file.nets {
+            frag_doc.file.nets.insert(n.clone(), *w);
+        }
+        frag_doc.prune_nets();
+        frag_doc.file
+    }
+
+    /// Pastes a clipboard fragment shifted by `offset`. Parts and nets are
+    /// renamed where they would clash. Returns the new part names.
+    pub fn paste(&mut self, frag: &CircuitFile, offset: GridPos) -> BTreeSet<String> {
+        if frag.parts.is_empty() {
+            return BTreeSet::new();
+        }
+        self.checkpoint();
+        let mut net_map = BTreeMap::new();
+        for (n, &w) in &frag.nets {
+            let name = if self.file.nets.contains_key(n) {
+                Self::unique_name(&self.file.nets, "n")
+            } else {
+                n.clone()
+            };
+            self.file.nets.insert(name.clone(), w);
+            net_map.insert(n.clone(), name);
+        }
+        let mut added = BTreeSet::new();
+        for (n, e) in &frag.parts {
+            let mut e = e.clone();
+            let (x, y) = e.pos.unwrap_or_default();
+            e.pos = Some((x + offset.x, y + offset.y));
+            e.pins =
+                e.pins.into_iter().filter_map(|(p, net)| net_map.get(&net).map(|m| (p, m.clone()))).collect();
+            let name = if self.file.parts.contains_key(n) {
+                Self::unique_name(&self.file.parts, kind_prefix(&e.kind))
+            } else {
+                n.clone()
+            };
+            self.file.parts.insert(name.clone(), e);
+            added.insert(name);
+        }
+        self.changed();
+        added
+    }
+}
+
+/// Gives every part without a position a place in rows below the
+/// positioned ones.
+fn auto_place(file: &mut CircuitFile) {
+    let mut y = file
+        .parts
+        .values()
+        .filter_map(|e| e.pos.map(|(_, y)| y + symbol(&e.kind, e.rotation).size.y))
+        .max()
+        .map_or(0, |b| b + 4);
+    let mut x = 0;
+    let mut row_height = 0;
+    for e in file.parts.values_mut().filter(|e| e.pos.is_none()) {
+        let size = symbol(&e.kind, e.rotation).size;
+        if x > 40 {
+            x = 0;
+            y += row_height + 4;
+            row_height = 0;
+        }
+        e.pos = Some((x, y));
+        x += size.x + 6;
+        row_height = row_height.max(size.y);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn and2() -> PartKind {
+        PartKind::And { inputs: 2, width: 1 }
+    }
+
+    fn doc_with_gates() -> (Document, String, String) {
+        let mut d = Document::new("t");
+        let a = d.add_part(and2(), GridPos::new(0, 0));
+        let b = d.add_part(and2(), GridPos::new(10, 0));
+        (d, a, b)
+    }
+
+    #[test]
+    fn names_are_unique() {
+        let (d, a, b) = doc_with_gates();
+        assert_eq!((a.as_str(), b.as_str()), ("and1", "and2"));
+        assert_eq!(d.file().parts.len(), 2);
+    }
+
+    #[test]
+    fn connect_creates_and_merges_nets() {
+        let (mut d, a, b) = doc_with_gates();
+        let c = d.add_part(PartKind::Led, GridPos::new(20, 0));
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        assert_eq!(d.file().nets.len(), 1);
+        d.connect(&PinRef::new(&c, "in"), &PinRef::new(&b, "out")).unwrap();
+        assert_eq!(d.file().nets.len(), 2);
+        // Joining the two nets merges them.
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&c, "in")).unwrap();
+        assert_eq!(d.file().nets.len(), 1);
+        let net = d.net_of(&PinRef::new(&a, "out")).unwrap().to_string();
+        assert_eq!(d.pins_on(&net).len(), 4);
+        d.file().build().expect("result simulates");
+    }
+
+    #[test]
+    fn width_mismatch_is_refused() {
+        let mut d = Document::new("t");
+        let a = d.add_part(PartKind::Adder { width: 4 }, GridPos::new(0, 0));
+        let led = d.add_part(PartKind::Led, GridPos::new(10, 0));
+        let err = d.connect(&PinRef::new(&a, "sum"), &PinRef::new(&led, "in")).unwrap_err();
+        assert!(err.contains("widths differ"), "{err}");
+        assert!(d.file().nets.is_empty());
+    }
+
+    #[test]
+    fn disconnect_prunes_single_pin_nets() {
+        let (mut d, a, b) = doc_with_gates();
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        d.disconnect(&PinRef::new(&b, "in0"));
+        assert!(d.file().nets.is_empty());
+        assert!(d.part(&a).unwrap().pins.is_empty());
+    }
+
+    #[test]
+    fn delete_part_prunes_its_nets() {
+        let (mut d, a, b) = doc_with_gates();
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        d.delete_parts(&BTreeSet::from([b.clone()]));
+        assert!(d.file().nets.is_empty());
+        assert!(d.part(&a).unwrap().pins.is_empty());
+    }
+
+    #[test]
+    fn set_kind_drops_invalid_connections() {
+        let mut d = Document::new("t");
+        let g = d.add_part(PartKind::Or { inputs: 3, width: 1 }, GridPos::new(0, 0));
+        let s1 = d.add_part(PartKind::Input { width: 1, initial: None }, GridPos::new(-6, 0));
+        let s2 = d.add_part(PartKind::Input { width: 1, initial: None }, GridPos::new(-6, 4));
+        d.connect(&PinRef::new(&s1, "out"), &PinRef::new(&g, "in0")).unwrap();
+        d.connect(&PinRef::new(&s2, "out"), &PinRef::new(&g, "in2")).unwrap();
+        d.set_kind(&g, PartKind::Or { inputs: 2, width: 1 }).unwrap();
+        assert_eq!(d.part(&g).unwrap().pins.len(), 1, "in2 is gone");
+        assert!(d.set_kind(&g, PartKind::Constant { width: 1, value: "7".into() }).is_err());
+    }
+
+    #[test]
+    fn undo_redo_restore_exact_state() {
+        let (mut d, a, b) = doc_with_gates();
+        let before = d.file().clone();
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        let after = d.file().clone();
+        assert!(d.undo());
+        assert_eq!(d.file(), &before);
+        assert!(d.redo());
+        assert_eq!(d.file(), &after);
+        // Two undos back to the first add, and one more to empty.
+        assert!(d.undo() && d.undo() && d.undo());
+        assert!(d.file().parts.is_empty());
+        assert!(!d.undo());
+    }
+
+    #[test]
+    fn dirty_tracking() {
+        let mut d = Document::new("t");
+        assert!(!d.is_dirty());
+        d.add_part(and2(), GridPos::new(0, 0));
+        assert!(d.is_dirty());
+        d.mark_saved();
+        assert!(!d.is_dirty());
+        d.undo();
+        assert!(d.is_dirty());
+        d.redo();
+        assert!(d.is_dirty(), "redo after undo is a new revision, conservatively dirty");
+    }
+
+    #[test]
+    fn rotate_about_center() {
+        let mut d = Document::new("t");
+        let r = d.add_part(PartKind::Register { width: 1, initial: None }, GridPos::new(0, 0));
+        let center = |d: &Document| {
+            let p = d.placed(&r).unwrap();
+            (2 * p.pos.x + p.symbol.size.x, 2 * p.pos.y + p.symbol.size.y)
+        };
+        let c0 = center(&d);
+        for _ in 0..4 {
+            d.rotate(&r);
+            assert!((center(&d).0 - c0.0).abs() <= 1 && (center(&d).1 - c0.1).abs() <= 1);
+        }
+        assert_eq!(d.part(&r).unwrap().rotation, 0);
+    }
+
+    #[test]
+    fn copy_paste_keeps_internal_connections_only() {
+        let (mut d, a, b) = doc_with_gates();
+        let led = d.add_part(PartKind::Led, GridPos::new(20, 0));
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        d.connect(&PinRef::new(&b, "out"), &PinRef::new(&led, "in")).unwrap();
+        let frag = d.copy(&BTreeSet::from([a.clone(), b.clone()]));
+        assert_eq!(frag.nets.len(), 1, "only the a-b net is inside the selection");
+        let added = d.paste(&frag, GridPos::new(0, 10));
+        assert_eq!(added.len(), 2);
+        assert_eq!(d.file().parts.len(), 5);
+        assert_eq!(d.file().nets.len(), 3);
+        for n in &added {
+            assert_eq!(d.part(n).unwrap().pos.unwrap().1, 10);
+        }
+        d.file().build().expect("result simulates");
+    }
+
+    #[test]
+    fn auto_place_unpositioned_parts() {
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron"))
+                .unwrap();
+        let d = Document::from_file(CircuitFile::from_ron(&text).unwrap());
+        let placed: Vec<Placed> = d.file().parts.values().map(Placed::of).collect();
+        assert!(d.file().parts.values().all(|e| e.pos.is_some()));
+        for (i, p) in placed.iter().enumerate() {
+            for q in &placed[i + 1..] {
+                let overlap = p.pos.x < q.pos.x + q.symbol.size.x
+                    && q.pos.x < p.pos.x + p.symbol.size.x
+                    && p.pos.y < q.pos.y + q.symbol.size.y
+                    && q.pos.y < p.pos.y + p.symbol.size.y;
+                assert!(!overlap, "parts overlap after auto placement");
+            }
+        }
+    }
+}

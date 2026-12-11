@@ -1,0 +1,272 @@
+//! Part geometry on the schematic grid: body size and pin positions.
+//!
+//! Everything here is in integer grid units, independent of the UI. A
+//! part's `pos` is the top-left corner of its (rotated) body.
+
+use std::ops::{Add, Sub};
+
+use dls_core::PinDir;
+use dls_format::{PartEntry, PartKind};
+
+/// A point on the schematic grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct GridPos {
+    pub x: i32,
+    pub y: i32,
+}
+
+impl GridPos {
+    pub const fn new(x: i32, y: i32) -> GridPos {
+        GridPos { x, y }
+    }
+}
+
+impl Add for GridPos {
+    type Output = GridPos;
+    fn add(self, o: GridPos) -> GridPos {
+        GridPos::new(self.x + o.x, self.y + o.y)
+    }
+}
+
+impl Sub for GridPos {
+    type Output = GridPos;
+    fn sub(self, o: GridPos) -> GridPos {
+        GridPos::new(self.x - o.x, self.y - o.y)
+    }
+}
+
+impl From<(i32, i32)> for GridPos {
+    fn from((x, y): (i32, i32)) -> GridPos {
+        GridPos::new(x, y)
+    }
+}
+
+/// Which side of a part a pin sticks out of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl Side {
+    /// Unit vector pointing away from the body.
+    pub fn normal(self) -> GridPos {
+        match self {
+            Side::Left => GridPos::new(-1, 0),
+            Side::Right => GridPos::new(1, 0),
+            Side::Top => GridPos::new(0, -1),
+            Side::Bottom => GridPos::new(0, 1),
+        }
+    }
+
+    /// The side after rotating the part clockwise by `quarters` quarter
+    /// turns.
+    pub fn rotated(self, quarters: u8) -> Side {
+        let mut s = self;
+        for _ in 0..quarters % 4 {
+            s = match s {
+                Side::Left => Side::Top,
+                Side::Top => Side::Right,
+                Side::Right => Side::Bottom,
+                Side::Bottom => Side::Left,
+            };
+        }
+        s
+    }
+
+    pub fn is_horizontal(self) -> bool {
+        matches!(self, Side::Left | Side::Right)
+    }
+}
+
+/// A pin's place on a part.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinGeom {
+    pub name: String,
+    /// Position relative to the part's `pos` (already rotated).
+    pub offset: GridPos,
+    pub side: Side,
+    pub dir: PinDir,
+    pub width: u32,
+}
+
+/// A part's geometry, already rotated.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Symbol {
+    /// Body size in grid units (already rotated).
+    pub size: GridPos,
+    pub pins: Vec<PinGeom>,
+    /// Clockwise quarter turns.
+    pub quarters: u8,
+}
+
+impl Symbol {
+    pub fn pin(&self, name: &str) -> Option<&PinGeom> {
+        self.pins.iter().find(|p| p.name == name)
+    }
+}
+
+/// Body width (before rotation) for a part kind.
+fn body_width(kind: &PartKind) -> i32 {
+    match kind {
+        PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => 3,
+        PartKind::Input { .. }
+        | PartKind::Button
+        | PartKind::Clock { .. }
+        | PartKind::Constant { .. }
+        | PartKind::PullUp { .. }
+        | PartKind::PullDown { .. }
+        | PartKind::Led => 3,
+        PartKind::Probe { width } if *width > 16 => 8,
+        PartKind::Probe { width } if *width > 4 => 5,
+        _ => 4,
+    }
+}
+
+/// Pins that go on the bottom edge rather than the sides.
+fn is_bottom_pin(name: &str) -> bool {
+    matches!(name, "en" | "cin")
+}
+
+/// Rotates `p` within a `w` x `h` box by `quarters` clockwise turns,
+/// keeping the result inside the rotated box (top-left at the origin).
+fn rotate(p: GridPos, w: i32, h: i32, quarters: u8) -> GridPos {
+    match quarters % 4 {
+        0 => p,
+        1 => GridPos::new(h - p.y, p.x),
+        2 => GridPos::new(w - p.x, h - p.y),
+        _ => GridPos::new(p.y, w - p.x),
+    }
+}
+
+/// The geometry of a part of `kind` rotated by `rotation` degrees.
+pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
+    let specs = kind.instantiate().map(|c| c.pins()).unwrap_or_default();
+    let mut left = Vec::new();
+    let mut right = Vec::new();
+    let mut bottom = Vec::new();
+    for spec in &specs {
+        if is_bottom_pin(&spec.name) {
+            bottom.push(spec);
+        } else if spec.is_output() && !spec.is_input() {
+            right.push(spec);
+        } else {
+            left.push(spec);
+        }
+    }
+    let w = body_width(kind).max(2 * bottom.len() as i32 + 1);
+    let h = 2 * left.len().max(right.len()).max(1) as i32;
+
+    let mut pins = Vec::with_capacity(specs.len());
+    for (group, side, x) in [(&left, Side::Left, 0), (&right, Side::Right, w)] {
+        let top = (h - 2 * group.len() as i32) / 2 + 1;
+        for (i, s) in group.iter().enumerate() {
+            pins.push((*s, GridPos::new(x, top + 2 * i as i32), side));
+        }
+    }
+    for (i, s) in bottom.iter().enumerate() {
+        let x = w * (i as i32 + 1) / (bottom.len() as i32 + 1);
+        pins.push((*s, GridPos::new(x, h), Side::Bottom));
+    }
+
+    let quarters = ((rotation / 90) % 4) as u8;
+    let pins = pins
+        .into_iter()
+        .map(|(s, p, side)| PinGeom {
+            name: s.name.to_string(),
+            offset: rotate(p, w, h, quarters),
+            side: side.rotated(quarters),
+            dir: s.dir,
+            width: s.width,
+        })
+        .collect();
+    let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
+    Symbol { size, pins, quarters }
+}
+
+/// A part's symbol and position together.
+pub struct Placed {
+    pub pos: GridPos,
+    pub symbol: Symbol,
+}
+
+impl Placed {
+    pub fn of(entry: &PartEntry) -> Placed {
+        Placed { pos: entry.pos.unwrap_or_default().into(), symbol: symbol(&entry.kind, entry.rotation) }
+    }
+
+    /// World position of a pin.
+    pub fn pin_pos(&self, name: &str) -> Option<GridPos> {
+        self.symbol.pin(name).map(|p| self.pos + p.offset)
+    }
+
+    /// True if `p` (in grid units, fractional) is inside the body.
+    pub fn contains(&self, x: f32, y: f32) -> bool {
+        let (x0, y0) = (self.pos.x as f32, self.pos.y as f32);
+        x >= x0 && y >= y0 && x <= x0 + self.symbol.size.x as f32 && y <= y0 + self.symbol.size.y as f32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn and2() -> PartKind {
+        PartKind::And { inputs: 2, width: 1 }
+    }
+
+    #[test]
+    fn gate_layout() {
+        let s = symbol(&and2(), 0);
+        assert_eq!(s.size, GridPos::new(4, 4));
+        assert_eq!(s.pin("in0").unwrap().offset, GridPos::new(0, 1));
+        assert_eq!(s.pin("in1").unwrap().offset, GridPos::new(0, 3));
+        let out = s.pin("out").unwrap();
+        assert_eq!((out.offset, out.side), (GridPos::new(4, 2), Side::Right));
+    }
+
+    #[test]
+    fn bottom_pins() {
+        let s = symbol(&PartKind::TriState { width: 8 }, 0);
+        let en = s.pin("en").unwrap();
+        assert_eq!((en.offset, en.side, en.width), (GridPos::new(1, 2), Side::Bottom, 1));
+        assert_eq!(s.pin("out").unwrap().width, 8);
+    }
+
+    #[test]
+    fn rotation_keeps_pins_on_body_edges() {
+        for rot in [0, 90, 180, 270] {
+            for kind in [and2(), PartKind::Adder { width: 4 }, PartKind::TriState { width: 1 }] {
+                let s = symbol(&kind, rot);
+                for p in &s.pins {
+                    let on_edge = match p.side {
+                        Side::Left => p.offset.x == 0,
+                        Side::Right => p.offset.x == s.size.x,
+                        Side::Top => p.offset.y == 0,
+                        Side::Bottom => p.offset.y == s.size.y,
+                    };
+                    assert!(on_edge, "{kind:?} rot {rot}: {p:?} size {:?}", s.size);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn rotate_90_moves_output_to_bottom() {
+        let s = symbol(&and2(), 90);
+        assert_eq!(s.size, GridPos::new(4, 4));
+        let out = s.pin("out").unwrap();
+        assert_eq!((out.offset, out.side), (GridPos::new(2, 4), Side::Bottom));
+        let in0 = s.pin("in0").unwrap();
+        assert_eq!((in0.offset, in0.side), (GridPos::new(3, 0), Side::Top));
+    }
+
+    #[test]
+    fn many_input_gate_grows() {
+        let s = symbol(&PartKind::Or { inputs: 5, width: 1 }, 0);
+        assert_eq!(s.size.y, 10);
+        assert_eq!(s.pin("out").unwrap().offset.y, 5);
+    }
+}

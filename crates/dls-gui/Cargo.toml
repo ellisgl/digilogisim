@@ -1,0 +1,10 @@
+[package]
+name = "dls-gui"
+description = "Digilogisim schematic editor and simulator UI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-format.workspace = true
