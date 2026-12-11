@@ -4,7 +4,7 @@ Yet another digital logic simulator, built in Rust. Besides being like the rest,
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** pre-alpha. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits) and M3 (behavioral parts and real-time running) are done; M4 (parts library and I/O) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** pre-alpha. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running) and M4 (parts library and I/O) are done; M5 (compile to Rust) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Getting started
 
@@ -29,6 +29,10 @@ gtkwave counter.vcd
 # A 6502 computer with a text screen, keyboard and speaker: press Space,
 # then click the screen window and type
 target/release/digilogisim examples/micro6502/computer.ron
+
+# A counter behind a minicomputer-style front panel: press P for the panel,
+# I for the Interact tool, then set the switches and press LOAD
+target/release/digilogisim examples/front_panel.ron
 
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron
@@ -58,7 +62,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, splitters / mergers, tunnels.
 * **Debugging**: probes, waveform viewer, VCD export, clock and single-step control, breakpoints on signal conditions.
 * **Testing**: test vectors / truth-table tests, and a headless CLI to run them in CI.
-* **Front panels**: build a user-facing interface (display, keyboard, switches) that hides the logic behind it.
+* **Front panels**: build a user-facing interface (displays, lights, switches) that hides the logic behind it, and later export it as a standalone app.
 * **External interfaces**: keyboard, mouse, audio output, serial, MIDI, Telnet-to-UART networking, file I/O.
 * **Accessibility**: scalable UI and large icons / text, high-contrast themes, wire states shown by line style as well as color, keyboard-only editing, screen-reader support, large-print output.
 * **Parts library**:
