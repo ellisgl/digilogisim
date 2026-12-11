@@ -95,7 +95,7 @@ The foundation. No GUI.
   - Standard metal toggle switches: https://altex.com/cdn/shop/files/miniature-toggle-switch-spdt-on-on-609946.jpg?v=1733278496&width=600
   - Lightup rocker switches: https://5.imimg.com/data5/SELLER/Default/2024/1/375814689/MI/PM/KY/115134670/led-illuminated-rectangular-push-button-1000x1000.jpg
   - Push button with LED indicator(s): https://www.led-tact-switch.com/uploads/202236264/audio-electronics-illuminated-tactile-push53127826993.jpg
-- [ ] SPDT switches: a common pin thrown to one of two pins, to pick between two signals or between high and low as on real hardware (and DPDT, two poles thrown together) - Stylable like the other switches
+- [x] SPDT switches: a common pin thrown to one of two pins, to pick between two signals or between high and low as on real hardware (and DPDT, two poles thrown together) - Stylable like the other switches
 - [x] Serial (psuedo host port or terminal window), MIDI in / out
   - UART part with terminal windows; MIDI out plays a built-in synth and logs messages, MIDI in from an on-screen keyboard. Hardware MIDI ports are not done yet.
 - [x] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
