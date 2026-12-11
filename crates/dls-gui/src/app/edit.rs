@@ -189,6 +189,11 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
         "Wiring",
         &[
             PaletteItem {
+                label: "Tunnel",
+                kind: || PartKind::Tunnel { label: "bus".into(), width: 1 },
+                help: "Tunnels with the same label are connected without a wire",
+            },
+            PaletteItem {
                 label: "Splitter",
                 kind: || PartKind::Split { fields: vec![1, 1, 1, 1] },
                 help: "Splits a bus into fields (low bits first)",

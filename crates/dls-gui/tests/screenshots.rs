@@ -43,6 +43,7 @@ fn screenshots() {
         "ripple_counter.ron",
         "alu.ron",
         "adder4.ron",
+        "tunnel_bus.ron",
     ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));

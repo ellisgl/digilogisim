@@ -306,6 +306,13 @@ pub enum PartKind {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         width: u32,
     },
+    /// A labelled connector: every tunnel with the same label in a circuit
+    /// is connected, without a drawn wire. Pin: `p`.
+    Tunnel {
+        label: String,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
     /// Another circuit file used as a part, relative to this file. Its pins
     /// are that circuit's ports.
     Subcircuit {
@@ -518,6 +525,7 @@ impl PartKind {
                     PortDir::Out => dls_core::PinSpec::output(p.name.clone(), p.width),
                 })
                 .collect()),
+            PartKind::Tunnel { width, .. } => Ok(vec![dls_core::PinSpec::input("p", check_width(*width)?)]),
             _ => Ok(self.instantiate_in(None)?.pins()),
         }
     }
@@ -628,6 +636,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         PartKind::Subcircuit { .. } => {
             return Err("a subcircuit is not a single part; build the circuit that uses it".into());
         }
+        PartKind::Tunnel { .. } => return Err("a tunnel is a connection, not a part".into()),
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
         PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,

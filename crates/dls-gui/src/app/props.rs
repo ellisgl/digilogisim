@@ -22,6 +22,7 @@ pub(super) enum Field {
     Contents,
     Image,
     Path,
+    Label,
 }
 
 impl Field {
@@ -39,6 +40,7 @@ impl Field {
             Field::Contents => "Contents",
             Field::Image => "Image file",
             Field::Path => "Circuit file",
+            Field::Label => "Label",
         }
     }
 
@@ -55,6 +57,7 @@ impl Field {
             Field::Contents => "hex words: 1e 2f 3*0",
             Field::Image => "path, relative to the circuit",
             Field::Path => "path, relative to this circuit",
+            Field::Label => "tunnels with one label connect",
             Field::Name => "",
         }
     }
@@ -100,6 +103,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Port { dir: dls_format::PortDir::In, .. } => "Input port",
         Port { dir: dls_format::PortDir::Out, .. } => "Output port",
         Subcircuit { .. } => "Subcircuit",
+        Tunnel { .. } => "Tunnel",
         Ram { .. } => "RAM",
         Mux { .. } => "Multiplexer",
         Decoder { .. } => "Decoder",
@@ -137,6 +141,7 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | Alu { width }
         | Rom { data_width: width, .. }
         | Port { width, .. }
+        | Tunnel { width, .. }
         | Ram { data_width: width, .. }
         | Probe { width } => Some(width),
         Button
@@ -197,6 +202,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Split { .. } | PartKind::Merge { .. } => &[Field::Fields],
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Subcircuit { .. } => &[Field::Path],
+        PartKind::Tunnel { .. } => &[Field::Label],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -226,6 +232,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => opt(contents),
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
+        (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
         _ => String::new(),
     }
 }
@@ -279,6 +286,12 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             *contents = opt()
         }
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => *image = opt(),
+        (PartKind::Tunnel { label, .. }, Field::Label) => {
+            if text.is_empty() {
+                return Err("a tunnel needs a label".into());
+            }
+            *label = text.to_string();
+        }
         (PartKind::Subcircuit { path, .. }, Field::Path) => {
             if text.is_empty() {
                 return Err("give the circuit file to use".into());

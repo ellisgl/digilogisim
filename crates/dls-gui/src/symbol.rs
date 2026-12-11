@@ -111,6 +111,7 @@ impl Symbol {
 /// Body width (before rotation) for a part kind.
 fn body_width(kind: &PartKind) -> i32 {
     match kind {
+        PartKind::Tunnel { label, .. } => ((label.chars().count() as f32 * 0.5 + 1.5).ceil() as i32).max(3),
         PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => 3,
         PartKind::Input { .. }
         | PartKind::Port { dir: PortDir::In, .. }
@@ -144,6 +145,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::Constant { .. }
             | PartKind::Input { .. }
             | PartKind::Port { .. }
+            | PartKind::Tunnel { .. }
             | PartKind::Button
             | PartKind::Clock { .. }
             | PartKind::PullUp { .. }

@@ -1,0 +1,15 @@
+// Tunnels: the "data" bus reaches both probes without a drawn wire.
+Circuit(
+    format_version: 2,
+    name: "tunnel_bus",
+    description: "Two labelled tunnels connect a switch to probes on the far side",
+    nets: { "src": 8, "left": 8, "right": 8 },
+    parts: {
+        "value": (kind: Input(width: 8, initial: "0x5a"), pins: { "out": "src" }, pos: (0, 0)),
+        "to_bus": (kind: Tunnel(label: "data", width: 8), pins: { "p": "src" }, pos: (8, 0), rotation: 180),
+        "from_bus": (kind: Tunnel(label: "data", width: 8), pins: { "p": "left" }, pos: (30, 0)),
+        "shown": (kind: Probe(width: 8), pins: { "in": "left" }, pos: (40, 0)),
+        "again": (kind: Tunnel(label: "data", width: 8), pins: { "p": "right" }, pos: (30, 8)),
+        "also": (kind: Probe(width: 8), pins: { "in": "right" }, pos: (40, 8)),
+    },
+)

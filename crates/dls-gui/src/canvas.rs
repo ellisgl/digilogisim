@@ -277,6 +277,11 @@ impl Scene<'_> {
                     painter.add(Shape::line(back, stroke));
                 }
             }
+            PartKind::Tunnel { .. } => {
+                // A tag pointing at its pin.
+                let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
+                self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+            }
             PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
                 let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
                 self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
@@ -375,6 +380,10 @@ impl Scene<'_> {
                     .line_segment([local.to_screen(ax, tip), local.to_screen(ax - 0.3, tip + 0.35 * dir)], s);
                 painter
                     .line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
+            }
+            PartKind::Tunnel { label, .. } => {
+                let at = local.to_screen((local.w + 1.0) / 2.0, local.h / 2.0);
+                self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, p.text);
             }
             PartKind::Subcircuit { path, .. } => {
                 let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());

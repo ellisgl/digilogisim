@@ -82,6 +82,12 @@ pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
             ids[i] = Some(c.add_net(&net.name, net.width)?);
         }
     }
+    // Joined nets stay findable by every name.
+    for (i, net) in flat.nets.iter().enumerate() {
+        if roots[i] != i {
+            c.add_alias(&net.name, ids[roots[i]].expect("root net"))?;
+        }
+    }
     for part in &flat.parts {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
         let component = part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?;
@@ -119,6 +125,8 @@ fn add(
 ) -> Result<(), LoadError> {
     let top = prefix.is_empty();
     let mut local: BTreeMap<&str, usize> = BTreeMap::new();
+    // Nets with a tunnel on them, by label.
+    let mut tunnels: BTreeMap<&str, Vec<(usize, u32, String)>> = BTreeMap::new();
     for (name, &width) in &file.nets {
         local.insert(name.as_str(), flat.nets.len());
         let id = flat.nets.len();
@@ -137,6 +145,11 @@ fn add(
             pins.push((pin.clone(), id));
         }
         match &entry.kind {
+            PartKind::Tunnel { label, width } => {
+                if let Some(&(_, net)) = pins.iter().find(|(p, _)| p == "p") {
+                    tunnels.entry(label.as_str()).or_default().push((net, *width, full.clone()));
+                }
+            }
             PartKind::Port { dir: port_dir, width } if !top => {
                 // Join the inside net to the outside one.
                 let inside = pins.iter().find(|(p, _)| p == port_pin(*port_dir)).map(|&(_, n)| n);
@@ -191,6 +204,24 @@ fn add(
                 stack.pop();
             }
             _ => flat.parts.push(Part { name: full, entry: entry.clone(), dir: dir.to_path_buf(), pins }),
+        }
+    }
+    // Join the nets of tunnels with the same label.
+    for (label, ends) in tunnels {
+        let (first, width, _) = &ends[0];
+        for (net, w, part) in &ends {
+            if w != width {
+                return Err(LoadError::Part {
+                    part: part.clone(),
+                    message: format!(
+                        "tunnel {label:?} is {w} bit(s) but another tunnel {label:?} is {width}"
+                    ),
+                });
+            }
+            let (a, b) = (flat.find(*net), flat.find(*first));
+            if a != b {
+                flat.nets[a].parent = b;
+            }
         }
     }
     Ok(())

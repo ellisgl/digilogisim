@@ -234,7 +234,7 @@ fn subcircuits_flatten_with_instance_paths() {
     let mut sim = Simulator::new(file.build().unwrap());
     assert!(sim.net("fa3/g").is_some(), "inside nets are named by instance path");
     assert!(sim.part("fa1/x2").is_some());
-    assert!(sim.net("fa0/a").is_none(), "port nets join the outside net");
+    assert_eq!(sim.net("fa0/a"), sim.net("a0"), "port nets join the outside net, keeping both names");
     let (a, b, sum, cout) =
         (sim.part("a").unwrap(), sim.part("b").unwrap(), sim.net("sum").unwrap(), sim.net("cout").unwrap());
     for (x, y) in [(0, 0), (3, 5), (15, 1), (11, 6), (15, 15)] {
@@ -271,4 +271,35 @@ fn subcircuit_errors_name_the_instance() {
     let e = err(r#""m": (kind: Subcircuit(path: "missing.ron"))"#, "");
     assert!(e.contains("\"m\"") && e.contains("missing.ron"), "{e}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn tunnels_join_nets_with_the_same_label() {
+    use dls_core::{NullObserver, Simulator, Value};
+    let text = r#"Circuit(
+        format_version: 2,
+        name: "tunnels",
+        nets: { "x": 4, "y": 4, "z": 1 },
+        parts: {
+            "src": (kind: Input(width: 4), pins: { "out": "x" }),
+            "t1": (kind: Tunnel(label: "data", width: 4), pins: { "p": "x" }),
+            "t2": (kind: Tunnel(label: "data", width: 4), pins: { "p": "y" }),
+            "show": (kind: Probe(width: 4), pins: { "in": "y" }),
+            "lonely": (kind: Tunnel(label: "other"), pins: { "p": "z" }),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let mut sim = Simulator::new(file.build().unwrap());
+    assert_eq!(sim.net("x"), sim.net("y"), "one net, found by either name");
+    sim.set_input(sim.part("src").unwrap(), Value::from_u64(4, 9)).unwrap();
+    sim.run_for(dls_core::US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(sim.net("y").unwrap()).to_u64(), Some(9));
+    assert!(sim.part("t1").is_none(), "tunnels are not parts");
+
+    let mut bad = file.clone();
+    bad.parts.get_mut("t2").unwrap().kind = PartKind::Tunnel { label: "data".into(), width: 1 };
+    bad.nets.insert("y".into(), 1);
+    bad.parts.remove("show");
+    let e = bad.build().err().unwrap().to_string();
+    assert!(e.contains("tunnel \"data\""), "{e}");
 }
