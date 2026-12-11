@@ -1,6 +1,7 @@
 //! The editor window: menus, panels and the schematic canvas.
 
 mod breakpoints;
+mod controls;
 mod edit;
 mod midi;
 mod props;
@@ -62,6 +63,7 @@ pub struct EditorApp {
     screens: screens::Screens,
     terminals: serial::Terminals,
     midi: midi::MidiWindows,
+    controls: controls::Controls,
     /// Sound output, opened when a running circuit has a speaker.
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
@@ -114,6 +116,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             midi: midi::MidiWindows::default(),
+            controls: controls::Controls::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -154,6 +157,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             midi: midi::MidiWindows::default(),
+            controls: controls::Controls::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -384,6 +388,13 @@ impl EditorApp {
                 {
                     self.show_midi();
                 }
+                if ui
+                    .button("Show mouse and joystick windows")
+                    .on_hover_text("Reopen closed mouse and joystick windows")
+                    .clicked()
+                {
+                    self.show_controls();
+                }
                 ui.separator();
                 ui.label("Theme");
                 for t in ThemeChoice::ALL {
@@ -588,6 +599,7 @@ impl EditorApp {
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
         self.midi_windows(&ctx);
+        self.control_windows(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }

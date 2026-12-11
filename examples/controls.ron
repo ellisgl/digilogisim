@@ -1,0 +1,61 @@
+// A mouse, a joystick and an NES controller, each played in its window.
+//   - The mouse's quadrature outputs are counted into X and Y positions:
+//     on each rising edge of xa (ya), xb (yb) says which way it moved, so
+//     a register adds 1 or -1. That counts one in four steps, as simple
+//     decoders do.
+//   - The joystick's switches pull their lines low when pressed; the
+//     inverters light an LED for each.
+//   - The NES controller shifts its buttons out on data: press latch to
+//     load them, then clk to step through A, B, Select, Start, Up, Down,
+//     Left, Right (data low for pressed).
+Circuit(
+    format_version: 2,
+    name: "controls",
+    nets: {
+        "xa": 1, "xb": 1, "ya": 1, "yb": 1, "left": 1, "right": 1, "middle": 1,
+        "plus": 8, "minus": 8, "x_step": 8, "y_step": 8,
+        "x": 8, "x_next": 8, "y": 8, "y_next": 8,
+        "up": 1, "down": 1, "west": 1, "east": 1, "fire": 1,
+        "up_on": 1, "down_on": 1, "west_on": 1, "east_on": 1, "fire_on": 1,
+        "latch": 1, "clk": 1, "data": 1,
+    },
+    parts: {
+        "mouse": (
+            kind: Chip(name: "mouse"),
+            pins: { "xa": "xa", "xb": "xb", "ya": "ya", "yb": "yb", "left": "left", "right": "right", "middle": "middle" },
+            pos: (0, 0),
+        ),
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "plus" }, pos: (24, 17)),
+        "minus_one": (kind: Constant(width: 8, value: "0xFF"), pins: { "out": "minus" }, pos: (24, 21)),
+        "x_way": (kind: Mux(width: 8), pins: { "in0": "minus", "in1": "plus", "sel": "xb", "out": "x_step" }, pos: (18, 0)),
+        "x_add": (kind: Adder(width: 8), pins: { "a": "x", "b": "x_step", "sum": "x_next" }, pos: (24, 0)),
+        "x_reg": (kind: Register(width: 8, initial: "0x80"), pins: { "d": "x_next", "clk": "xa", "q": "x" }, pos: (32, 0)),
+        "y_way": (kind: Mux(width: 8), pins: { "in0": "minus", "in1": "plus", "sel": "yb", "out": "y_step" }, pos: (18, 8)),
+        "y_add": (kind: Adder(width: 8), pins: { "a": "y", "b": "y_step", "sum": "y_next" }, pos: (24, 8)),
+        "y_reg": (kind: Register(width: 8, initial: "0x80"), pins: { "d": "y_next", "clk": "ya", "q": "y" }, pos: (32, 8)),
+        "x_pos": (kind: Probe(width: 8), pins: { "in": "x" }, pos: (40, 1)),
+        "y_pos": (kind: Probe(width: 8), pins: { "in": "y" }, pos: (40, 9)),
+        "left_button": (kind: Led, pins: { "in": "left" }, pos: (0, 18)),
+        "right_button": (kind: Led, pins: { "in": "right" }, pos: (7, 18)),
+        "middle_button": (kind: Led, pins: { "in": "middle" }, pos: (14, 18)),
+        "stick": (
+            kind: Chip(name: "joystick"),
+            pins: { "up": "up", "down": "down", "left": "west", "right": "east", "fire": "fire" },
+            pos: (0, 28),
+        ),
+        "not_up": (kind: Not(), pins: { "in": "up", "out": "up_on" }, pos: (14, 28)),
+        "not_down": (kind: Not(), pins: { "in": "down", "out": "down_on" }, pos: (14, 31)),
+        "not_left": (kind: Not(), pins: { "in": "west", "out": "west_on" }, pos: (14, 34)),
+        "not_right": (kind: Not(), pins: { "in": "east", "out": "east_on" }, pos: (14, 37)),
+        "not_fire": (kind: Not(), pins: { "in": "fire", "out": "fire_on" }, pos: (14, 40)),
+        "up_led": (kind: Led, pins: { "in": "up_on" }, pos: (20, 28)),
+        "down_led": (kind: Led, pins: { "in": "down_on" }, pos: (20, 31)),
+        "left_led": (kind: Led, pins: { "in": "west_on" }, pos: (20, 34)),
+        "right_led": (kind: Led, pins: { "in": "east_on" }, pos: (20, 37)),
+        "fire_led": (kind: Led, pins: { "in": "fire_on" }, pos: (20, 40)),
+        "latch_button": (kind: Button, pins: { "out": "latch" }, pos: (28, 28)),
+        "clk_button": (kind: Button, pins: { "out": "clk" }, pos: (28, 32)),
+        "pad": (kind: Chip(name: "joystick", params: { "kind": "nes" }), pins: { "latch": "latch", "clk": "clk", "data": "data" }, pos: (34, 28)),
+        "data_led": (kind: Led, pins: { "in": "data" }, pos: (46, 29)),
+    },
+)

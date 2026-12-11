@@ -590,3 +590,37 @@ fn a_midi_keyboard_window_plays_into_the_circuit() {
     let log = h.state().midi_log("instrument");
     assert_eq!(log[2..], ["ch1 note on E4 100", "ch1 note off E4"]);
 }
+
+#[test]
+fn a_joystick_window_presses_the_circuits_switches() {
+    let mut h = harness();
+    let path = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/controls.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    h.run();
+    let on = |h: &Harness<'_, EditorApp>, net| h.state().net_value(net).and_then(|v| v.to_u64());
+    assert_eq!(on(&h, "up_on"), Some(0));
+    // The digital stick's window is the rightmost; its Up control sits
+    // 50 px in and 25 px down its 300 x 120 area, above the hint.
+    let hint = h
+        .get_all_by_label("Click the controls, or click here to play from the keyboard.")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    let up = hint.left_top() + eframe::egui::vec2(50.0, -99.0);
+    press(&mut h, up, true);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(on(&h, "up_on"), Some(1));
+    press(&mut h, up, false);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(on(&h, "up_on"), Some(0));
+    // From the keyboard once the window has focus.
+    h.key_down(Key::ArrowLeft);
+    h.run();
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(on(&h, "west_on"), Some(1));
+}
