@@ -1,8 +1,12 @@
 //! Digilogisim schematic editor.
 //!
-//! The editing model (this crate's `model`, `symbol` and `route` modules)
-//! is independent of the UI toolkit so it can be unit-tested.
+//! The editing model (`model`, `symbol`, `route`) is independent of the UI
+//! toolkit so it can be unit-tested. `canvas` draws it with egui and `app`
+//! is the editor window.
 
+pub mod app;
+pub mod canvas;
 pub mod model;
 pub mod route;
 pub mod symbol;
+pub mod theme;

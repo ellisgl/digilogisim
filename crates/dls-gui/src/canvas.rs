@@ -1,0 +1,596 @@
+//! Drawing the schematic: the view transform, grid, part symbols and wires.
+
+use std::collections::BTreeSet;
+use std::f32::consts::PI;
+
+use dls_core::{Logic, Value};
+use dls_format::PartKind;
+use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
+
+use crate::model::{Document, PinRef};
+use crate::route::NetRoute;
+use crate::symbol::{GridPos, Placed};
+use crate::theme::Palette;
+
+/// Maps grid coordinates to screen pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct View {
+    /// Screen offset of grid origin from the canvas' top-left, in pixels.
+    pub offset: Vec2,
+    /// Pixels per grid unit.
+    pub scale: f32,
+}
+
+impl Default for View {
+    fn default() -> View {
+        View { offset: vec2(80.0, 80.0), scale: 12.0 }
+    }
+}
+
+pub const MIN_SCALE: f32 = 3.0;
+pub const MAX_SCALE: f32 = 80.0;
+
+impl View {
+    pub fn to_screen(&self, canvas: Rect, x: f32, y: f32) -> Pos2 {
+        canvas.min + self.offset + vec2(x, y) * self.scale
+    }
+
+    pub fn grid_to_screen(&self, canvas: Rect, p: GridPos) -> Pos2 {
+        self.to_screen(canvas, p.x as f32, p.y as f32)
+    }
+
+    /// Screen position to (fractional) grid coordinates.
+    pub fn to_grid(&self, canvas: Rect, p: Pos2) -> (f32, f32) {
+        let v = (p - canvas.min - self.offset) / self.scale;
+        (v.x, v.y)
+    }
+
+    /// Screen position to the nearest grid point.
+    pub fn snap(&self, canvas: Rect, p: Pos2) -> GridPos {
+        let (x, y) = self.to_grid(canvas, p);
+        GridPos::new(x.round() as i32, y.round() as i32)
+    }
+
+    /// Zooms by `factor`, keeping the grid point under `anchor` fixed.
+    pub fn zoom_at(&mut self, canvas: Rect, anchor: Pos2, factor: f32) {
+        let new_scale = (self.scale * factor).clamp(MIN_SCALE, MAX_SCALE);
+        let (gx, gy) = self.to_grid(canvas, anchor);
+        self.scale = new_scale;
+        self.offset = anchor - canvas.min - vec2(gx, gy) * new_scale;
+    }
+
+    /// Fits the given grid bounds into the canvas.
+    pub fn fit(&mut self, canvas: Rect, min: GridPos, max: GridPos) {
+        let w = (max.x - min.x).max(1) as f32 + 8.0;
+        let h = (max.y - min.y).max(1) as f32 + 8.0;
+        self.scale = (canvas.width() / w).min(canvas.height() / h).clamp(MIN_SCALE, 30.0);
+        let center = vec2((min.x + max.x) as f32, (min.y + max.y) as f32) / 2.0;
+        self.offset = canvas.size() / 2.0 - center * self.scale;
+    }
+}
+
+/// Bounds of all parts, if any.
+pub fn document_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
+    let mut it = doc.file().parts.values().map(Placed::of);
+    let first = it.next()?;
+    let (mut min, mut max) = (first.pos, first.pos + first.symbol.size);
+    for p in it {
+        min = GridPos::new(min.x.min(p.pos.x), min.y.min(p.pos.y));
+        let m = p.pos + p.symbol.size;
+        max = GridPos::new(max.x.max(m.x), max.y.max(m.y));
+    }
+    Some((min, max))
+}
+
+/// How a wire is drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WireLook {
+    /// No simulation value.
+    Plain,
+    Zero,
+    One,
+    Unknown,
+    HighZ,
+    /// A multi-bit value, labeled.
+    Bus(String),
+    /// A multi-bit value with some unknown or undriven bits.
+    BusUnknown(String),
+}
+
+impl WireLook {
+    pub fn of(value: &Value) -> WireLook {
+        if value.width() == 1 {
+            return match value.get(0) {
+                Logic::Zero => WireLook::Zero,
+                Logic::One => WireLook::One,
+                Logic::X => WireLook::Unknown,
+                Logic::Z => WireLook::HighZ,
+            };
+        }
+        if value.is_known() {
+            WireLook::Bus(format_value(value))
+        } else if *value == Value::z(value.width()) {
+            WireLook::HighZ
+        } else {
+            WireLook::BusUnknown(value.to_string())
+        }
+    }
+}
+
+/// Compact text for a value: binary up to 4 bits, hexadecimal above.
+pub fn format_value(value: &Value) -> String {
+    let w = value.width() as usize;
+    match value.to_u64() {
+        Some(n) if w > 4 => format!("0x{n:0digits$X}", digits = w.div_ceil(4)),
+        _ => value.to_string(),
+    }
+}
+
+/// Everything needed to draw one frame of the schematic.
+pub struct Scene<'a> {
+    pub doc: &'a Document,
+    pub routes: &'a [NetRoute],
+    pub palette: Palette,
+    pub view: View,
+    pub canvas: Rect,
+    pub selection: &'a BTreeSet<String>,
+    pub selected_wire: Option<&'a PinRef>,
+    pub hovered_pin: Option<&'a PinRef>,
+    /// Simulation look of a net, by name.
+    pub net_look: &'a dyn Fn(&str) -> WireLook,
+    /// Simulation value seen by a part's first pin (for LEDs, probes,
+    /// switches).
+    pub part_value: &'a dyn Fn(&str) -> Option<Value>,
+}
+
+impl Scene<'_> {
+    fn px(&self, units: f32) -> f32 {
+        units * self.view.scale
+    }
+
+    fn line_width(&self, base: f32) -> f32 {
+        (base * self.palette.line_scale * (self.view.scale / 12.0).clamp(0.6, 2.5)).max(1.0)
+    }
+
+    pub fn draw(&self, painter: &egui::Painter) {
+        painter.rect_filled(self.canvas, 0.0, self.palette.background);
+        self.draw_grid(painter);
+        for route in self.routes {
+            self.draw_net(painter, route);
+        }
+        for (name, entry) in &self.doc.file().parts {
+            self.draw_part(painter, name, &Placed::of(entry), &entry.kind);
+        }
+    }
+
+    fn draw_grid(&self, painter: &egui::Painter) {
+        let step = if self.view.scale >= 8.0 { 1 } else { 5 };
+        let (x0, y0) = self.view.to_grid(self.canvas, self.canvas.min);
+        let (x1, y1) = self.view.to_grid(self.canvas, self.canvas.max);
+        let r = (self.view.scale / 12.0).clamp(0.6, 1.5);
+        let mut x = (x0.floor() as i32).div_euclid(step) * step;
+        while (x as f32) <= x1 {
+            let mut y = (y0.floor() as i32).div_euclid(step) * step;
+            while (y as f32) <= y1 {
+                painter.circle_filled(
+                    self.view.to_screen(self.canvas, x as f32, y as f32),
+                    r,
+                    self.palette.grid,
+                );
+                y += step;
+            }
+            x += step;
+        }
+    }
+
+    fn wire_stroke(&self, look: &WireLook) -> (Stroke, LineStyle) {
+        let p = &self.palette;
+        let (color, width, style) = match look {
+            WireLook::Plain => (p.wire, 2.0, LineStyle::Solid),
+            WireLook::Zero => (p.zero, 2.0, LineStyle::Solid),
+            WireLook::One => (p.one, 3.0, LineStyle::Solid),
+            WireLook::Unknown => (p.unknown, 2.5, LineStyle::Dotted),
+            WireLook::HighZ => (p.high_z, 2.0, LineStyle::Dashed),
+            WireLook::Bus(_) => (p.bus, 4.0, LineStyle::Solid),
+            WireLook::BusUnknown(_) => (p.unknown, 4.0, LineStyle::Dashed),
+        };
+        (Stroke::new(self.line_width(width), color), style)
+    }
+
+    fn draw_net(&self, painter: &egui::Painter, route: &NetRoute) {
+        let look = (self.net_look)(&route.net);
+        let (stroke, style) = self.wire_stroke(&look);
+        for branch in &route.branches {
+            let pts: Vec<Pos2> =
+                branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
+            if self.selected_wire == Some(&branch.sink) {
+                let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(0.5));
+                painter.add(Shape::line(pts.clone(), halo));
+            }
+            match style {
+                LineStyle::Solid => {
+                    painter.add(Shape::line(pts, stroke));
+                }
+                LineStyle::Dashed => {
+                    painter.extend(Shape::dashed_line(&pts, stroke, self.px(0.6), self.px(0.4)));
+                }
+                LineStyle::Dotted => {
+                    painter.add(Shape::line(pts.clone(), Stroke::new(1.0, stroke.color)));
+                    painter.extend(Shape::dotted_line(&pts, stroke.color, self.px(0.5), stroke.width * 0.75));
+                }
+            }
+        }
+        for &j in &route.junctions {
+            painter.circle_filled(self.view.grid_to_screen(self.canvas, j), stroke.width * 1.4, stroke.color);
+        }
+        // Label buses with their value at the root's first bend.
+        if let WireLook::Bus(text) | WireLook::BusUnknown(text) = &look
+            && let Some(branch) = route.branches.first()
+            && branch.points.len() >= 2
+        {
+            let a = self.view.grid_to_screen(self.canvas, branch.points[0]);
+            let b = self.view.grid_to_screen(self.canvas, branch.points[1]);
+            let at = a + (b - a) * 0.5 + vec2(0.0, -self.px(0.6));
+            self.label(painter, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
+        }
+    }
+
+    fn label(
+        &self,
+        painter: &egui::Painter,
+        at: Pos2,
+        text: &str,
+        align: Align2,
+        size_units: f32,
+        color: Color32,
+    ) {
+        let size = self.px(size_units).clamp(7.0, 40.0);
+        painter.text(at, align, text, FontId::proportional(size), color);
+    }
+
+    fn draw_part(&self, painter: &egui::Painter, name: &str, placed: &Placed, kind: &PartKind) {
+        let p = &self.palette;
+        let selected = self.selection.contains(name);
+        let stroke = Stroke::new(self.line_width(1.5), if selected { p.selection } else { p.body_stroke });
+        let local = LocalFrame::new(placed, self.view, self.canvas);
+        let (w, h) = (local.w, local.h);
+
+        let inverted = matches!(
+            kind,
+            PartKind::Nand { .. } | PartKind::Nor { .. } | PartKind::Xnor { .. } | PartKind::Not { .. }
+        );
+        let body_right = if inverted { w - 0.5 } else { w };
+        match kind {
+            PartKind::And { .. } | PartKind::Nand { .. } => {
+                let pts = and_outline(body_right, h);
+                self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+            }
+            PartKind::Or { .. } | PartKind::Nor { .. } | PartKind::Xor { .. } | PartKind::Xnor { .. } => {
+                let pts = or_outline(body_right, h);
+                self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+                if matches!(kind, PartKind::Xor { .. } | PartKind::Xnor { .. }) {
+                    let ctrl_x = h * 0.08 + body_right * 0.12 - 0.4;
+                    let back: Vec<Pos2> = quad_curve((-0.4, h), (ctrl_x, h / 2.0), (-0.4, 0.0))
+                        .into_iter()
+                        .map(|(x, y)| local.to_screen(x, y))
+                        .collect();
+                    painter.add(Shape::line(back, stroke));
+                }
+            }
+            PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
+                let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
+                self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
+            }
+            _ => {
+                let pts = vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+                self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+            }
+        }
+        if inverted {
+            let c = local.to_screen(w - 0.25, h / 2.0);
+            painter.circle(c, self.px(0.25), p.body_fill, stroke);
+        }
+        self.draw_part_face(painter, name, placed, kind, &local, stroke);
+        self.draw_pins(painter, name, placed);
+    }
+
+    /// The text / glyphs inside box-shaped parts.
+    fn draw_part_face(
+        &self,
+        painter: &egui::Painter,
+        name: &str,
+        placed: &Placed,
+        kind: &PartKind,
+        local: &LocalFrame,
+        stroke: Stroke,
+    ) {
+        let p = &self.palette;
+        let center = local.to_screen(local.w / 2.0, local.h / 2.0);
+        let value = (self.part_value)(name);
+        let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
+        match kind {
+            PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, p.text),
+            PartKind::Register { .. } => {
+                self.label(painter, center, "REG", Align2::CENTER_CENTER, 0.9, p.text);
+                // Clock triangle at the clk pin.
+                if let Some(clk) = placed.symbol.pin("clk") {
+                    let local_clk = local.unrotate(clk.offset);
+                    let tri = [(0.0, local_clk.1 - 0.4), (0.5, local_clk.1), (0.0, local_clk.1 + 0.4)];
+                    let pts: Vec<Pos2> = tri.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
+                    painter.add(Shape::line(pts, stroke));
+                }
+            }
+            PartKind::Clock { .. } => {
+                let wave = [(0.6, 1.4), (1.1, 1.4), (1.1, 0.6), (1.9, 0.6), (1.9, 1.4), (2.4, 1.4)];
+                let pts: Vec<Pos2> =
+                    wave.iter().map(|&(x, y)| local.to_screen(x, y * local.h / 2.0)).collect();
+                painter.add(Shape::line(pts, Stroke::new(stroke.width, p.text)));
+            }
+            PartKind::Constant { value: text, .. } => {
+                self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, p.text)
+            }
+            PartKind::Input { width, .. } if *width > 1 => {
+                let text = value.map_or("?".to_string(), |v| format_value(&v));
+                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
+            }
+            PartKind::Input { .. } | PartKind::Button => {
+                let on = lit(&value) == Some(Logic::One);
+                let knob = Rect::from_center_size(center, Vec2::splat(self.px(1.2)));
+                let fill = if on { p.one } else { p.body_fill };
+                painter.rect(
+                    knob,
+                    self.px(if matches!(kind, PartKind::Button) { 0.6 } else { 0.15 }),
+                    fill,
+                    Stroke::new(stroke.width, p.text),
+                    egui::StrokeKind::Middle,
+                );
+                self.label(
+                    painter,
+                    center,
+                    if on { "1" } else { "0" },
+                    Align2::CENTER_CENTER,
+                    0.8,
+                    if on { p.background } else { p.text },
+                );
+            }
+            PartKind::Led => {
+                let color = match lit(&value) {
+                    Some(Logic::One) => p.one,
+                    Some(Logic::Zero) | None => p.body_fill,
+                    _ => p.unknown,
+                };
+                painter.circle(center, self.px(0.8), color, Stroke::new(stroke.width, p.text));
+            }
+            PartKind::Probe { .. } => {
+                let text = value.map_or("-".to_string(), |v| format_value(&v));
+                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
+            }
+            PartKind::PullUp { .. } | PartKind::PullDown { .. } => {
+                // "R" with an arrow pointing to the rail it pulls toward.
+                let up = matches!(kind, PartKind::PullUp { .. });
+                self.label(
+                    painter,
+                    local.to_screen(1.0, local.h / 2.0),
+                    "R",
+                    Align2::CENTER_CENTER,
+                    0.9,
+                    p.text,
+                );
+                let (tip, tail) = if up { (0.45, 1.55) } else { (1.55, 0.45) };
+                let s = Stroke::new(stroke.width, p.text);
+                let ax = 2.1;
+                let dir = if up { 1.0 } else { -1.0 };
+                painter.line_segment([local.to_screen(ax, tail), local.to_screen(ax, tip)], s);
+                painter
+                    .line_segment([local.to_screen(ax, tip), local.to_screen(ax - 0.3, tip + 0.35 * dir)], s);
+                painter
+                    .line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
+            }
+            _ => {}
+        }
+        // Part name above the body.
+        if self.view.scale >= 7.0 {
+            let top = self.view.to_screen(
+                self.canvas,
+                placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
+                placed.pos.y as f32 - 0.2,
+            );
+            self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
+        }
+    }
+
+    fn draw_pins(&self, painter: &egui::Painter, name: &str, placed: &Placed) {
+        let p = &self.palette;
+        let entry = &self.doc.file().parts[name];
+        for pin in &placed.symbol.pins {
+            let at = self.view.grid_to_screen(self.canvas, placed.pos + pin.offset);
+            let connected = entry.pins.contains_key(&pin.name);
+            let hovered = self.hovered_pin.is_some_and(|h| h.part == name && h.pin == pin.name);
+            let r = self.px(if hovered { 0.35 } else { 0.2 }).max(2.0);
+            if hovered {
+                painter.circle_filled(at, r, p.selection);
+            } else if connected {
+                painter.circle_filled(at, r, p.body_stroke);
+            } else {
+                painter.circle_stroke(at, r, Stroke::new(1.0, p.body_stroke));
+            }
+            // Pin labels on box parts, when zoomed in enough to read.
+            let boxed = matches!(entry.kind, PartKind::Adder { .. } | PartKind::Register { .. });
+            if boxed && self.view.scale >= 10.0 && pin.name != "clk" {
+                let inward = -vec2(pin.side.normal().x as f32, pin.side.normal().y as f32);
+                let align = match pin.side {
+                    crate::symbol::Side::Left => Align2::LEFT_CENTER,
+                    crate::symbol::Side::Right => Align2::RIGHT_CENTER,
+                    crate::symbol::Side::Top => Align2::CENTER_TOP,
+                    crate::symbol::Side::Bottom => Align2::CENTER_BOTTOM,
+                };
+                self.label(
+                    painter,
+                    at + inward * self.px(0.4),
+                    &pin.name,
+                    align,
+                    0.6,
+                    p.text.gamma_multiply(0.8),
+                );
+            }
+        }
+    }
+
+    /// Fills a star-shaped outline (given in unrotated local units) with a
+    /// triangle fan from `center`, then strokes it.
+    fn fill_and_outline(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        pts: &[(f32, f32)],
+        center: (f32, f32),
+        stroke: Stroke,
+    ) {
+        let screen: Vec<Pos2> = pts.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
+        let mut mesh = egui::Mesh::default();
+        let c = local.to_screen(center.0, center.1);
+        mesh.colored_vertex(c, self.palette.body_fill);
+        for &s in &screen {
+            mesh.colored_vertex(s, self.palette.body_fill);
+        }
+        let n = screen.len() as u32;
+        for i in 0..n {
+            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+        }
+        painter.add(Shape::mesh(mesh));
+        painter.add(Shape::closed_line(screen, stroke));
+    }
+}
+
+enum LineStyle {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+/// A part's unrotated drawing frame: local coordinates (0..w, 0..h) are
+/// rotated and placed like the part's pins.
+struct LocalFrame {
+    w: f32,
+    h: f32,
+    quarters: u8,
+    pos: (f32, f32),
+    view: View,
+    canvas: Rect,
+}
+
+impl LocalFrame {
+    fn new(placed: &Placed, view: View, canvas: Rect) -> LocalFrame {
+        let s = &placed.symbol;
+        let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+        LocalFrame {
+            w: w as f32,
+            h: h as f32,
+            quarters: s.quarters,
+            pos: (placed.pos.x as f32, placed.pos.y as f32),
+            view,
+            canvas,
+        }
+    }
+
+    fn to_screen(&self, x: f32, y: f32) -> Pos2 {
+        let (w, h) = (self.w, self.h);
+        let (rx, ry) = match self.quarters % 4 {
+            0 => (x, y),
+            1 => (h - y, x),
+            2 => (w - x, h - y),
+            _ => (y, w - x),
+        };
+        self.view.to_screen(self.canvas, self.pos.0 + rx, self.pos.1 + ry)
+    }
+
+    /// Rotated offset back to unrotated local coordinates.
+    fn unrotate(&self, p: GridPos) -> (f32, f32) {
+        let (x, y) = (p.x as f32, p.y as f32);
+        let (w, h) = (self.w, self.h);
+        match self.quarters % 4 {
+            0 => (x, y),
+            1 => (y, h - x),
+            2 => (w - x, h - y),
+            _ => (w - y, x),
+        }
+    }
+}
+
+fn quad_curve(a: (f32, f32), c: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
+    (0..=12)
+        .map(|i| {
+            let t = i as f32 / 12.0;
+            let u = 1.0 - t;
+            (u * u * a.0 + 2.0 * u * t * c.0 + t * t * b.0, u * u * a.1 + 2.0 * u * t * c.1 + t * t * b.1)
+        })
+        .collect()
+}
+
+/// AND body: flat back, half-ellipse front.
+fn and_outline(w: f32, h: f32) -> Vec<(f32, f32)> {
+    let cx = w * 0.45;
+    let (rx, ry) = (w - cx, h / 2.0);
+    let mut pts = vec![(0.0, h), (0.0, 0.0)];
+    for i in 0..=16 {
+        let a = -PI / 2.0 + PI * i as f32 / 16.0;
+        pts.push((cx + rx * a.cos(), h / 2.0 + ry * a.sin()));
+    }
+    pts
+}
+
+/// OR body: curved back, two curves meeting at the tip.
+fn or_outline(w: f32, h: f32) -> Vec<(f32, f32)> {
+    let mut pts = quad_curve((0.0, 0.0), (w * 0.6, 0.0), (w, h / 2.0));
+    pts.extend(quad_curve((w, h / 2.0), (w * 0.6, h), (0.0, h)).into_iter().skip(1));
+    pts.extend(quad_curve((0.0, h), (h * 0.08 + w * 0.12, h / 2.0), (0.0, 0.0)).into_iter().skip(1));
+    pts.pop(); // closed_line closes it
+    pts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eframe::egui::pos2;
+
+    #[test]
+    fn view_round_trip_and_zoom_anchor() {
+        let canvas = Rect::from_min_size(pos2(10.0, 20.0), vec2(800.0, 600.0));
+        let mut v = View::default();
+        let p = v.to_screen(canvas, 3.0, -2.0);
+        let (x, y) = v.to_grid(canvas, p);
+        assert!((x - 3.0).abs() < 1e-4 && (y + 2.0).abs() < 1e-4);
+        let anchor = pos2(300.0, 200.0);
+        let before = v.to_grid(canvas, anchor);
+        v.zoom_at(canvas, anchor, 2.0);
+        let after = v.to_grid(canvas, anchor);
+        assert!((before.0 - after.0).abs() < 1e-3 && (before.1 - after.1).abs() < 1e-3);
+        assert_eq!(v.snap(canvas, v.to_screen(canvas, 4.4, 1.6)), GridPos::new(4, 2));
+    }
+
+    #[test]
+    fn local_frame_matches_pin_rotation() {
+        use crate::symbol::symbol;
+        let canvas = Rect::from_min_size(Pos2::ZERO, vec2(100.0, 100.0));
+        let view = View { offset: Vec2::ZERO, scale: 1.0 };
+        for rot in [0, 90, 180, 270] {
+            let s = symbol(&PartKind::Register { width: 1, initial: None }, rot);
+            let placed = Placed { pos: GridPos::new(0, 0), symbol: s };
+            let frame = LocalFrame::new(&placed, view, canvas);
+            for pin in &placed.symbol.pins {
+                let (lx, ly) = frame.unrotate(pin.offset);
+                let back = frame.to_screen(lx, ly);
+                assert_eq!(back, pos2(pin.offset.x as f32, pin.offset.y as f32), "rot {rot} {}", pin.name);
+            }
+        }
+    }
+
+    #[test]
+    fn wire_looks() {
+        assert_eq!(WireLook::of(&Value::bit(Logic::One)), WireLook::One);
+        assert_eq!(WireLook::of(&Value::z(8)), WireLook::HighZ);
+        assert_eq!(WireLook::of(&Value::from_u64(8, 0x5a)), WireLook::Bus("0x5A".into()));
+        assert_eq!(format_value(&Value::from_u64(3, 5)), "0b101");
+        assert!(matches!(WireLook::of(&Value::parse("0b1x", 4).unwrap()), WireLook::BusUnknown(_)));
+    }
+}

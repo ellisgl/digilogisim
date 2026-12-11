@@ -44,8 +44,9 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      # The CLI is desktop-only; everything else must build for the web.
-      - run: cargo check -p dls-core -p dls-parts -p dls-format --target wasm32-unknown-unknown
+      # The CLI is desktop-only; everything else (including the editor) must
+      # build for the web.
+      - run: cargo check -p dls-core -p dls-parts -p dls-format -p dls-gui --target wasm32-unknown-unknown
 
   bench:
     name: Benchmarks (small scale)
