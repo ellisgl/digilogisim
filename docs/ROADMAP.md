@@ -110,7 +110,7 @@ The foundation. No GUI.
   - [x] 6522 / W65C22 VIA (parallel ports, timers, shift register)
   - [x] 6532 RIOT (RAM, I/O, timer)
   - [x] 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
-  - [ ] 6545 / 6845 CRTC (video timing for character displays)
+  - [x] 6545 / 6845 CRTC (video timing for character displays)
   - [ ] Package views for chips with buses (the 6502s too): each bus bit on its own package pin
 - [ ] Z80 CPU
 - [ ] RCA CDP1802 CPU
