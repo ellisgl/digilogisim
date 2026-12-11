@@ -7,6 +7,7 @@
 pub mod analysis;
 pub mod circuit;
 pub mod component;
+mod queue;
 pub mod sim;
 pub mod time;
 pub mod value;

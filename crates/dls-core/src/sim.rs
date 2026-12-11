@@ -22,11 +22,11 @@
 //!   clock edge or external input in between means a loop that oscillates
 //!   by itself (for example a ring of inverters).
 
-use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
 use crate::component::{Component, Delay, DelayMode, Strength};
+use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::Value;
 
@@ -193,41 +193,16 @@ enum EventKind {
     External { part: u32, value: Value },
 }
 
-struct Event {
-    time: Time,
-    seq: u64,
-    kind: EventKind,
-}
-
-impl PartialEq for Event {
-    fn eq(&self, other: &Self) -> bool {
-        (self.time, self.seq) == (other.time, other.seq)
-    }
-}
-impl Eq for Event {}
-impl PartialOrd for Event {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-impl Ord for Event {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        (self.time, self.seq).cmp(&(other.time, other.seq))
-    }
-}
-
 /// The queue and driver state a part may touch while being evaluated.
 struct Scheduler {
     now: Time,
-    seq: u64,
-    queue: BinaryHeap<Reverse<Event>>,
+    queue: TimeQueue<EventKind>,
     drivers: Vec<Driver>,
 }
 
 impl Scheduler {
     fn push(&mut self, time: Time, kind: EventKind) {
-        self.seq += 1;
-        self.queue.push(Reverse(Event { time, seq: self.seq, kind }));
+        self.queue.push(time, kind);
     }
 
     fn drive(&mut self, driver: u32, value: Value, delay: Time, mode: DelayMode) {
@@ -465,7 +440,7 @@ impl Simulator {
             pin_nets,
             pin_drivers,
             components,
-            sched: Scheduler { now: 0, seq: 0, queue: BinaryHeap::new(), drivers },
+            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers },
             config,
             epoch: 1,
             stamp: 0,
@@ -500,7 +475,7 @@ impl Simulator {
 
     /// Time of the next pending event, if any.
     pub fn next_event_time(&self) -> Option<Time> {
-        self.sched.queue.peek().map(|e| e.0.time)
+        self.sched.queue.peek_time()
     }
 
     pub fn net(&self, name: &str) -> Option<NetId> {
@@ -654,13 +629,11 @@ impl Simulator {
     pub fn settle<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
         let end = self.now().saturating_add(limit);
         loop {
-            let Some(Reverse(next)) = self.sched.queue.peek() else { return Ok(true) };
-            if self.is_clock_wake(&next.kind)
-                && self.sched.queue.iter().all(|Reverse(e)| self.is_clock_wake(&e.kind))
-            {
+            let Some(next) = self.sched.queue.peek_time() else { return Ok(true) };
+            if self.sched.queue.iter().all(|e| self.is_clock_wake(e)) {
                 return Ok(true);
             }
-            if next.time > end {
+            if next > end {
                 return Ok(false);
             }
             self.step(obs)?;
@@ -729,13 +702,11 @@ impl Simulator {
         self.stamp += 1;
 
         // 1. Apply every event at this time.
-        while let Some(Reverse(ev)) = self.sched.queue.peek() {
-            if ev.time != t {
-                break;
-            }
-            let Reverse(ev) = self.sched.queue.pop().unwrap();
-            self.stats.events += 1;
-            match ev.kind {
+        let (time, mut events) = self.sched.queue.pop_bucket().expect("step checked for an event");
+        debug_assert_eq!(time, t);
+        self.stats.events += events.len() as u64;
+        for ev in events.drain(..) {
+            match ev {
                 EventKind::Drive { driver, generation, value } => {
                     let d = &mut self.sched.drivers[driver as usize];
                     if d.generation != generation {
@@ -763,6 +734,7 @@ impl Simulator {
                 }
             }
         }
+        self.sched.queue.recycle(events);
 
         // 2. Re-resolve changed nets and queue their readers.
         let mut dirty = std::mem::take(&mut self.dirty);
@@ -894,9 +866,9 @@ impl Simulator {
         let mut nets: Vec<String> = self
             .sched
             .queue
+            .at(time)
             .iter()
-            .filter(|e| e.0.time == time)
-            .filter_map(|e| match &e.0.kind {
+            .filter_map(|e| match e {
                 EventKind::Drive { driver, .. } => {
                     let net = self.sched.drivers[*driver as usize].net as usize;
                     Some(self.net_names[net].clone())
