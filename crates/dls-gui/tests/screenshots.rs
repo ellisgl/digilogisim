@@ -40,6 +40,15 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(ex.trim_end_matches(".ron"), app, |_| {});
     }
+    // The counter after running for a while.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("counter.ron"));
+    shoot("counter_running", app, |h| {
+        for _ in 0..5 {
+            h.key_press(eframe::egui::Key::Period);
+            h.run();
+        }
+    });
     // A selected part, with the properties panel filled in.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));

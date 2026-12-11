@@ -1,0 +1,419 @@
+//! Running the circuit in the editor: run / pause / step / reset, speed,
+//! live values, and poking switches and buttons.
+
+use std::collections::BTreeMap;
+
+use dls_core::{Logic, NullObserver, Simulator, Time, Value};
+use dls_format::{CircuitFile, PartKind};
+use eframe::egui::{self, Key};
+use web_time::{Duration, Instant};
+
+use super::EditorApp;
+use crate::canvas::WireLook;
+
+/// Simulated time per real second.
+pub(super) const SPEEDS: &[(Time, &str)] = &[
+    (dls_core::US, "1 us/s"),
+    (10 * dls_core::US, "10 us/s"),
+    (100 * dls_core::US, "100 us/s"),
+    (dls_core::MS, "1 ms/s"),
+    (10 * dls_core::MS, "10 ms/s"),
+    (100 * dls_core::MS, "100 ms/s"),
+    (dls_core::SEC, "1 s/s (real time)"),
+];
+
+/// Wall-clock time the simulation may use per frame.
+const FRAME_BUDGET: Duration = Duration::from_millis(12);
+
+/// Which mouse tool the canvas uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tool {
+    /// Select, move and wire parts.
+    #[default]
+    Edit,
+    /// Flip switches and press buttons.
+    Interact,
+}
+
+/// The live simulation of the open document.
+pub(super) struct Session {
+    sim: Option<Simulator>,
+    /// Document revision the simulator was built from.
+    built: Option<u64>,
+    /// Values set by the user on switches and buttons, by part name.
+    inputs: BTreeMap<String, Value>,
+    pub running: bool,
+    pub speed: Time,
+    /// Set when the last frame could not keep up with the speed.
+    pub lagging: bool,
+    /// Why the circuit cannot be simulated, if it cannot.
+    pub build_error: Option<String>,
+    pub tool: Tool,
+    /// A button held down with the mouse.
+    held: Option<String>,
+}
+
+impl Default for Session {
+    fn default() -> Session {
+        Session {
+            sim: None,
+            built: None,
+            inputs: BTreeMap::new(),
+            running: false,
+            speed: 10 * dls_core::US,
+            lagging: false,
+            build_error: None,
+            tool: Tool::Edit,
+            held: None,
+        }
+    }
+}
+
+impl Session {
+    /// Rebuilds the simulator if the document changed since it was built.
+    /// Edits restart the simulation at time 0, keeping switch settings.
+    pub fn sync(&mut self, file: &CircuitFile, revision: u64) {
+        if self.built == Some(revision) {
+            return;
+        }
+        self.built = Some(revision);
+        self.inputs
+            .retain(|name, v| file.parts.get(name).is_some_and(|e| input_width(&e.kind) == Some(v.width())));
+        match file.build() {
+            Ok(circuit) => {
+                let mut sim = Simulator::new(circuit);
+                for (name, value) in &self.inputs {
+                    if let Some(id) = sim.part(name) {
+                        let _ = sim.set_input(id, value.clone());
+                    }
+                }
+                // Settle the circuit at time 0.
+                let settled = sim.run_until(0, &mut NullObserver);
+                self.build_error = settled.err().map(|e| e.to_string());
+                self.sim = Some(sim);
+            }
+            Err(e) => {
+                self.build_error = Some(e.to_string());
+                self.sim = None;
+                self.running = false;
+            }
+        }
+    }
+
+    /// Back to time 0 with switches at their initial values.
+    pub fn reset(&mut self) {
+        self.inputs.clear();
+        self.built = None;
+        self.running = false;
+    }
+
+    pub fn now(&self) -> Option<Time> {
+        self.sim.as_ref().map(Simulator::now)
+    }
+
+    /// Advances by `dt` seconds of real time at the current speed, within
+    /// the frame budget.
+    pub fn advance(&mut self, dt: f32) -> Result<(), String> {
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        let span = (self.speed as f64 * dt.clamp(0.0, 0.1) as f64).round() as Time;
+        let target = sim.now().saturating_add(span.max(1));
+        let start = Instant::now();
+        let mut steps = 0u32;
+        self.lagging = false;
+        loop {
+            match sim.next_event_time() {
+                Some(t) if t <= target => {
+                    sim.step(&mut NullObserver).map_err(|e| e.to_string())?;
+                    steps += 1;
+                    if steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET {
+                        self.lagging = true;
+                        return Ok(());
+                    }
+                }
+                _ => return sim.run_until(target, &mut NullObserver).map_err(|e| e.to_string()),
+            }
+        }
+    }
+
+    /// Processes the next pending time step.
+    pub fn step(&mut self) -> Result<(), String> {
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        sim.step(&mut NullObserver).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Sets a switch or button and settles the circuit.
+    pub fn set_input(&mut self, name: &str, value: Value) -> Result<(), String> {
+        self.inputs.insert(name.to_string(), value.clone());
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        let Some(id) = sim.part(name) else { return Ok(()) };
+        sim.set_input(id, value).map_err(|e| e.to_string())?;
+        let now = sim.now();
+        sim.run_until(now, &mut NullObserver).map_err(|e| e.to_string())
+    }
+
+    /// The value of a named net.
+    pub fn net_value(&self, net: &str) -> Option<&Value> {
+        let sim = self.sim.as_ref()?;
+        Some(sim.value(sim.net(net)?))
+    }
+
+    /// The value shown on a part: a switch's setting, an LED's or probe's
+    /// input.
+    pub fn part_value(&self, file: &CircuitFile, name: &str) -> Option<Value> {
+        self.sim.as_ref()?;
+        let entry = file.parts.get(name)?;
+        match &entry.kind {
+            PartKind::Input { .. } | PartKind::Button => {
+                Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
+            }
+            PartKind::Led | PartKind::Probe { .. } => self.net_value(entry.pins.get("in")?).cloned(),
+            _ => None,
+        }
+    }
+
+    pub fn look(&self, net: &str) -> WireLook {
+        self.net_value(net).map_or(WireLook::Plain, WireLook::of)
+    }
+}
+
+/// The width of the value a switch or button takes.
+fn input_width(kind: &PartKind) -> Option<u32> {
+    match kind {
+        PartKind::Input { width, .. } => Some(*width),
+        PartKind::Button => Some(1),
+        _ => None,
+    }
+}
+
+/// A switch's or button's value before the user touches it.
+fn initial_input(kind: &PartKind) -> Value {
+    match kind {
+        PartKind::Input { width, initial: Some(text) } => {
+            Value::parse(text, *width).unwrap_or_else(|_| Value::from_u64(*width, 0))
+        }
+        _ => Value::from_u64(input_width(kind).unwrap_or(1), 0),
+    }
+}
+
+impl EditorApp {
+    /// Brings the simulation up to date and runs it for this frame.
+    pub(super) fn simulate(&mut self, ctx: &egui::Context) {
+        self.session.sync(self.doc.file(), self.doc.revision());
+        if self.session.running {
+            let dt = ctx.input(|i| i.stable_dt);
+            if let Err(e) = self.session.advance(dt) {
+                self.session.running = false;
+                self.set_error(format!("Simulation stopped: {e}"));
+            }
+            ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn toggle_running(&mut self) {
+        if let Some(e) = &self.session.build_error {
+            self.set_error(format!("Cannot run: {e}"));
+            return;
+        }
+        self.session.running = !self.session.running;
+    }
+
+    pub(super) fn step_simulation(&mut self) {
+        self.session.running = false;
+        if let Err(e) = self.session.step() {
+            self.set_error(format!("Simulation stopped: {e}"));
+        }
+    }
+
+    pub(super) fn reset_simulation(&mut self) {
+        self.session.reset();
+        self.set_status("Simulation reset");
+    }
+
+    /// Flips a switch (a multi-bit switch counts up) or reports why not.
+    pub(super) fn poke(&mut self, name: &str) {
+        let Some(entry) = self.doc.part(name) else { return };
+        let PartKind::Input { width, .. } = entry.kind else { return };
+        let current =
+            self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
+        let next = if width == 1 {
+            Value::from_u64(1, (current.get(0) != Logic::One) as u64)
+        } else {
+            let n = current.to_u64().map_or(0, |v| v.wrapping_add(1));
+            Value::from_u64(width, n & mask(width))
+        };
+        if let Err(e) = self.session.set_input(name, next) {
+            self.set_error(format!("Simulation stopped: {e}"));
+        }
+    }
+
+    pub(super) fn press_button(&mut self, name: &str, down: bool) {
+        if !matches!(self.doc.part(name).map(|e| &e.kind), Some(PartKind::Button)) {
+            return;
+        }
+        self.session.held = down.then(|| name.to_string());
+        if let Err(e) = self.session.set_input(name, Value::from_u64(1, down as u64)) {
+            self.set_error(format!("Simulation stopped: {e}"));
+        }
+    }
+
+    /// Canvas pointer handling for the Interact tool.
+    pub(super) fn interact_input(&mut self, ui: &egui::Ui, response: &egui::Response, canvas: egui::Rect) {
+        let pressed = ui.input(|i| i.pointer.primary_pressed());
+        let released = ui.input(|i| i.pointer.primary_released());
+        if pressed
+            && response.hovered()
+            && let Some(p) = response.hover_pos()
+            && let super::edit::Hit::Part(name) = self.hit_test(canvas, p)
+        {
+            match self.doc.part(&name).map(|e| &e.kind) {
+                Some(PartKind::Button) => self.press_button(&name, true),
+                Some(PartKind::Input { .. }) => self.poke(&name),
+                _ => {}
+            }
+        }
+        if released && let Some(name) = self.session.held.clone() {
+            self.press_button(&name, false);
+        }
+    }
+
+    /// Simulation keys: Space runs / pauses, period steps, T flips the
+    /// selected switches, E / I pick the tool.
+    pub(super) fn simulation_keys(&mut self, ctx: &egui::Context) {
+        if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        let (run, step, toggle, edit, interact) = ctx.input(|i| {
+            let plain = |k| i.modifiers.is_none() && i.key_pressed(k);
+            (plain(Key::Space), plain(Key::Period), plain(Key::T), plain(Key::E), plain(Key::I))
+        });
+        if run {
+            self.toggle_running();
+        }
+        if step {
+            self.step_simulation();
+        }
+        if toggle {
+            for name in self.edit.selection.clone() {
+                self.poke(&name);
+            }
+        }
+        if edit {
+            self.session.tool = Tool::Edit;
+        }
+        if interact {
+            self.session.tool = Tool::Interact;
+        }
+    }
+
+    /// Run controls under the menu bar.
+    pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let tool = &mut self.session.tool;
+            ui.selectable_value(tool, Tool::Edit, "Edit").on_hover_text("Select, move and wire parts (E)");
+            ui.selectable_value(tool, Tool::Interact, "Interact")
+                .on_hover_text("Flip switches and press buttons (I)");
+            ui.separator();
+            let label = if self.session.running { "Pause" } else { "Run" };
+            if ui.button(label).on_hover_text("Run or pause the simulation (Space)").clicked() {
+                self.toggle_running();
+            }
+            if ui.button("Step").on_hover_text("Advance to the next event (.)").clicked() {
+                self.step_simulation();
+            }
+            if ui.button("Reset").on_hover_text("Restart at time 0 with switches off").clicked() {
+                self.reset_simulation();
+            }
+            ui.separator();
+            let current = SPEEDS.iter().find(|s| s.0 == self.session.speed).map_or("custom", |s| s.1);
+            egui::ComboBox::from_id_salt("speed")
+                .selected_text(current)
+                .show_ui(ui, |ui| {
+                    for &(speed, label) in SPEEDS {
+                        ui.selectable_value(&mut self.session.speed, speed, label);
+                    }
+                })
+                .response
+                .on_hover_text("Simulated time per real second");
+            ui.separator();
+            match (&self.session.build_error, self.session.now()) {
+                (Some(e), _) => {
+                    ui.colored_label(ui.visuals().error_fg_color, format!("Cannot simulate: {e}"));
+                }
+                (None, Some(t)) => {
+                    ui.monospace(format!("t = {}", dls_core::format_time(t)));
+                    if self.session.running && self.session.lagging {
+                        ui.weak("(slower than set: circuit too busy)");
+                    }
+                }
+                (None, None) => {}
+            }
+        });
+    }
+
+    /// The Simulation menu.
+    pub(super) fn simulation_menu(&mut self, ui: &mut egui::Ui) {
+        let label = if self.session.running { "Pause" } else { "Run" };
+        if ui.add(egui::Button::new(label).shortcut_text("Space")).clicked() {
+            self.toggle_running();
+        }
+        if ui.add(egui::Button::new("Step").shortcut_text(".")).clicked() {
+            self.step_simulation();
+        }
+        if ui.button("Reset").clicked() {
+            self.reset_simulation();
+        }
+        ui.separator();
+        if ui.add(egui::Button::new("Flip selected switches").shortcut_text("T")).clicked() {
+            for name in self.edit.selection.clone() {
+                self.poke(&name);
+            }
+        }
+        ui.separator();
+        ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
+        ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");
+    }
+}
+
+fn mask(width: u32) -> u64 {
+    if width >= 64 { u64::MAX } else { (1u64 << width) - 1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn counter() -> CircuitFile {
+        let text =
+            std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron"))
+                .unwrap();
+        CircuitFile::from_ron(&text).unwrap()
+    }
+
+    #[test]
+    fn runs_at_the_set_speed() {
+        let file = counter();
+        let mut s = Session::default();
+        s.sync(&file, 1);
+        assert_eq!(s.now(), Some(0));
+        s.speed = dls_core::MS;
+        s.advance(0.01).unwrap();
+        assert_eq!(s.now(), Some(10 * dls_core::US));
+        let q = s.net_value("count").cloned();
+        assert!(q.is_some_and(|v| v.is_known()), "counter is counting");
+    }
+
+    #[test]
+    fn rebuild_keeps_switch_settings() {
+        let mut file = CircuitFile::new("t");
+        file.parts
+            .insert("sw".into(), dls_format::PartEntry::new(PartKind::Input { width: 1, initial: None }));
+        let mut s = Session::default();
+        s.sync(&file, 1);
+        s.set_input("sw", Value::from_u64(1, 1)).unwrap();
+        s.sync(&file, 2);
+        assert_eq!(s.part_value(&file, "sw"), Some(Value::from_u64(1, 1)));
+        s.reset();
+        s.sync(&file, 2);
+        assert_eq!(s.part_value(&file, "sw"), Some(Value::from_u64(1, 0)));
+    }
+}

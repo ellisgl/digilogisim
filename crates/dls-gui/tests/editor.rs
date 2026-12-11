@@ -220,3 +220,28 @@ fn properties_clock_frequency() {
         }
     );
 }
+
+#[test]
+fn interact_tool_flips_a_switch() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 10);
+    place(&mut h, "LED", 14, 10);
+    let (from, to) = (screen(&h, 6, 10), screen(&h, 13, 10));
+    drag(&mut h, from, to);
+    let net = h.state().document().net_of(&PinRef::new("led1", "in")).unwrap().to_string();
+    let led = |h: &Harness<'_, EditorApp>| h.state().net_value(&net).and_then(|v| v.to_u64());
+    assert_eq!(led(&h), Some(0));
+    h.key_press(Key::I);
+    h.run();
+    let sw = screen(&h, 4, 10);
+    click(&mut h, sw);
+    assert_eq!(led(&h), Some(1));
+    click(&mut h, sw);
+    assert_eq!(led(&h), Some(0));
+    // Back in the Edit tool, a click selects instead.
+    h.key_press(Key::E);
+    h.run();
+    click(&mut h, sw);
+    assert_eq!(led(&h), Some(0));
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["switch1"]);
+}

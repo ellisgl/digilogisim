@@ -2,13 +2,16 @@
 
 mod edit;
 mod props;
+mod session;
+
+pub use session::Tool;
 
 use std::path::{Path, PathBuf};
 
 use dls_format::CircuitFile;
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Sense, ViewportCommand};
 
-use crate::canvas::{Scene, View, WireLook, document_bounds};
+use crate::canvas::{Scene, View, document_bounds};
 use crate::model::Document;
 use crate::route::{NetRoute, route_all};
 use crate::theme::ThemeChoice;
@@ -43,6 +46,7 @@ pub struct EditorApp {
     last_title: String,
     edit: edit::EditState,
     props: props::PropsState,
+    session: session::Session,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -62,6 +66,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             props: props::PropsState::default(),
+            session: session::Session::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
         app.theme.apply(&cc.egui_ctx);
@@ -86,6 +91,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             props: props::PropsState::default(),
+            session: session::Session::default(),
             canvas_rect: egui::Rect::NOTHING,
         }
     }
@@ -94,6 +100,11 @@ impl EditorApp {
     /// and automation).
     pub fn screen_pos(&self, p: crate::symbol::GridPos) -> egui::Pos2 {
         self.view.grid_to_screen(self.canvas_rect, p)
+    }
+
+    /// The live value of a net, if the circuit simulates.
+    pub fn net_value(&self, net: &str) -> Option<dls_core::Value> {
+        self.session.net_value(net).cloned()
     }
 
     /// Names of the selected parts.
@@ -125,6 +136,7 @@ impl EditorApp {
         match CircuitFile::load(path) {
             Ok(file) => {
                 self.doc = Document::from_file(file);
+                self.session = session::Session::default();
                 self.edit = edit::EditState::default();
                 self.path = Some(path.to_path_buf());
                 self.fit_pending = true;
@@ -176,6 +188,7 @@ impl EditorApp {
         match action {
             Pending::New => {
                 self.doc = Document::new("untitled");
+                self.session = session::Session::default();
                 self.edit = edit::EditState::default();
                 self.path = None;
                 self.view = View::default();
@@ -259,6 +272,7 @@ impl EditorApp {
                 }
             });
             ui.menu_button("Edit", |ui| self.edit_menu(ui));
+            ui.menu_button("Simulation", |ui| self.simulation_menu(ui));
             ui.menu_button("View", |ui| {
                 if ui.add(egui::Button::new("Fit circuit").shortcut_text("F")).clicked() {
                     self.fit_pending = true;
@@ -327,7 +341,10 @@ impl EditorApp {
             }
         }
 
-        self.canvas_input(ui, &response, canvas);
+        match self.session.tool {
+            Tool::Edit => self.canvas_input(ui, &response, canvas),
+            Tool::Interact => self.interact_input(ui, &response, canvas),
+        }
         self.canvas_keys(ui.ctx(), canvas);
 
         let routes = self.routes().to_vec();
@@ -340,8 +357,8 @@ impl EditorApp {
             selection: &self.edit.selection,
             selected_wire: self.edit.selected_wire.as_ref(),
             hovered_pin: self.edit.hovered_pin.as_ref(),
-            net_look: &|_| WireLook::Plain,
-            part_value: &|_| None,
+            net_look: &|net| self.session.look(net),
+            part_value: &|name| self.session.part_value(self.doc.file(), name),
         };
         scene.draw(&painter);
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
@@ -409,7 +426,10 @@ impl EditorApp {
         }
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
+        self.simulation_keys(&ctx);
+        self.simulate(&ctx);
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
+        egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("palette")
             .resizable(true)

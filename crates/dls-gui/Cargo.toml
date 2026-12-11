@@ -10,6 +10,7 @@ dls-core.workspace = true
 dls-format.workspace = true
 eframe = { version = "0.38", features = ["persistence"] }
 serde.workspace = true
+web-time = "1"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 rfd = "0.18"

@@ -932,6 +932,7 @@ dependencies = [
  "egui_kittest",
  "rfd",
  "serde",
+ "web-time",
 ]
 
 [[package]]
