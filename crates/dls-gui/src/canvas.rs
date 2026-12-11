@@ -447,8 +447,18 @@ impl Scene<'_> {
             painter.circle(c, self.px(0.25), p.body_fill, stroke);
         }
         self.draw_part_face(painter, name, placed, kind, &local, stroke);
+        // On the schematic, pins and the part's name above it (a panel
+        // puts its label below).
         if !self.panel {
             self.draw_pins(painter, name, placed);
+            if self.view.scale >= 7.0 {
+                let top = self.view.to_screen(
+                    self.canvas,
+                    placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
+                    placed.pos.y as f32 - 0.2,
+                );
+                self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
+            }
         }
     }
 
@@ -619,15 +629,6 @@ impl Scene<'_> {
             .map(|(x, y)| local.to_screen(x, y))
             .collect();
             painter.add(Shape::line(tri, stroke));
-        }
-        // Part name above the body (on a panel, its label goes below).
-        if self.view.scale >= 7.0 && !self.panel {
-            let top = self.view.to_screen(
-                self.canvas,
-                placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
-                placed.pos.y as f32 - 0.2,
-            );
-            self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
         }
     }
 
