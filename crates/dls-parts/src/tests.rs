@@ -435,3 +435,16 @@ fn settle_gives_up_on_oscillation_after_the_limit() {
     assert!(!sim.settle(US, &mut NullObserver).unwrap(), "never quiet");
     assert!(sim.now() <= start + US);
 }
+
+#[test]
+fn net_aliases_find_the_same_net() {
+    let mut c = Circuit::new("alias");
+    let a = c.add_net("a", 1).unwrap();
+    c.add_alias("also_a", a).unwrap();
+    assert!(c.add_alias("a", a).is_err(), "names stay unique");
+    c.add_part("one", Box::new(Constant::new(bit(true))), &[("out", a)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.net("also_a"), sim.net("a"));
+    assert_eq!(sim.nets().count(), 1, "an alias is not another net");
+}

@@ -112,6 +112,19 @@ impl Circuit {
         Ok(id)
     }
 
+    /// Makes `name` another name for `net` (for example the inside name of
+    /// a net joined to the outside through a subcircuit port). Lookups by
+    /// either name find the net; the net keeps its own name in messages
+    /// and waveforms.
+    pub fn add_alias(&mut self, name: impl Into<String>, net: NetId) -> Result<(), BuildError> {
+        let name = name.into();
+        if self.net_index.contains_key(&name) {
+            return Err(BuildError::DuplicateNet(name));
+        }
+        self.net_index.insert(name, net);
+        Ok(())
+    }
+
     /// Adds a part and connects the named pins to nets. Pins left out are
     /// unconnected: unconnected inputs read as `Z`.
     pub fn add_part(
