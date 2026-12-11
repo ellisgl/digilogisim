@@ -248,6 +248,8 @@ impl EditorApp {
                     dls_parts::io::serial::Parity::None => 'N',
                     dls_parts::io::serial::Parity::Even => 'E',
                     dls_parts::io::serial::Parity::Odd => 'O',
+                    dls_parts::io::serial::Parity::Mark => 'M',
+                    dls_parts::io::serial::Parity::Space => 'S',
                 };
                 let mut status =
                     format!("{} baud {}{}{}", config.baud, config.data_bits, parity, config.stop_bits);

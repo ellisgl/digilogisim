@@ -1,5 +1,5 @@
 use super::*;
-use dls_core::{NullObserver, Simulator, US};
+use dls_core::{MS, NullObserver, Simulator, US};
 
 fn example(name: &str) -> String {
     let path = format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -73,6 +73,24 @@ fn front_panels_round_trip_and_name_real_parts() {
         Err(LoadError::Part { part, .. }) => assert_eq!(part, "carry_lamp"),
         other => panic!("expected a bad panel part, got {other:?}"),
     }
+}
+
+#[test]
+fn a_65c02_greets_and_echoes_through_a_6551() {
+    let circuit = CircuitFile::from_ron(&example("acia_echo.ron")).unwrap().build().unwrap();
+    let mut sim = Simulator::new(circuit);
+    let terminal = sim.part("terminal").unwrap();
+    fn port(sim: &mut Simulator, id: dls_core::PartId) -> &mut dls_parts::io::SerialPort {
+        sim.component_mut(id).and_then(|c| c.downcast_mut::<dls_parts::io::SerialPort>()).unwrap()
+    }
+    // 52 characters at 9600 baud: about 54 ms.
+    sim.run_until(70 * MS, &mut NullObserver).unwrap();
+    let text = String::from_utf8(port(&mut sim, terminal).take_received()).unwrap();
+    assert_eq!(text, "Hello from the 6551! Type, and I echo in capitals.\r\n");
+    port(&mut sim, terminal).send(b"abc!");
+    sim.wake(terminal);
+    sim.run_until(80 * MS, &mut NullObserver).unwrap();
+    assert_eq!(port(&mut sim, terminal).take_received(), b"ABC!");
 }
 
 #[test]

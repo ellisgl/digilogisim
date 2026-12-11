@@ -1,0 +1,37 @@
+// A 65C02 talking to a terminal through a 6551 ACIA. Press Space to run,
+// click the terminal window and type: the program greets you, then echoes
+// what you type in capitals. Set the speed to "1 s/s (real time)" to see
+// it at the real rate (9600 baud).
+//
+// Memory map: $0000-$7FFF the ACIA (registers at A0-A1, repeated),
+// $8000-$FFFF the 4 KiB ROM (repeated; the program is at $F000). The ACIA's
+// txd and rxd go to a serial part, which is the terminal window.
+Circuit(
+    format_version: 2,
+    name: "acia_echo",
+    nets: {
+        "clk": 1, "addr": 16, "data": 8, "rw": 1,
+        "rom_addr": 12, "a12_14": 3, "a15": 1, "rs": 2, "a2_15": 14,
+        "io_sel": 1, "rom_oe": 1, "txd": 1, "rxd": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "cpu": (kind: Chip(name: "65C02"), pins: { "clk": "clk", "addr": "addr", "data": "data", "rw": "rw" }, pos: (8, 0)),
+        "split_rom": (kind: Split(fields: [12, 3, 1]), pins: { "in": "addr", "out0": "rom_addr", "out1": "a12_14", "out2": "a15" }, pos: (26, 0)),
+        "split_rs": (kind: Split(fields: [2, 14]), pins: { "in": "addr", "out0": "rs", "out1": "a2_15" }, pos: (26, 10)),
+        "io_decode": (kind: Not(), pins: { "in": "a15", "out": "io_sel" }, pos: (34, 6)),
+        // The ROM drives the bus only while phi2 is high.
+        "rom_enable": (kind: And(), pins: { "in0": "a15", "in1": "clk", "out": "rom_oe" }, pos: (34, 0)),
+        "rom": (
+            kind: Rom(addr_width: 12, data_width: 8, contents: "a9 1e 8d 03 00 a9 0b 8d 02 00 a2 00 bd 42 f0 f0 0f a8 ad 01 00 29 10 f0 f9 8c 00 00 e8 4c 0c f0 ad 01 00 29 08 f0 f9 ad 00 00 c9 61 90 06 c9 7b b0 02 29 df a8 ad 01 00 29 10 f0 f9 8c 00 00 4c 20 f0 48 65 6c 6c 6f 20 66 72 6f 6d 20 74 68 65 20 36 35 35 31 21 20 54 79 70 65 2c 20 61 6e 64 20 49 20 65 63 68 6f 20 69 6e 20 63 61 70 69 74 61 6c 73 2e 0d 0a 00 3973*ea 00 f0 00 f0"),
+            pins: { "addr": "rom_addr", "oe": "rom_oe", "data": "data" },
+            pos: (42, 0),
+        ),
+        "acia": (
+            kind: Chip(name: "6551"),
+            pins: { "phi2": "clk", "cs0": "io_sel", "rs": "rs", "rw": "rw", "d": "data", "txd": "txd", "rxd": "rxd" },
+            pos: (42, 12),
+        ),
+        "terminal": (kind: Chip(name: "serial", params: { "baud": "9600" }), pins: { "rx": "txd", "tx": "rxd" }, pos: (60, 14)),
+    },
+)

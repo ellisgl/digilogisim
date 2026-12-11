@@ -15,6 +15,10 @@ pub enum Parity {
     None,
     Even,
     Odd,
+    /// Always 1; not checked on receipt.
+    Mark,
+    /// Always 0; not checked on receipt.
+    Space,
 }
 
 /// Baud rate and frame format.
@@ -69,6 +73,8 @@ impl UartConfig {
             Parity::None => None,
             Parity::Even => Some(ones),
             Parity::Odd => Some(!ones),
+            Parity::Mark => Some(true),
+            Parity::Space => Some(false),
         }
     }
 
@@ -147,7 +153,9 @@ impl Receiver {
         let byte = data.iter().rev().fold(0u8, |acc, &b| acc << 1 | b as u8);
         let result = if !bits[bits.len() - 1] {
             Err(RxError::Framing)
-        } else if self.config.parity_bit(byte).is_some_and(|p| p != bits[bits.len() - 2]) {
+        } else if matches!(self.config.parity, Parity::Even | Parity::Odd)
+            && self.config.parity_bit(byte).is_some_and(|p| p != bits[bits.len() - 2])
+        {
             Err(RxError::Parity)
         } else {
             Ok(byte)
@@ -177,6 +185,22 @@ impl Transmitter {
     /// Bytes not yet sent, counting the one going out.
     pub fn pending(&self) -> usize {
         self.queue.len() + self.frame.is_some() as usize
+    }
+
+    /// Bytes waiting behind the one going out.
+    pub fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
+    /// True while a frame is going out.
+    pub fn busy(&self) -> bool {
+        self.frame.is_some()
+    }
+
+    /// Drops everything, the frame going out included.
+    pub fn clear(&mut self) {
+        self.queue.clear();
+        self.frame = None;
     }
 
     /// At `now`: the level to drive, if it changes, and when to call again.
