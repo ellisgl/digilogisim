@@ -155,6 +155,9 @@ pub enum Face {
     /// A character LCD: five by eight dots per character, row by row,
     /// true for a dark dot; dot and glass colors; the backlight.
     Lcd { dots: Vec<bool>, ink: u32, paper: u32, backlight: bool },
+    /// A graphic panel: pixels row by row, true for lit, and the color
+    /// of each row.
+    Pixels { lit: Vec<bool>, colors: Vec<u32> },
 }
 
 fn rgb(color: u32) -> Color32 {
@@ -430,6 +433,14 @@ impl Scene<'_> {
                 };
                 self.draw_lcd(painter, local, (cols, rows), face);
             }
+            PartKind::Chip { name: chip, params } if chip == "oled" => {
+                let size = crate::symbol::oled_size(params);
+                let (lit, colors) = match (self.part_face)(name) {
+                    Some(Face::Pixels { lit, colors }) => (lit, colors),
+                    _ => (Vec::new(), Vec::new()),
+                };
+                self.draw_pixels(painter, local, size, &lit, &colors);
+            }
             PartKind::Chip { name, .. } => {
                 self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
                 if !placed.symbol.package.is_empty() {
@@ -560,6 +571,39 @@ impl Scene<'_> {
                 let at = local.to_screen(x + LCD_DOT / 2.0, y + LCD_DOT / 2.0);
                 let min = if snap { (at - size / 2.0).round() } else { at - size / 2.0 };
                 painter.rect_filled(Rect::from_min_size(min, size), 0.0, if dark { ink } else { faint });
+            }
+        }
+    }
+
+    /// A graphic panel: black, with its lit pixels.
+    fn draw_pixels(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        (width, height): (usize, usize),
+        lit: &[bool],
+        colors: &[u32],
+    ) {
+        use crate::symbol::{LCD_LEFT, OLED_DOT};
+        let (w, h) = (width as f32 * OLED_DOT, height as f32 * OLED_DOT);
+        let x0 = LCD_LEFT + (local.w - LCD_LEFT - 0.5 - w) / 2.0;
+        let y0 = (local.h - h) / 2.0;
+        let margin = OLED_DOT * 2.0;
+        let panel = Rect::from_two_pos(
+            local.to_screen(x0 - margin, y0 - margin),
+            local.to_screen(x0 + w + margin, y0 + h + margin),
+        );
+        painter.rect_filled(panel, self.px(0.1), Color32::from_rgb(8, 8, 10));
+        let pitch = self.px(OLED_DOT);
+        let size = Vec2::splat((pitch * 0.9).max(1.0));
+        for y in 0..height {
+            let color = rgb(colors.get(y).copied().unwrap_or(0xffffff));
+            for x in 0..width {
+                if lit.get(y * width + x).copied().unwrap_or(false) {
+                    let at =
+                        local.to_screen(x0 + (x as f32 + 0.5) * OLED_DOT, y0 + (y as f32 + 0.5) * OLED_DOT);
+                    painter.rect_filled(Rect::from_center_size(at, size), 0.0, color);
+                }
             }
         }
     }

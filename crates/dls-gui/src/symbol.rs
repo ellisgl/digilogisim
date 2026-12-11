@@ -157,8 +157,24 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
             let (w, h) = (cols as f32 * LCD_CELL.0, rows as f32 * LCD_CELL.1);
             Some((w.ceil() as i32 + LCD_LEFT as i32 + 1, ((h + 2.0) / 2.0).ceil() as i32 * 2))
         }
+        "oled" => {
+            let (w, h) = oled_size(params);
+            let (w, h) = (w as f32 * OLED_DOT, h as f32 * OLED_DOT);
+            Some((w.ceil() as i32 + LCD_LEFT as i32 + 1, ((h + 2.0) / 2.0).ceil() as i32 * 2))
+        }
         _ => None,
     }
+}
+
+/// The pitch of an OLED's pixels, in grid units.
+pub const OLED_DOT: f32 = 0.125;
+
+/// Pixels across and down of an OLED chip, from its parameters.
+pub fn oled_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
+    let get = |k: &str, d: usize, lo: usize, hi: usize| {
+        params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(lo, hi)
+    };
+    (get("width", 128, 1, 128), get("height", 64, 16, 64))
 }
 
 /// Columns and rows of an LED matrix chip, from its parameters.

@@ -383,6 +383,17 @@ impl Session {
             let (ink, paper) = lcd.colors();
             return Some(Face::Lcd { dots: lcd.dots(now), ink, paper, backlight: lcd.backlight() });
         }
+        if let Some(oled) = any.downcast_ref::<dls_parts::io::Oled>() {
+            let (_, height) = oled.size();
+            // Lower contrast dims the panel, never to black.
+            let level = 0.35 + 0.65 * oled.controller().contrast() as f32 / 255.0;
+            let dim = |c: u32| {
+                let ch = |s: u32| ((c >> s & 0xff) as f32 * level) as u32;
+                ch(16) << 16 | ch(8) << 8 | ch(0)
+            };
+            let colors = (0..height).map(|y| dim(oled.color().at(y))).collect();
+            return Some(Face::Pixels { lit: oled.pixels(), colors });
+        }
         if let Some(m) = any.downcast_ref::<LedMatrix>() {
             let (cols, rows) = m.size();
             return Some(Face::Leds { cols, rows, lit: m.lit(now, window), color: m.color() });
