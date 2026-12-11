@@ -525,3 +525,22 @@ fn subcircuit_parameters_from_the_properties_panel() {
     };
     assert_eq!(params.get("width").map(String::as_str), Some("8"));
 }
+
+#[test]
+fn a_click_flips_one_switch_of_a_styled_row() {
+    let mut h = harness();
+    let path = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/switches.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.key_press(Key::I);
+    h.run();
+    let panel = |h: &Harness<'_, EditorApp>| h.state().net_value("panel").and_then(|v| v.to_u64());
+    assert_eq!(panel(&h), Some(0xabc));
+    // A row of 12 paddles at (0, 0): the rightmost is bit 0.
+    let bit0 = screen(&h, 24, 2);
+    click(&mut h, bit0);
+    assert_eq!(panel(&h), Some(0xabd));
+    let bit2 = screen(&h, 19, 2);
+    click(&mut h, bit2);
+    assert_eq!(panel(&h), Some(0xab9));
+}

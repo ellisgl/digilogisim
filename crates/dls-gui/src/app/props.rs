@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use dls_format::{Form, PartKind};
+use dls_format::{Form, PartKind, PortDir};
 use eframe::egui;
 
 use super::EditorApp;
@@ -415,6 +415,41 @@ impl EditorApp {
                 ui.end_row();
                 if changed {
                     self.doc.set_package(&name, package);
+                }
+            }
+
+            if matches!(
+                entry.kind,
+                PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button
+            ) {
+                let label = ui.label("Style");
+                let mut style = entry.style;
+                egui::ComboBox::from_id_salt("switch style")
+                    .selected_text(style.map_or("Plain", |s| s.name()))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut style, None, "Plain");
+                        for s in dls_format::SwitchStyle::ALL {
+                            ui.selectable_value(&mut style, Some(s), s.name());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("How the switch looks; a multi-bit switch shows one per bit");
+                ui.end_row();
+                if style != entry.style {
+                    self.doc.set_style(&name, style, entry.color.clone());
+                }
+                if style.is_some() {
+                    let label = ui.label("Color");
+                    let mut text = entry.color.clone().unwrap_or_default();
+                    let response = ui.text_edit_singleline(&mut text).labelled_by(label.id).on_hover_text(
+                        "A name or #rrggbb; several, comma-separated, color groups of three bits",
+                    );
+                    ui.end_row();
+                    if response.lost_focus() {
+                        let color = (!text.trim().is_empty()).then(|| text.trim().to_string());
+                        self.doc.set_style(&name, style, color);
+                    }
                 }
             }
 

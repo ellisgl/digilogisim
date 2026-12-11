@@ -287,6 +287,23 @@ impl Document {
         self.changed();
     }
 
+    /// Sets how a switch or button looks, keeping its center.
+    pub fn set_style(&mut self, name: &str, style: Option<dls_format::SwitchStyle>, color: Option<String>) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.style == style && e.color == color {
+            return;
+        }
+        let before = symbol_of(e).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.style = style;
+        e.color = color;
+        let after = symbol_of(e).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
     /// Deletes parts and their connections.
     pub fn delete_parts(&mut self, names: &BTreeSet<String>) {
         if !names.iter().any(|n| self.file.parts.contains_key(n)) {

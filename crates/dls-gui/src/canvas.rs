@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::{PartKind, PortDir};
+use dls_format::{PartKind, PortDir, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::model::{Document, PinRef};
@@ -158,6 +158,39 @@ pub enum Face {
     /// A graphic panel: pixels row by row, true for lit (or dark), the
     /// color of each row's pixels, and the panel's.
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
+}
+
+/// The colors of a styled switch: from its `color` setting (names or
+/// `#rrggbb`, comma-separated), or the style's own.
+fn switch_colors(style: SwitchStyle, color: Option<&str>) -> Vec<u32> {
+    let parse = |name: &str| {
+        let name = name.trim();
+        if let Some(hex) = name.strip_prefix('#') {
+            return u32::from_str_radix(hex, 16).ok().filter(|_| hex.len() == 6);
+        }
+        Some(match name {
+            "orange" => 0xe86a10,
+            "purple" => 0x8040c0,
+            "magenta" => 0xc03080,
+            "black" => 0x202020,
+            "grey" | "gray" => 0x808488,
+            "brown" => 0x7a4a20,
+            other => return dls_format::parts_lamp_color(other),
+        })
+    };
+    let given: Vec<u32> = color.map(|c| c.split(',').filter_map(parse).collect()).unwrap_or_default();
+    if !given.is_empty() {
+        return given;
+    }
+    match style {
+        // The two-tone octal groups of a minicomputer panel.
+        SwitchStyle::Paddle => vec![0xe86a10, 0xf0c020],
+        SwitchStyle::Rocker => vec![0xff3030],
+        SwitchStyle::Dip => vec![0xc02020],
+        SwitchStyle::Lit => vec![0x30ff50],
+        SwitchStyle::Slide => vec![0x303236],
+        SwitchStyle::Toggle => vec![0xdce0e4],
+    }
 }
 
 fn rgb(color: u32) -> Color32 {
@@ -333,6 +366,14 @@ impl Scene<'_> {
         let p = &self.palette;
         let center = local.to_screen(local.w / 2.0, local.h / 2.0);
         let value = (self.part_value)(name);
+        if let Some(entry) = self.doc.file().parts.get(name)
+            && let Some((style, bits)) = crate::symbol::styled_switch(entry)
+        {
+            let on: Vec<bool> =
+                (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One)).collect();
+            self.draw_switches(painter, local, style, entry.color.as_deref(), &on);
+            return;
+        }
         let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
         match kind {
             PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, p.text),
@@ -535,6 +576,126 @@ impl Scene<'_> {
                 let at = local.to_screen(x0 + c as f32, y0 + r as f32);
                 let l = lit.get(r * cols + c).copied().unwrap_or(false);
                 painter.circle_filled(at, self.px(0.35), if l { on } else { off });
+            }
+        }
+    }
+
+    /// A row of styled switches, bit `on[b]` for each, most significant on
+    /// the left.
+    fn draw_switches(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        style: SwitchStyle,
+        color: Option<&str>,
+        on: &[bool],
+    ) {
+        use crate::symbol::SWITCH_CELL;
+        let bits = on.len();
+        let left = (local.w - bits as f32 * SWITCH_CELL) / 2.0;
+        let cy = local.h / 2.0;
+        let colors = switch_colors(style, color);
+        let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
+            Rect::from_two_pos(local.to_screen(x0, y0), local.to_screen(x1, y1))
+        };
+        let dark = Color32::from_rgb(0x22, 0x23, 0x26);
+        let outline = Stroke::new(self.line_width(1.0), Color32::from_rgb(0x10, 0x10, 0x12));
+        if style == SwitchStyle::Dip {
+            // One body for the whole block.
+            let body = rect(left + 0.1, cy - 1.8, left + bits as f32 * SWITCH_CELL - 0.1, cy + 1.8);
+            painter.rect(body, self.px(0.15), rgb(colors[0]), outline, egui::StrokeKind::Middle);
+        }
+        for (i, b) in (0..bits).rev().enumerate() {
+            let up = on[b];
+            let cx = left + (i as f32 + 0.5) * SWITCH_CELL;
+            let color = rgb(colors[b / 3 % colors.len()]);
+            match style {
+                SwitchStyle::Toggle => {
+                    let nut = local.to_screen(cx, cy);
+                    painter.circle(nut, self.px(0.6), Color32::from_rgb(0x9a, 0xa0, 0xa8), outline);
+                    painter.circle_filled(nut, self.px(0.35), Color32::from_rgb(0x50, 0x55, 0x5c));
+                    let tip = local.to_screen(cx, if up { cy - 1.5 } else { cy + 1.5 });
+                    let bat = Color32::from_rgb(0xdc, 0xe0, 0xe4);
+                    painter.line_segment([nut, tip], Stroke::new(self.px(0.3), bat));
+                    painter.circle(tip, self.px(0.24), bat, outline);
+                }
+                SwitchStyle::Paddle => {
+                    // The end flipped toward the viewer catches the light.
+                    let (near, far) =
+                        (color.lerp_to_gamma(Color32::WHITE, 0.3), color.lerp_to_gamma(Color32::BLACK, 0.4));
+                    let (top, bottom) = if up { (near, far) } else { (far, near) };
+                    painter.rect_filled(rect(cx - 0.6, cy - 1.7, cx + 0.6, cy), 0.0, top);
+                    painter.rect_filled(rect(cx - 0.6, cy, cx + 0.6, cy + 1.7), 0.0, bottom);
+                    painter.rect_stroke(
+                        rect(cx - 0.6, cy - 1.7, cx + 0.6, cy + 1.7),
+                        0.0,
+                        outline,
+                        egui::StrokeKind::Middle,
+                    );
+                    // A grip line across the raised end.
+                    let y = if up { cy - 1.4 } else { cy + 1.4 };
+                    painter.line_segment(
+                        [local.to_screen(cx - 0.45, y), local.to_screen(cx + 0.45, y)],
+                        Stroke::new(self.line_width(1.0), Color32::from_black_alpha(140)),
+                    );
+                }
+                SwitchStyle::Rocker => {
+                    painter.rect(
+                        rect(cx - 0.75, cy - 1.75, cx + 0.75, cy + 1.75),
+                        self.px(0.15),
+                        dark,
+                        outline,
+                        egui::StrokeKind::Middle,
+                    );
+                    let face = if up { color } else { color.lerp_to_gamma(Color32::BLACK, 0.7) };
+                    painter.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy + 1.55), self.px(0.1), face);
+                    // The half pressed in is in shadow.
+                    let shade = Color32::from_black_alpha(90);
+                    if up {
+                        painter.rect_filled(rect(cx - 0.55, cy, cx + 0.55, cy + 1.55), 0.0, shade);
+                    } else {
+                        painter.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy), 0.0, shade);
+                    }
+                    let mark = Stroke::new(self.line_width(1.2), Color32::from_white_alpha(200));
+                    painter
+                        .line_segment([local.to_screen(cx, cy - 1.2), local.to_screen(cx, cy - 0.5)], mark);
+                    painter.circle_stroke(local.to_screen(cx, cy + 0.85), self.px(0.3), mark);
+                }
+                SwitchStyle::Slide => {
+                    painter.rect(
+                        rect(cx - 0.35, cy - 1.6, cx + 0.35, cy + 1.6),
+                        self.px(0.1),
+                        dark,
+                        outline,
+                        egui::StrokeKind::Middle,
+                    );
+                    let (y0, y1) = if up { (cy - 1.5, cy - 0.2) } else { (cy + 0.2, cy + 1.5) };
+                    painter.rect(
+                        rect(cx - 0.55, y0, cx + 0.55, y1),
+                        self.px(0.1),
+                        color,
+                        outline,
+                        egui::StrokeKind::Middle,
+                    );
+                }
+                SwitchStyle::Dip => {
+                    painter.rect_filled(rect(cx - 0.4, cy - 1.3, cx + 0.4, cy + 1.3), 0.0, dark);
+                    let (y0, y1) = if up { (cy - 1.3, cy - 0.1) } else { (cy + 0.1, cy + 1.3) };
+                    painter.rect_filled(
+                        rect(cx - 0.4, y0, cx + 0.4, y1),
+                        0.0,
+                        Color32::from_rgb(0xf0, 0xf0, 0xea),
+                    );
+                }
+                SwitchStyle::Lit => {
+                    let c = local.to_screen(cx, cy);
+                    painter.circle(c, self.px(0.95), Color32::from_rgb(0x40, 0x44, 0x48), outline);
+                    let ring = if up { color } else { color.lerp_to_gamma(Color32::BLACK, 0.75) };
+                    painter.circle_filled(c, self.px(0.78), ring);
+                    // A pressed cap sits lower: smaller and darker.
+                    let (r, cap) = if up { (0.48, 0xb8) } else { (0.56, 0xdc) };
+                    painter.circle(c, self.px(r), Color32::from_gray(cap), outline);
+                }
             }
         }
     }

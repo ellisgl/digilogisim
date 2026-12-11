@@ -261,6 +261,11 @@ fn rotate(p: GridPos, w: i32, h: i32, quarters: u8) -> GridPos {
 
 /// The geometry of a part of `kind` rotated by `rotation` degrees.
 pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
+    symbol_sized(kind, rotation, display_size(kind))
+}
+
+/// A part's symbol, at least `min` wide and high (before rotation).
+fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symbol {
     let specs = kind.pin_specs().unwrap_or_default();
     let mut left = Vec::new();
     let mut right = Vec::new();
@@ -285,7 +290,7 @@ pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
     };
     let mut w = body_width(kind).max(2 * bottom.len() as i32 + 1).max(labels);
     let mut h = 2 * left.len().max(right.len()).max(1) as i32;
-    if let Some((min_w, min_h)) = display_size(kind) {
+    if let Some((min_w, min_h)) = min {
         w = w.max(min_w);
         h = h.max(min_h);
     }
@@ -326,7 +331,34 @@ pub fn symbol_of(entry: &PartEntry) -> Symbol {
     {
         return package_symbol(def, entry.rotation);
     }
+    if let Some((_, bits)) = styled_switch(entry) {
+        let w = (bits as i32 * SWITCH_CELL as i32 + 1).max(3);
+        return symbol_sized(&entry.kind, entry.rotation, Some((w, 4)));
+    }
     symbol(&entry.kind, entry.rotation)
+}
+
+/// The width of one styled switch, in grid units.
+pub const SWITCH_CELL: f32 = 2.0;
+
+/// A switch or button drawn in a style, and how many switches it has: one
+/// per bit, most significant on the left.
+pub fn styled_switch(entry: &PartEntry) -> Option<(dls_format::SwitchStyle, u32)> {
+    let bits = match entry.kind {
+        PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
+        PartKind::Button => 1,
+        _ => return None,
+    };
+    Some((entry.style?, bits.min(64)))
+}
+
+/// Which switch of a styled row is at `x` across the part (before
+/// rotation): the bit it sets.
+pub fn switch_at(bits: u32, x: f32) -> u32 {
+    let w = (bits as f32 * SWITCH_CELL + 1.0).max(3.0);
+    let left = (w - bits as f32 * SWITCH_CELL) / 2.0;
+    let i = ((x - left) / SWITCH_CELL).floor().clamp(0.0, bits as f32 - 1.0) as u32;
+    bits - 1 - i
 }
 
 /// A DIP package: pin 1 at the top left, numbers running down the left
@@ -382,6 +414,21 @@ impl Placed {
         self.symbol.pin(name).map(|p| self.pos + p.offset)
     }
 
+    /// A point (in grid units) in the part's own frame, before rotation.
+    pub fn local(&self, x: f32, y: f32) -> (f32, f32) {
+        let s = &self.symbol;
+        let (rx, ry) = (x - self.pos.x as f32, y - self.pos.y as f32);
+        // Unrotated width and height.
+        let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+        let (w, h) = (w as f32, h as f32);
+        match s.quarters % 4 {
+            0 => (rx, ry),
+            1 => (ry, h - rx),
+            2 => (w - rx, h - ry),
+            _ => (w - ry, rx),
+        }
+    }
+
     /// True if `p` (in grid units, fractional) is inside the body.
     pub fn contains(&self, x: f32, y: f32) -> bool {
         let (x0, y0) = (self.pos.x as f32, self.pos.y as f32);
@@ -395,6 +442,29 @@ mod tests {
 
     fn and2() -> PartKind {
         PartKind::And { inputs: 2, width: 1 }
+    }
+
+    #[test]
+    fn a_styled_switch_row_maps_clicks_to_bits() {
+        let mut e = PartEntry::new(PartKind::Input { width: 12, initial: None });
+        e.style = Some(dls_format::SwitchStyle::Paddle);
+        let s = symbol_of(&e);
+        assert_eq!(s.size, GridPos::new(25, 4));
+        assert_eq!(switch_at(12, 1.0), 11, "the left switch is the top bit");
+        assert_eq!(switch_at(12, 24.0), 0);
+        assert_eq!(switch_at(12, 3.0), 10);
+        // Every rotation maps a point back to where it is on the part.
+        for rotation in [0, 90, 180, 270] {
+            e.rotation = rotation;
+            e.pos = Some((5, 7));
+            let placed = Placed::of(&e);
+            let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
+            let corners = [(5.0, 7.0), (5.0 + w, 7.0), (5.0, 7.0 + h), (5.0 + w, 7.0 + h)];
+            let local: Vec<(f32, f32)> = corners.iter().map(|&(x, y)| placed.local(x, y)).collect();
+            let mut xs: Vec<f32> = local.iter().map(|p| p.0).collect();
+            xs.sort_by(f32::total_cmp);
+            assert_eq!((xs[0], xs[3]), (0.0, 25.0), "rotation {rotation}: {local:?}");
+        }
     }
 
     #[test]

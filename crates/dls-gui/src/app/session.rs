@@ -553,6 +553,38 @@ impl EditorApp {
         }
     }
 
+    /// The bit of a styled row of switches under the pointer at `at`, if
+    /// the part is one.
+    fn switch_clicked(&self, canvas: egui::Rect, at: egui::Pos2, name: &str) -> Option<u32> {
+        let entry = self.doc.part(name)?;
+        let (_, bits) = crate::symbol::styled_switch(entry)?;
+        if bits < 2 {
+            return None;
+        }
+        let (x, y) = self.view.to_grid(canvas, at);
+        let (lx, _) = crate::symbol::Placed::of(entry).local(x, y);
+        Some(crate::symbol::switch_at(bits, lx))
+    }
+
+    /// Flips one bit of a multi-bit switch.
+    pub(super) fn flip_bit(&mut self, name: &str, bit: u32) {
+        let Some(entry) = self.doc.part(name) else { return };
+        let current =
+            self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
+        let mut next = current.clone();
+        // An unknown bit becomes 1, like a switch that was off.
+        next.set(bit, if current.get(bit) == Logic::One { Logic::Zero } else { Logic::One });
+        // Other unknown bits start at 0.
+        for b in 0..next.width() {
+            if !next.get(b).is_known() {
+                next.set(b, Logic::Zero);
+            }
+        }
+        if let Err(e) = self.session.set_input(name, next) {
+            self.set_error(format!("Simulation stopped: {e}"));
+        }
+    }
+
     pub(super) fn press_button(&mut self, name: &str, down: bool) {
         if !matches!(self.doc.part(name).map(|e| &e.kind), Some(PartKind::Button)) {
             return;
@@ -574,7 +606,12 @@ impl EditorApp {
         {
             match self.doc.part(&name).map(|e| &e.kind) {
                 Some(PartKind::Button) => self.press_button(&name, true),
-                Some(PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. }) => self.poke(&name),
+                Some(PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. }) => {
+                    match self.switch_clicked(canvas, p, &name) {
+                        Some(bit) => self.flip_bit(&name, bit),
+                        None => self.poke(&name),
+                    }
+                }
                 _ => {}
             }
         }
