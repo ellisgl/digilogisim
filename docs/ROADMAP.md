@@ -20,7 +20,7 @@ The foundation. No GUI.
 - [x] CLI: `dls check` and `dls run` (stimulus with `--set`, `--trace`, final values)
 - [x] VCD export
 - [x] Benchmarks running in CI: inverter chain, 64 / 2048 / 65536-bit accumulators
-- [x] CI: tests on Linux / Windows / macOS, rustfmt, clippy, WASM build check
+- [x] CI: tests on Linux / Windows, rustfmt, clippy, WASM build check (macOS moved to M6)
 
 **Done when:** a hand-written RON circuit runs from the CLI and its VCD opens correctly in GTKWave. ✅ (checked with GTKWave's `vcd2fst`)
 
@@ -118,6 +118,7 @@ The foundation. No GUI.
 
 ## M6: Web build and polish
 
+- [ ] macOS: CI tests and release builds (Apple silicon and Intel)
 - [ ] Manual wire routing, which will add 45 degree and curved corners.
 - [ ] WASM build of the simulator and editor
 - [ ] Rewind / time travel (snapshots plus input replay)
