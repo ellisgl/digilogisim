@@ -20,6 +20,8 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
     (dls_core::MS, "1 ms/s"),
     (10 * dls_core::MS, "10 ms/s"),
     (100 * dls_core::MS, "100 ms/s"),
+    (250 * dls_core::MS, "250 ms/s"),
+    (500 * dls_core::MS, "500 ms/s"),
     (dls_core::SEC, "1 s/s (real time)"),
 ];
 
