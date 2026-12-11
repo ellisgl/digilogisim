@@ -164,6 +164,11 @@ impl Session {
         self.running = false;
     }
 
+    /// The running simulator, if the circuit builds.
+    pub fn sim(&self) -> Option<&Simulator> {
+        self.sim.as_ref()
+    }
+
     pub fn now(&self) -> Option<Time> {
         self.sim.as_ref().map(Simulator::now)
     }
@@ -239,6 +244,12 @@ impl Session {
                 }
             }
         }
+    }
+
+    /// Runs for `time` of simulated time, however long that takes.
+    pub fn run_for(&mut self, time: Time) -> Result<(), String> {
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        sim.run_for(time, &mut Recorder { waves: &mut self.waves, breaks: None }).map_err(|e| e.to_string())
     }
 
     /// Processes the next pending time step.

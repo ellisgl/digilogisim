@@ -3,6 +3,7 @@
 mod breakpoints;
 mod edit;
 mod props;
+mod screens;
 mod session;
 mod testing;
 mod waves_panel;
@@ -56,6 +57,7 @@ pub struct EditorApp {
     session: session::Session,
     tests: testing::TestsState,
     waves_view: waves_panel::WavesView,
+    screens: screens::Screens,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -101,6 +103,7 @@ impl EditorApp {
             session: session::Session::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
+            screens: screens::Screens::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
         let settings: Settings =
@@ -136,6 +139,7 @@ impl EditorApp {
             session: session::Session::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
+            screens: screens::Screens::default(),
             canvas_rect: egui::Rect::NOTHING,
         }
     }
@@ -157,6 +161,12 @@ impl EditorApp {
     }
 
     /// Fits the view to the circuit on the next frame.
+    /// Builds the simulation if needed and runs it for `time` (for tests).
+    pub fn run_for(&mut self, time: dls_core::Time) -> Result<(), String> {
+        self.session.sync(self.doc.file(), self.doc.revision());
+        self.session.run_for(time)
+    }
+
     pub fn fit_on_next_frame(&mut self) {
         self.fit_pending = true;
     }
@@ -340,6 +350,9 @@ impl EditorApp {
                 let label = if self.waves_view.open { "Hide waveforms" } else { "Show waveforms" };
                 if ui.add(egui::Button::new(label).shortcut_text("W")).clicked() {
                     self.toggle_waves();
+                }
+                if ui.button("Show monitors").on_hover_text("Reopen closed monitor windows").clicked() {
+                    self.show_screens();
                 }
                 ui.separator();
                 ui.label("Theme");
@@ -541,6 +554,7 @@ impl EditorApp {
         self.help_window(&ctx);
         self.tests_window(&ctx);
         self.breakpoints_window(&ctx);
+        self.screen_windows(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }

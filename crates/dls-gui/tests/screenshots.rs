@@ -109,6 +109,11 @@ fn screenshots() {
             h.run();
         }
     });
+    // A monitor showing a test pattern.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("video/test_pattern.ron"));
+    app.run_for(45 * dls_core::MS).unwrap();
+    shoot("monitor", app, |_| {});
     // The counter after running for a while.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));
