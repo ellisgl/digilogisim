@@ -1,0 +1,63 @@
+# Digilogisim
+
+Yet another digital logic simulator, built in Rust. Besides being like the rest, the aim is to have the ability to simulate old computers near or at realtime speeds.
+
+Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
+
+> **Status:** planning / pre-alpha. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+
+## Goals
+
+* **Accurate simulation**: 4-state logic (0, 1, X, Z), tri-state buses, per-part propagation delays, multiple clock domains, and combinational loop / oscillation detection.
+* **No arbitrary width limits**: wires and buses of any width, tested to 2048 bits and beyond, without the fixed width cap of Logisim-evolution.
+* **Real-time old computers**: the first target is a TTL 6502-class system running at 1 MHz with 60 FPS video output.
+* **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs.
+* **Parts written in Rust**: any component can be built from gates *or* written directly in Rust (a CPU, a video chip, a UART), and both kinds can be mixed in one circuit.
+* **Cross platform**: Linux, Windows, macOS, and the web (WASM).
+
+## Non-goals
+
+* Analog / SPICE-level simulation. Analog-ish parts (555 timer, speakers) are modeled by their behavior.
+* Transistor-level simulation.
+
+## Planned features
+
+* **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, wire auto-routing.
+* **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, splitters / mergers, tunnels.
+* **Debugging**: probes, waveform viewer, VCD export, clock and single-step control, breakpoints on signal conditions.
+* **Testing**: test vectors / truth-table tests, and a headless CLI to run them in CI.
+* **Front panels**: build a user-facing interface (display, keyboard, switches) that hides the logic behind it.
+* **External interfaces**: keyboard, mouse, audio output, serial, MIDI, Telnet-to-UART networking, file I/O.
+* **Accessibility**: scalable UI and large icons / text, high-contrast themes, wire states shown by line style as well as color, keyboard-only editing, screen-reader support, large-print output.
+* **Parts library**:
+  * Gates, flip-flops, latches, registers, counters, muxes / decoders, adders / ALUs, clocks, constants
+  * RAM, ROM, and EEPROM, with hex / binary image loading
+  * 7400 series and 4000 series
+  * Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
+  * 555 / 556 timers
+  * Displays: LEDs, 7-segment, character and graphic LCDs, CRT / VGA monitor
+  * Speakers / buzzers
+  * Buttons and switches (stylable)
+* **Plugins**: custom components written in Rust, built in as crates or loaded at runtime as sandboxed WASM modules.
+* **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
+
+### Future versions
+
+* Import from other simulators (Logisim-evolution `.circ`, Digital `.dig`)
+* VHDL / Verilog export and import
+* FPGA support, open-source toolchains first. See [the roadmap](docs/ROADMAP.md#future-versions).
+
+## License
+
+[BSD-3-Clause](LICENSE)
+
+## Inspiration
+
+* [rj45/digilogic](https://github.com/rj45/digilogic)
+* [hneemann/Digital](https://github.com/hneemann/Digital)
+* [tomcl/issie](https://github.com/tomcl/issie)
+* [SebLague/Digital-Logic-Sim](https://github.com/SebLague/Digital-Logic-Sim)
+* [logisim-evolution/logisim-evolution](https://github.com/logisim-evolution/logisim-evolution)
+* [lawrancej/logisim](https://github.com/lawrancej/logisim)
+* [Cornell CS 3410 (Spring 2015)](http://www.cs.cornell.edu/courses/cs3410/2015sp/)
+* [Ben Eater's 8-bit breadboard computer](https://eater.net/8bit), a good benchmark circuit

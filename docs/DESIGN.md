@@ -1,0 +1,275 @@
+# Digilogisim Design
+
+This document records the core architecture decisions. Most of them are hard to change later, so they are settled before writing code. Open questions are listed at the end.
+
+## Overview
+
+Digilogisim runs a circuit in one of two modes:
+
+1. **Interactive simulation**: event-driven, 4-state, with per-part delays. It is slow but detailed and is used for building and debugging.
+2. **Compiled simulation**: the circuit is turned into Rust source, built with `cargo`, and run as a standalone program. It is fast and is used for running finished machines in real time.
+
+Both modes run the same netlist, and the same circuit must produce the same results in both, within the limits described under [Compiled simulation](#compiled-simulation).
+
+## Workspace layout
+
+| Crate | Purpose |
+|---|---|
+| `dls-core` | Signal values, netlist, component trait, interactive simulation engine. No GUI dependencies; builds for WASM. |
+| `dls-parts` | Built-in parts library (gates, memory, 7400/4000 series, Am2900, displays, ...) |
+| `dls-format` | RON file format, schema versioning, migrations |
+| `dls-compile` | Netlist to Rust code generator and runtime support crate |
+| `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile |
+| `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
+| `dls-plugin-api` | Stable interface for third-party Rust components |
+
+## Signal values
+
+### 4-state logic
+
+Every bit is one of:
+
+| State | Meaning |
+|---|---|
+| `0` | Driven low |
+| `1` | Driven high |
+| `X` | Unknown / contention / uninitialized |
+| `Z` | High impedance (not driven) |
+
+Each bit is stored as two bit-planes, so whole words can be processed at once:
+
+```
+value: 0 1 0 1
+mask : 0 0 1 1     (mask=0 → known 0/1, mask=1 → value 0 = Z, value 1 = X)
+```
+
+A 64-bit wide signal then takes two `u64` values, and gate logic runs on whole words with bitwise operations instead of bit by bit.
+
+### Arbitrary widths
+
+There is no fixed maximum width. A `BitVec`-style type stores widths up to 64 bits inline (no heap allocation) and wider values on the heap. Width is a `u32`. Widths of 2048 bits and beyond are covered by tests and benchmarks so they never become an accidental limit.
+
+### Wire resolution
+
+When more than one driver is connected to a net, the drivers are resolved per bit:
+
+* Any `Z` combined with a value gives that value.
+* `0` combined with `1` gives `X`, and the contention is reported as a diagnostic.
+* Pull-up / pull-down resistors are weak drivers. They turn `Z` into `1` / `0` and lose to any strong driver.
+
+Driver strength is two levels for now (strong, weak). Supporting more levels later would not require changing the representation.
+
+## Netlist
+
+* **Components** have typed pins (direction: in / out / inout, plus width).
+* **Nets** connect pins. Each net has a single width, and the editor rejects width mismatches.
+* **Splitters / mergers** map bit ranges between nets and are resolved during flattening, so they cost nothing at run time.
+* **Hierarchy**: a subcircuit is a component whose implementation is another circuit. The editor keeps the hierarchy. The engine flattens it into a single netlist but keeps a path back to each instance so probes and errors can name it, for example `cpu/alu/adder3`.
+* **Parameters**: subcircuits and parts can take parameters (width, delay, memory size, initial contents).
+
+## Components
+
+Every part, built-in or plugin, implements one trait. A rough sketch:
+
+```rust
+pub trait Component: Send {
+    fn type_name(&self) -> &'static str;
+    /// Called when the circuit is built, not during simulation.
+    fn pins(&self) -> Vec<PinSpec>;
+    fn default_delay(&self) -> Delay { Delay::ZERO }
+    /// Called once at time 0. Defaults to `evaluate`.
+    fn init(&mut self, ctx: &mut EvalContext) { self.evaluate(ctx) }
+    /// Called when any input changes or a requested wake-up arrives.
+    /// Reads inputs, schedules output changes with delays.
+    fn evaluate(&mut self, ctx: &mut EvalContext);
+    /// True if no output depends combinationally on an input.
+    fn is_sequential(&self) -> bool { false }
+    fn is_clock_source(&self) -> bool { false }
+    /// For input parts set from outside (switches, test benches).
+    fn external_width(&self) -> Option<u32> { None }
+    fn set_external(&mut self, value: &Value) {}
+
+    // Later milestones:
+    // fn codegen(&self) -> Option<CodegenSpec>        (M5: compiled mode)
+    // fn state(&self) -> Option<&dyn ComponentState>  (M6: rewind / save states)
+}
+```
+
+`EvalContext` gives a part `input(pin)`, `drive(pin, value)` (after the part's delay), `drive_after(pin, value, delay)`, `wake_after(delay)` and `now()`. Pins are addressed by index for speed. Every unconnected pin gets a private net, so an unconnected input simply reads `Z`.
+
+Parts come in two kinds that can be mixed freely in one circuit:
+
+* **Structural**: built from other parts (a 74LS161 made from flip-flops and gates).
+* **Behavioral**: written in Rust (a 6502 core, a video chip, RAM, a UART).
+
+A part may have both forms. A 74LS181 can be simulated at gate level for teaching or behaviorally for speed, and the user picks the form per instance.
+
+## Interactive simulation
+
+### Event-driven with per-part delays
+
+* A priority queue ordered by (time, scheduling order) holds pending driver changes and wake-ups. A time wheel may replace it in the M3 performance pass.
+* Each timestep runs in **delta cycles**: apply every change due now, re-resolve the nets that changed, then evaluate every part that reads them. Zero-delay changes land in the next delta of the same timestep.
+* Each part carries propagation delays, by default one per part, optionally per pin or rise/fall. Delays come from the part's datasheet values, such as 74LS versus 74HC.
+* Simulation time is an integer count of picoseconds (`u64`), which gives about 213 days of simulated time and avoids floating-point drift.
+* Delay model: **inertial** by default, meaning pulses shorter than the delay are swallowed: a new change on an output cancels any change still pending on it. **Transport** delay can be chosen per part. Each part has separate rise and fall delays; multi-bit outputs use the longer of the two.
+
+### Clocks and clock domains
+
+* A clock source is a component with a frequency, a duty cycle and a phase.
+* Any number of independent clocks can run at once. Because each one schedules its own edges in the shared event queue, crossing between clock domains (and metastability-prone designs) behaves the way it would in hardware.
+* Clocks can also be locked to wall-clock time for real-time I/O such as audio and video.
+
+### Loop and oscillation detection
+
+* **Statically**, at load and edit time: find combinational cycles with strongly connected components on the part graph, ignoring edges through registered parts. They are reported as warnings, because latches built from gates are legitimate.
+* **Dynamically**, at run time, two checks stop the simulation with an error:
+  * more than `max_deltas` (default 10,000) delta cycles in one timestep: a zero-delay loop that never settles;
+  * one net changing more than `oscillation_limit` (default 10,000) times with no clock edge or external input change in between: a loop oscillating by itself. This check can be turned off for circuits with intentional ring oscillators.
+
+  Hierarchical instance paths in these reports come with hierarchy in M2.
+
+### Debugging support
+
+* Probes on any net, with history kept in a ring buffer for the waveform viewer
+* VCD export
+* Breakpoints on signal conditions (`cpu/pc == 0xFFFC`, rising edge of a net, contention detected)
+* Step by event, step by clock edge, run for N cycles
+* Rewind (later milestone): periodic snapshots plus a replay of input events
+
+## Compiled simulation
+
+The generated program is aimed at running finished machines at full speed:
+
+1. Flatten the circuit and **levelize** the combinational logic, that is, sort it so each part runs after its inputs are ready.
+2. Generate Rust: registered state becomes struct fields, combinational logic becomes straight-line code evaluated each clock edge, and behavioral parts call their Rust implementation directly.
+3. Build with `cargo` and link a small runtime (window, video, audio, input, front panel).
+
+**Trade-offs, by design:**
+
+* By default the compiled program is **cycle-based**: it evaluates on clock edges and does not model propagation delays. Glitches and races are therefore not simulated. If a circuit depends on its timing, the interactive simulator is the reference.
+* The compiler emits a **2-state fast path** when it can show a net never carries `X` or `Z`, for example nets without tri-state drivers. Other nets keep 4-state.
+* Combinational loops that are not broken by a register cannot be levelized. They are compiled as small loops that repeat until the values settle, and a warning is shown.
+* Multiple clock domains are supported by scheduling each domain's edges in time order. Asynchronous logic between domains is approximated.
+
+A verification mode runs a test bench in both modes and compares the results at clock edges.
+
+The same compiled program is also how **front panels** ship: a standalone app that shows only the user-facing display, keyboard and switches.
+
+## Performance target
+
+**First target:** a TTL 6502-class system at **1 MHz** with **60 FPS** video output, in real time.
+
+* In the **interactive** mode, this target is met when the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts.
+* In the **compiled** mode, the target is met even when the CPU is built from TTL parts.
+* The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
+
+Benchmarks (tracked in CI from the first engine milestone):
+
+| Benchmark | Measures |
+|---|---|
+| Chain of 1M inverters | Raw event throughput |
+| 2048-bit adder | Wide-value performance |
+| Ben Eater 8-bit computer | Small real-world TTL design |
+| TTL 6502-class system | The real-time target |
+
+## File format
+
+* RON, one file per circuit plus optional library files for parts.
+* Every file starts with a format version. Older files are upgraded by migration code in `dls-format`.
+* Parts and nets are keyed by unique name and stored as sorted maps, so saving is deterministic and git diffs stay small.
+* `Option` fields can be written without `Some(...)`, and unknown fields are errors (typos are caught, not ignored).
+* Memory images (ROM contents) can be inline or referenced as external `.hex` / `.bin` files.
+
+Example (M0 syntax):
+
+```ron
+Circuit(
+    format_version: 1,
+    name: "counter",
+    nets: { "clk": 1, "count": 4, "next": 4, "one": 4 },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "plus_one": (kind: Constant(width: 4, value: "1"), pins: { "out": "one" }),
+        "add": (kind: Adder(width: 4), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (kind: Register(width: 4, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "count" }),
+    },
+)
+```
+
+Delays are written per part as `delay: "10ns"` or rise/fall `delay: "8ns/12ns"`, with optional `delay_mode: Transport`. Values use `0b...`, `0x...` or decimal, with `x` / `z` digits allowed in binary and hex.
+
+## Plugins
+
+A plugin is an ordinary Rust crate that implements the `Component` trait from `dls-plugin-api`. The same crate can be delivered two ways:
+
+1. **Built in (first).** The crate is a Cargo dependency of the app or of a compiled circuit. It runs at full native speed, works in the WASM build, and is the same mechanism the built-in parts use.
+2. **Runtime WASM module (later).** The crate is compiled to `.wasm` and loaded by the editor without rebuilding it: via [wasmtime](https://wasmtime.dev/) on desktop and the browser's WASM engine on the web. One file works on every platform, it is sandboxed (a downloaded part cannot touch the host's files), and it does not depend on the Rust compiler version.
+
+**Not used:** native dynamic libraries (`.so` / `.dll` / `.dylib`). Rust has no stable ABI, workarounds such as `abi_stable` add a lot of complexity, loading them is `unsafe`, and they cannot run on the web.
+
+**Performance:** calls into a WASM module have overhead. That is fine for larger parts (a CPU, a UART, a video chip) but too slow for single gates. When a circuit is compiled to Rust, plugins are linked as source crates and run natively, and a plugin can provide `codegen` for inlined fast code.
+
+## External I/O
+
+All I/O goes through an I/O layer so the core engine stays platform-free and builds for WASM:
+
+* Keyboard, mouse, and gamepad later
+* Audio output: speakers write samples stamped with simulation time into a buffer that is resampled to the audio device, so pitch stays correct even when the simulation runs slower than real time.
+* Video: framebuffer parts drawn by the GUI
+* Serial: maps to a host serial port or a terminal window
+* MIDI in / out
+* Network: see below
+* File I/O: loading memory images, logging output
+
+### Network: Telnet to UART
+
+The first network feature is a **Telnet-to-UART bridge**. A UART part can be set to listen on a TCP port. A host Telnet client (or `nc`) that connects becomes the terminal on the other end of the simulated serial line: bytes received from the socket go to the UART's RX, and bytes the UART transmits go back to the socket.
+
+* Handles basic Telnet option negotiation (character mode, echo off) so clients behave like a serial terminal.
+* Baud rate is honored in simulation time, so a running program sees realistic UART timing.
+* Desktop only at first. Browsers cannot open raw TCP sockets, so the WASM build would need a WebSocket bridge (later).
+* Simulated Ethernet controllers and other network features are left for later versions.
+
+## Analog-ish parts
+
+### 555 / 556 timer
+
+The 555 is a **behavioral part**. The external timing resistors and capacitor are properties of the part, not separate components; the schematic symbol can draw them for realism.
+
+| Mode | Behavior |
+|---|---|
+| Astable | Free-running: f = 1.44 / ((R1 + 2·R2)·C), duty = (R1 + R2) / (R1 + 2·R2). Frequency and duty cycle can also be entered directly. |
+| Monostable | A falling edge on TRIG starts a high pulse of t = 1.1·R·C. Retriggering during a pulse behaves like the real chip. |
+| Bistable | TRIG sets and THRESH resets, like an SR latch. |
+
+* **RESET** is a normal digital input (active low).
+* **CV** (control voltage) is optional: unconnected by default, or a parameter that scales the thresholds and therefore the timing.
+* An optional **tolerance / jitter** parameter mimics real-world component spread, using a seeded random generator so runs repeat exactly.
+* R and C values can be entered in standard notation (`4k7`, `10uF`).
+* A **556** is two independent 555 timers in one package.
+
+The 555 only schedules events at its output edges, so it costs very little to simulate even in large circuits.
+
+## Accessibility
+
+Accessibility is a requirement from M1 onward, not a later polish task:
+
+* **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor), remembered between sessions.
+* **Separate canvas scaling**: part symbols, pin labels, and wire thickness can be made larger independently of canvas zoom.
+* **High-contrast themes** for both light and dark modes, beside the standard themes.
+* **Color is never the only signal**: wire states also differ by line style, for example solid for 0 / 1, dashed for `Z`, and hatched or marked for `X`, with optional value labels on buses. The default palette is colorblind-safe.
+* **Keyboard-only editing**: place, wire, select, and run without a mouse; every action reachable from the keyboard and rebindable.
+* **Screen-reader support** through egui's [AccessKit](https://github.com/AccessKit/accesskit) integration for menus, panels, and dialogs, plus a text description of the selected part and its connections.
+* **Reduced motion**: option to turn off animated signal flow.
+* **Large print output**: printing / exporting circuits (SVG, PDF, PNG) at a chosen scale and in high contrast.
+
+## License
+
+BSD-3-Clause. Logisim-evolution and Digital are GPL: reading their file formats is fine, but code must not be ported from them.
+
+## Open questions
+
+| Question | Needed by | Notes |
+|---|---|---|
+| WebSocket bridge for the Telnet-to-UART feature in the WASM build | M6 | Browsers cannot open raw TCP sockets. |

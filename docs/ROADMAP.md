@@ -1,0 +1,141 @@
+# Digilogisim Roadmap
+
+Milestones are ordered by dependency. Each one ends with something that can be used and tested. Architecture details are in [DESIGN.md](DESIGN.md).
+
+## M0: Core engine (headless)
+
+The foundation. No GUI.
+
+- [ ] Cargo workspace and crate layout (`dls-core`, `dls-parts`, `dls-format`, `dls-cli`)
+- [ ] 4-state value type with arbitrary widths (inline up to 64 bits, heap-allocated beyond)
+- [ ] Wire resolution: multiple drivers, `Z`, contention to `X`, pull-up / pull-down
+- [ ] Netlist: components, pins, nets, width checking
+- [ ] Event-driven engine: time wheel, picosecond time, per-part inertial and transport delays
+- [ ] Component trait
+- [ ] Basic parts: gates (any input count and width), buffer / tri-state buffer, constant, clock
+- [ ] Multiple independent clocks
+- [ ] Static combinational loop detection (strongly connected components)
+- [ ] Run-time oscillation detection
+- [ ] RON file format with a version header
+- [ ] CLI: load a circuit, run for N time units, print or trace signals
+- [ ] VCD export
+- [ ] Benchmarks running in CI: inverter chain, 2048-bit adder
+
+**Done when:** a hand-written RON circuit runs from the CLI and its VCD opens correctly in GTKWave.
+
+## M1: Minimal editor
+
+- [ ] egui app shell (desktop first; keep the WASM build compiling)
+- [ ] Canvas: pan, zoom, grid
+- [ ] Place, move, rotate and delete parts; draw wires
+- [ ] Undo / redo, copy / paste
+- [ ] Run / pause / step controls
+- [ ] Live wire coloring by state (0 / 1 / X / Z / bus value)
+- [ ] Input switches, buttons, LEDs
+- [ ] Save / load RON
+- [ ] Dark mode
+- [ ] Accessibility baseline: UI scale (larger text and icons), high-contrast themes, wire states shown by line style as well as color, colorblind-safe palette, keyboard navigation
+
+**Done when:** a 4-bit counter can be built, saved, reloaded and run in the GUI.
+
+## M2: Building real circuits
+
+- [ ] Subcircuits / hierarchy, with instance paths in errors and probes
+- [ ] Parameterized subcircuits (width, delay)
+- [ ] Buses, splitters / mergers, tunnels / labels
+- [ ] Flip-flops (D, JK, T, SR), latches, registers, counters
+- [ ] Muxes, decoders, encoders, adders, comparators, ALU
+- [ ] RAM, ROM and EEPROM with hex / binary image loading
+- [ ] Probes and waveform viewer
+- [ ] Breakpoints on signal conditions; step by clock edge
+- [ ] Test vectors / truth-table tests, runnable from the GUI and the CLI
+- [ ] Wire auto-routing
+
+**Done when:** [Ben Eater's 8-bit computer](https://eater.net/8bit) runs a program, with a test bench passing in CI.
+
+## M3: Behavioral parts and the real-time target
+
+- [ ] Behavioral (Rust) parts mixed with structural parts in one circuit
+- [ ] Allow a part to have both a gate-level and a behavioral form, chosen per instance
+- [ ] Behavioral 6502-class CPU part
+- [ ] Video output part (CRT / VGA monitor) that samples video signals in Rust
+- [ ] Clock locked to wall-clock time (real-time mode)
+- [ ] Audio output: speaker / buzzer parts with samples stamped by simulation time
+- [ ] Keyboard input part
+- [ ] Profiling and optimization pass on the engine
+
+**Done when:** a TTL 6502-class system (behavioral CPU, TTL glue logic) runs at **1 MHz with 60 FPS video** in the interactive simulator.
+
+## M4: Parts library and I/O
+
+- [ ] 7400 series (prioritize the parts used by common hobbyist CPUs first)
+- [ ] 4000 series
+- [ ] Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
+- [ ] 555 / 556: behavioral astable / monostable / bistable modes from R/C properties, optional seeded tolerance
+- [ ] Displays: 7-segment, character LCD (HD44780-style), graphic LCDs
+- [ ] Stylable buttons and switches
+- [ ] Serial (host port or terminal window), MIDI in / out
+- [ ] Telnet-to-UART bridge: UART part listens on a TCP port (desktop)
+- [ ] Mouse input
+- [ ] Front panels: user-facing view that hides the logic
+
+**Done when:** each part has a test bench checked against its datasheet's function table.
+
+## M5: Compile to Rust
+
+- [ ] Flatten and levelize the netlist
+- [ ] Rust code generator: registers as state, combinational logic as straight-line code
+- [ ] 2-state fast path for nets that can never be `X` / `Z`
+- [ ] Repeat-until-settled code for unbroken combinational loops
+- [ ] Multiple clock domains in compiled code
+- [ ] Runtime crate: window, video, audio, input, front panel
+- [ ] Verification mode: compare compiled and interactive results at clock edges
+- [ ] Plugin API (`dls-plugin-api`): plugins as Rust crates, with `codegen` support
+- [ ] Export a front panel as a standalone app
+
+**Done when:** the M3 system runs at 1 MHz / 60 FPS as a compiled program **with the CPU built from TTL parts**.
+
+## M6: Web build and polish
+
+- [ ] WASM build of the simulator and editor
+- [ ] Rewind / time travel (snapshots plus input replay)
+- [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
+- [ ] WebSocket bridge for Telnet-to-UART in the browser
+- [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
+- [ ] Documentation, tutorials, example circuits
+
+## Future versions
+
+Deliberately left out of the first release.
+
+### Importers
+
+- [ ] Logisim-evolution `.circ` (XML)
+- [ ] Digital `.dig` (XML)
+
+Expect behavior differences (delay models, treatment of undefined values). Importers should warn about them.
+
+### HDL
+
+- [ ] Verilog / VHDL **export** from circuits
+- [ ] HDL **import** by synthesizing with Yosys and importing its JSON netlist
+- [ ] Co-simulation with Verilator / Icarus (maybe)
+
+### FPGA support
+
+Export HDL plus pin constraints per board, then run the open-source flow (yosys + nextpnr: Apicula for Gowin, Trellis for ECP5) and flash. Vendor tools may be supported later. Build logs shown to the user carry a wall-clock and elapsed timestamp on every line.
+
+Check open-source toolchain support for GW5A parts before committing to them, since it has lagged behind GW1N / GW2A.
+
+| Board | FPGA |
+|---|---|
+| Icepi Zero | LFE5U-25F |
+| Tang Nano 1K | GW1NZ-LV1QN48C6/I5 |
+| Tang Nano 4K | GW1NSR-LV4CQN48PC6/I5 |
+| Tang Nano 9K | GW1NR-LV9QN88PC6/I5 |
+| Tang Nano 20K | GW2AR-LV18QN88C8/I7 |
+| Tang Primer 20K | GW2A-LV18PG256C8/I7 |
+| Tang Primer 25K | GW5A-LV25MG121C1/I0 |
+| Tang Console 60K | GW5AT-LV60PG484AC1/I0 (PBG484A, version B) |
+| Tang Console 138K | GW5AST-LV138 (**verify package**: the original notes list both FPG676A and PBG484A) |
+| Other popular boards | TBD |
