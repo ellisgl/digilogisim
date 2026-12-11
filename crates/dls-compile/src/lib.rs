@@ -178,10 +178,12 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
 impl Plan {
     /// A machine running this plan with `block` as its gates.
     pub fn machine_with(self, block: Box<dyn Block>) -> Machine {
+        let gate_inputs = self.groups.iter().flat_map(|g| g.ops.iter().map(|o| o.inputs.clone())).collect();
         let layout = Layout {
             nets: self.nets,
             block_drivers: self.drivers.iter().map(|&n| (n, Strength::Strong)).collect(),
             parts: self.parts,
+            gate_inputs,
         };
         Machine::new(layout, block)
     }
@@ -203,16 +205,21 @@ pub struct Interpreter {
 
 impl Block for Interpreter {
     fn settle(&mut self, state: &mut State) {
+        let mut first = 0;
         for group in &self.groups {
             for _ in 0..LOOP_LIMIT {
-                let mut changed = false;
-                for op in &group.ops {
-                    changed |= run(op, state);
+                let mut ran = false;
+                for (i, op) in group.ops.iter().enumerate() {
+                    if state.take_dirty(first + i) {
+                        run(op, state);
+                        ran = true;
+                    }
                 }
-                if !group.looped || !changed {
+                if !group.looped || !ran {
                     break;
                 }
             }
+            first += group.ops.len();
         }
     }
 }

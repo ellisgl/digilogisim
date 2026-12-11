@@ -24,6 +24,10 @@ pub struct State {
     /// Nets changed since the parts last looked.
     changed: Vec<u32>,
     is_changed: Vec<bool>,
+    /// The gates reading each net, by their place in the block's order.
+    net_gates: Vec<Vec<u32>>,
+    /// Gates whose inputs changed since they last ran.
+    dirty: Vec<bool>,
 }
 
 impl State {
@@ -31,6 +35,12 @@ impl State {
     #[inline]
     pub fn net(&self, net: usize) -> &Value {
         &self.nets[net]
+    }
+
+    /// True if gate `gate`'s inputs changed since it last ran; clears it.
+    #[inline]
+    pub fn take_dirty(&mut self, gate: usize) -> bool {
+        std::mem::replace(&mut self.dirty[gate], false)
     }
 
     /// Sets what driver `driver` drives, and its net with it. Returns
@@ -48,6 +58,9 @@ impl State {
             return false;
         }
         self.nets[net] = resolved;
+        for &g in &self.net_gates[net] {
+            self.dirty[g as usize] = true;
+        }
         if !self.is_changed[net] {
             self.is_changed[net] = true;
             self.changed.push(net as u32);
@@ -80,9 +93,10 @@ impl State {
 
 /// The gates of a compiled circuit: generated code, or an interpreter.
 pub trait Block {
-    /// Computes every gate from the nets, driving its outputs through
-    /// [`State::drive`], in an order that puts each gate after the gates
-    /// that feed it. Returns once the gates are settled.
+    /// Computes the gates whose inputs changed ([`State::take_dirty`]),
+    /// driving their outputs through [`State::drive`], in an order that
+    /// puts each gate after the gates that feed it. Returns once the
+    /// gates are settled.
     fn settle(&mut self, state: &mut State);
 }
 
@@ -102,8 +116,22 @@ struct Part {
 /// Where the pins of a part read from: (part, pin, wakes the part).
 type Reader = (u32, u32, bool);
 
+/// Counts of what a machine has done, to see where its time goes.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct MachineStats {
+    /// Times with something to do.
+    pub steps: u64,
+    /// Runs of the gate block.
+    pub block_runs: u64,
+    /// Part evaluations (wake-ups included).
+    pub part_evals: u64,
+    /// Part events applied.
+    pub events: u64,
+}
+
 /// A compiled circuit, ready to run.
 pub struct Machine {
+    pub stats: MachineStats,
     state: State,
     block: Box<dyn Block>,
     parts: Vec<Part>,
@@ -125,12 +153,14 @@ pub struct Layout {
     pub block_drivers: Vec<(u32, Strength)>,
     /// The library parts: name, part, and the net of each pin.
     pub parts: Vec<(String, Harness, Vec<Option<u32>>)>,
+    /// How many gates the block has, and the nets each reads.
+    pub gate_inputs: Vec<Vec<u32>>,
 }
 
 impl Machine {
     /// Builds the machine and initializes it at time 0.
     pub fn new(layout: Layout, block: Box<dyn Block>) -> Machine {
-        let Layout { nets: widths, block_drivers, parts: part_list } = layout;
+        let Layout { nets: widths, block_drivers, parts: part_list, gate_inputs } = layout;
         let mut drivers = Vec::new();
         let mut driver_net = Vec::new();
         let mut driver_weak = Vec::new();
@@ -189,7 +219,15 @@ impl Machine {
             net_drivers,
             changed: Vec::new(),
             is_changed: vec![false; n],
+            net_gates: vec![Vec::new(); n],
+            // Every gate runs once to start.
+            dirty: vec![true; gate_inputs.len()],
         };
+        for (g, inputs) in gate_inputs.iter().enumerate() {
+            for &net in inputs {
+                state.net_gates[net as usize].push(g as u32);
+            }
+        }
         // Starting values: each net from its drivers.
         for (d, &net) in state.driver_net.iter().enumerate() {
             if state.net_drivers[net as usize].is_empty() {
@@ -203,6 +241,7 @@ impl Machine {
         }
         let count = parts.len();
         let mut m = Machine {
+            stats: MachineStats::default(),
             state,
             block,
             parts,
@@ -274,6 +313,7 @@ impl Machine {
     /// woken by what changed, then their events due now, until quiet.
     fn settle(&mut self) {
         loop {
+            self.stats.block_runs += 1;
             self.block.settle(&mut self.state);
             // Hand changed nets to the parts reading them.
             let changed = std::mem::take(&mut self.state.changed);
@@ -293,6 +333,7 @@ impl Machine {
             let to_run = std::mem::take(&mut self.to_run);
             for &p in &to_run {
                 self.run_mark[p as usize] = false;
+                self.stats.part_evals += 1;
                 self.parts[p as usize].harness.evaluate(self.now, false);
                 self.requeue(p as usize);
             }
@@ -321,6 +362,7 @@ impl Machine {
             self.parts[p].queued = None;
             let mut events = std::mem::take(&mut self.events);
             if self.parts[p].harness.take(&mut events) == Some(t) {
+                self.stats.events += events.len() as u64;
                 let mut wake = false;
                 for ev in events.drain(..) {
                     match ev {
@@ -333,6 +375,7 @@ impl Machine {
                     }
                 }
                 if wake {
+                    self.stats.part_evals += 1;
                     self.parts[p].harness.evaluate(self.now, true);
                 }
             }
@@ -348,6 +391,7 @@ impl Machine {
                 break;
             }
             self.now = t;
+            self.stats.steps += 1;
             self.apply_due();
             self.settle();
         }

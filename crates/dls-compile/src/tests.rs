@@ -71,3 +71,26 @@ fn gates_are_sorted_inputs_first_and_loops_are_found() {
     let ring = plan(example("ring_oscillator.ron").netlist().unwrap()).unwrap();
     assert!(ring.warnings.iter().any(|w| w.contains("loop")), "{:?}", ring.warnings);
 }
+
+/// Prints how long 100 ms of each example takes both ways:
+/// `cargo test --release -p dls-compile speed -- --ignored --nocapture`.
+#[test]
+#[ignore]
+fn speed_against_the_simulator() {
+    for path in ["micro6502/computer.ron", "sap1/computer.ron"] {
+        let file = example(path);
+        let mut sim = Simulator::new(file.build().unwrap());
+        let t0 = std::time::Instant::now();
+        sim.run_until(100 * dls_core::MS, &mut NullObserver).unwrap();
+        let a = t0.elapsed();
+        let mut m = plan(file.netlist().unwrap()).unwrap().machine();
+        let t0 = std::time::Instant::now();
+        m.run_until(100 * dls_core::MS);
+        let b = t0.elapsed();
+        eprintln!(
+            "{path}: interactive {a:?}, machine {b:?} for 100 ms\n  sim {:?}\n  machine {:?}",
+            sim.stats(),
+            m.stats
+        );
+    }
+}
