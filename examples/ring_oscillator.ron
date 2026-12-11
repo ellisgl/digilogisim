@@ -1,0 +1,19 @@
+// A ring oscillator: NAND + 4 inverters. Settles while `enable` is 0 and
+// oscillates once it is 1. Both checks fire on it:
+//   dls check examples/ring_oscillator.ron        (combinational loop warning)
+//   dls run examples/ring_oscillator.ron --until 1ms --set enable=1@100ns
+//                                                   (stops: oscillation detected)
+//   dls run examples/ring_oscillator.ron --until 1us --set enable=1@100ns --osc-limit off --vcd ring.vcd
+Circuit(
+    format_version: 1,
+    name: "ring_oscillator",
+    nets: { "en": 1, "n0": 1, "n1": 1, "n2": 1, "n3": 1, "n4": 1 },
+    parts: {
+        "enable": (kind: Input(), pins: { "out": "en" }),
+        "nand": (kind: Nand(), pins: { "in0": "n4", "in1": "en", "out": "n0" }, delay: "5ns"),
+        "inv1": (kind: Not(), pins: { "in": "n0", "out": "n1" }, delay: "5ns"),
+        "inv2": (kind: Not(), pins: { "in": "n1", "out": "n2" }, delay: "5ns"),
+        "inv3": (kind: Not(), pins: { "in": "n2", "out": "n3" }, delay: "5ns"),
+        "inv4": (kind: Not(), pins: { "in": "n3", "out": "n4" }, delay: "5ns"),
+    },
+)

@@ -1,0 +1,33 @@
+// Two independent clock domains: an 8-bit counter at 1 MHz and another at
+// 3.3 MHz with a 25% duty cycle.
+//   dls run examples/two_clocks.ron --until 10us --vcd two_clocks.vcd
+Circuit(
+    format_version: 1,
+    name: "two_clocks",
+    nets: {
+        "slow_clk": 1,
+        "slow_count": 8,
+        "slow_next": 8,
+        "fast_clk": 1,
+        "fast_count": 8,
+        "fast_next": 8,
+        "one": 8,
+    },
+    parts: {
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }),
+
+        "slow_clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "slow_clk" }),
+        "slow_add": (kind: Adder(width: 8), pins: { "a": "slow_count", "b": "one", "sum": "slow_next" }),
+        "slow_reg": (
+            kind: Register(width: 8, initial: "0"),
+            pins: { "d": "slow_next", "clk": "slow_clk", "q": "slow_count" },
+        ),
+
+        "fast_clock": (kind: Clock(frequency: "3.3MHz", duty: 0.25), pins: { "out": "fast_clk" }),
+        "fast_add": (kind: Adder(width: 8), pins: { "a": "fast_count", "b": "one", "sum": "fast_next" }),
+        "fast_reg": (
+            kind: Register(width: 8, initial: "0"),
+            pins: { "d": "fast_next", "clk": "fast_clk", "q": "fast_count" },
+        ),
+    },
+)

@@ -1,0 +1,24 @@
+// Two tri-state buffers share an 8-bit bus with a pull-up.
+//   dls run examples/tristate_bus.ron --until 400ns --set oe_a=1@100ns --set oe_b=1@200ns --set oe_a=0@300ns --trace
+// Nothing drives the bus at first (pull-up gives 0xFF), then A drives 0x5A,
+// then both drive and fight (X, reported as contention), then only B drives.
+Circuit(
+    format_version: 1,
+    name: "tristate_bus",
+    nets: {
+        "bus": 8,
+        "a_data": 8,
+        "b_data": 8,
+        "a_en": 1,
+        "b_en": 1,
+    },
+    parts: {
+        "a_value": (kind: Constant(width: 8, value: "0x5A"), pins: { "out": "a_data" }),
+        "b_value": (kind: Constant(width: 8, value: "0xC3"), pins: { "out": "b_data" }),
+        "oe_a": (kind: Input(), pins: { "out": "a_en" }),
+        "oe_b": (kind: Input(), pins: { "out": "b_en" }),
+        "buf_a": (kind: TriState(width: 8), pins: { "in": "a_data", "en": "a_en", "out": "bus" }),
+        "buf_b": (kind: TriState(width: 8), pins: { "in": "b_data", "en": "b_en", "out": "bus" }),
+        "pull": (kind: PullUp(width: 8), pins: { "out": "bus" }),
+    },
+)

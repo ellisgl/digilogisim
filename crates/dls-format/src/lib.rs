@@ -1,0 +1,371 @@
+//! The Digilogisim circuit file format (RON).
+//!
+//! ```ron
+//! Circuit(
+//!     format_version: 1,
+//!     name: "half_adder",
+//!     nets: { "a": 1, "b": 1, "sum": 1, "carry": 1 },
+//!     parts: {
+//!         "in_a": (kind: Input(), pins: { "out": "a" }),
+//!         "in_b": (kind: Input(), pins: { "out": "b" }),
+//!         "xor": (kind: Xor(), pins: { "in0": "a", "in1": "b", "out": "sum" }),
+//!         "and": (kind: And(), pins: { "in0": "a", "in1": "b", "out": "carry" }, delay: "8ns/12ns"),
+//!     },
+//! )
+//! ```
+//!
+//! * Nets and parts are maps sorted by name, so saving is deterministic and
+//!   diffs stay small.
+//! * Every file carries `format_version`. Files from older versions are
+//!   upgraded on load; files from newer versions are refused.
+//! * `Option` fields can be written without `Some(...)`.
+
+use std::collections::BTreeMap;
+use std::path::Path;
+
+use dls_core::{BuildError, Circuit, Delay, DelayMode, Value, parse_frequency, parse_time};
+use dls_parts as parts;
+use ron::extensions::Extensions;
+use serde::{Deserialize, Serialize};
+
+/// The format version this build writes and the newest it reads.
+pub const FORMAT_VERSION: u32 = 1;
+
+/// A circuit file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename = "Circuit", deny_unknown_fields)]
+pub struct CircuitFile {
+    pub format_version: u32,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// Net name to width in bits.
+    pub nets: BTreeMap<String, u32>,
+    /// Part name to part.
+    pub parts: BTreeMap<String, PartEntry>,
+}
+
+/// One part in a circuit file.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PartEntry {
+    pub kind: PartKind,
+    /// Pin name to net name. Pins left out are unconnected.
+    #[serde(default)]
+    pub pins: BTreeMap<String, String>,
+    /// Propagation delay: `"10ns"`, or rise/fall as `"8ns/12ns"`. Defaults
+    /// to the part's own delay.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delay_mode: Option<DelayModeDef>,
+}
+
+/// Serde mirror of [`DelayMode`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DelayModeDef {
+    Inertial,
+    Transport,
+}
+
+fn one() -> u32 {
+    1
+}
+fn two() -> usize {
+    2
+}
+fn is_one(w: &u32) -> bool {
+    *w == 1
+}
+fn is_two(n: &usize) -> bool {
+    *n == 2
+}
+
+/// The part types available in M0. Widths default to 1 and gate input
+/// counts to 2.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum PartKind {
+    And {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Or {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Xor {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Nand {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Nor {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Xnor {
+        #[serde(default = "two", skip_serializing_if = "is_two")]
+        inputs: usize,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Not {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Buffer {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    TriState {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Constant {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        value: String,
+    },
+    /// Set from outside: the CLI's `--set`, or a test bench.
+    Input {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// Starting value; defaults to 0.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// Give exactly one of `frequency` (`"1MHz"`) or `period` (`"1us"`).
+    Clock {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        frequency: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        period: Option<String>,
+        /// Fraction of the period spent high; default 0.5.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        duty: Option<f64>,
+        /// Time of the first rising edge; default: after the low half.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
+    },
+    PullUp {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    PullDown {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Adder {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    Register {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// Power-on value; default `X`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+}
+
+/// Error loading a circuit file.
+#[derive(Debug, thiserror::Error)]
+pub enum LoadError {
+    #[error("cannot read {path}: {source}")]
+    Io { path: String, source: std::io::Error },
+    #[error("{0}")]
+    Parse(String),
+    #[error(
+        "file format version {found} is newer than this build supports ({supported}); upgrade digilogisim"
+    )]
+    TooNew { found: u32, supported: u32 },
+    #[error("unsupported file format version {0}")]
+    BadVersion(u32),
+    #[error("part {part:?}: {message}")]
+    Part { part: String, message: String },
+    #[error("part {part:?} pin {pin:?} refers to unknown net {net:?}")]
+    UnknownNet { part: String, pin: String, net: String },
+    #[error(transparent)]
+    Build(#[from] BuildError),
+}
+
+fn ron_options() -> ron::Options {
+    ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
+}
+
+/// Reads just `format_version`, ignoring the rest.
+#[derive(Deserialize)]
+#[serde(rename = "Circuit")]
+struct VersionProbe {
+    format_version: u32,
+}
+
+impl CircuitFile {
+    /// An empty circuit at the current format version.
+    pub fn new(name: impl Into<String>) -> CircuitFile {
+        CircuitFile {
+            format_version: FORMAT_VERSION,
+            name: name.into(),
+            description: String::new(),
+            nets: BTreeMap::new(),
+            parts: BTreeMap::new(),
+        }
+    }
+
+    /// Parses RON text, upgrading older format versions.
+    pub fn from_ron(text: &str) -> Result<CircuitFile, LoadError> {
+        let opts = ron_options();
+        let probe: VersionProbe = opts.from_str(text).map_err(|e| LoadError::Parse(e.to_string()))?;
+        match probe.format_version {
+            v if v > FORMAT_VERSION => {
+                return Err(LoadError::TooNew { found: v, supported: FORMAT_VERSION });
+            }
+            0 => return Err(LoadError::BadVersion(0)),
+            // Future: migrate older versions here, one step at a time.
+            _ => {}
+        }
+        opts.from_str(text).map_err(|e| LoadError::Parse(e.to_string()))
+    }
+
+    /// Reads and parses a file.
+    pub fn load(path: impl AsRef<Path>) -> Result<CircuitFile, LoadError> {
+        let path = path.as_ref();
+        let text = std::fs::read_to_string(path)
+            .map_err(|source| LoadError::Io { path: path.display().to_string(), source })?;
+        CircuitFile::from_ron(&text)
+    }
+
+    /// Formats as RON. The output is deterministic.
+    pub fn to_ron(&self) -> String {
+        // Struct names only at the top level: `Circuit(...)`, but plain
+        // `(...)` for each part, matching hand-written files.
+        let config = ron::ser::PrettyConfig::new().indentor("    ");
+        let body = ron_options().to_string_pretty(self, config).expect("circuit files always serialize");
+        format!("Circuit{body}\n")
+    }
+
+    /// Builds a simulatable circuit.
+    pub fn build(&self) -> Result<Circuit, LoadError> {
+        let mut c = Circuit::new(&self.name);
+        for (name, &width) in &self.nets {
+            c.add_net(name, width)?;
+        }
+        for (name, entry) in &self.parts {
+            let part_err = |message: String| LoadError::Part { part: name.clone(), message };
+            let component = instantiate(&entry.kind).map_err(part_err)?;
+            let mut conns = Vec::with_capacity(entry.pins.len());
+            for (pin, net) in &entry.pins {
+                let id = c.net(net).ok_or_else(|| LoadError::UnknownNet {
+                    part: name.clone(),
+                    pin: pin.clone(),
+                    net: net.clone(),
+                })?;
+                conns.push((pin.as_str(), id));
+            }
+            let id = c.add_part(name, component, &conns)?;
+            if entry.delay.is_some() || entry.delay_mode.is_some() {
+                let mut delay = match &entry.delay {
+                    Some(text) => parse_delay(text).map_err(part_err)?,
+                    None => c.part_delay(id),
+                };
+                if let Some(mode) = entry.delay_mode {
+                    delay.mode = match mode {
+                        DelayModeDef::Inertial => DelayMode::Inertial,
+                        DelayModeDef::Transport => DelayMode::Transport,
+                    };
+                }
+                c.set_delay(id, delay);
+            }
+        }
+        Ok(c)
+    }
+}
+
+/// `"10ns"` or `"8ns/12ns"` (rise/fall).
+fn parse_delay(text: &str) -> Result<Delay, String> {
+    let (rise, fall) = match text.split_once('/') {
+        Some((r, f)) => (parse_time(r), parse_time(f)),
+        None => (parse_time(text), parse_time(text)),
+    };
+    Ok(Delay {
+        rise: rise.map_err(|e| e.to_string())?,
+        fall: fall.map_err(|e| e.to_string())?,
+        mode: DelayMode::Inertial,
+    })
+}
+
+fn check_width(width: u32) -> Result<u32, String> {
+    if width == 0 { Err("width must be at least 1".into()) } else { Ok(width) }
+}
+
+fn parse_value(text: &str, width: u32) -> Result<Value, String> {
+    Value::parse(text, width).map_err(|e| e.to_string())
+}
+
+fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> {
+    use parts::GateOp::*;
+    let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
+        if inputs == 0 {
+            return Err("a gate needs at least one input".into());
+        }
+        Ok(Box::new(parts::Gate::new(op, inputs, check_width(width)?)))
+    };
+    Ok(match *kind {
+        PartKind::And { inputs, width } => gate(And, inputs, width)?,
+        PartKind::Or { inputs, width } => gate(Or, inputs, width)?,
+        PartKind::Xor { inputs, width } => gate(Xor, inputs, width)?,
+        PartKind::Nand { inputs, width } => gate(Nand, inputs, width)?,
+        PartKind::Nor { inputs, width } => gate(Nor, inputs, width)?,
+        PartKind::Xnor { inputs, width } => gate(Xnor, inputs, width)?,
+        PartKind::Not { width } => Box::new(parts::Not::new(check_width(width)?)),
+        PartKind::Buffer { width } => Box::new(parts::Buffer::new(check_width(width)?)),
+        PartKind::TriState { width } => Box::new(parts::TriState::new(check_width(width)?)),
+        PartKind::Constant { width, ref value } => {
+            Box::new(parts::Constant::new(parse_value(value, check_width(width)?)?))
+        }
+        PartKind::Input { width, ref initial } => {
+            let width = check_width(width)?;
+            let v = match initial {
+                Some(t) => parse_value(t, width)?,
+                None => Value::zero(width),
+            };
+            Box::new(parts::Input::new(v))
+        }
+        PartKind::Clock { ref frequency, ref period, duty, ref phase } => {
+            let period = match (frequency, period) {
+                (Some(f), None) => parse_frequency(f).map_err(|e| e.to_string())?,
+                (None, Some(p)) => parse_time(p).map_err(|e| e.to_string())?,
+                _ => return Err("give exactly one of `frequency` or `period`".into()),
+            };
+            let duty = duty.unwrap_or(0.5);
+            Box::new(match phase {
+                Some(p) => parts::Clock::new(period, duty, parse_time(p).map_err(|e| e.to_string())?)?,
+                None => parts::Clock::with_duty(period, duty)?,
+            })
+        }
+        PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
+        PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
+        PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),
+        PartKind::Register { width, ref initial } => {
+            let width = check_width(width)?;
+            let init = initial.as_deref().map(|t| parse_value(t, width)).transpose()?;
+            Box::new(parts::Register::new(width, init))
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests;

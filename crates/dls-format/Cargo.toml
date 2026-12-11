@@ -1,0 +1,13 @@
+[package]
+name = "dls-format"
+description = "Digilogisim RON circuit file format"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-parts.workspace = true
+serde.workspace = true
+ron.workspace = true
+thiserror.workspace = true

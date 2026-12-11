@@ -1,0 +1,19 @@
+// A half adder. Try:
+//   dls run examples/half_adder.ron --until 100ns --set in_a=1 --set in_b=1@50ns --trace
+Circuit(
+    format_version: 1,
+    name: "half_adder",
+    description: "sum = a XOR b, carry = a AND b",
+    nets: {
+        "a": 1,
+        "b": 1,
+        "sum": 1,
+        "carry": 1,
+    },
+    parts: {
+        "in_a": (kind: Input(), pins: { "out": "a" }),
+        "in_b": (kind: Input(), pins: { "out": "b" }),
+        "xor": (kind: Xor(), pins: { "in0": "a", "in1": "b", "out": "sum" }),
+        "and": (kind: And(), pins: { "in0": "a", "in1": "b", "out": "carry" }, delay: "8ns/12ns"),
+    },
+)

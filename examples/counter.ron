@@ -1,0 +1,21 @@
+// A 4-bit counter clocked at 1 MHz: register -> adder (+1) -> register.
+//   dls run examples/counter.ron --until 20us --vcd counter.vcd
+Circuit(
+    format_version: 1,
+    name: "counter",
+    nets: {
+        "clk": 1,
+        "count": 4,
+        "next": 4,
+        "one": 4,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "plus_one": (kind: Constant(width: 4, value: "1"), pins: { "out": "one" }),
+        "add": (kind: Adder(width: 4), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (
+            kind: Register(width: 4, initial: "0"),
+            pins: { "d": "next", "clk": "clk", "q": "count" },
+        ),
+    },
+)
