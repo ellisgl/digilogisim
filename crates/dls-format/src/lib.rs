@@ -156,13 +156,29 @@ pub struct PartEntry {
     /// Clockwise rotation in degrees: 0, 90, 180 or 270.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: u16,
+    /// Draw a 7400 or 4000 series chip as its package, pins in datasheet
+    /// order, instead of as a block with inputs on the left.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub package: bool,
 }
 
 impl PartEntry {
     /// A part with no connections, default delay and no position.
     pub fn new(kind: PartKind) -> PartEntry {
-        PartEntry { kind, pins: BTreeMap::new(), delay: None, delay_mode: None, pos: None, rotation: 0 }
+        PartEntry {
+            kind,
+            pins: BTreeMap::new(),
+            delay: None,
+            delay_mode: None,
+            pos: None,
+            rotation: 0,
+            package: false,
+        }
     }
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 fn is_zero(n: &u16) -> bool {

@@ -404,6 +404,20 @@ impl EditorApp {
                 }
             }
 
+            if chip.is_some_and(|c| c.dip.is_some()) {
+                let label = ui.label("Look");
+                let mut package = entry.package;
+                let changed = ui
+                    .checkbox(&mut package, "Package")
+                    .labelled_by(label.id)
+                    .on_hover_text("Draw the chip as its package, pins in datasheet order, or as a block")
+                    .changed();
+                ui.end_row();
+                if changed {
+                    self.doc.set_package(&name, package);
+                }
+            }
+
             ui.label("Rotation");
             ui.horizontal(|ui| {
                 ui.label(format!("{} deg", entry.rotation));

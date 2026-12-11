@@ -100,6 +100,21 @@ pub struct Symbol {
     pub pins: Vec<PinGeom>,
     /// Clockwise quarter turns.
     pub quarters: u8,
+    /// For a chip drawn as its package: every package pin, including the
+    /// supply pins that are not simulated. Empty otherwise.
+    pub package: Vec<PackagePin>,
+}
+
+/// A pin of a chip drawn as its package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackagePin {
+    pub number: u8,
+    pub name: String,
+    /// Position relative to the part's `pos` (already rotated).
+    pub offset: GridPos,
+    pub side: Side,
+    /// A supply or unconnected pin: drawn, but not wired.
+    pub passive: bool,
 }
 
 impl Symbol {
@@ -222,7 +237,56 @@ pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
         })
         .collect();
     let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
-    Symbol { size, pins, quarters }
+    Symbol { size, pins, quarters, package: Vec::new() }
+}
+
+/// The geometry of a placed part: [`symbol`], or the package of a chip
+/// set to be drawn as one.
+pub fn symbol_of(entry: &PartEntry) -> Symbol {
+    if entry.package
+        && let PartKind::Chip { name, .. } = &entry.kind
+        && let Some(def) = dls_format::library::chip(name).and_then(|c| c.dip)
+    {
+        return package_symbol(def, entry.rotation);
+    }
+    symbol(&entry.kind, entry.rotation)
+}
+
+/// A DIP package: pin 1 at the top left, numbers running down the left
+/// side and back up the right.
+fn package_symbol(def: &dls_format::library::DipDef, rotation: u16) -> Symbol {
+    use dls_format::library::DipPinKind;
+    let all = def.pins();
+    let half = all.len().div_ceil(2);
+    let longest =
+        |side: &[dls_format::library::DipPin]| side.iter().map(|p| p.name.len()).max().unwrap_or(0) as f32;
+    let (left, right) = all.split_at(half);
+    let w = ((longest(left) + longest(right)) * 0.45 + def.name.len() as f32 * 0.55 + 2.0).ceil() as i32;
+    let h = 2 * half as i32;
+    let quarters = ((rotation / 90) % 4) as u8;
+    let mut pins = Vec::new();
+    let mut package = Vec::new();
+    for (i, p) in all.iter().enumerate() {
+        let (at, side) = if i < half {
+            (GridPos::new(0, 2 * i as i32 + 1), Side::Left)
+        } else {
+            (GridPos::new(w, 2 * (all.len() - 1 - i) as i32 + 1), Side::Right)
+        };
+        let offset = rotate(at, w, h, quarters);
+        let side = side.rotated(quarters);
+        let passive = matches!(p.kind, DipPinKind::Power | DipPinKind::NoConnect);
+        if !passive {
+            let dir = match p.kind {
+                DipPinKind::Input => PinDir::In,
+                DipPinKind::Bidir => PinDir::InOut,
+                _ => PinDir::Out,
+            };
+            pins.push(PinGeom { name: p.name.to_string(), offset, side, dir, width: 1 });
+        }
+        package.push(PackagePin { number: p.number, name: p.name.to_string(), offset, side, passive });
+    }
+    let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
+    Symbol { size, pins, quarters, package }
 }
 
 /// A part's symbol and position together.
@@ -233,7 +297,7 @@ pub struct Placed {
 
 impl Placed {
     pub fn of(entry: &PartEntry) -> Placed {
-        Placed { pos: entry.pos.unwrap_or_default().into(), symbol: symbol(&entry.kind, entry.rotation) }
+        Placed { pos: entry.pos.unwrap_or_default().into(), symbol: symbol_of(entry) }
     }
 
     /// World position of a pin.

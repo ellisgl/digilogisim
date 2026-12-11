@@ -8,7 +8,8 @@ use std::sync::OnceLock;
 
 use dls_core::{Component, Time, parse_frequency, parse_time};
 
-use crate::dip::{self, CMOS_SUPPLIES, DipChip, DipDef, Family, TTL_FAMILIES};
+use crate::dip::{self, CMOS_SUPPLIES, DipChip, Family, TTL_FAMILIES};
+pub use crate::dip::{DipDef, DipPin, DipPinKind};
 
 /// One parameter a chip takes.
 #[derive(Clone, Copy, Debug)]

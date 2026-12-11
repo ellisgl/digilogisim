@@ -387,6 +387,9 @@ impl Scene<'_> {
             }
             PartKind::Chip { name, .. } => {
                 self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
+                if !placed.symbol.package.is_empty() {
+                    self.draw_package(painter, placed, local, stroke);
+                }
             }
             PartKind::Subcircuit { path, .. } => {
                 let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());
@@ -427,6 +430,48 @@ impl Scene<'_> {
                 placed.pos.y as f32 - 0.2,
             );
             self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
+        }
+    }
+
+    /// The parts of a chip package that are not wired pins: the notch at
+    /// the pin 1 end, pin numbers, and the supply pins.
+    fn draw_package(&self, painter: &egui::Painter, placed: &Placed, local: &LocalFrame, stroke: Stroke) {
+        let p = &self.palette;
+        let notch: Vec<Pos2> = (0..=12)
+            .map(|i| {
+                let a = std::f32::consts::PI * i as f32 / 12.0;
+                local.to_screen(local.w / 2.0 + 0.5 * a.cos(), 0.5 * a.sin())
+            })
+            .collect();
+        painter.add(Shape::line(notch, stroke));
+        if self.view.scale < 10.0 {
+            return;
+        }
+        let dim = p.text.gamma_multiply(0.6);
+        for pin in &placed.symbol.package {
+            let at = self.view.grid_to_screen(self.canvas, placed.pos + pin.offset);
+            let out = vec2(pin.side.normal().x as f32, pin.side.normal().y as f32);
+            // The number sits just outside the body, beside the wire.
+            let (beside, align) = if pin.side.is_horizontal() {
+                (
+                    vec2(0.0, -0.35),
+                    if pin.side == Side::Left { Align2::RIGHT_BOTTOM } else { Align2::LEFT_BOTTOM },
+                )
+            } else {
+                (vec2(0.35, 0.0), if pin.side == Side::Top { Align2::LEFT_BOTTOM } else { Align2::LEFT_TOP })
+            };
+            let num_at = at + (out * 0.3 + beside) * self.px(1.0);
+            self.label(painter, num_at, &pin.number.to_string(), align, 0.5, dim);
+            if pin.passive {
+                painter.line_segment([at, at + out * self.px(0.6)], Stroke::new(stroke.width, dim));
+                let align = match pin.side {
+                    Side::Left => Align2::LEFT_CENTER,
+                    Side::Right => Align2::RIGHT_CENTER,
+                    Side::Top => Align2::CENTER_TOP,
+                    Side::Bottom => Align2::CENTER_BOTTOM,
+                };
+                self.label(painter, at - out * self.px(0.4), &pin.name, align, 0.6, dim);
+            }
         }
     }
 

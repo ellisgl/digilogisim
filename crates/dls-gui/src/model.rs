@@ -10,7 +10,7 @@ use std::fmt;
 
 use dls_format::{CircuitFile, PartEntry, PartKind, PortDir};
 
-use crate::symbol::{GridPos, Placed, symbol};
+use crate::symbol::{GridPos, Placed, symbol_of};
 
 /// A pin of a named part.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -199,7 +199,7 @@ impl Document {
     /// Width of a pin, if the part and pin exist.
     pub fn pin_width(&self, pin: &PinRef) -> Option<u32> {
         let entry = self.part(&pin.part)?;
-        symbol(&entry.kind, entry.rotation).pin(&pin.pin).map(|p| p.width)
+        symbol_of(entry).pin(&pin.pin).map(|p| p.width)
     }
 
     /// Every pin connected to `net`.
@@ -257,13 +257,33 @@ impl Document {
     /// Rotates a part 90 degrees clockwise about its center.
     pub fn rotate(&mut self, name: &str) {
         let Some(e) = self.file.parts.get(name) else { return };
-        let before = symbol(&e.kind, e.rotation).size;
+        let before = symbol_of(e).size;
         self.checkpoint();
         let e = self.file.parts.get_mut(name).unwrap();
         e.rotation = (e.rotation + 90) % 360;
-        let after = symbol(&e.kind, e.rotation).size;
+        let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
+    /// Draws a chip as its package, or as a block, keeping its center.
+    pub fn set_package(&mut self, name: &str, package: bool) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.package == package {
+            return;
+        }
+        let before = symbol_of(e).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.package = package;
+        let after = symbol_of(e).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        // Pins the new look does not have lose their connections.
+        let names: Vec<String> = symbol_of(e).pins.iter().map(|p| p.name.clone()).collect();
+        e.pins.retain(|pin, _| names.contains(pin));
+        self.prune_nets();
         self.changed();
     }
 
@@ -346,7 +366,7 @@ impl Document {
         if entry.kind == kind {
             return Ok(());
         }
-        let new_symbol = symbol(&kind, entry.rotation);
+        let new_symbol = symbol_of(&PartEntry { kind: kind.clone(), ..entry.clone() });
         self.checkpoint();
         let entry = self.file.parts.get_mut(name).unwrap();
         entry.kind = kind;
@@ -486,7 +506,7 @@ fn auto_place(file: &mut CircuitFile) {
     let top = file
         .parts
         .values()
-        .filter_map(|e| e.pos.map(|(_, y)| y + symbol(&e.kind, e.rotation).size.y))
+        .filter_map(|e| e.pos.map(|(_, y)| y + symbol_of(e).size.y))
         .max()
         .map_or(0, |b| b + 4);
 
@@ -499,7 +519,7 @@ fn auto_place(file: &mut CircuitFile) {
         let mut width = 0;
         for name in members {
             let e = file.parts.get_mut(name.as_str()).unwrap();
-            let size = symbol(&e.kind, e.rotation).size;
+            let size = symbol_of(e).size;
             e.pos = Some((x, y));
             y += size.y + 4;
             width = width.max(size.x);
