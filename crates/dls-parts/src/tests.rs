@@ -453,6 +453,28 @@ fn settle_finishes_changes_that_span_a_clock_edge() {
 }
 
 #[test]
+fn step_clock_stops_after_each_rising_edge() {
+    // A 1MHz clock (first rising edge at 500ns) and a counter it drives.
+    let mut c = Circuit::new("step");
+    let clk = c.add_net("clk", 1).unwrap();
+    let q = c.add_net("q", 4).unwrap();
+    c.add_part("clock", Box::new(Clock::new(US, 0.5, US / 2).unwrap()), &[("out", clk)]).unwrap();
+    c.add_part("count", Box::new(Counter::new(4, Some(Value::zero(4)))), &[("clk", clk), ("q", q)]).unwrap();
+    let mut sim = Simulator::new(c);
+    assert_eq!(sim.clock_nets(), vec![clk]);
+    for n in 1..=3 {
+        assert!(sim.step_clock(10 * US, &mut NullObserver).unwrap());
+        assert_eq!(sim.value(q).to_u64(), Some(n), "edge {n}");
+        assert_eq!(sim.value(clk), &bit(true));
+        assert!(sim.now() < US / 2 + (n - 1) * US + US / 2, "stopped soon after the edge");
+    }
+
+    // No clock: nothing to wait for.
+    let mut sim = Simulator::new(Circuit::new("empty"));
+    assert!(!sim.step_clock(US, &mut NullObserver).unwrap());
+}
+
+#[test]
 fn settle_gives_up_on_oscillation_after_the_limit() {
     // A NAND feeding itself: an inverter loop while `en` is 1, held still
     // while it is 0.

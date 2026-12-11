@@ -671,6 +671,43 @@ impl Simulator {
         matches!(*kind, EventKind::Wake { part } if self.components[part as usize].is_clock_source())
     }
 
+    /// The output nets of clock sources, including those inside
+    /// subcircuits.
+    pub fn clock_nets(&self) -> Vec<NetId> {
+        let mut nets: Vec<NetId> = (0..self.components.len())
+            .filter(|&i| self.components[i].is_clock_source())
+            .flat_map(|i| {
+                let (a, b) = self.parts[i].pins;
+                self.pin_nets[a as usize..b as usize].iter().map(|&n| NetId(n))
+            })
+            .collect();
+        nets.sort();
+        nets.dedup();
+        nets
+    }
+
+    /// Runs to the next rising edge of any clock, then lets the circuit
+    /// settle. Returns false, having run at most `limit`, if no edge came.
+    pub fn step_clock<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
+        let clocks = self.clock_nets();
+        let end = self.now().saturating_add(limit);
+        let high = |sim: &Simulator, n: &NetId| sim.value(*n).to_u64() == Some(1);
+        loop {
+            let before: Vec<bool> = clocks.iter().map(|n| high(self, n)).collect();
+            match self.next_event_time() {
+                Some(t) if t <= end => {
+                    self.step(obs)?;
+                }
+                _ => return Ok(false),
+            }
+            if clocks.iter().zip(&before).any(|(n, &was)| !was && high(self, n)) {
+                break;
+            }
+        }
+        self.settle(end.saturating_sub(self.now()), obs)?;
+        Ok(true)
+    }
+
     /// Processes every event at the next pending time (all its delta
     /// cycles). Returns false if no events were pending.
     pub fn step<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
