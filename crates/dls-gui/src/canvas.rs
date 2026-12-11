@@ -564,6 +564,11 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::JkFlipFlop { .. } => "JKFF",
         PartKind::DLatch => "D LATCH",
         PartKind::SrLatch => "SR",
+        PartKind::Counter { .. } => "CTR",
+        PartKind::Mux { .. } => "MUX",
+        PartKind::Decoder { .. } => "DEC",
+        PartKind::Comparator { .. } => "CMP",
+        PartKind::Alu { .. } => "ALU",
         _ => return None,
     })
 }

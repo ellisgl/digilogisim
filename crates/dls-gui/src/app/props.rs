@@ -18,6 +18,7 @@ pub(super) enum Field {
     Period,
     Duty,
     Phase,
+    Fields,
 }
 
 impl Field {
@@ -31,6 +32,7 @@ impl Field {
             Field::Period => "Period",
             Field::Duty => "Duty",
             Field::Phase => "Phase",
+            Field::Fields => "Fields",
         }
     }
 
@@ -43,6 +45,7 @@ impl Field {
             Field::Period => "e.g. 1us",
             Field::Duty => "0.5",
             Field::Phase => "default",
+            Field::Fields => "bit widths, low first: 4, 4",
             Field::Name => "",
         }
     }
@@ -83,6 +86,13 @@ fn type_label(kind: &PartKind) -> &'static str {
         JkFlipFlop { .. } => "JK flip-flop",
         DLatch => "D latch",
         SrLatch => "SR latch",
+        Counter { .. } => "Counter",
+        Mux { .. } => "Multiplexer",
+        Decoder { .. } => "Decoder",
+        Comparator { .. } => "Comparator",
+        Alu { .. } => "ALU",
+        Split { .. } => "Bus splitter",
+        Merge { .. } => "Bus merger",
         Led => "LED",
         Probe { .. } => "Probe",
     }
@@ -107,6 +117,10 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | PullDown { width }
         | Adder { width }
         | Register { width, .. }
+        | Counter { width, .. }
+        | Mux { width, .. }
+        | Comparator { width }
+        | Alu { width }
         | Probe { width } => Some(width),
         Button
         | Clock { .. }
@@ -115,7 +129,18 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | TFlipFlop { .. }
         | JkFlipFlop { .. }
         | DLatch
-        | SrLatch => None,
+        | SrLatch
+        | Decoder { .. }
+        | Split { .. }
+        | Merge { .. } => None,
+    }
+}
+
+/// The number of select bits, for multiplexers and decoders.
+pub(super) fn select_mut(kind: &mut PartKind) -> Option<&mut u32> {
+    match kind {
+        PartKind::Mux { select, .. } | PartKind::Decoder { select } => Some(select),
+        _ => None,
     }
 }
 
@@ -139,9 +164,11 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Constant { .. } => &[Field::Value],
         PartKind::Input { .. }
         | PartKind::Register { .. }
+        | PartKind::Counter { .. }
         | PartKind::DFlipFlop { .. }
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
+        PartKind::Split { .. } | PartKind::Merge { .. } => &[Field::Fields],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -155,6 +182,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
+            | PartKind::Counter { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -164,6 +192,9 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Clock { period, .. }, Field::Period) => opt(period),
         (PartKind::Clock { duty, .. }, Field::Duty) => duty.map(|d| d.to_string()).unwrap_or_default(),
         (PartKind::Clock { phase, .. }, Field::Phase) => opt(phase),
+        (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
+            fields.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
+        }
         _ => String::new(),
     }
 }
@@ -184,6 +215,7 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
         (
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
+            | PartKind::Counter { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -212,6 +244,15 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             };
         }
         (PartKind::Clock { phase, .. }, Field::Phase) => *phase = opt(),
+        (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
+            *fields = text
+                .split(|c: char| c == ',' || c.is_whitespace())
+                .filter(|t| !t.is_empty())
+                .map(|t| {
+                    t.parse::<u32>().map_err(|_| format!("bad field width {t:?}: give widths like 4, 4"))
+                })
+                .collect::<Result<_, _>>()?;
+        }
         _ => return Err(format!("{} does not apply to this part", field.label())),
     }
     Ok(kind)
@@ -278,6 +319,15 @@ impl EditorApp {
                 ui.end_row();
                 if r.changed() {
                     self.apply_kind(&name, kind.clone());
+                }
+            }
+            let mut kind = entry.kind.clone();
+            if let Some(select) = select_mut(&mut kind) {
+                let label = ui.label("Select bits");
+                let r = ui.add(egui::DragValue::new(select).range(1..=8).speed(0.05)).labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind);
                 }
             }
             let mut kind = entry.kind.clone();

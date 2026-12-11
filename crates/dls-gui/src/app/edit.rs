@@ -97,7 +97,37 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
             PaletteItem {
                 label: "Register",
                 kind: || PartKind::Register { width: 4, initial: Some("0".into()) },
-                help: "Rising-edge register",
+                help: "Rising-edge register with enable and clear",
+            },
+            PaletteItem {
+                label: "Counter",
+                kind: || PartKind::Counter { width: 4, initial: Some("0".into()) },
+                help: "Binary counter with load, enable, clear and carry out",
+            },
+            PaletteItem {
+                label: "ALU",
+                kind: || PartKind::Alu { width: 8 },
+                help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
+            },
+            PaletteItem {
+                label: "Comparator",
+                kind: || PartKind::Comparator { width: 4 },
+                help: "Unsigned compare: lt, eq, gt",
+            },
+        ],
+    ),
+    (
+        "Selection",
+        &[
+            PaletteItem {
+                label: "Multiplexer",
+                kind: || PartKind::Mux { width: 1, select: 1 },
+                help: "out = the input numbered by sel",
+            },
+            PaletteItem {
+                label: "Decoder",
+                kind: || PartKind::Decoder { select: 2 },
+                help: "Sets the output numbered by its input",
             },
         ],
     ),
@@ -133,6 +163,16 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
     (
         "Wiring",
         &[
+            PaletteItem {
+                label: "Splitter",
+                kind: || PartKind::Split { fields: vec![1, 1, 1, 1] },
+                help: "Splits a bus into fields (low bits first)",
+            },
+            PaletteItem {
+                label: "Merger",
+                kind: || PartKind::Merge { fields: vec![1, 1, 1, 1] },
+                help: "Joins fields into a bus (low bits first)",
+            },
             PaletteItem {
                 label: "Pull-up",
                 kind: || PartKind::PullUp { width: 1 },

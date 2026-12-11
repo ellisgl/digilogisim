@@ -207,6 +207,40 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// Synchronous binary counter with load, enable and clear.
+    Counter {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// Power-on value; default `X`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// Selects one of `2^select` inputs.
+    Mux {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        select: u32,
+    },
+    /// One output per input value.
+    Decoder {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        select: u32,
+    },
+    /// Unsigned compare: `lt`, `eq`, `gt`.
+    Comparator {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    /// Arithmetic / logic unit with carry and zero flags.
+    Alu {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
+    /// Splits a bus into fields, least significant first.
+    Split { fields: Vec<u32> },
+    /// Joins fields into a bus, least significant first.
+    Merge { fields: Vec<u32> },
     /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
     DFlipFlop {
         /// Power-on state, `"0"` or `"1"`; default `X`.
@@ -449,6 +483,17 @@ fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> 
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
         PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
         PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),
+        PartKind::Counter { width, ref initial } => {
+            let width = check_width(width)?;
+            let init = initial.as_deref().map(|t| parse_value(t, width)).transpose()?;
+            Box::new(parts::Counter::new(width, init))
+        }
+        PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
+        PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),
+        PartKind::Comparator { width } => Box::new(parts::Comparator::new(check_width(width)?)),
+        PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
+        PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
+        PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
         PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,

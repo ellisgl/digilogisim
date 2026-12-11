@@ -163,3 +163,26 @@ fn flip_flops_load_and_check_their_initial_state() {
     let bad = PartKind::DFlipFlop { initial: Some("2".into()) };
     assert!(bad.instantiate().err().unwrap().contains("\"0\" or \"1\""));
 }
+
+#[test]
+fn combinational_parts_load() {
+    let text = r#"Circuit(
+        format_version: 2,
+        name: "parts",
+        nets: { "bus": 8, "lo": 4, "hi": 4 },
+        parts: {
+            "split": (kind: Split(fields: [4, 4]), pins: { "in": "bus", "out0": "lo", "out1": "hi" }),
+            "merge": (kind: Merge(fields: [4, 4]), pins: { "in0": "lo", "in1": "hi", "out": "bus" }),
+            "mux": (kind: Mux(width: 4, select: 2)),
+            "dec": (kind: Decoder(select: 3)),
+            "cmp": (kind: Comparator(width: 8)),
+            "alu": (kind: Alu(width: 8)),
+            "pc": (kind: Counter(width: 4, initial: "0")),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    file.build().unwrap();
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    assert!(PartKind::Split { fields: vec![] }.instantiate().is_err());
+    assert!(PartKind::Mux { width: 1, select: 0 }.instantiate().is_err());
+}

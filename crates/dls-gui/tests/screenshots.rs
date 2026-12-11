@@ -35,7 +35,14 @@ fn shoot(name: &str, mut app: EditorApp, setup: impl FnOnce(&mut Harness<'_, Edi
 #[test]
 #[ignore = "needs a GPU; run explicitly for visual review"]
 fn screenshots() {
-    for ex in ["counter.ron", "two_clocks.ron", "tristate_bus.ron", "half_adder.ron", "ripple_counter.ron"] {
+    for ex in [
+        "counter.ron",
+        "two_clocks.ron",
+        "tristate_bus.ron",
+        "half_adder.ron",
+        "ripple_counter.ron",
+        "alu.ron",
+    ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
         shoot(ex.trim_end_matches(".ron"), app, |_| {});
