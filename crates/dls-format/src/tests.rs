@@ -6,19 +6,33 @@ fn example(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-#[test]
-fn all_examples_load_and_build() {
-    let dir = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
-    let mut count = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "ron") {
-            let file = CircuitFile::load(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            file.build().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            count += 1;
+/// Every circuit file under `examples/`, including subdirectories.
+fn example_files() -> Vec<PathBuf> {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(&path, out);
+            } else if path.extension().is_some_and(|e| e == "ron") {
+                out.push(path);
+            }
         }
     }
-    assert!(count >= 5);
+    let mut out = Vec::new();
+    walk(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples")), &mut out);
+    out.sort();
+    out
+}
+
+#[test]
+fn all_examples_load_and_build() {
+    let files = example_files();
+    for path in &files {
+        let file = CircuitFile::load(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        file.build().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    }
+    assert!(files.len() >= 5);
+    assert!(files.iter().any(|f| f.ends_with("sap1/computer.ron")));
 }
 
 #[test]
@@ -306,20 +320,16 @@ fn tunnels_join_nets_with_the_same_label() {
 
 #[test]
 fn example_tests_pass() {
-    let dir = format!("{}/../../examples", env!("CARGO_MANIFEST_DIR"));
     let mut count = 0;
-    for entry in std::fs::read_dir(dir).unwrap() {
-        let path = entry.unwrap().path();
-        if path.extension().is_some_and(|e| e == "ron") {
-            let file = CircuitFile::load(&path).unwrap();
-            for report in file.run_tests() {
-                assert!(report.passed(), "{}: {report}", path.display());
-                assert!(report.checks > 0, "{}: {report}", path.display());
-                count += 1;
-            }
+    for path in example_files() {
+        let file = CircuitFile::load(&path).unwrap();
+        for report in file.run_tests() {
+            assert!(report.passed(), "{}: {report}", path.display());
+            assert!(report.checks > 0, "{}: {report}", path.display());
+            count += 1;
         }
     }
-    assert!(count >= 2);
+    assert!(count >= 4);
 }
 
 fn with_tests(tests: &str) -> CircuitFile {

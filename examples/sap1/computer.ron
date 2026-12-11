@@ -1,0 +1,163 @@
+// An 8-bit computer after Ben Eater's breadboard design (https://eater.net/8bit):
+// an 8-bit bus, A and B registers, an adder / subtracter with carry and zero
+// flags, 16 bytes of RAM, a 4-bit program counter, and microcode in a ROM
+// (microcode.hex) driven by a step counter on the falling clock edge.
+//
+// Instructions (opcode in the high nibble, address or value in the low one):
+//   0 NOP   1 LDA a   2 ADD a   3 SUB a   4 STA a   5 LDI n   6 JMP a
+//   7 JC a  8 JZ a    E OUT     F HLT
+//
+// The RAM holds a program that outputs the Fibonacci numbers up to 144, then
+// starts again when an addition carries. To enter another program: set prog
+// to 1 (this stops the clock), then for each byte set addr_sw and data_sw and
+// press write; press reset, and set prog back to 0.
+Circuit(
+    format_version: 2,
+    name: "computer",
+    description: "8-bit microcoded computer with 16 bytes of RAM",
+    nets: {
+        "osc": 1, "nhlt": 1, "nprog": 1, "clk": 1, "nclk": 1,
+        "bus": 8, "bus_lo": 4, "bus_hi": 4, "zero4": 4, "zero2": 2, "one": 1,
+        "pc": 4, "pc8": 8,
+        "mar": 4, "ram_addr": 4, "ram_in": 8, "ram_clk": 1, "ram_we": 1,
+        "ir": 8, "operand": 4, "opcode": 4, "operand8": 8,
+        "a": 8, "b": 8, "sum": 8, "carry": 1, "zero": 1, "alu_op": 3,
+        "flags_in": 2, "flags": 2, "cf": 1, "zf": 1,
+        "out": 8,
+        "step": 3, "step5": 1, "step_clr": 1, "uaddr": 9, "control": 16,
+        "hlt": 1, "mi": 1, "ri": 1, "ro": 1, "io": 1, "ii": 1, "ai": 1, "ao": 1,
+        "eo": 1, "su": 1, "bi": 1, "oi": 1, "ce": 1, "co": 1, "j": 1, "fi": 1,
+        "prog": 1, "addr_sw": 4, "data_sw": 8, "write": 1, "reset": 1,
+    },
+    parts: {
+        // Clock, stopped by HLT and while programming.
+        "osc": (kind: Clock(frequency: "1MHz"), pins: { "out": "osc" }),
+        "not_hlt": (kind: Not(), pins: { "in": "hlt", "out": "nhlt" }),
+        "not_prog": (kind: Not(), pins: { "in": "prog", "out": "nprog" }),
+        "clock_gate": (kind: And(inputs: 3), pins: { "in0": "osc", "in1": "nhlt", "in2": "nprog", "out": "clk" }),
+        "clock_inv": (kind: Not(), pins: { "in": "clk", "out": "nclk" }),
+        "halted": (kind: Led, pins: { "in": "hlt" }),
+
+        // The bus reads 0 when nothing drives it.
+        "bus_pull": (kind: PullDown(width: 8), pins: { "out": "bus" }),
+        "bus_split": (kind: Split(fields: [4, 4]), pins: { "in": "bus", "out0": "bus_lo", "out1": "bus_hi" }),
+        "zero4": (kind: Constant(width: 4, value: "0"), pins: { "out": "zero4" }),
+        "zero2": (kind: Constant(width: 2, value: "0"), pins: { "out": "zero2" }),
+        "one": (kind: Constant(value: "1"), pins: { "out": "one" }),
+        "bus_value": (kind: Probe(width: 8), pins: { "in": "bus" }),
+
+        // Program counter.
+        "pc": (kind: Counter(width: 4, initial: "0"), pins: {
+            "d": "bus_lo", "clk": "clk", "q": "pc", "load": "j", "en": "ce", "clr": "reset",
+        }),
+        "pc_wide": (kind: Merge(fields: [4, 4]), pins: { "in0": "pc", "in1": "zero4", "out": "pc8" }),
+        "pc_out": (kind: TriState(width: 8), pins: { "in": "pc8", "en": "co", "out": "bus" }),
+        "pc_value": (kind: Probe(width: 4), pins: { "in": "pc" }),
+
+        // Memory address register and RAM, with the switches used to
+        // program it.
+        "mar": (kind: Register(width: 4, initial: "0"), pins: { "d": "bus_lo", "clk": "clk", "q": "mar", "en": "mi" }),
+        "addr_mux": (kind: Mux(width: 4), pins: { "in0": "mar", "in1": "addr_sw", "sel": "prog", "out": "ram_addr" }),
+        "data_mux": (kind: Mux(width: 8), pins: { "in0": "bus", "in1": "data_sw", "sel": "prog", "out": "ram_in" }),
+        "ram_clk_mux": (kind: Mux(), pins: { "in0": "clk", "in1": "write", "sel": "prog", "out": "ram_clk" }),
+        "ram_we_mux": (kind: Mux(), pins: { "in0": "ri", "in1": "one", "sel": "prog", "out": "ram_we" }),
+        "ram": (kind: Ram(addr_width: 4, data_width: 8, contents: "51 4E 50 E0 2E 4F 1E 4D 1F 4E 1D 70 63 00 00 00"), pins: {
+            "addr": "ram_addr", "d": "ram_in", "we": "ram_we", "clk": "ram_clk", "oe": "ro", "q": "bus",
+        }),
+        "prog": (kind: Input(), pins: { "out": "prog" }),
+        "addr_sw": (kind: Input(width: 4), pins: { "out": "addr_sw" }),
+        "data_sw": (kind: Input(width: 8), pins: { "out": "data_sw" }),
+        "write": (kind: Button, pins: { "out": "write" }),
+        "reset": (kind: Button, pins: { "out": "reset" }),
+
+        // Instruction register: the opcode goes to the microcode, the
+        // operand to the bus.
+        "ir": (kind: Register(width: 8, initial: "0"), pins: { "d": "bus", "clk": "clk", "q": "ir", "en": "ii", "clr": "reset" }),
+        "ir_split": (kind: Split(fields: [4, 4]), pins: { "in": "ir", "out0": "operand", "out1": "opcode" }),
+        "operand_wide": (kind: Merge(fields: [4, 4]), pins: { "in0": "operand", "in1": "zero4", "out": "operand8" }),
+        "ir_out": (kind: TriState(width: 8), pins: { "in": "operand8", "en": "io", "out": "bus" }),
+
+        // A and B registers and the ALU.
+        "a_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "bus", "clk": "clk", "q": "a", "en": "ai" }),
+        "a_out": (kind: TriState(width: 8), pins: { "in": "a", "en": "ao", "out": "bus" }),
+        "a_value": (kind: Probe(width: 8), pins: { "in": "a" }),
+        "b_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "bus", "clk": "clk", "q": "b", "en": "bi" }),
+        "alu_op": (kind: Merge(fields: [1, 2]), pins: { "in0": "su", "in1": "zero2", "out": "alu_op" }),
+        "alu": (kind: Alu(width: 8), pins: { "a": "a", "b": "b", "op": "alu_op", "out": "sum", "carry": "carry", "zero": "zero" }),
+        "alu_out": (kind: TriState(width: 8), pins: { "in": "sum", "en": "eo", "out": "bus" }),
+
+        // Flags: carry and zero from the last ADD or SUB.
+        "flag_bits": (kind: Merge(fields: [1, 1]), pins: { "in0": "carry", "in1": "zero", "out": "flags_in" }),
+        "flags": (kind: Register(width: 2, initial: "0"), pins: { "d": "flags_in", "clk": "clk", "q": "flags", "en": "fi", "clr": "reset" }),
+        "flag_split": (kind: Split(fields: [1, 1]), pins: { "in": "flags", "out0": "cf", "out1": "zf" }),
+
+        // Output register.
+        "out_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "bus", "clk": "clk", "q": "out", "en": "oi" }),
+        "display": (kind: Probe(width: 8), pins: { "in": "out" }),
+
+        // Control: a step counter on the falling edge, back to 0 after
+        // step 4, and the microcode ROM.
+        "step": (kind: Counter(width: 3, initial: "0"), pins: { "clk": "nclk", "q": "step", "clr": "step_clr" }),
+        "step_decoder": (kind: Decoder(select: 3), pins: { "in": "step", "out5": "step5" }),
+        "step_clear": (kind: Or(), pins: { "in0": "step5", "in1": "reset", "out": "step_clr" }),
+        "uaddr": (kind: Merge(fields: [3, 4, 1, 1]), pins: { "in0": "step", "in1": "opcode", "in2": "cf", "in3": "zf", "out": "uaddr" }),
+        "microcode": (kind: Rom(addr_width: 9, data_width: 16, image: "microcode.hex"), pins: { "addr": "uaddr", "data": "control" }),
+        "control_split": (kind: Split(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "in": "control",
+            "out0": "fi", "out1": "j", "out2": "co", "out3": "ce", "out4": "oi", "out5": "bi", "out6": "su", "out7": "eo",
+            "out8": "ao", "out9": "ai", "out10": "ii", "out11": "io", "out12": "ro", "out13": "ri", "out14": "mi", "out15": "hlt",
+        }),
+    },
+    tests: [
+        Script(
+            name: "fibonacci",
+            steps: [
+                Until(name: "display", value: "1", within: "200us"),
+                Until(name: "display", value: "2", within: "200us"),
+                Until(name: "display", value: "3", within: "200us"),
+                Until(name: "display", value: "5", within: "200us"),
+                Until(name: "display", value: "8", within: "200us"),
+                Until(name: "display", value: "13", within: "200us"),
+                Until(name: "display", value: "21", within: "200us"),
+                Until(name: "display", value: "34", within: "200us"),
+                Until(name: "display", value: "55", within: "200us"),
+                Until(name: "display", value: "89", within: "200us"),
+                Until(name: "display", value: "144", within: "200us"),
+                // 144 + 233 carries: the program starts again.
+                Until(name: "display", value: "0", within: "200us"),
+                Until(name: "display", value: "1", within: "200us"),
+            ],
+        ),
+        Script(
+            name: "count down from 3 and halt, entered with the switches",
+            steps: [
+                Set({ "prog": "1" }),
+                Set({ "addr_sw": "0", "data_sw": "0x53" }), // LDI 3
+                Pulse("write"),
+                Set({ "addr_sw": "1", "data_sw": "0xE0" }), // OUT
+                Pulse("write"),
+                Set({ "addr_sw": "2", "data_sw": "0x3F" }), // SUB 15
+                Pulse("write"),
+                Set({ "addr_sw": "3", "data_sw": "0x85" }), // JZ 5
+                Pulse("write"),
+                Set({ "addr_sw": "4", "data_sw": "0x61" }), // JMP 1
+                Pulse("write"),
+                Set({ "addr_sw": "5", "data_sw": "0xE0" }), // OUT
+                Pulse("write"),
+                Set({ "addr_sw": "6", "data_sw": "0xF0" }), // HLT
+                Pulse("write"),
+                Set({ "addr_sw": "15", "data_sw": "0x01" }), // 1
+                Pulse("write"),
+                Pulse("reset"),
+                Set({ "prog": "0" }),
+                Until(name: "display", value: "3", within: "100us"),
+                Until(name: "display", value: "2", within: "100us"),
+                Until(name: "display", value: "1", within: "100us"),
+                Until(name: "halted", value: "1", within: "100us"),
+                Expect({ "display": "0", "pc_value": "7" }),
+                Run("100us"),
+                Expect({ "display": "0", "halted": "1", "pc_value": "7" }),
+            ],
+        ),
+    ],
+)

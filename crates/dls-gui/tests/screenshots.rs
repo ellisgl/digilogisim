@@ -44,10 +44,11 @@ fn screenshots() {
         "alu.ron",
         "adder4.ron",
         "tunnel_bus.ron",
+        "sap1/computer.ron",
     ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
-        shoot(ex.trim_end_matches(".ron"), app, |_| {});
+        shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
     }
     // The Tests window with a failing test open.
     let mut app = EditorApp::for_tests();

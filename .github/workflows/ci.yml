@@ -24,7 +24,7 @@ jobs:
       - run: cargo test --workspace
       - name: Circuit tests
         shell: bash
-        run: cargo run -q -p dls-cli -- test examples/*.ron
+        run: cargo run -q -p dls-cli -- test examples/*.ron examples/*/*.ron
 
   lint:
     name: Format and clippy
