@@ -64,7 +64,7 @@ The foundation. No GUI.
 - [x] RAM, ROM and EEPROM with hex / binary image loading
 - [ ] Probes and waveform viewer
 - [ ] Breakpoints on signal conditions; step by clock edge
-- [ ] Test vectors / truth-table tests, runnable from the GUI and the CLI
+- [x] Test vectors / truth-table tests, runnable from the GUI and the CLI
 - [ ] Wire auto-routing
 
 **Done when:** [Ben Eater's 8-bit computer](https://eater.net/8bit) runs a program, with a test bench passing in CI.

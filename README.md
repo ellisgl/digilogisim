@@ -25,6 +25,9 @@ target/release/dls run examples/half_adder.ron --until 100ns \
     --set in_a=1 --set in_b=1@50ns --trace
 target/release/dls run examples/counter.ron --until 20us --vcd counter.vcd
 gtkwave counter.vcd
+
+# Run the tests stored in circuit files (exits with status 1 on a failure)
+target/release/dls test examples/*.ron
 ```
 
 See [`examples/`](examples) for more circuits, and `dls run --help` for all options.

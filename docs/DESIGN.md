@@ -209,6 +209,25 @@ Circuit(
 
 Parts may also carry a schematic position, `pos: (x, y)` in grid units, and `rotation: 0 | 90 | 180 | 270` (degrees clockwise). These are layout only: connectivity always comes from `pins`, so a file without positions still simulates, and the editor places such parts automatically. Format version 2 added these fields; version 1 files load unchanged.
 
+### Tests
+
+A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.
+
+```ron
+tests: [
+    Table(
+        name: "truth table",
+        inputs: ["a", "b", "cin"],
+        outputs: ["sum", "cout"],
+        rows: ["0 0 0 | 0 0", "0 1 1 | 0 1", "1 1 1 | 1 1"],
+    ),
+    Script(
+        name: "counts to 8",
+        steps: [Until(name: "led3", value: "1", within: "10us"), Expect({ "led0": "0" })],
+    ),
+],
+```
+
 Delays are written per part as `delay: "10ns"` or rise/fall `delay: "8ns/12ns"`, with optional `delay_mode: Transport`. Values use `0b...`, `0x...` or decimal, with `x` / `z` digits allowed in binary and hex.
 
 ## Plugins
