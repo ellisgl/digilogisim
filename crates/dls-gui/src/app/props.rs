@@ -78,6 +78,11 @@ fn type_label(kind: &PartKind) -> &'static str {
         PullDown { .. } => "Pull-down",
         Adder { .. } => "Adder",
         Register { .. } => "Register",
+        DFlipFlop { .. } => "D flip-flop",
+        TFlipFlop { .. } => "T flip-flop",
+        JkFlipFlop { .. } => "JK flip-flop",
+        DLatch => "D latch",
+        SrLatch => "SR latch",
         Led => "LED",
         Probe { .. } => "Probe",
     }
@@ -103,7 +108,14 @@ pub(super) fn width_mut(kind: &mut PartKind) -> Option<&mut u32> {
         | Adder { width }
         | Register { width, .. }
         | Probe { width } => Some(width),
-        Button | Clock { .. } | Led => None,
+        Button
+        | Clock { .. }
+        | Led
+        | DFlipFlop { .. }
+        | TFlipFlop { .. }
+        | JkFlipFlop { .. }
+        | DLatch
+        | SrLatch => None,
     }
 }
 
@@ -125,7 +137,11 @@ pub(super) fn inputs_mut(kind: &mut PartKind) -> Option<&mut usize> {
 fn kind_fields(kind: &PartKind) -> &'static [Field] {
     match kind {
         PartKind::Constant { .. } => &[Field::Value],
-        PartKind::Input { .. } | PartKind::Register { .. } => &[Field::Initial],
+        PartKind::Input { .. }
+        | PartKind::Register { .. }
+        | PartKind::DFlipFlop { .. }
+        | PartKind::TFlipFlop { .. }
+        | PartKind::JkFlipFlop { .. } => &[Field::Initial],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -136,9 +152,14 @@ fn get_text(kind: &PartKind, field: Field) -> String {
     let opt = |o: &Option<String>| o.clone().unwrap_or_default();
     match (kind, field) {
         (PartKind::Constant { value, .. }, Field::Value) => value.clone(),
-        (PartKind::Input { initial, .. } | PartKind::Register { initial, .. }, Field::Initial) => {
-            opt(initial)
-        }
+        (
+            PartKind::Input { initial, .. }
+            | PartKind::Register { initial, .. }
+            | PartKind::DFlipFlop { initial }
+            | PartKind::TFlipFlop { initial }
+            | PartKind::JkFlipFlop { initial },
+            Field::Initial,
+        ) => opt(initial),
         (PartKind::Clock { frequency, .. }, Field::Frequency) => opt(frequency),
         (PartKind::Clock { period, .. }, Field::Period) => opt(period),
         (PartKind::Clock { duty, .. }, Field::Duty) => duty.map(|d| d.to_string()).unwrap_or_default(),
@@ -160,9 +181,14 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             }
             *value = text.to_string();
         }
-        (PartKind::Input { initial, .. } | PartKind::Register { initial, .. }, Field::Initial) => {
-            *initial = opt()
-        }
+        (
+            PartKind::Input { initial, .. }
+            | PartKind::Register { initial, .. }
+            | PartKind::DFlipFlop { initial }
+            | PartKind::TFlipFlop { initial }
+            | PartKind::JkFlipFlop { initial },
+            Field::Initial,
+        ) => *initial = opt(),
         (PartKind::Clock { frequency, period, .. }, Field::Frequency) => {
             *frequency = opt();
             if frequency.is_some() {

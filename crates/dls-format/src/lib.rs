@@ -207,6 +207,26 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
+    DFlipFlop {
+        /// Power-on state, `"0"` or `"1"`; default `X`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// Rising-edge T (toggle) flip-flop with asynchronous `set` / `reset`.
+    TFlipFlop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// Rising-edge JK flip-flop with asynchronous `set` / `reset`.
+    JkFlipFlop {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// Transparent D latch.
+    DLatch,
+    /// Set-reset latch.
+    SrLatch,
     /// A 1-bit LED.
     Led,
     /// Shows a net's value.
@@ -361,6 +381,19 @@ fn parse_value(text: &str, width: u32) -> Result<Value, String> {
     Value::parse(text, width).map_err(|e| e.to_string())
 }
 
+fn flip_flop(
+    kind: parts::FlipFlopKind,
+    initial: &Option<String>,
+) -> Result<Box<dyn dls_core::Component>, String> {
+    let initial = match initial.as_deref().map(str::trim) {
+        None => None,
+        Some("0") => Some(false),
+        Some("1") => Some(true),
+        Some(other) => return Err(format!("initial state must be \"0\" or \"1\", not {other:?}")),
+    };
+    Ok(Box::new(parts::FlipFlop::new(kind, initial)))
+}
+
 impl PartKind {
     /// Creates the simulation component for this part kind, or explains
     /// why the parameters are invalid.
@@ -416,6 +449,11 @@ fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> 
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
         PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
         PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),
+        PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
+        PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
+        PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,
+        PartKind::DLatch => Box::new(parts::Latch::new(parts::LatchKind::D)),
+        PartKind::SrLatch => Box::new(parts::Latch::new(parts::LatchKind::Sr)),
         PartKind::Register { width, ref initial } => {
             let width = check_width(width)?;
             let init = initial.as_deref().map(|t| parse_value(t, width)).transpose()?;

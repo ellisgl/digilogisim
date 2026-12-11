@@ -102,6 +102,28 @@ pub(super) const PALETTE: &[(&str, &[PaletteItem])] = &[
         ],
     ),
     (
+        "Flip-flops & latches",
+        &[
+            PaletteItem {
+                label: "D flip-flop",
+                kind: || PartKind::DFlipFlop { initial: Some("0".into()) },
+                help: "q takes d on each rising clock edge; set / reset act at once",
+            },
+            PaletteItem {
+                label: "T flip-flop",
+                kind: || PartKind::TFlipFlop { initial: Some("0".into()) },
+                help: "q toggles on each rising clock edge while t is 1",
+            },
+            PaletteItem {
+                label: "JK flip-flop",
+                kind: || PartKind::JkFlipFlop { initial: Some("0".into()) },
+                help: "jk: 00 hold, 01 reset, 10 set, 11 toggle, on rising clock edges",
+            },
+            PaletteItem { label: "D latch", kind: || PartKind::DLatch, help: "q follows d while en is 1" },
+            PaletteItem { label: "SR latch", kind: || PartKind::SrLatch, help: "s sets q, r resets it" },
+        ],
+    ),
+    (
         "Outputs",
         &[
             PaletteItem { label: "LED", kind: || PartKind::Led, help: "1-bit LED" },

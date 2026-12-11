@@ -143,3 +143,23 @@ fn helpful_errors() {
         assert!(err.contains(expected), "expected {expected:?} in: {err}");
     }
 }
+
+#[test]
+fn flip_flops_load_and_check_their_initial_state() {
+    let text = r#"Circuit(
+        format_version: 2,
+        name: "ff",
+        nets: {},
+        parts: {
+            "a": (kind: DFlipFlop(initial: "1")),
+            "b": (kind: JkFlipFlop()),
+            "c": (kind: TFlipFlop()),
+            "d": (kind: DLatch),
+            "e": (kind: SrLatch),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    file.build().unwrap();
+    let bad = PartKind::DFlipFlop { initial: Some("2".into()) };
+    assert!(bad.instantiate().err().unwrap().contains("\"0\" or \"1\""));
+}

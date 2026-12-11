@@ -1,0 +1,20 @@
+// A 4-bit ripple counter: each T flip-flop toggles on the rising edge of
+// the previous stage's inverted output, so q3..q0 count up in binary.
+Circuit(
+    format_version: 2,
+    name: "ripple_counter",
+    description: "4-bit ripple counter from T flip-flops",
+    nets: { "clk": 1, "high": 1, "q0": 1, "q1": 1, "q2": 1, "q3": 1, "n0": 1, "n1": 1, "n2": 1 },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "high": (kind: Constant(value: "1"), pins: { "out": "high" }),
+        "t0": (kind: TFlipFlop(initial: "0"), pins: { "t": "high", "clk": "clk", "q": "q0", "nq": "n0" }),
+        "t1": (kind: TFlipFlop(initial: "0"), pins: { "t": "high", "clk": "n0", "q": "q1", "nq": "n1" }),
+        "t2": (kind: TFlipFlop(initial: "0"), pins: { "t": "high", "clk": "n1", "q": "q2", "nq": "n2" }),
+        "t3": (kind: TFlipFlop(initial: "0"), pins: { "t": "high", "clk": "n2", "q": "q3" }),
+        "led0": (kind: Led, pins: { "in": "q0" }),
+        "led1": (kind: Led, pins: { "in": "q1" }),
+        "led2": (kind: Led, pins: { "in": "q2" }),
+        "led3": (kind: Led, pins: { "in": "q3" }),
+    },
+)

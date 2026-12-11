@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec
 
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
-use crate::symbol::{GridPos, Placed};
+use crate::symbol::{GridPos, Placed, Side};
 use crate::theme::Palette;
 
 /// Maps grid coordinates to screen pixels.
@@ -310,16 +310,6 @@ impl Scene<'_> {
         let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
         match kind {
             PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, p.text),
-            PartKind::Register { .. } => {
-                self.label(painter, center, "REG", Align2::CENTER_CENTER, 0.9, p.text);
-                // Clock triangle at the clk pin.
-                if let Some(clk) = placed.symbol.pin("clk") {
-                    let local_clk = local.unrotate(clk.offset);
-                    let tri = [(0.0, local_clk.1 - 0.4), (0.5, local_clk.1), (0.0, local_clk.1 + 0.4)];
-                    let pts: Vec<Pos2> = tri.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
-                    painter.add(Shape::line(pts, stroke));
-                }
-            }
             PartKind::Clock { .. } => {
                 let wave = [(0.6, 1.4), (1.1, 1.4), (1.1, 0.6), (1.9, 0.6), (1.9, 1.4), (2.4, 1.4)];
                 let pts: Vec<Pos2> =
@@ -386,7 +376,25 @@ impl Scene<'_> {
                 painter
                     .line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
             }
-            _ => {}
+            _ => {
+                if let Some(text) = face_text(kind) {
+                    self.label(painter, center, text, Align2::CENTER_CENTER, 0.8, p.text);
+                }
+            }
+        }
+        // Clock inputs on box parts get the edge-triggered triangle.
+        if has_pin_labels(kind)
+            && let Some(clk) = placed.symbol.pin("clk")
+        {
+            let (cx, cy) = local.unrotate(clk.offset);
+            let tri: Vec<Pos2> = match clk.side.rotated(4 - placed.symbol.quarters) {
+                Side::Bottom => vec![(cx - 0.4, cy), (cx, cy - 0.5), (cx + 0.4, cy)],
+                _ => vec![(cx, cy - 0.4), (cx + 0.5, cy), (cx, cy + 0.4)],
+            }
+            .into_iter()
+            .map(|(x, y)| local.to_screen(x, y))
+            .collect();
+            painter.add(Shape::line(tri, stroke));
         }
         // Part name above the body.
         if self.view.scale >= 7.0 {
@@ -415,14 +423,13 @@ impl Scene<'_> {
                 painter.circle_stroke(at, r, Stroke::new(1.0, p.body_stroke));
             }
             // Pin labels on box parts, when zoomed in enough to read.
-            let boxed = matches!(entry.kind, PartKind::Adder { .. } | PartKind::Register { .. });
-            if boxed && self.view.scale >= 10.0 && pin.name != "clk" {
+            if has_pin_labels(&entry.kind) && self.view.scale >= 10.0 && pin.name != "clk" {
                 let inward = -vec2(pin.side.normal().x as f32, pin.side.normal().y as f32);
                 let align = match pin.side {
-                    crate::symbol::Side::Left => Align2::LEFT_CENTER,
-                    crate::symbol::Side::Right => Align2::RIGHT_CENTER,
-                    crate::symbol::Side::Top => Align2::CENTER_TOP,
-                    crate::symbol::Side::Bottom => Align2::CENTER_BOTTOM,
+                    Side::Left => Align2::LEFT_CENTER,
+                    Side::Right => Align2::RIGHT_CENTER,
+                    Side::Top => Align2::CENTER_TOP,
+                    Side::Bottom => Align2::CENTER_BOTTOM,
                 };
                 self.label(
                     painter,
@@ -546,6 +553,44 @@ fn or_outline(w: f32, h: f32) -> Vec<(f32, f32)> {
     pts.extend(quad_curve((0.0, h), (h * 0.08 + w * 0.12, h / 2.0), (0.0, 0.0)).into_iter().skip(1));
     pts.pop(); // closed_line closes it
     pts
+}
+
+/// Text in the middle of box-shaped parts without a drawn face.
+fn face_text(kind: &PartKind) -> Option<&'static str> {
+    Some(match kind {
+        PartKind::Register { .. } => "REG",
+        PartKind::DFlipFlop { .. } => "DFF",
+        PartKind::TFlipFlop { .. } => "TFF",
+        PartKind::JkFlipFlop { .. } => "JKFF",
+        PartKind::DLatch => "D LATCH",
+        PartKind::SrLatch => "SR",
+        _ => return None,
+    })
+}
+
+/// True for box-shaped parts whose pins need names: everything except
+/// gates, buffers and single-pin sources and indicators.
+fn has_pin_labels(kind: &PartKind) -> bool {
+    !matches!(
+        kind,
+        PartKind::And { .. }
+            | PartKind::Or { .. }
+            | PartKind::Xor { .. }
+            | PartKind::Nand { .. }
+            | PartKind::Nor { .. }
+            | PartKind::Xnor { .. }
+            | PartKind::Not { .. }
+            | PartKind::Buffer { .. }
+            | PartKind::TriState { .. }
+            | PartKind::Constant { .. }
+            | PartKind::Input { .. }
+            | PartKind::Button
+            | PartKind::Clock { .. }
+            | PartKind::PullUp { .. }
+            | PartKind::PullDown { .. }
+            | PartKind::Led
+            | PartKind::Probe { .. }
+    )
 }
 
 #[cfg(test)]

@@ -48,6 +48,8 @@ fn drag(h: &mut Harness<'_, EditorApp>, from: Pos2, to: Pos2) {
 
 /// Places a part from the palette with its center at grid (x, y).
 fn place(h: &mut Harness<'_, EditorApp>, label: &str, x: i32, y: i32) {
+    h.get_by_label(label).scroll_to_me();
+    h.run();
     h.get_by_label(label).click();
     h.run();
     let at = screen(h, x, y);
@@ -122,6 +124,8 @@ fn keyboard_place_and_cycle_selection() {
     h.get_by_label("NOT").click();
     h.run();
     h.key_press(Key::Enter);
+    h.run();
+    h.get_by_label("LED").scroll_to_me();
     h.run();
     h.get_by_label("LED").click();
     h.run();

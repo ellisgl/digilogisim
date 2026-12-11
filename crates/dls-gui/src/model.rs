@@ -51,6 +51,11 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::PullDown { .. } => "pulldown",
         PartKind::Adder { .. } => "adder",
         PartKind::Register { .. } => "reg",
+        PartKind::DFlipFlop { .. } => "dff",
+        PartKind::TFlipFlop { .. } => "tff",
+        PartKind::JkFlipFlop { .. } => "jkff",
+        PartKind::DLatch => "dlatch",
+        PartKind::SrLatch => "srlatch",
         PartKind::Led => "led",
         PartKind::Probe { .. } => "probe",
     }

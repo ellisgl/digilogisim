@@ -127,7 +127,7 @@ fn body_width(kind: &PartKind) -> i32 {
 
 /// Pins that go on the bottom edge rather than the sides.
 fn is_bottom_pin(name: &str) -> bool {
-    matches!(name, "en" | "cin")
+    matches!(name, "en" | "cin" | "set" | "reset")
 }
 
 /// Rotates `p` within a `w` x `h` box by `quarters` clockwise turns,
