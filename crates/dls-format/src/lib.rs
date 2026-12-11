@@ -172,6 +172,9 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// A momentary push button (1 bit, `1` while pressed). Simulates like an
+    /// `Input`; the editor makes it momentary.
+    Button,
     /// Give exactly one of `frequency` (`"1MHz"`) or `period` (`"1us"`).
     Clock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -203,6 +206,13 @@ pub enum PartKind {
         /// Power-on value; default `X`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
+    },
+    /// A 1-bit LED.
+    Led,
+    /// Shows a net's value.
+    Probe {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
     },
 }
 
@@ -390,6 +400,9 @@ fn instantiate(kind: &PartKind) -> Result<Box<dyn dls_core::Component>, String> 
                 None => parts::Clock::with_duty(period, duty)?,
             })
         }
+        PartKind::Button => Box::new(parts::Input::new(Value::zero(1))),
+        PartKind::Led => Box::new(parts::Indicator::led()),
+        PartKind::Probe { width } => Box::new(parts::Indicator::probe(check_width(width)?)),
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
         PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
         PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),

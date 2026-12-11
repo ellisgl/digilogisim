@@ -1,8 +1,8 @@
 //! Digilogisim built-in parts.
 //!
-//! M0 provides the basic set: logic gates, buffers, tri-state buffers,
-//! constants, external inputs, clocks, pull resistors, an adder and a
-//! register. Pin names are listed on each part.
+//! The basic set: logic gates, buffers, tri-state buffers, constants,
+//! external inputs, clocks, pull resistors, an adder, a register, and LED /
+//! probe indicators. Pin names are listed on each part.
 
 use std::borrow::Cow;
 
@@ -373,6 +373,42 @@ impl Component for Pull {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         ctx.drive_after(0, self.value.clone(), 0);
     }
+}
+
+// ---- Indicators ----------------------------------------------------------
+
+/// Shows the value of a net: an LED (1 bit) or a value probe (any width).
+/// It only reads its input; front ends display the net's value.
+/// Pin: `in`.
+pub struct Indicator {
+    width: u32,
+    led: bool,
+}
+
+impl Indicator {
+    /// A 1-bit LED.
+    pub fn led() -> Indicator {
+        Indicator { width: 1, led: true }
+    }
+
+    /// A value probe of any width.
+    pub fn probe(width: u32) -> Indicator {
+        Indicator { width, led: false }
+    }
+}
+
+impl Component for Indicator {
+    fn type_name(&self) -> &'static str {
+        if self.led { "led" } else { "probe" }
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![PinSpec::input("in", self.width)]
+    }
+
+    fn init(&mut self, _ctx: &mut EvalContext<'_>) {}
+
+    fn evaluate(&mut self, _ctx: &mut EvalContext<'_>) {}
 }
 
 // ---- Arithmetic ----------------------------------------------------------

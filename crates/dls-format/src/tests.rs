@@ -99,6 +99,22 @@ fn layout_fields() {
 }
 
 #[test]
+fn indicator_and_button_parts() {
+    let text = r#"Circuit(format_version: 2, name: "t", nets: { "a": 1, "b": 4 }, parts: {
+        "btn": (kind: Button, pins: { "out": "a" }),
+        "led": (kind: Led, pins: { "in": "a" }),
+        "probe": (kind: Probe(width: 4), pins: { "in": "b" }),
+    })"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let mut sim = Simulator::new(file.build().unwrap());
+    let btn = sim.part("btn").unwrap();
+    sim.set_input(btn, dls_core::Value::from_u64(1, 1)).unwrap();
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(sim.net("a").unwrap()).to_u64(), Some(1));
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+}
+
+#[test]
 fn version_checks() {
     let newer = minimal("").replace("format_version: 1", "format_version: 99");
     assert!(load_err(&newer).contains("newer than this build"), "{}", load_err(&newer));
