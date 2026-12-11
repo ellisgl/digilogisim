@@ -1,0 +1,397 @@
+//! Engine behavior tests, using real parts.
+
+use super::*;
+use dls_core::analysis::combinational_loops;
+use dls_core::{
+    Circuit, DelayMode, Diagnostic, NetId, NullObserver, Observer, SimError, Simulator, US, VcdWriter,
+};
+
+/// Records every change on watched nets.
+#[derive(Default)]
+struct Recorder(Vec<(Time, NetId, String)>);
+
+impl Observer for Recorder {
+    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
+        self.0.push((time, net, value.to_string()));
+    }
+}
+
+impl Recorder {
+    fn changes(&self, net: NetId) -> Vec<(Time, &str)> {
+        self.0.iter().filter(|c| c.1 == net).map(|c| (c.0, c.2.as_str())).collect()
+    }
+}
+
+fn bit(b: bool) -> Value {
+    Value::bit(Logic::from(b))
+}
+
+/// `in` -> inverter -> `out`, with a given delay.
+fn inverter(delay: Delay) -> Simulator {
+    let mut c = Circuit::new("inv");
+    let a = c.add_net("a", 1).unwrap();
+    let y = c.add_net("y", 1).unwrap();
+    c.add_part("in", Box::new(Input::new(bit(false))), &[("out", a)]).unwrap();
+    let inv = c.add_part("inv", Box::new(Not::new(1)), &[("in", a), ("out", y)]).unwrap();
+    c.set_delay(inv, delay);
+    let mut sim = Simulator::new(c);
+    let y = sim.net("y").unwrap();
+    sim.watch(y);
+    sim
+}
+
+#[test]
+fn inverter_output_changes_after_its_delay() {
+    let mut sim = inverter(Delay::uniform(10 * NS));
+    let y = sim.net("y").unwrap();
+    assert_eq!(sim.value(y), &Value::x(1), "outputs start unknown");
+    let mut rec = Recorder::default();
+    sim.run_until(100 * NS, &mut rec).unwrap();
+    assert_eq!(rec.changes(y), vec![(10 * NS, "1")]);
+}
+
+#[test]
+fn rise_and_fall_delays_differ() {
+    let mut sim = inverter(Delay { rise: 5 * NS, fall: 20 * NS, mode: DelayMode::Inertial });
+    let (input, y) = (sim.part("in").unwrap(), sim.net("y").unwrap());
+    sim.schedule_input(input, bit(true), 100 * NS).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_until(200 * NS, &mut rec).unwrap();
+    assert_eq!(rec.changes(y), vec![(5 * NS, "1"), (120 * NS, "0")]);
+}
+
+/// A 3ns pulse into a 10ns gate.
+fn short_pulse(mode: DelayMode) -> Vec<(Time, String)> {
+    let mut sim = inverter(Delay { rise: 10 * NS, fall: 10 * NS, mode });
+    let (input, y) = (sim.part("in").unwrap(), sim.net("y").unwrap());
+    sim.schedule_input(input, bit(true), 100 * NS).unwrap();
+    sim.schedule_input(input, bit(false), 103 * NS).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_until(200 * NS, &mut rec).unwrap();
+    rec.changes(y).into_iter().map(|(t, v)| (t, v.to_string())).collect()
+}
+
+#[test]
+fn inertial_delay_swallows_short_pulses() {
+    assert_eq!(short_pulse(DelayMode::Inertial), vec![(10 * NS, "1".to_string())]);
+}
+
+#[test]
+fn transport_delay_passes_short_pulses() {
+    assert_eq!(
+        short_pulse(DelayMode::Transport),
+        vec![(10 * NS, "1".into()), (110 * NS, "0".into()), (113 * NS, "1".into())]
+    );
+}
+
+#[test]
+fn unconnected_input_reads_z_and_gives_x() {
+    let mut c = Circuit::new("t");
+    let a = c.add_net("a", 1).unwrap();
+    let y = c.add_net("y", 1).unwrap();
+    c.add_part("in", Box::new(Input::new(bit(true))), &[("out", a)]).unwrap();
+    c.add_part("g", Box::new(Gate::new(GateOp::And, 2, 1)), &[("in0", a), ("out", y)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(sim.net("y").unwrap()), &Value::x(1));
+}
+
+/// Two tri-state buffers driving one 4-bit bus, optionally with a pull-up.
+fn bus(pull_up: bool) -> Simulator {
+    let mut c = Circuit::new("bus");
+    let bus = c.add_net("bus", 4).unwrap();
+    for (name, value) in [("a", 0x5), ("b", 0xA)] {
+        let data = c.add_net(format!("{name}_data"), 4).unwrap();
+        let en = c.add_net(format!("{name}_en"), 1).unwrap();
+        c.add_part(
+            format!("{name}_val"),
+            Box::new(Constant::new(Value::from_u64(4, value))),
+            &[("out", data)],
+        )
+        .unwrap();
+        c.add_part(format!("{name}_oe"), Box::new(Input::new(bit(false))), &[("out", en)]).unwrap();
+        c.add_part(
+            format!("{name}_buf"),
+            Box::new(TriState::new(4)),
+            &[("in", data), ("en", en), ("out", bus)],
+        )
+        .unwrap();
+    }
+    if pull_up {
+        c.add_part("pull", Box::new(Pull::up(4)), &[("out", bus)]).unwrap();
+    }
+    Simulator::new(c)
+}
+
+#[test]
+fn tristate_bus_resolution_and_contention() {
+    let mut sim = bus(false);
+    let net = sim.net("bus").unwrap();
+    let (a, b) = (sim.part("a_oe").unwrap(), sim.part("b_oe").unwrap());
+
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net), &Value::z(4), "nobody driving");
+
+    sim.set_input(a, bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net).to_u64(), Some(0x5));
+    assert!(sim.diagnostics().is_empty());
+
+    sim.set_input(b, bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net), &Value::x(4), "0101 vs 1010 fight on every bit");
+    assert!(matches!(sim.diagnostics(), [Diagnostic::Contention { net, .. }] if net == "bus"));
+
+    sim.set_input(a, bit(false)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net).to_u64(), Some(0xA));
+}
+
+#[test]
+fn pull_up_fills_undriven_bus() {
+    let mut sim = bus(true);
+    let net = sim.net("bus").unwrap();
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net).to_u64(), Some(0xF));
+    sim.set_input(sim.part("b_oe").unwrap(), bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(net).to_u64(), Some(0xA), "strong driver beats the pull-up");
+}
+
+#[test]
+fn clock_period_duty_and_phase() {
+    let mut c = Circuit::new("clk");
+    let n = c.add_net("clk", 1).unwrap();
+    c.add_part("clk", Box::new(Clock::new(100 * NS, 0.25, 50 * NS).unwrap()), &[("out", n)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.watch(n);
+    let mut rec = Recorder::default();
+    sim.run_until(300 * NS, &mut rec).unwrap();
+    assert_eq!(
+        rec.changes(n),
+        vec![
+            (0, "0"),
+            (50 * NS, "1"),
+            (75 * NS, "0"),
+            (150 * NS, "1"),
+            (175 * NS, "0"),
+            (250 * NS, "1"),
+            (275 * NS, "0"),
+        ]
+    );
+}
+
+/// Adds a free-running `width`-bit counter clocked by `clk` to `c`.
+fn add_counter(c: &mut Circuit, prefix: &str, clk: NetId, width: u32) -> NetId {
+    let count = c.add_net(format!("{prefix}count"), width).unwrap();
+    let next = c.add_net(format!("{prefix}next"), width).unwrap();
+    let one = c.add_net(format!("{prefix}one"), width).unwrap();
+    c.add_part(format!("{prefix}k1"), Box::new(Constant::new(Value::from_u64(width, 1))), &[("out", one)])
+        .unwrap();
+    c.add_part(
+        format!("{prefix}add"),
+        Box::new(Adder::new(width)),
+        &[("a", count), ("b", one), ("sum", next)],
+    )
+    .unwrap();
+    c.add_part(
+        format!("{prefix}reg"),
+        Box::new(Register::new(width, Some(Value::zero(width)))),
+        &[("d", next), ("clk", clk), ("q", count)],
+    )
+    .unwrap();
+    count
+}
+
+#[test]
+fn counter_counts_and_wraps() {
+    let mut c = Circuit::new("counter");
+    let clk = c.add_net("clk", 1).unwrap();
+    c.add_part("clk", Box::new(Clock::with_period(US)), &[("out", clk)]).unwrap();
+    let count = add_counter(&mut c, "", clk, 4);
+    let mut sim = Simulator::new(c);
+    assert!(combinational_loops(&sim).is_empty(), "the register breaks the loop");
+    // Rising edges at 0.5us, 1.5us, ...: 20 edges by 20us.
+    sim.run_until(20 * US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(count).to_u64(), Some(20 % 16));
+}
+
+#[test]
+fn independent_clock_domains() {
+    let mut c = Circuit::new("domains");
+    let slow = c.add_net("slow_clk", 1).unwrap();
+    let fast = c.add_net("fast_clk", 1).unwrap();
+    c.add_part("slow", Box::new(Clock::with_period(US)), &[("out", slow)]).unwrap();
+    // 3 MHz-ish with an odd period that does not divide 1us.
+    c.add_part("fast", Box::new(Clock::with_period(333_333)), &[("out", fast)]).unwrap();
+    let slow_count = add_counter(&mut c, "slow_", slow, 16);
+    let fast_count = add_counter(&mut c, "fast_", fast, 16);
+    let mut sim = Simulator::new(c);
+    sim.run_until(100 * US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(slow_count).to_u64(), Some(100));
+    // Edges at 166_666 + k * 333_333 <= 100us  ->  k = 0..=299
+    assert_eq!(sim.value(fast_count).to_u64(), Some(300));
+}
+
+/// A ring oscillator: a NAND gate (enabled by input `start`) followed by
+/// `inverters` inverters (an even number), each with `delay`. It settles
+/// while `start` is 0 and oscillates once `start` is 1.
+fn ring(inverters: usize, delay: Time) -> Circuit {
+    let mut c = Circuit::new("ring");
+    let start = c.add_net("start", 1).unwrap();
+    c.add_part("s", Box::new(Input::new(bit(false))), &[("out", start)]).unwrap();
+    let nets: Vec<NetId> = (0..=inverters).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+    let g = c
+        .add_part(
+            "nand",
+            Box::new(Gate::new(GateOp::Nand, 2, 1)),
+            &[("in0", nets[inverters]), ("in1", start), ("out", nets[0])],
+        )
+        .unwrap();
+    c.set_delay(g, Delay::uniform(delay));
+    for i in 0..inverters {
+        let p = c
+            .add_part(format!("inv{i}"), Box::new(Not::new(1)), &[("in", nets[i]), ("out", nets[i + 1])])
+            .unwrap();
+        c.set_delay(p, Delay::uniform(delay));
+    }
+    c
+}
+
+#[test]
+fn zero_delay_ring_hits_delta_limit() {
+    // Start the ring from a known value: inv0's input is X otherwise.
+    let mut c = Circuit::new("ring0");
+    let a = c.add_net("a", 1).unwrap();
+    let y = c.add_net("y", 1).unwrap();
+    let start = c.add_net("start", 1).unwrap();
+    c.add_part("s", Box::new(Input::new(bit(false))), &[("out", start)]).unwrap();
+    // y = NOT(a AND start)... with start=1, y = NOT a, and a = y: a zero-delay loop.
+    let g = c
+        .add_part("nand", Box::new(Gate::new(GateOp::Nand, 2, 1)), &[("in0", a), ("in1", start), ("out", y)])
+        .unwrap();
+    c.set_delay(g, Delay::ZERO);
+    let b = c.add_part("buf", Box::new(Buffer::new(1)), &[("in", y), ("out", a)]).unwrap();
+    c.set_delay(b, Delay::ZERO);
+    let mut sim = Simulator::new(c);
+    assert_eq!(combinational_loops(&sim).len(), 1);
+    sim.run_until(US, &mut NullObserver).expect("stable while start = 0");
+    sim.set_input(sim.part("s").unwrap(), bit(true)).unwrap();
+    let err = sim.run_for(US, &mut NullObserver).unwrap_err();
+    assert!(matches!(err, SimError::DeltaLimit { .. }), "{err}");
+}
+
+#[test]
+fn delayed_ring_hits_oscillation_limit_unless_disabled() {
+    let start = |sim: &mut Simulator| {
+        sim.run_until(US, &mut NullObserver).expect("settles while disabled");
+        sim.set_input(sim.part("s").unwrap(), bit(true)).unwrap();
+    };
+    let mut sim = Simulator::new(ring(2, NS));
+    let loops = combinational_loops(&sim);
+    assert_eq!(loops.len(), 1);
+    assert_eq!(loops[0].len(), 3);
+    start(&mut sim);
+    let err = sim.run_for(dls_core::SEC, &mut NullObserver).unwrap_err();
+    assert!(matches!(err, SimError::Oscillation { .. }), "{err}");
+
+    let mut sim = Simulator::new(ring(2, NS));
+    sim.config_mut().oscillation_limit = None;
+    start(&mut sim);
+    let n0 = sim.net("n0").unwrap();
+    sim.watch(n0);
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    // Period is 2 * 3 gates * 1ns = 6ns, so about 333 changes in 1us.
+    assert!((330..=334).contains(&rec.changes(n0).len()), "{}", rec.changes(n0).len());
+}
+
+#[test]
+fn nand_latch_is_a_loop_but_stable() {
+    // Cross-coupled NAND SR latch with active-low set / reset.
+    let mut c = Circuit::new("latch");
+    let (s, r, q, qn) = (
+        c.add_net("s_n", 1).unwrap(),
+        c.add_net("r_n", 1).unwrap(),
+        c.add_net("q", 1).unwrap(),
+        c.add_net("q_n", 1).unwrap(),
+    );
+    c.add_part("set", Box::new(Input::new(bit(true))), &[("out", s)]).unwrap();
+    c.add_part("reset", Box::new(Input::new(bit(false))), &[("out", r)]).unwrap();
+    c.add_part("n1", Box::new(Gate::new(GateOp::Nand, 2, 1)), &[("in0", s), ("in1", qn), ("out", q)])
+        .unwrap();
+    c.add_part("n2", Box::new(Gate::new(GateOp::Nand, 2, 1)), &[("in0", r), ("in1", q), ("out", qn)])
+        .unwrap();
+    let mut sim = Simulator::new(c);
+    assert_eq!(combinational_loops(&sim).len(), 1, "reported as a warning");
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(q).to_u64(), Some(0), "reset");
+    // Release reset: latch holds.
+    sim.set_input(sim.part("reset").unwrap(), bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(q).to_u64(), Some(0), "holds");
+    // Pulse set.
+    let now = sim.now();
+    let set = sim.part("set").unwrap();
+    sim.schedule_input(set, bit(false), now + 100 * NS).unwrap();
+    sim.schedule_input(set, bit(true), now + 200 * NS).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(q).to_u64(), Some(1), "set and held");
+}
+
+#[test]
+fn adder_2048_bits() {
+    let w = 2048;
+    let mut c = Circuit::new("wide");
+    let (a, b, s, co) = (
+        c.add_net("a", w).unwrap(),
+        c.add_net("b", w).unwrap(),
+        c.add_net("s", w).unwrap(),
+        c.add_net("co", 1).unwrap(),
+    );
+    c.add_part("ia", Box::new(Input::new(Value::ones(w))), &[("out", a)]).unwrap();
+    c.add_part("ib", Box::new(Input::new(Value::from_u64(w, 1))), &[("out", b)]).unwrap();
+    c.add_part("add", Box::new(Adder::new(w)), &[("a", a), ("b", b), ("sum", s), ("cout", co)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(s), &Value::zero(w));
+    assert_eq!(sim.value(co).get(0), Logic::One);
+}
+
+#[test]
+fn input_errors() {
+    let mut sim = inverter(Delay::ZERO);
+    let inv = sim.part("inv").unwrap();
+    assert!(matches!(sim.set_input(inv, bit(true)), Err(SimError::NotAnInput { .. })));
+    let input = sim.part("in").unwrap();
+    assert!(matches!(sim.set_input(input, Value::zero(2)), Err(SimError::InputWidth { .. })));
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert!(matches!(sim.schedule_input(input, bit(true), 0), Err(SimError::InPast { .. })));
+}
+
+#[test]
+fn vcd_output() {
+    let mut sim = inverter(Delay::uniform(10 * NS));
+    let nets: Vec<NetId> = sim.nets().collect();
+    let mut vcd = VcdWriter::new(Vec::new(), &mut sim, &nets).unwrap();
+    sim.run_until(50 * NS, &mut vcd).unwrap();
+    let text = String::from_utf8(vcd.finish(50 * NS).unwrap()).unwrap();
+    let expected = "\
+$timescale 1ps $end
+$scope module inv $end
+$var wire 1 ! a $end
+$var wire 1 \" y $end
+$upscope $end
+$enddefinitions $end
+#0
+$dumpvars
+x!
+x\"
+$end
+0!
+#10000
+1\"
+#50000
+";
+    assert!(text.ends_with(expected), "got:\n{text}");
+}

@@ -1,0 +1,10 @@
+[package]
+name = "dls-parts"
+description = "Digilogisim built-in parts library"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+
