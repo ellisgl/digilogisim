@@ -1,12 +1,16 @@
 //! Digilogisim built-in parts.
 //!
-//! The basic set: logic gates, buffers, tri-state buffers, constants,
-//! external inputs, clocks, pull resistors, an adder, a register, and LED /
-//! probe indicators. Pin names are listed on each part.
+//! Logic gates, buffers, tri-state buffers, constants, external inputs,
+//! clocks, pull resistors, an adder, a register, flip-flops and latches,
+//! and LED / probe indicators. Pin names are listed on each part.
 
 use std::borrow::Cow;
 
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+
+mod flipflop;
+
+pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 
 /// Default propagation delay for logic, roughly a 74LS gate.
 pub const GATE_DELAY: Time = 10 * NS;
@@ -513,5 +517,7 @@ impl Component for Register {
     }
 }
 
+#[cfg(test)]
+mod bench;
 #[cfg(test)]
 mod tests;
