@@ -431,48 +431,7 @@ fn auto_place(file: &mut CircuitFile) {
         .max()
         .map_or(0, |b| b + 4);
 
-    // Which nets each part drives and reads.
-    let mut drives: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    let mut reads: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for name in &unplaced {
-        let e = &file.parts[name];
-        let Ok(component) = e.kind.instantiate() else { continue };
-        let pins = component.pins();
-        // Registers end a column chain; pure sources (no inputs) start one.
-        let breaks_flow = component.is_sequential() && pins.iter().any(|p| p.is_input());
-        for spec in pins {
-            let Some(net) = e.pins.get(spec.name.as_ref()) else { continue };
-            if spec.is_output() && !breaks_flow {
-                drives.entry(net.as_str()).or_default().push(name.as_str());
-            }
-            if spec.is_input() {
-                reads.entry(name.as_str()).or_default().push(net.as_str());
-            }
-        }
-    }
-    // Longest path, by repeated relaxation (bounded, so loops terminate).
-    let mut level: BTreeMap<&str, usize> = unplaced.iter().map(|n| (n.as_str(), 0)).collect();
-    for _ in 0..unplaced.len() {
-        let mut changed = false;
-        for name in &unplaced {
-            let mut best = 0;
-            for net in reads.get(name.as_str()).into_iter().flatten() {
-                for driver in drives.get(net).into_iter().flatten() {
-                    if *driver != name.as_str() {
-                        best = best.max(level[driver] + 1);
-                    }
-                }
-            }
-            let best = best.min(unplaced.len());
-            if best > level[name.as_str()] {
-                level.insert(name.as_str(), best);
-                changed = true;
-            }
-        }
-        if !changed {
-            break;
-        }
-    }
+    let level = flow_levels(file, &unplaced);
     let columns = level.values().copied().max().unwrap_or(0) + 1;
     let mut x = 0;
     for col in 0..columns {
@@ -488,6 +447,88 @@ fn auto_place(file: &mut CircuitFile) {
         }
         x += width + 8;
     }
+}
+
+/// A column for each part, by signal flow: a part sits right of every part
+/// that drives one of its inputs, except where that would close a loop;
+/// those connections become feedback wires. Loops are broken at
+/// sequential parts (registers, flip-flops) where possible, since that is
+/// where feedback really is.
+fn flow_levels<'a>(file: &CircuitFile, parts: &'a [String]) -> BTreeMap<&'a str, usize> {
+    let n = parts.len();
+    // Drivers and readers of each net, and which parts end a combinational
+    // path (sequential parts that have inputs; pure sources start one).
+    let mut drivers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut readers: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut sequential = vec![false; n];
+    for (i, name) in parts.iter().enumerate() {
+        let e = &file.parts[name];
+        let Ok(component) = e.kind.instantiate() else { continue };
+        let pins = component.pins();
+        sequential[i] = component.is_sequential() && pins.iter().any(|p| p.is_input());
+        for spec in pins {
+            let Some(net) = e.pins.get(spec.name.as_ref()) else { continue };
+            if spec.is_output() {
+                drivers.entry(net.as_str()).or_default().push(i);
+            }
+            if spec.is_input() {
+                readers.entry(net.as_str()).or_default().push(i);
+            }
+        }
+    }
+    let mut edges: Vec<(usize, usize)> = Vec::new();
+    for (net, ds) in &drivers {
+        for &d in ds {
+            for &r in readers.get(net).into_iter().flatten() {
+                if r != d {
+                    edges.push((d, r));
+                }
+            }
+        }
+    }
+    edges.sort_unstable();
+    edges.dedup();
+
+    // Combinational edges first, then the others, each kept unless it
+    // would close a loop.
+    let mut kept: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let reaches = |kept: &Vec<Vec<usize>>, from: usize, to: usize| {
+        let mut seen = vec![false; n];
+        let mut stack = vec![from];
+        while let Some(x) = stack.pop() {
+            if x == to {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[x], true) {
+                stack.extend(&kept[x]);
+            }
+        }
+        false
+    };
+    let (comb, seq): (Vec<_>, Vec<_>) = edges.into_iter().partition(|&(d, _)| !sequential[d]);
+    for (d, r) in comb.into_iter().chain(seq) {
+        if !reaches(&kept, r, d) {
+            kept[d].push(r);
+        }
+    }
+
+    // Longest path over the kept (acyclic) edges, in topological order.
+    let mut indegree = vec![0usize; n];
+    for &r in kept.iter().flatten() {
+        indegree[r] += 1;
+    }
+    let mut ready: Vec<usize> = (0..n).filter(|&i| indegree[i] == 0).collect();
+    let mut level = vec![0usize; n];
+    while let Some(x) = ready.pop() {
+        for &r in &kept[x] {
+            level[r] = level[r].max(level[x] + 1);
+            indegree[r] -= 1;
+            if indegree[r] == 0 {
+                ready.push(r);
+            }
+        }
+    }
+    parts.iter().enumerate().map(|(i, name)| (name.as_str(), level[i])).collect()
 }
 
 #[cfg(test)]
@@ -631,6 +672,19 @@ mod tests {
             assert_eq!(d.part(n).unwrap().pos.unwrap().1, 10);
         }
         d.file().build().expect("result simulates");
+    }
+
+    #[test]
+    fn auto_place_follows_flip_flop_outputs() {
+        let text = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../examples/ripple_counter.ron"
+        ))
+        .unwrap();
+        let d = Document::from_file(CircuitFile::from_ron(&text).unwrap());
+        let x = |n: &str| d.part(n).unwrap().pos.unwrap().0;
+        assert!(x("clock") < x("t0") && x("t0") < x("t1") && x("t1") < x("t2") && x("t2") < x("t3"));
+        assert!(x("led0") > x("t0") && x("led3") > x("t3"), "indicators follow what they show");
     }
 
     #[test]
