@@ -45,11 +45,34 @@ pub struct EditorApp {
     allow_close: bool,
     last_title: String,
     edit: edit::EditState,
+    show_help: bool,
+    /// The egui context, kept for saving settings.
+    ctx: Option<egui::Context>,
     props: props::PropsState,
     session: session::Session,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
+
+/// Preferences kept between sessions.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub theme: ThemeChoice,
+    /// UI scale (egui zoom factor).
+    pub ui_scale: f32,
+    /// Simulated picoseconds per real second.
+    pub speed: u64,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { theme: ThemeChoice::default(), ui_scale: 1.0, speed: 10 * dls_core::US }
+    }
+}
+
+const SETTINGS_KEY: &str = "settings";
+pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.75..=3.0;
 
 impl EditorApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> EditorApp {
@@ -65,11 +88,18 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            show_help: false,
+            ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
+        let settings: Settings =
+            cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+        app.theme = settings.theme;
+        app.session.speed = settings.speed;
         app.theme.apply(&cc.egui_ctx);
+        cc.egui_ctx.set_zoom_factor(settings.ui_scale.clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end()));
         if let Some(path) = open {
             app.open_path(&path);
         }
@@ -90,6 +120,8 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            show_help: false,
+            ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
             canvas_rect: egui::Rect::NOTHING,
@@ -285,6 +317,30 @@ impl EditorApp {
                         t.apply(ui.ctx());
                     }
                 }
+                ui.separator();
+                ui.label("Text and icon size");
+                let ctx = ui.ctx().clone();
+                let mut scale = ctx.zoom_factor();
+                let slider = egui::Slider::new(&mut scale, UI_SCALE_RANGE)
+                    .step_by(0.05)
+                    .custom_formatter(|v, _| format!("{:.0}%", v * 100.0));
+                if ui.add(slider).on_hover_text("Ctrl + / Ctrl - / Ctrl 0").changed() {
+                    ctx.set_zoom_factor(scale);
+                }
+                if ui.add(egui::Button::new("Larger").shortcut_text("Ctrl +")).clicked() {
+                    ctx.set_zoom_factor((scale + 0.1).min(*UI_SCALE_RANGE.end()));
+                }
+                if ui.add(egui::Button::new("Smaller").shortcut_text("Ctrl -")).clicked() {
+                    ctx.set_zoom_factor((scale - 0.1).max(*UI_SCALE_RANGE.start()));
+                }
+                if ui.add(egui::Button::new("Normal size").shortcut_text("Ctrl 0")).clicked() {
+                    ctx.set_zoom_factor(1.0);
+                }
+            });
+            ui.menu_button("Help", |ui| {
+                if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text("F1")).clicked() {
+                    self.show_help = true;
+                }
             });
         });
     }
@@ -417,6 +473,7 @@ impl EditorApp {
     /// drive it without a window.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        self.ctx.get_or_insert_with(|| ctx.clone());
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.doc.is_dirty() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
@@ -440,12 +497,86 @@ impl EditorApp {
             .default_size(220.0)
             .show(ui, |ui| self.properties_panel(ui));
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
+        if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
+            self.show_help = !self.show_help;
+        }
+        self.help_window(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }
 }
 
+/// Shortcuts listed in the Help window.
+const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
+    ("Files", &[("Ctrl+N", "New"), ("Ctrl+O", "Open"), ("Ctrl+S", "Save"), ("Ctrl+Shift+S", "Save as")]),
+    (
+        "Editing",
+        &[
+            ("Enter", "Place the part chosen in the palette at the pointer or view center"),
+            ("Esc", "Cancel placing, or clear the selection"),
+            ("[ / ]", "Select the previous / next part"),
+            ("Arrows", "Move the selection (Shift: 5 units)"),
+            ("R", "Rotate the selection"),
+            ("Delete", "Delete the selection or the selected wire"),
+            ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"),
+            ("Ctrl+X / C / V", "Cut / copy / paste"),
+            ("Ctrl+A", "Select all"),
+        ],
+    ),
+    (
+        "Simulation",
+        &[
+            ("Space", "Run / pause"),
+            (".", "Step to the next event"),
+            ("T", "Flip the selected switches"),
+            ("E / I", "Edit tool / Interact tool"),
+        ],
+    ),
+    (
+        "View",
+        &[
+            ("F", "Fit the circuit in the window"),
+            ("Scroll, right or middle drag", "Pan"),
+            ("Ctrl + scroll", "Zoom the schematic"),
+            ("Ctrl + / Ctrl - / Ctrl 0", "Larger / smaller / normal text and icons"),
+            ("Tab", "Move between controls"),
+            ("F1", "This list"),
+        ],
+    ),
+];
+
+impl EditorApp {
+    fn help_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_help;
+        egui::Window::new("Keyboard shortcuts").open(&mut open).collapsible(false).show(ctx, |ui| {
+            for (group, keys) in SHORTCUTS {
+                ui.strong(*group);
+                egui::Grid::new(*group).num_columns(2).spacing([16.0, 4.0]).show(ui, |ui| {
+                    for (key, what) in *keys {
+                        ui.monospace(*key);
+                        ui.label(*what);
+                        ui.end_row();
+                    }
+                });
+                ui.add_space(6.0);
+            }
+        });
+        self.show_help = open;
+    }
+
+    /// The current preferences, for saving.
+    pub fn settings(&self, ctx: &egui::Context) -> Settings {
+        Settings { theme: self.theme, ui_scale: ctx.zoom_factor(), speed: self.session.speed }
+    }
+}
+
 impl eframe::App for EditorApp {
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if let Some(ctx) = &self.ctx {
+            eframe::set_value(storage, SETTINGS_KEY, &self.settings(ctx));
+        }
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }

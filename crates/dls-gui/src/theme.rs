@@ -14,25 +14,67 @@ pub enum ThemeChoice {
     #[default]
     Dark,
     Light,
+    /// Black background, white text, thicker lines.
+    HighContrastDark,
+    /// White background, black text, thicker lines.
+    HighContrastLight,
 }
 
 impl ThemeChoice {
-    pub const ALL: [ThemeChoice; 2] = [ThemeChoice::Dark, ThemeChoice::Light];
+    pub const ALL: [ThemeChoice; 4] = [
+        ThemeChoice::Dark,
+        ThemeChoice::Light,
+        ThemeChoice::HighContrastDark,
+        ThemeChoice::HighContrastLight,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
             ThemeChoice::Dark => "Dark",
             ThemeChoice::Light => "Light",
+            ThemeChoice::HighContrastDark => "High contrast dark",
+            ThemeChoice::HighContrastLight => "High contrast light",
         }
     }
 
     pub fn is_dark(self) -> bool {
-        matches!(self, ThemeChoice::Dark)
+        matches!(self, ThemeChoice::Dark | ThemeChoice::HighContrastDark)
+    }
+
+    pub fn is_high_contrast(self) -> bool {
+        matches!(self, ThemeChoice::HighContrastDark | ThemeChoice::HighContrastLight)
     }
 
     /// Applies the egui widget style for this theme.
     pub fn apply(self, ctx: &egui::Context) {
-        ctx.set_visuals(if self.is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() });
+        let mut v = if self.is_dark() { egui::Visuals::dark() } else { egui::Visuals::light() };
+        if self.is_high_contrast() {
+            let (bg, fg) = if self.is_dark() {
+                (Color32::BLACK, Color32::WHITE)
+            } else {
+                (Color32::WHITE, Color32::BLACK)
+            };
+            v.override_text_color = Some(fg);
+            v.weak_text_color = Some(fg);
+            v.panel_fill = bg;
+            v.window_fill = bg;
+            v.extreme_bg_color = bg;
+            v.faint_bg_color = bg;
+            v.window_stroke = egui::Stroke::new(2.0, fg);
+            for w in [
+                &mut v.widgets.noninteractive,
+                &mut v.widgets.inactive,
+                &mut v.widgets.hovered,
+                &mut v.widgets.active,
+                &mut v.widgets.open,
+            ] {
+                w.fg_stroke = egui::Stroke::new(w.fg_stroke.width.max(1.5), fg);
+                w.bg_stroke = egui::Stroke::new(w.bg_stroke.width.max(1.5), fg);
+            }
+            v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, fg);
+            v.selection.stroke = egui::Stroke::new(2.0, fg);
+        }
+        ctx.set_visuals(v);
     }
 
     pub fn palette(self) -> Palette {
@@ -69,6 +111,38 @@ impl ThemeChoice {
                 error: Color32::from_rgb(0xc0, 0x00, 0x00),
                 line_scale: 1.0,
             },
+            ThemeChoice::HighContrastDark => Palette {
+                background: Color32::BLACK,
+                grid: Color32::from_rgb(0x60, 0x60, 0x60),
+                body_fill: Color32::BLACK,
+                body_stroke: Color32::WHITE,
+                text: Color32::WHITE,
+                wire: Color32::from_rgb(0xe0, 0xe0, 0xe0),
+                selection: Color32::from_rgb(0xff, 0x40, 0xff),
+                zero: Color32::from_rgb(0x56, 0xb4, 0xe9),
+                one: Color32::from_rgb(0xf0, 0xe4, 0x42),
+                unknown: Color32::from_rgb(0xff, 0x7a, 0x3d),
+                high_z: Color32::from_rgb(0xb0, 0xb0, 0xb0),
+                bus: Color32::from_rgb(0x30, 0xe0, 0xa8),
+                error: Color32::from_rgb(0xff, 0x70, 0x70),
+                line_scale: 1.6,
+            },
+            ThemeChoice::HighContrastLight => Palette {
+                background: Color32::WHITE,
+                grid: Color32::from_rgb(0x90, 0x90, 0x90),
+                body_fill: Color32::WHITE,
+                body_stroke: Color32::BLACK,
+                text: Color32::BLACK,
+                wire: Color32::from_rgb(0x20, 0x20, 0x20),
+                selection: Color32::from_rgb(0xa0, 0x00, 0xa0),
+                zero: Color32::from_rgb(0x00, 0x4d, 0x99),
+                one: Color32::from_rgb(0x8a, 0x5a, 0x00),
+                unknown: Color32::from_rgb(0xb0, 0x30, 0x00),
+                high_z: Color32::from_rgb(0x60, 0x60, 0x60),
+                bus: Color32::from_rgb(0x00, 0x66, 0x44),
+                error: Color32::from_rgb(0xb0, 0x00, 0x00),
+                line_scale: 1.6,
+            },
         }
     }
 }
@@ -97,4 +171,39 @@ pub struct Palette {
     pub error: Color32,
     /// Multiplier for line thickness.
     pub line_scale: f32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG relative luminance.
+    fn luminance(c: Color32) -> f32 {
+        let f = |v: u8| {
+            let v = v as f32 / 255.0;
+            if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * f(c.r()) + 0.7152 * f(c.g()) + 0.0722 * f(c.b())
+    }
+
+    fn contrast(a: Color32, b: Color32) -> f32 {
+        let (x, y) = (luminance(a), luminance(b));
+        (x.max(y) + 0.05) / (x.min(y) + 0.05)
+    }
+
+    /// Text and wires stand out from the background: at least WCAG's 4.5:1
+    /// for text in every theme, 7:1 in the high-contrast ones.
+    #[test]
+    fn colors_contrast_with_the_background() {
+        for t in ThemeChoice::ALL {
+            let p = t.palette();
+            let need = if t.is_high_contrast() { 7.0 } else { 4.5 };
+            assert!(contrast(p.text, p.background) >= need, "{t:?} text");
+            assert!(contrast(p.body_stroke, p.background) >= need, "{t:?} outlines");
+            for (name, c) in [("zero", p.zero), ("one", p.one), ("unknown", p.unknown), ("bus", p.bus)] {
+                let need = if t.is_high_contrast() { 4.5 } else { 3.0 };
+                assert!(contrast(c, p.background) >= need, "{t:?} {name}: {:.2}", contrast(c, p.background));
+            }
+        }
+    }
 }

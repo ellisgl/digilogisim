@@ -245,3 +245,27 @@ fn interact_tool_flips_a_switch() {
     assert_eq!(led(&h), Some(0));
     assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["switch1"]);
 }
+
+#[test]
+fn ui_scale_from_the_keyboard() {
+    let mut h = harness();
+    let zoom = |h: &Harness<'_, EditorApp>| h.ctx.zoom_factor();
+    assert_eq!(zoom(&h), 1.0);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Plus);
+    h.run();
+    assert!(zoom(&h) > 1.0);
+    let settings = h.state().settings(&h.ctx);
+    assert_eq!(settings.ui_scale, zoom(&h));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Num0);
+    h.run();
+    assert_eq!(zoom(&h), 1.0);
+}
+
+#[test]
+fn shortcuts_window() {
+    let mut h = harness();
+    h.key_press(Key::F1);
+    h.run();
+    h.get_by_label("Keyboard shortcuts");
+    assert!(h.query_by_label("Run / pause").is_some());
+}

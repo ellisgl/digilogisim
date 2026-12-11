@@ -49,6 +49,27 @@ fn screenshots() {
             h.run();
         }
     });
+    // High contrast at a larger UI scale.
+    for (name, theme) in
+        [("high_contrast_dark", "High contrast dark"), ("high_contrast_light", "High contrast light")]
+    {
+        let mut app = EditorApp::for_tests();
+        app.open_path(&example("counter.ron"));
+        shoot(name, app, |h| {
+            use egui_kittest::kittest::Queryable;
+            h.get_by_label("View").click();
+            h.run();
+            h.get_by_label(theme).click();
+            h.run();
+            h.ctx.set_zoom_factor(1.5);
+            h.key_press(eframe::egui::Key::Escape);
+            h.key_press(eframe::egui::Key::F);
+            for _ in 0..3 {
+                h.key_press(eframe::egui::Key::Period);
+                h.run();
+            }
+        });
+    }
     // A selected part, with the properties panel filled in.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));
