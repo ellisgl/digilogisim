@@ -154,6 +154,61 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "7seg",
+        category: "Displays",
+        description: "7-segment digit with decimal point; multiplexed digits stay lit as the eye sees them",
+        params: &[
+            ParamInfo {
+                name: "common",
+                default: "cathode",
+                description: "cathode (segments light high) or anode (low)",
+            },
+            ParamInfo {
+                name: "color",
+                default: "red",
+                description: "red, green, yellow, amber, blue or white",
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let anode = match p.get("common") {
+                "cathode" => false,
+                "anode" => true,
+                other => return Err(format!("common: {other:?} is not cathode or anode")),
+            };
+            Ok(Box::new(crate::io::SevenSegment::new(anode, color_param(p)?)))
+        },
+    },
+    ChipInfo {
+        name: "led_matrix",
+        category: "Displays",
+        description: "Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row and column",
+        params: &[
+            ParamInfo { name: "cols", default: "8", description: "LEDs across" },
+            ParamInfo { name: "rows", default: "1", description: "LEDs down" },
+            ParamInfo {
+                name: "wiring",
+                default: "direct",
+                description: "direct (pin in: one bit per LED) or scanned (row high and col low light an LED)",
+            },
+            ParamInfo {
+                name: "color",
+                default: "red",
+                description: "red, green, yellow, amber, blue or white",
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let scanned = match p.get("wiring") {
+                "direct" => false,
+                "scanned" => true,
+                other => return Err(format!("wiring: {other:?} is not direct or scanned")),
+            };
+            let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
+            Ok(Box::new(crate::io::LedMatrix::new(cols, rows, scanned, color_param(p)?)?))
+        },
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
@@ -291,6 +346,13 @@ fn timer(p: &ChipParams, units: usize) -> Result<Box<dyn Component>, String> {
     }
     let seed = p.number("seed")?;
     Ok(Box::new(crate::timer555::Timer555::new(configs, share(p, "tolerance")?, seed)?))
+}
+
+/// The `color` parameter of a lamp display.
+fn color_param(p: &ChipParams) -> Result<u32, String> {
+    let name = p.get("color");
+    crate::io::lamps::lamp_color(name)
+        .ok_or_else(|| format!("color: {name:?} is not red, green, yellow, amber, blue or white"))
 }
 
 /// A monitor: a standard, with any setting overridden.

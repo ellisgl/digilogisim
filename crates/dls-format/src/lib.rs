@@ -40,6 +40,8 @@ use dls_parts as parts;
 
 /// Largest memory address width, in bits.
 pub use dls_parts::MAX_ADDR_WIDTH;
+/// The color of a lamp display's `color` parameter.
+pub use dls_parts::io::lamps::lamp_color as parts_lamp_color;
 /// The library of behavioral chips, for [`PartKind::Chip`].
 pub use dls_parts::library;
 use ron::extensions::Extensions;
