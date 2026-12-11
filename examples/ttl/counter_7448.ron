@@ -1,0 +1,55 @@
+// A 74LS161 counter driving a 74LS48 7-segment decoder, clocked at 100 kHz.
+// The counter is drawn as its package (pins in datasheet order) and the
+// decoder as a block; switch either in the Properties panel.
+Circuit(
+    format_version: 2,
+    name: "counter_7448",
+    nets: {
+        "clk": 1, "high": 1,
+        "qa": 1, "qb": 1, "qc": 1, "qd": 1, "count": 4,
+        "a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "f": 1, "g": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "100kHz"), pins: { "out": "clk" }, pos: (0, 4)),
+        "vcc": (kind: Constant(width: 1, value: "1"), pins: { "out": "high" }, pos: (0, 12)),
+        "counter": (
+            kind: Chip(name: "74161"),
+            pins: {
+                "~CLR": "high", "CLK": "clk", "ENP": "high", "~LOAD": "high", "ENT": "high",
+                "QA": "qa", "QB": "qb", "QC": "qc", "QD": "qd",
+            },
+            pos: (8, 0),
+            package: true,
+        ),
+        "decoder": (
+            kind: Chip(name: "7448"),
+            pins: {
+                "A": "qa", "B": "qb", "C": "qc", "D": "qd", "~LT": "high", "~BI": "high", "~RBI": "high",
+                "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f", "g": "g",
+            },
+            pos: (26, 0),
+        ),
+        "join": (kind: Merge(fields: [1, 1, 1, 1]), pins: { "in0": "qa", "in1": "qb", "in2": "qc", "in3": "qd", "out": "count" }, pos: (26, 20)),
+        "value": (kind: Probe(width: 4), pins: { "in": "count" }, pos: (34, 20)),
+        "seg_a": (kind: Led, pins: { "in": "a" }, pos: (40, 0)),
+        "seg_b": (kind: Led, pins: { "in": "b" }, pos: (40, 3)),
+        "seg_c": (kind: Led, pins: { "in": "c" }, pos: (40, 6)),
+        "seg_d": (kind: Led, pins: { "in": "d" }, pos: (40, 9)),
+        "seg_e": (kind: Led, pins: { "in": "e" }, pos: (40, 12)),
+        "seg_f": (kind: Led, pins: { "in": "f" }, pos: (40, 15)),
+        "seg_g": (kind: Led, pins: { "in": "g" }, pos: (40, 18)),
+    },
+    tests: [
+        Script(
+            name: "counts and decodes",
+            steps: [
+                Run("1us"),
+                Expect({ "count": "0", "a": "1", "g": "0" }),
+                Run("10us"),
+                Expect({ "count": "1", "a": "0", "b": "1", "c": "1", "g": "0" }),
+                Run("30us"),
+                Expect({ "count": "4", "a": "0", "f": "1", "g": "1" }),
+            ],
+        ),
+    ],
+)
