@@ -700,3 +700,22 @@ fn a_click_throws_a_double_throw_switch() {
     assert_eq!(value(&h, "pulled_out"), Some(0), "grounded");
     assert_eq!((value(&h, "x"), value(&h, "y")), (Some(0), Some(1)), "reversed");
 }
+
+#[test]
+fn a_chip_with_buses_drawn_as_its_package_is_wired_a_pin_per_bit() {
+    let mut h = harness();
+    place(&mut h, "LED", 40, 6);
+    place(&mut h, "6522", 20, 20);
+    let name: String = h.state().selection().next().expect("the 6522 is selected").to_string();
+    h.get_by_label("Look").click();
+    h.run();
+    assert!(h.state().document().part(&name).unwrap().package);
+    wire(&mut h, (&name, "pa0"), ("led1", "in"));
+    h.state().document().file().build().expect("the packaged VIA builds");
+
+    h.get_by_label("Look").click();
+    h.run();
+    let doc = h.state().document();
+    assert!(!doc.part(&name).unwrap().package);
+    assert!(doc.part(&name).unwrap().pins.is_empty(), "the block has no pa0");
+}
