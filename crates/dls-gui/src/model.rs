@@ -408,27 +408,80 @@ impl Document {
     }
 }
 
-/// Gives every part without a position a place in rows below the
+/// Gives every part without a position a place, in columns by signal flow:
+/// sources on the left, each part one column right of what drives it.
+/// Edges out of sequential parts (registers) are ignored so feedback loops
+/// do not push everything to the right. Unplaced parts go below any
 /// positioned ones.
 fn auto_place(file: &mut CircuitFile) {
-    let mut y = file
+    let unplaced: Vec<String> =
+        file.parts.iter().filter(|(_, e)| e.pos.is_none()).map(|(n, _)| n.clone()).collect();
+    if unplaced.is_empty() {
+        return;
+    }
+    let top = file
         .parts
         .values()
         .filter_map(|e| e.pos.map(|(_, y)| y + symbol(&e.kind, e.rotation).size.y))
         .max()
         .map_or(0, |b| b + 4);
-    let mut x = 0;
-    let mut row_height = 0;
-    for e in file.parts.values_mut().filter(|e| e.pos.is_none()) {
-        let size = symbol(&e.kind, e.rotation).size;
-        if x > 40 {
-            x = 0;
-            y += row_height + 4;
-            row_height = 0;
+
+    // Which nets each part drives and reads.
+    let mut drives: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    let mut reads: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for name in &unplaced {
+        let e = &file.parts[name];
+        let Ok(component) = e.kind.instantiate() else { continue };
+        let pins = component.pins();
+        // Registers end a column chain; pure sources (no inputs) start one.
+        let breaks_flow = component.is_sequential() && pins.iter().any(|p| p.is_input());
+        for spec in pins {
+            let Some(net) = e.pins.get(spec.name.as_ref()) else { continue };
+            if spec.is_output() && !breaks_flow {
+                drives.entry(net.as_str()).or_default().push(name.as_str());
+            }
+            if spec.is_input() {
+                reads.entry(name.as_str()).or_default().push(net.as_str());
+            }
         }
-        e.pos = Some((x, y));
-        x += size.x + 6;
-        row_height = row_height.max(size.y);
+    }
+    // Longest path, by repeated relaxation (bounded, so loops terminate).
+    let mut level: BTreeMap<&str, usize> = unplaced.iter().map(|n| (n.as_str(), 0)).collect();
+    for _ in 0..unplaced.len() {
+        let mut changed = false;
+        for name in &unplaced {
+            let mut best = 0;
+            for net in reads.get(name.as_str()).into_iter().flatten() {
+                for driver in drives.get(net).into_iter().flatten() {
+                    if *driver != name.as_str() {
+                        best = best.max(level[driver] + 1);
+                    }
+                }
+            }
+            let best = best.min(unplaced.len());
+            if best > level[name.as_str()] {
+                level.insert(name.as_str(), best);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let columns = level.values().copied().max().unwrap_or(0) + 1;
+    let mut x = 0;
+    for col in 0..columns {
+        let members: Vec<&String> = unplaced.iter().filter(|n| level[n.as_str()] == col).collect();
+        let mut y = top;
+        let mut width = 0;
+        for name in members {
+            let e = file.parts.get_mut(name.as_str()).unwrap();
+            let size = symbol(&e.kind, e.rotation).size;
+            e.pos = Some((x, y));
+            y += size.y + 4;
+            width = width.max(size.x);
+        }
+        x += width + 8;
     }
 }
 
@@ -583,6 +636,10 @@ mod tests {
         let d = Document::from_file(CircuitFile::from_ron(&text).unwrap());
         let placed: Vec<Placed> = d.file().parts.values().map(Placed::of).collect();
         assert!(d.file().parts.values().all(|e| e.pos.is_some()));
+        // Signal flow left to right: constant, then adder, then register.
+        let x = |n: &str| d.part(n).unwrap().pos.unwrap().0;
+        assert!(x("plus_one") < x("add") && x("add") < x("reg"), "{:?}", d.file().parts);
+        assert_eq!(x("clock"), x("plus_one"));
         for (i, p) in placed.iter().enumerate() {
             for q in &placed[i + 1..] {
                 let overlap = p.pos.x < q.pos.x + q.symbol.size.x

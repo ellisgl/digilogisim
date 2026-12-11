@@ -31,6 +31,8 @@ struct End {
     pos: GridPos,
     side: Side,
     driver: bool,
+    /// Bottom edge of the part's body.
+    bottom: i32,
 }
 
 /// Removes repeated points and points in the middle of straight runs.
@@ -78,6 +80,23 @@ pub fn path(from: GridPos, from_side: Side, to: GridPos, to_side: Side) -> Vec<G
     simplify(pts)
 }
 
+/// True when both pins face away from each other horizontally (a feedback
+/// wire from an output back to an input on its left).
+fn is_backward(from: GridPos, from_side: Side, to: GridPos, to_side: Side) -> bool {
+    from_side.is_horizontal()
+        && to_side.is_horizontal()
+        && from_side.normal().x * (to.x - from.x) < 0
+        && to_side.normal().x * (from.x - to.x) < 0
+}
+
+/// A path that leaves `from`, drops to row `y` (below the parts), runs
+/// across, and comes back up into `to`.
+pub fn detour(from: GridPos, from_side: Side, to: GridPos, to_side: Side, y: i32) -> Vec<GridPos> {
+    let a = from + from_side.normal();
+    let b = to + to_side.normal();
+    simplify(vec![from, a, GridPos::new(a.x, y), GridPos::new(b.x, y), b, to])
+}
+
 /// Routes every net in the file.
 pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
     use std::collections::BTreeMap;
@@ -91,6 +110,7 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
                 pos: placed.pos + geom.offset,
                 side: geom.side,
                 driver: geom.dir != PinDir::In,
+                bottom: placed.pos.y + placed.symbol.size.y,
             });
         }
     }
@@ -104,7 +124,14 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
         let root = ends.remove(root_index);
         let branches: Vec<Branch> = ends
             .into_iter()
-            .map(|e| Branch { points: path(root.pos, root.side, e.pos, e.side), sink: e.pin })
+            .map(|e| {
+                let points = if is_backward(root.pos, root.side, e.pos, e.side) {
+                    detour(root.pos, root.side, e.pos, e.side, root.bottom.max(e.bottom) + 2)
+                } else {
+                    path(root.pos, root.side, e.pos, e.side)
+                };
+                Branch { points, sink: e.pin }
+            })
             .collect();
         let junctions = if branches.len() > 1 { vec![root.pos + root.side.normal()] } else { Vec::new() };
         routes.push(NetRoute { net: net.to_string(), root: root.pin, branches, junctions });
@@ -152,6 +179,16 @@ mod tests {
                 assert_eq!((p[0], *p.last().unwrap()), (g(-3, 2), g(7, -5)));
             }
         }
+    }
+
+    #[test]
+    fn feedback_wires_go_around_underneath() {
+        assert!(is_backward(g(10, 2), Side::Right, g(0, 2), Side::Left));
+        assert!(!is_backward(g(0, 2), Side::Right, g(10, 2), Side::Left));
+        assert_eq!(
+            detour(g(10, 2), Side::Right, g(0, 2), Side::Left, 8),
+            vec![g(10, 2), g(11, 2), g(11, 8), g(-1, 8), g(-1, 2), g(0, 2)]
+        );
     }
 
     #[test]
