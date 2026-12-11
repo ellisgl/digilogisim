@@ -8,6 +8,13 @@
 //! Decimal mode follows the NMOS chip, including its N, V and Z flags.
 //! Undocumented opcodes act as one-byte, two-cycle `NOP`s, except the `JAM`
 //! opcodes, which stop the processor until reset.
+//!
+//! With [`Core::cmos`] set it is a 65C02 (the WDC W65C02S, with the
+//! Rockwell bit instructions): the new instructions and `(zp)` mode,
+//! `JMP (ind)` without the page wrap, valid N and Z in decimal mode (one
+//! cycle longer), D cleared by interrupts, read-modify-write by reading
+//! twice, `WAI` and `STP`, and every other opcode a `NOP` of the chip's
+//! length and timing.
 
 /// One bus cycle.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +67,12 @@ pub struct Core {
     pub nmi: bool,
     /// The IRQ line is active (low).
     pub irq: bool,
-    /// Stopped by a `JAM` opcode.
+    /// Stopped by a `JAM` opcode (or the 65C02's `STP`).
     pub jammed: bool,
+    /// A 65C02 rather than an NMOS 6502.
+    pub cmos: bool,
+    /// Waiting for an interrupt after a 65C02 `WAI`.
+    pub waiting: bool,
 }
 
 impl Default for Core {
@@ -81,6 +92,8 @@ enum Mode {
     AbsY,
     IndX,
     IndY,
+    /// The 65C02's `(zp)`.
+    ZpInd,
 }
 
 /// How an instruction uses its operand.
@@ -89,6 +102,9 @@ enum Kind {
     Read,
     Write,
     Modify,
+    /// A shift or rotate: on the 65C02, `abs,X` takes the extra cycle
+    /// only when it crosses a page.
+    Shift,
 }
 
 impl Core {
@@ -105,7 +121,14 @@ impl Core {
             nmi: false,
             irq: false,
             jammed: false,
+            cmos: false,
+            waiting: false,
         }
+    }
+
+    /// A 65C02 that runs the reset sequence first.
+    pub fn cmos() -> Core {
+        Core { cmos: true, ..Core::new() }
     }
 
     fn set_nz(&mut self, v: u8) {
@@ -147,7 +170,17 @@ impl Core {
             self.reset = false;
             self.nmi = false;
             self.jammed = false;
+            self.waiting = false;
             return;
+        }
+        if self.waiting {
+            // WAI: idle until an interrupt line is active, then go on (to
+            // the handler, unless IRQ is masked).
+            if !(self.nmi || self.irq) {
+                bus.access(Access::Read(self.pc));
+                return;
+            }
+            self.waiting = false;
         }
         if self.jammed {
             // The address bus stays put while the chip is stuck.
@@ -188,6 +221,9 @@ impl Core {
             }
         }
         self.p |= FLAG_I;
+        if self.cmos {
+            self.p &= !FLAG_D;
+        }
         let lo = bus.access(Access::Read(vector));
         let hi = bus.access(Access::Read(vector + 1));
         self.pc = u16::from_le_bytes([lo, hi]);
@@ -198,10 +234,20 @@ impl Core {
     fn address<B: Bus>(&mut self, bus: &mut B, mode: Mode, kind: Kind) -> u16 {
         // Indexed modes: a dummy read at the un-carried address when the
         // index crosses a page, or always for writes and read-modify-write.
+        // The 65C02 reads the instruction's last byte instead, and skips
+        // the extra cycle of a shift that stays in its page.
+        let cmos = self.cmos;
+        let last = self.pc.wrapping_add(match mode {
+            Mode::Abs | Mode::AbsX | Mode::AbsY => 1,
+            _ => 0,
+        });
         let indexed = |bus: &mut B, base: u16, index: u8| -> u16 {
             let addr = base.wrapping_add(index as u16);
-            if kind != Kind::Read || addr & 0xff00 != base & 0xff00 {
-                bus.access(Access::Read((base & 0xff00) | (addr & 0x00ff)));
+            let crossed = addr & 0xff00 != base & 0xff00;
+            let read = kind == Kind::Read || (cmos && kind == Kind::Shift);
+            if !read || crossed {
+                let dummy = if cmos { last } else { (base & 0xff00) | (addr & 0x00ff) };
+                bus.access(Access::Read(dummy));
             }
             addr
         };
@@ -243,6 +289,12 @@ impl Core {
                 let hi = bus.access(Access::Read(ptr.wrapping_add(1) as u16));
                 indexed(bus, u16::from_le_bytes([lo, hi]), self.y)
             }
+            Mode::ZpInd => {
+                let ptr = self.read_pc(bus);
+                let lo = bus.access(Access::Read(ptr as u16));
+                let hi = bus.access(Access::Read(ptr.wrapping_add(1) as u16));
+                u16::from_le_bytes([lo, hi])
+            }
         }
     }
 
@@ -256,12 +308,16 @@ impl Core {
         bus.access(Access::Write(addr, v));
     }
 
-    /// Read-modify-write: the chip writes the old value back before the
-    /// new one.
-    fn modify<B: Bus>(&mut self, bus: &mut B, mode: Mode, f: fn(&mut Core, u8) -> u8) {
-        let addr = self.address(bus, mode, Kind::Modify);
+    /// Read-modify-write: the NMOS chip writes the old value back before
+    /// the new one; the 65C02 reads it twice.
+    fn modify<B: Bus>(&mut self, bus: &mut B, kind: Kind, mode: Mode, f: fn(&mut Core, u8) -> u8) {
+        let addr = self.address(bus, mode, kind);
         let old = bus.access(Access::Read(addr));
-        bus.access(Access::Write(addr, old));
+        if self.cmos {
+            bus.access(Access::Read(addr));
+        } else {
+            bus.access(Access::Write(addr, old));
+        }
         let new = f(self, old);
         bus.access(Access::Write(addr, new));
     }
@@ -421,49 +477,189 @@ impl Core {
         }
     }
 
-    fn execute<B: Bus>(&mut self, bus: &mut B, opcode: u8) {
-        use Mode::*;
-        // The ALU group: opcodes ending in binary 01.
-        if opcode & 3 == 1 {
-            let mode = Core::group1_mode(opcode);
-            match opcode >> 5 {
-                0 => {
-                    let v = self.load(bus, mode);
-                    self.a |= v;
-                    self.set_nz(self.a);
-                }
-                1 => {
-                    let v = self.load(bus, mode);
-                    self.a &= v;
-                    self.set_nz(self.a);
-                }
-                2 => {
-                    let v = self.load(bus, mode);
-                    self.a ^= v;
-                    self.set_nz(self.a);
-                }
-                3 => {
-                    let v = self.load(bus, mode);
+    /// The ALU group (`ORA`, `AND`, `EOR`, `ADC`, `STA`, `LDA`, `CMP`,
+    /// `SBC`, from opcode bits 5..7) in an addressing mode.
+    fn alu<B: Bus>(&mut self, bus: &mut B, op: u8, mode: Mode) {
+        match op {
+            0 => {
+                let v = self.load(bus, mode);
+                self.a |= v;
+                self.set_nz(self.a);
+            }
+            1 => {
+                let v = self.load(bus, mode);
+                self.a &= v;
+                self.set_nz(self.a);
+            }
+            2 => {
+                let v = self.load(bus, mode);
+                self.a ^= v;
+                self.set_nz(self.a);
+            }
+            3 | 7 => {
+                let v = self.load(bus, mode);
+                if op == 3 {
                     self.adc(v);
-                }
-                4 if mode == Imm => {
-                    self.load(bus, mode); // undocumented NOP #imm
-                }
-                4 => self.store(bus, mode, self.a),
-                5 => {
-                    let v = self.load(bus, mode);
-                    self.a = v;
-                    self.set_nz(v);
-                }
-                6 => {
-                    let v = self.load(bus, mode);
-                    self.compare(self.a, v);
-                }
-                _ => {
-                    let v = self.load(bus, mode);
+                } else {
                     self.sbc(v);
                 }
+                if self.cmos && self.flag(FLAG_D) {
+                    // The 65C02 takes a cycle to make N and Z valid.
+                    bus.access(Access::Read(self.pc));
+                    self.set_nz(self.a);
+                }
             }
+            4 if mode == Mode::Imm => {
+                self.load(bus, mode); // undocumented NOP #imm
+            }
+            4 => self.store(bus, mode, self.a),
+            5 => {
+                let v = self.load(bus, mode);
+                self.a = v;
+                self.set_nz(v);
+            }
+            _ => {
+                let v = self.load(bus, mode);
+                self.compare(self.a, v);
+            }
+        }
+    }
+
+    fn tsb(&mut self, v: u8) -> u8 {
+        self.set_flag(FLAG_Z, self.a & v == 0);
+        v | self.a
+    }
+
+    fn trb(&mut self, v: u8) -> u8 {
+        self.set_flag(FLAG_Z, self.a & v == 0);
+        v & !self.a
+    }
+
+    /// The 65C02's own instructions and timings. Returns false for the
+    /// ones it shares with the NMOS chip.
+    fn execute_cmos<B: Bus>(&mut self, bus: &mut B, opcode: u8) -> bool {
+        use Mode::*;
+        match opcode {
+            // (zp) mode of the ALU group.
+            0x12 | 0x32 | 0x52 | 0x72 | 0x92 | 0xb2 | 0xd2 | 0xf2 => self.alu(bus, opcode >> 5, ZpInd),
+            0x89 => {
+                // BIT #imm sets only Z.
+                let v = self.load(bus, Imm);
+                self.set_flag(FLAG_Z, self.a & v == 0);
+            }
+            0x34 | 0x3c => {
+                let v = self.load(bus, if opcode == 0x34 { ZpX } else { AbsX });
+                self.bit(v);
+            }
+            0x80 => self.branch(bus, true),
+            0x1a => self.implied(bus, |c| {
+                c.a = c.a.wrapping_add(1);
+                c.set_nz(c.a)
+            }),
+            0x3a => self.implied(bus, |c| {
+                c.a = c.a.wrapping_sub(1);
+                c.set_nz(c.a)
+            }),
+            0xda | 0x5a => {
+                bus.access(Access::Read(self.pc));
+                self.push(bus, if opcode == 0xda { self.x } else { self.y });
+            }
+            0xfa | 0x7a => {
+                bus.access(Access::Read(self.pc));
+                bus.access(Access::Read(0x100 | self.s as u16));
+                let v = self.pull(bus);
+                self.set_nz(v);
+                if opcode == 0xfa {
+                    self.x = v;
+                } else {
+                    self.y = v;
+                }
+            }
+            0x64 => self.store(bus, Zp, 0),
+            0x74 => self.store(bus, ZpX, 0),
+            0x9c => self.store(bus, Abs, 0),
+            0x9e => self.store(bus, AbsX, 0),
+            0x04 => self.modify(bus, Kind::Modify, Zp, Core::tsb),
+            0x0c => self.modify(bus, Kind::Modify, Abs, Core::tsb),
+            0x14 => self.modify(bus, Kind::Modify, Zp, Core::trb),
+            0x1c => self.modify(bus, Kind::Modify, Abs, Core::trb),
+            0x6c | 0x7c => {
+                // JMP (abs) and JMP (abs,X), carrying into the next page.
+                let lo = self.read_pc(bus);
+                let hi = self.read_pc(bus);
+                bus.access(Access::Read(self.pc.wrapping_sub(1)));
+                let index = if opcode == 0x7c { self.x } else { 0 };
+                let ptr = u16::from_le_bytes([lo, hi]).wrapping_add(index as u16);
+                let lo2 = bus.access(Access::Read(ptr));
+                let hi2 = bus.access(Access::Read(ptr.wrapping_add(1)));
+                self.pc = u16::from_le_bytes([lo2, hi2]);
+            }
+            0xcb | 0xdb => {
+                // WAI, STP.
+                bus.access(Access::Read(self.pc));
+                bus.access(Access::Read(self.pc));
+                if opcode == 0xcb {
+                    self.waiting = true;
+                } else {
+                    self.jammed = true;
+                }
+            }
+            _ if opcode & 0x0f == 0x07 => {
+                // RMB0..7, SMB0..7.
+                let bit = 1u8 << ((opcode >> 4) & 7);
+                let addr = self.read_pc(bus) as u16;
+                let v = bus.access(Access::Read(addr));
+                bus.access(Access::Read(addr));
+                let v = if opcode & 0x80 != 0 { v | bit } else { v & !bit };
+                bus.access(Access::Write(addr, v));
+            }
+            _ if opcode & 0x0f == 0x0f => {
+                // BBR0..7, BBS0..7.
+                let bit = 1u8 << ((opcode >> 4) & 7);
+                let addr = self.read_pc(bus) as u16;
+                let v = bus.access(Access::Read(addr));
+                bus.access(Access::Read(addr));
+                let set = v & bit != 0;
+                self.branch(bus, set == (opcode & 0x80 != 0));
+            }
+            // NOPs: two bytes, two cycles.
+            0x02 | 0x22 | 0x42 | 0x62 | 0x82 | 0xc2 | 0xe2 => {
+                self.read_pc(bus);
+            }
+            0x44 => {
+                self.load(bus, Zp);
+            }
+            0x54 | 0xd4 | 0xf4 => {
+                self.load(bus, ZpX);
+            }
+            0xdc | 0xfc => {
+                self.load(bus, Abs);
+            }
+            0x5c => {
+                // Eight cycles, reading at the top of memory.
+                let lo = self.read_pc(bus);
+                self.read_pc(bus);
+                for _ in 0..5 {
+                    bus.access(Access::Read(u16::from_le_bytes([lo, 0xff])));
+                }
+            }
+            // The rest of columns 3 and B: one byte, one cycle.
+            _ if opcode & 0x07 == 0x03 => {}
+            _ => return false,
+        }
+        true
+    }
+
+    fn execute<B: Bus>(&mut self, bus: &mut B, opcode: u8) {
+        use Mode::*;
+        if self.cmos && self.execute_cmos(bus, opcode) {
+            return;
+        }
+        // INC and DEC, or a shift or rotate.
+        let rmw = if opcode & 0xc0 == 0xc0 { Kind::Modify } else { Kind::Shift };
+        // The ALU group: opcodes ending in binary 01.
+        if opcode & 3 == 1 {
+            self.alu(bus, opcode >> 5, Core::group1_mode(opcode));
             return;
         }
         match opcode {
@@ -472,30 +668,30 @@ impl Core {
             0x4a => self.modify_a(bus, Core::lsr),
             0x2a => self.modify_a(bus, Core::rol),
             0x6a => self.modify_a(bus, Core::ror),
-            0x06 => self.modify(bus, Zp, Core::asl),
-            0x16 => self.modify(bus, ZpX, Core::asl),
-            0x0e => self.modify(bus, Abs, Core::asl),
-            0x1e => self.modify(bus, AbsX, Core::asl),
-            0x46 => self.modify(bus, Zp, Core::lsr),
-            0x56 => self.modify(bus, ZpX, Core::lsr),
-            0x4e => self.modify(bus, Abs, Core::lsr),
-            0x5e => self.modify(bus, AbsX, Core::lsr),
-            0x26 => self.modify(bus, Zp, Core::rol),
-            0x36 => self.modify(bus, ZpX, Core::rol),
-            0x2e => self.modify(bus, Abs, Core::rol),
-            0x3e => self.modify(bus, AbsX, Core::rol),
-            0x66 => self.modify(bus, Zp, Core::ror),
-            0x76 => self.modify(bus, ZpX, Core::ror),
-            0x6e => self.modify(bus, Abs, Core::ror),
-            0x7e => self.modify(bus, AbsX, Core::ror),
-            0xe6 => self.modify(bus, Zp, Core::inc),
-            0xf6 => self.modify(bus, ZpX, Core::inc),
-            0xee => self.modify(bus, Abs, Core::inc),
-            0xfe => self.modify(bus, AbsX, Core::inc),
-            0xc6 => self.modify(bus, Zp, Core::dec),
-            0xd6 => self.modify(bus, ZpX, Core::dec),
-            0xce => self.modify(bus, Abs, Core::dec),
-            0xde => self.modify(bus, AbsX, Core::dec),
+            0x06 => self.modify(bus, rmw, Zp, Core::asl),
+            0x16 => self.modify(bus, rmw, ZpX, Core::asl),
+            0x0e => self.modify(bus, rmw, Abs, Core::asl),
+            0x1e => self.modify(bus, rmw, AbsX, Core::asl),
+            0x46 => self.modify(bus, rmw, Zp, Core::lsr),
+            0x56 => self.modify(bus, rmw, ZpX, Core::lsr),
+            0x4e => self.modify(bus, rmw, Abs, Core::lsr),
+            0x5e => self.modify(bus, rmw, AbsX, Core::lsr),
+            0x26 => self.modify(bus, rmw, Zp, Core::rol),
+            0x36 => self.modify(bus, rmw, ZpX, Core::rol),
+            0x2e => self.modify(bus, rmw, Abs, Core::rol),
+            0x3e => self.modify(bus, rmw, AbsX, Core::rol),
+            0x66 => self.modify(bus, rmw, Zp, Core::ror),
+            0x76 => self.modify(bus, rmw, ZpX, Core::ror),
+            0x6e => self.modify(bus, rmw, Abs, Core::ror),
+            0x7e => self.modify(bus, rmw, AbsX, Core::ror),
+            0xe6 => self.modify(bus, rmw, Zp, Core::inc),
+            0xf6 => self.modify(bus, rmw, ZpX, Core::inc),
+            0xee => self.modify(bus, rmw, Abs, Core::inc),
+            0xfe => self.modify(bus, rmw, AbsX, Core::inc),
+            0xc6 => self.modify(bus, rmw, Zp, Core::dec),
+            0xd6 => self.modify(bus, rmw, ZpX, Core::dec),
+            0xce => self.modify(bus, rmw, Abs, Core::dec),
+            0xde => self.modify(bus, rmw, AbsX, Core::dec),
 
             // Loads and stores of X and Y.
             0xa2 | 0xa6 | 0xb6 | 0xae | 0xbe => {

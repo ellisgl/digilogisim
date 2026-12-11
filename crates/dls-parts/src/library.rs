@@ -100,6 +100,14 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::Mos6502::new())),
     },
     ChipInfo {
+        name: "65C02",
+        category: "Processors",
+        description: "CMOS 65C02 processor (WDC W65C02S): the 6502 with new instructions, bit instructions, WAI and STP",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::Mos6502::cmos())),
+    },
+    ChipInfo {
         name: "monitor",
         category: "Displays",
         description: "CRT / VGA monitor that draws the sync and color signals it is given",

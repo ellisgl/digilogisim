@@ -1,4 +1,4 @@
-//! A behavioral NMOS 6502 processor.
+//! A behavioral NMOS 6502 or CMOS 65C02 processor.
 //!
 //! The instruction set lives in [`core`]: a plain Rust function that runs
 //! a whole instruction against a [`Bus`]. To make one bus cycle per clock,
@@ -92,6 +92,11 @@ impl Mos6502 {
         }
     }
 
+    /// A 65C02 (see [`Core::cmos`]), with the same pins.
+    pub fn cmos() -> Mos6502 {
+        Mos6502 { core: Core::cmos(), ..Mos6502::new() }
+    }
+
     /// The registers as of the start of the current instruction.
     pub fn core(&self) -> &Core {
         &self.core
@@ -136,7 +141,7 @@ fn active_low(l: Logic) -> bool {
 
 impl Component for Mos6502 {
     fn type_name(&self) -> &'static str {
-        "6502"
+        if self.core.cmos { "65c02" } else { "6502" }
     }
 
     fn pins(&self) -> Vec<PinSpec> {

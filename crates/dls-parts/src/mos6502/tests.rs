@@ -55,8 +55,11 @@ fn run(mem: &mut Memory, limit: usize) -> Core {
 /// page is crossed. After reset only I is set, so BPL, BVC, BCC and BNE
 /// branch (to the same page) and the other branches do not.
 fn cycles(opcode: u8) -> usize {
+    cycles_on(Core::new(), opcode)
+}
+
+fn cycles_on(mut core: Core, opcode: u8) -> usize {
     let mut mem = Memory::with_program(0x0200, &[opcode, 0x10, 0x03]);
-    let mut core = Core::new();
     core.step(&mut mem);
     mem.trace.clear();
     core.step(&mut mem);
@@ -331,10 +334,29 @@ fn the_part_makes_the_same_bus_cycles_as_the_core() {
 #[test]
 #[ignore]
 fn klaus_dormann_functional_test() {
-    let path = std::env::var("DLS_6502_FUNCTIONAL_TEST").expect("set DLS_6502_FUNCTIONAL_TEST");
+    for cmos in [false, true] {
+        klaus_dormann("DLS_6502_FUNCTIONAL_TEST", cmos, 0x3469);
+    }
+}
+
+/// Klaus Dormann's 65C02 extended opcodes test, from the same place:
+/// set `DLS_65C02_EXTENDED_TEST` to the path of
+/// `bin_files/65C02_extended_opcodes_test.bin` (built for the WDC chip,
+/// with the Rockwell bit instructions) and run with `--ignored`. It loops
+/// at $24f1 on success.
+#[test]
+#[ignore]
+fn klaus_dormann_65c02_extended_opcodes_test() {
+    klaus_dormann("DLS_65C02_EXTENDED_TEST", true, 0x24f1);
+}
+
+/// Runs one of Klaus Dormann's tests from $0400 until it loops, and
+/// checks that it loops at `success`.
+fn klaus_dormann(var: &str, cmos: bool, success: u16) {
+    let path = std::env::var(var).unwrap_or_else(|_| panic!("set {var}"));
     let bytes = std::fs::read(path).unwrap();
     let mut mem = Memory { bytes, trace: Vec::new() };
-    let mut core = Core { pc: 0x0400, reset: false, ..Core::new() };
+    let mut core = Core { pc: 0x0400, reset: false, cmos, ..Core::new() };
     let mut instructions = 0u64;
     loop {
         let pc = core.pc;
@@ -342,8 +364,108 @@ fn klaus_dormann_functional_test() {
         mem.trace.clear();
         instructions += 1;
         if core.pc == pc {
-            assert_eq!(pc, 0x3469, "trapped at {pc:04x} after {instructions} instructions: {core:x?}");
+            assert_eq!(pc, success, "trapped at {pc:04x} after {instructions} instructions: {core:x?}");
             break;
         }
     }
+}
+
+#[test]
+fn cmos_opcodes_take_the_datasheet_cycles() {
+    #[rustfmt::skip]
+    let table: &[(u8, usize)] = &[
+        (0x80, 3), (0x12, 5), (0xb2, 5), (0x92, 5), (0x89, 2), (0x34, 4), (0x3c, 4),
+        (0x1a, 2), (0x3a, 2), (0xda, 3), (0x5a, 3), (0xfa, 4), (0x7a, 4),
+        (0x64, 3), (0x74, 4), (0x9c, 4), (0x9e, 5),
+        (0x04, 5), (0x0c, 6), (0x14, 5), (0x1c, 6),
+        (0x6c, 6), (0x7c, 6), (0xcb, 3), (0xdb, 3),
+        (0x07, 5), (0xf7, 5), (0x0f, 6), (0x8f, 5),
+        (0x02, 2), (0x44, 3), (0x54, 4), (0x5c, 8), (0xdc, 4), (0x03, 1), (0xfb, 1),
+        // Shifts by abs,X skip the extra cycle in their page; INC / DEC
+        // do not. Other read-modify-writes keep the NMOS counts.
+        (0x1e, 6), (0x7e, 6), (0xfe, 7), (0xde, 7), (0x06, 5), (0x0e, 6),
+        (0xad, 4), (0x8d, 4), (0x9d, 5), (0x20, 6), (0x60, 6), (0x00, 7),
+    ];
+    let wrong: Vec<String> = table
+        .iter()
+        .filter(|&&(op, n)| cycles_on(Core::cmos(), op) != n)
+        .map(|&(op, n)| format!("{op:02x}: {} not {n}", cycles_on(Core::cmos(), op)))
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:?}");
+}
+
+#[test]
+fn cmos_decimal_mode_has_valid_flags_and_an_extra_cycle() {
+    let adc = |a: u8, b: u8| {
+        let mut core = Core { a, p: FLAG_D, reset: false, ..Core::cmos() };
+        let mut mem = Memory::with_program(0, &[0x69, b]);
+        core.step(&mut mem);
+        (core.a, core.p & (FLAG_C | FLAG_Z | FLAG_N), mem.trace.len())
+    };
+    assert_eq!(adc(0x99, 0x01), (0x00, FLAG_C | FLAG_Z, 3), "N and Z from the decimal result");
+    assert_eq!(adc(0x79, 0x01), (0x80, FLAG_N, 3));
+}
+
+#[test]
+fn cmos_bus_cycles_and_fixes() {
+    // INC zp reads twice instead of writing the old value back.
+    let mut mem = Memory::with_program(0x0200, &[0xe6, 0x10]);
+    mem.bytes[0x10] = 5;
+    let mut core = Core::cmos();
+    core.step(&mut mem);
+    mem.trace.clear();
+    core.step(&mut mem);
+    assert_eq!(
+        mem.trace,
+        [
+            Access::Fetch(0x200),
+            Access::Read(0x201),
+            Access::Read(0x10),
+            Access::Read(0x10),
+            Access::Write(0x10, 6)
+        ]
+    );
+    // JMP ($03ff) takes its high byte from $0400, not $0300.
+    let mut mem = Memory::with_program(0x0200, &[0x6c, 0xff, 0x03]);
+    (mem.bytes[0x3ff], mem.bytes[0x400], mem.bytes[0x300]) = (0x34, 0x12, 0x56);
+    let mut core = Core::cmos();
+    core.step(&mut mem);
+    core.step(&mut mem);
+    assert_eq!(core.pc, 0x1234);
+    // BRK clears D; the pushed P keeps it.
+    let mut mem = Memory::with_program(0x0200, &[0xf8, 0x00, 0x00]);
+    mem.bytes[0xffff] = 0x05;
+    let mut core = Core::cmos();
+    for _ in 0..3 {
+        core.step(&mut mem);
+    }
+    assert_eq!(core.pc, 0x0500);
+    assert_eq!(core.p & FLAG_D, 0);
+    assert_ne!(mem.bytes[0x1f8] & FLAG_D, 0);
+}
+
+#[test]
+fn cmos_wai_waits_for_an_interrupt_and_stp_for_reset() {
+    // WAI with IRQ masked: an IRQ wakes it to go on, not to the handler.
+    let mut mem = Memory::with_program(0x0200, &[0xcb, 0xe8, 0xdb, 0xe8]);
+    let mut core = Core::cmos();
+    core.step(&mut mem);
+    core.step(&mut mem);
+    assert!(core.waiting);
+    for _ in 0..5 {
+        core.step(&mut mem);
+    }
+    assert_eq!((core.pc, core.x), (0x0201, 0), "still waiting");
+    core.irq = true;
+    core.step(&mut mem);
+    assert_eq!(core.x, 1, "woke and ran INX");
+    core.step(&mut mem);
+    assert!(core.jammed, "STP");
+    for _ in 0..5 {
+        core.step(&mut mem);
+    }
+    assert_eq!(core.x, 1, "stopped");
+    core.reset = true;
+    core.step(&mut mem);
+    assert_eq!((core.pc, core.jammed), (0x0200, false));
 }
