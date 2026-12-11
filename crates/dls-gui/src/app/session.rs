@@ -22,6 +22,9 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
     (dls_core::SEC, "1 s/s (real time)"),
 ];
 
+/// How far settling may run ahead (for circuits that never go quiet).
+const SETTLE_LIMIT: Time = dls_core::US;
+
 /// Wall-clock time the simulation may use per frame.
 const FRAME_BUDGET: Duration = Duration::from_millis(12);
 
@@ -87,8 +90,8 @@ impl Session {
                         let _ = sim.set_input(id, value.clone());
                     }
                 }
-                // Settle the circuit at time 0.
-                let settled = sim.run_until(0, &mut NullObserver);
+                // Show settled values, not the X every output starts with.
+                let settled = sim.settle(SETTLE_LIMIT, &mut NullObserver);
                 self.build_error = settled.err().map(|e| e.to_string());
                 self.sim = Some(sim);
             }
@@ -147,8 +150,13 @@ impl Session {
         let Some(sim) = &mut self.sim else { return Ok(()) };
         let Some(id) = sim.part(name) else { return Ok(()) };
         sim.set_input(id, value).map_err(|e| e.to_string())?;
-        let now = sim.now();
-        sim.run_until(now, &mut NullObserver).map_err(|e| e.to_string())
+        if self.running {
+            // The next frame carries the change through.
+            let now = sim.now();
+            sim.run_until(now, &mut NullObserver).map_err(|e| e.to_string())
+        } else {
+            sim.settle(SETTLE_LIMIT, &mut NullObserver).map(|_| ()).map_err(|e| e.to_string())
+        }
     }
 
     /// The value of a named net.
@@ -398,10 +406,12 @@ mod tests {
         let file = counter();
         let mut s = Session::default();
         s.sync(&file, 1);
-        assert_eq!(s.now(), Some(0));
+        let start = s.now().unwrap();
+        assert!(start < dls_core::US / 2, "settled before the first clock edge");
+        assert!(s.net_value("next").is_some_and(|v| v.is_known()), "settled values shown");
         s.speed = dls_core::MS;
         s.advance(0.01).unwrap();
-        assert_eq!(s.now(), Some(10 * dls_core::US));
+        assert_eq!(s.now(), Some(start + 10 * dls_core::US));
         let q = s.net_value("count").cloned();
         assert!(q.is_some_and(|v| v.is_known()), "counter is counting");
     }

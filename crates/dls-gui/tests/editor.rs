@@ -376,12 +376,7 @@ fn subcircuits_show_their_ports_and_simulate() {
         h.state().document().placed("fa0").unwrap().symbol.pins.iter().map(|p| p.name.clone()).collect();
     pins.sort();
     assert_eq!(pins, ["a", "b", "cin", "cout", "sum"]);
-    // Inside nets simulate under their instance paths (after the gate
-    // delays: step through the first events).
-    for _ in 0..10 {
-        h.key_press(Key::Period);
-        h.run();
-    }
+    // Inside nets simulate under their instance paths.
     assert_eq!(h.state().net_value("fa0/p").and_then(|v| v.to_u64()), Some(0));
 
     // Place another full adder from its file.
