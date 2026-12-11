@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
-use crate::component::{Component, Delay, DelayMode, Strength, Wire};
+use crate::component::{Component, Delay, DelayMode, PinDir, Strength, Wire};
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::Value;
@@ -183,6 +183,8 @@ struct Driver {
     scheduled: Value,
     /// Generation counter; bumping it cancels pending inertial changes.
     generation: u32,
+    /// The weak twin of a pass pin's strong driver.
+    pass: bool,
 }
 
 struct PartState {
@@ -247,6 +249,7 @@ impl Scheduler {
 pub struct EvalContext<'a> {
     sched: &'a mut Scheduler,
     nets: &'a [NetState],
+    net_drivers: &'a [u32],
     pin_nets: &'a [u32],
     pin_drivers: &'a [u32],
     delay: Delay,
@@ -282,6 +285,55 @@ impl EvalContext<'_> {
         let driver = self.pin_drivers[pin];
         assert_ne!(driver, NONE, "pin {pin} is not an output");
         self.sched.drive(driver, value, delay, self.delay.mode);
+    }
+
+    /// What everything but this pass pin drives onto its net, resolved
+    /// as the net would be: the strong drivers' value, then the weak
+    /// drivers' (`Z` where none drive). For a pin that is not a pass pin,
+    /// all of the net's drivers but this pin's.
+    pub fn others(&self, pin: usize) -> (Value, Value) {
+        let net = &self.nets[self.pin_nets[pin] as usize];
+        let own = self.pin_drivers[pin];
+        let width = net.value.width();
+        let mut strong: Option<Value> = None;
+        let mut weak: Option<Value> = None;
+        for &d in &self.net_drivers[net.drivers.0 as usize..net.drivers.1 as usize] {
+            if d == own || (d == own.wrapping_add(1) && self.is_pass_twin(own)) {
+                continue;
+            }
+            let d = &self.sched.drivers[d as usize];
+            let acc = match d.strength {
+                Strength::Strong => &mut strong,
+                Strength::Weak => &mut weak,
+            };
+            match acc {
+                None => *acc = Some(d.value.clone()),
+                Some(v) => {
+                    v.resolve_assign(&d.value);
+                }
+            }
+        }
+        (strong.unwrap_or_else(|| Value::z(width)), weak.unwrap_or_else(|| Value::z(width)))
+    }
+
+    /// True if driver `d` is the strong driver of a pass pin, so `d + 1`
+    /// is its weak twin.
+    fn is_pass_twin(&self, d: u32) -> bool {
+        let drivers = &self.sched.drivers;
+        d != NONE
+            && drivers.get(d as usize + 1).is_some_and(|w| {
+                let s = &drivers[d as usize];
+                s.strength == Strength::Strong && w.strength == Strength::Weak && w.net == s.net && w.pass
+            })
+    }
+
+    /// Drives pass pin `pin`: `strong` on its strong driver and `weak` on
+    /// its weak one, after `delay`.
+    pub fn drive_pass(&mut self, pin: usize, strong: Value, weak: Value, delay: Time) {
+        let driver = self.pin_drivers[pin];
+        assert!(self.is_pass_twin(driver), "pin {pin} is not a pass pin");
+        self.sched.drive(driver, strong, delay, self.delay.mode);
+        self.sched.drive(driver + 1, weak, delay, self.delay.mode);
     }
 
     /// Asks to be evaluated again after `delay`, with
@@ -395,7 +447,21 @@ impl Simulator {
                 if pin.is_input() && !pin.sampled {
                     reader_pairs.push((net, pi as u32));
                 }
-                if pin.is_output() {
+                if pin.dir == PinDir::Pass {
+                    // A strong driver, then its weak twin right after it.
+                    pin_drivers.push(drivers.len() as u32);
+                    for (strength, pass) in [(Strength::Strong, false), (Strength::Weak, true)] {
+                        let z = Value::z(pin.width);
+                        drivers.push(Driver {
+                            net,
+                            strength,
+                            value: z.clone(),
+                            scheduled: z,
+                            generation: 0,
+                            pass,
+                        });
+                    }
+                } else if pin.is_output() {
                     let initial = match pin.strength {
                         Strength::Strong => Value::x(pin.width),
                         Strength::Weak => Value::z(pin.width),
@@ -407,6 +473,7 @@ impl Simulator {
                         value: initial.clone(),
                         scheduled: initial,
                         generation: 0,
+                        pass: false,
                     });
                 } else {
                     pin_drivers.push(NONE);
@@ -898,6 +965,7 @@ impl Simulator {
         let mut ctx = EvalContext {
             sched: &mut self.sched,
             nets: &self.nets,
+            net_drivers: &self.net_drivers,
             pin_nets: &self.pin_nets[s..e],
             pin_drivers: &self.pin_drivers[s..e],
             delay: p.delay,

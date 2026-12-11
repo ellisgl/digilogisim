@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
 mod combinational;
+pub mod contact;
 pub mod dip;
 mod flipflop;
 pub mod io;
@@ -22,6 +23,7 @@ mod sequential;
 pub mod timer555;
 
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
+pub use contact::Throw;
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;

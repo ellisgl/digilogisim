@@ -19,6 +19,12 @@ pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
                 return Vec::new();
             }
             let mut out: Vec<u32> = sim.part_output_nets(p).flat_map(|net| sim.net_readers(net)).collect();
+            // A switch contact reads and drives the same nets, passing on
+            // only what others drive: not a loop by itself.
+            let component = sim.part_component(p);
+            if component.pins().iter().any(|pin| pin.dir == crate::component::PinDir::Pass) {
+                out.retain(|&r| r as usize != p);
+            }
             out.sort_unstable();
             out.dedup();
             out

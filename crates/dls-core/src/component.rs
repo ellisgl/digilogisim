@@ -15,6 +15,11 @@ pub enum PinDir {
     Out,
     /// Both read and driven (for example a bidirectional data bus).
     InOut,
+    /// A switch contact: read, and driven both strong and weak, so a part
+    /// can pass on what the rest of a net carries at the strength it has
+    /// (see [`crate::EvalContext::others`] and
+    /// [`crate::EvalContext::drive_pass`]). Both drivers start at `Z`.
+    Pass,
 }
 
 /// Drive strength of an output pin.
@@ -74,14 +79,19 @@ impl PinSpec {
         PinSpec { name: name.into(), width, dir: PinDir::InOut, strength: Strength::Strong, sampled: false }
     }
 
+    /// A switch contact (see [`PinDir::Pass`]).
+    pub fn pass(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { name: name.into(), width, dir: PinDir::Pass, strength: Strength::Strong, sampled: false }
+    }
+
     /// True if the part reads this pin.
     pub fn is_input(&self) -> bool {
-        matches!(self.dir, PinDir::In | PinDir::InOut)
+        matches!(self.dir, PinDir::In | PinDir::InOut | PinDir::Pass)
     }
 
     /// True if the part drives this pin.
     pub fn is_output(&self) -> bool {
-        matches!(self.dir, PinDir::Out | PinDir::InOut)
+        matches!(self.dir, PinDir::Out | PinDir::InOut | PinDir::Pass)
     }
 }
 
