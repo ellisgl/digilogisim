@@ -1,0 +1,639 @@
+//! 4-state logic values of arbitrary width.
+//!
+//! Every bit is one of `0`, `1`, `X` (unknown / contention) or `Z` (high
+//! impedance). Bits are stored as two bit-planes so whole 64-bit words are
+//! processed with plain bitwise operations:
+//!
+//! | mask | val | state |
+//! |------|-----|-------|
+//! | 0    | 0   | `0`   |
+//! | 0    | 1   | `1`   |
+//! | 1    | 0   | `Z`   |
+//! | 1    | 1   | `X`   |
+//!
+//! Values up to 64 bits wide are stored inline (no heap allocation). Wider
+//! values are stored on the heap. There is no maximum width other than
+//! `u32::MAX`.
+//!
+//! Invariant: bits above `width` are zero in both planes, so derived
+//! equality and hashing are exact.
+
+use std::fmt;
+
+/// The state of a single bit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Logic {
+    Zero,
+    One,
+    /// Unknown: uninitialized, contention, or the result of an operation on
+    /// unknown inputs.
+    X,
+    /// High impedance: not driven.
+    Z,
+}
+
+impl Logic {
+    /// Parses `0`, `1`, `x`/`X` or `z`/`Z`.
+    pub fn from_char(c: char) -> Option<Logic> {
+        match c {
+            '0' => Some(Logic::Zero),
+            '1' => Some(Logic::One),
+            'x' | 'X' => Some(Logic::X),
+            'z' | 'Z' => Some(Logic::Z),
+            _ => None,
+        }
+    }
+
+    /// Upper-case character for display: `0`, `1`, `X`, `Z`.
+    pub fn to_char(self) -> char {
+        match self {
+            Logic::Zero => '0',
+            Logic::One => '1',
+            Logic::X => 'X',
+            Logic::Z => 'Z',
+        }
+    }
+
+    /// True for `0` and `1`.
+    pub fn is_known(self) -> bool {
+        matches!(self, Logic::Zero | Logic::One)
+    }
+
+    fn planes(self) -> (bool, bool) {
+        match self {
+            Logic::Zero => (false, false),
+            Logic::One => (true, false),
+            Logic::Z => (false, true),
+            Logic::X => (true, true),
+        }
+    }
+
+    fn from_planes(val: bool, mask: bool) -> Logic {
+        match (val, mask) {
+            (false, false) => Logic::Zero,
+            (true, false) => Logic::One,
+            (false, true) => Logic::Z,
+            (true, true) => Logic::X,
+        }
+    }
+}
+
+impl From<bool> for Logic {
+    fn from(b: bool) -> Logic {
+        if b { Logic::One } else { Logic::Zero }
+    }
+}
+
+impl fmt::Display for Logic {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.to_char())
+    }
+}
+
+/// A 4-state value of any width (at least 1 bit).
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Value {
+    width: u32,
+    storage: Storage,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Storage {
+    /// Width <= 64.
+    Inline { val: u64, mask: u64 },
+    /// Width > 64: `words` value words followed by `words` mask words.
+    Heap(Box<[u64]>),
+}
+
+fn word_count(width: u32) -> usize {
+    (width as usize).div_ceil(64)
+}
+
+/// Mask of the valid bits in the last word.
+fn last_word_mask(width: u32) -> u64 {
+    match width % 64 {
+        0 => !0,
+        r => (1u64 << r) - 1,
+    }
+}
+
+/// Error from [`Value::parse`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ParseValueError {
+    #[error("empty value")]
+    Empty,
+    #[error("invalid digit {digit:?} in {text:?}")]
+    InvalidDigit { text: String, digit: char },
+    #[error("{text:?} does not fit in {width} bit(s)")]
+    TooWide { text: String, width: u32 },
+    #[error("width must be at least 1")]
+    ZeroWidth,
+}
+
+impl Value {
+    /// All-zero planes (every bit `0`).
+    fn raw(width: u32) -> Value {
+        assert!(width >= 1, "value width must be at least 1");
+        let storage = if width <= 64 {
+            Storage::Inline { val: 0, mask: 0 }
+        } else {
+            Storage::Heap(vec![0; 2 * word_count(width)].into_boxed_slice())
+        };
+        Value { width, storage }
+    }
+
+    /// A value with every bit set to `bit`.
+    pub fn filled(width: u32, bit: Logic) -> Value {
+        let mut out = Value::raw(width);
+        let (v, m) = bit.planes();
+        let (vals, masks) = out.planes_mut();
+        vals.fill(if v { !0 } else { 0 });
+        masks.fill(if m { !0 } else { 0 });
+        out.normalize();
+        out
+    }
+
+    pub fn zero(width: u32) -> Value {
+        Value::raw(width)
+    }
+
+    pub fn ones(width: u32) -> Value {
+        Value::filled(width, Logic::One)
+    }
+
+    pub fn x(width: u32) -> Value {
+        Value::filled(width, Logic::X)
+    }
+
+    pub fn z(width: u32) -> Value {
+        Value::filled(width, Logic::Z)
+    }
+
+    /// A single-bit value.
+    pub fn bit(bit: Logic) -> Value {
+        Value::filled(1, bit)
+    }
+
+    /// A fully known value from the low bits of `v`; higher bits are dropped.
+    pub fn from_u64(width: u32, v: u64) -> Value {
+        let mut out = Value::raw(width);
+        out.planes_mut().0[0] = v;
+        out.normalize();
+        out
+    }
+
+    /// A fully known value from little-endian 64-bit words. Missing words
+    /// are zero; bits beyond `width` are dropped.
+    pub fn from_words(width: u32, words: &[u64]) -> Value {
+        let mut out = Value::raw(width);
+        let vals = out.planes_mut().0;
+        let n = vals.len().min(words.len());
+        vals[..n].copy_from_slice(&words[..n]);
+        out.normalize();
+        out
+    }
+
+    pub fn width(&self) -> u32 {
+        self.width
+    }
+
+    /// The value plane, little-endian words.
+    pub fn val_words(&self) -> &[u64] {
+        match &self.storage {
+            Storage::Inline { val, .. } => std::slice::from_ref(val),
+            Storage::Heap(b) => &b[..b.len() / 2],
+        }
+    }
+
+    /// The mask plane, little-endian words.
+    pub fn mask_words(&self) -> &[u64] {
+        match &self.storage {
+            Storage::Inline { mask, .. } => std::slice::from_ref(mask),
+            Storage::Heap(b) => &b[b.len() / 2..],
+        }
+    }
+
+    fn planes_mut(&mut self) -> (&mut [u64], &mut [u64]) {
+        match &mut self.storage {
+            Storage::Inline { val, mask } => (std::slice::from_mut(val), std::slice::from_mut(mask)),
+            Storage::Heap(b) => {
+                let n = b.len() / 2;
+                b.split_at_mut(n)
+            }
+        }
+    }
+
+    /// Restores the invariant that bits above `width` are zero.
+    fn normalize(&mut self) {
+        let lm = last_word_mask(self.width);
+        let (vals, masks) = self.planes_mut();
+        let last = vals.len() - 1;
+        vals[last] &= lm;
+        masks[last] &= lm;
+    }
+
+    /// The state of bit `index` (0 = least significant).
+    pub fn get(&self, index: u32) -> Logic {
+        assert!(index < self.width, "bit {index} out of range for width {}", self.width);
+        let (w, b) = ((index / 64) as usize, index % 64);
+        let v = (self.val_words()[w] >> b) & 1 == 1;
+        let m = (self.mask_words()[w] >> b) & 1 == 1;
+        Logic::from_planes(v, m)
+    }
+
+    /// Sets bit `index` (0 = least significant).
+    pub fn set(&mut self, index: u32, bit: Logic) {
+        assert!(index < self.width, "bit {index} out of range for width {}", self.width);
+        let (w, b) = ((index / 64) as usize, index % 64);
+        let (v, m) = bit.planes();
+        let (vals, masks) = self.planes_mut();
+        vals[w] = (vals[w] & !(1 << b)) | ((v as u64) << b);
+        masks[w] = (masks[w] & !(1 << b)) | ((m as u64) << b);
+    }
+
+    /// True when no bit is `X` or `Z`.
+    pub fn is_known(&self) -> bool {
+        self.mask_words().iter().all(|&m| m == 0)
+    }
+
+    /// True when any bit is `Z`.
+    pub fn has_z(&self) -> bool {
+        self.val_words().iter().zip(self.mask_words()).any(|(&v, &m)| m & !v != 0)
+    }
+
+    /// The value as an integer, if every bit is known and it fits in 64 bits.
+    pub fn to_u64(&self) -> Option<u64> {
+        if !self.is_known() || self.val_words()[1..].iter().any(|&w| w != 0) {
+            return None;
+        }
+        Some(self.val_words()[0])
+    }
+
+    fn zip_assign(&mut self, other: &Value, mut f: impl FnMut(u64, u64, u64, u64) -> (u64, u64)) {
+        assert_eq!(self.width, other.width, "width mismatch");
+        let (ov, om) = (other.val_words(), other.mask_words());
+        let (vals, masks) = self.planes_mut();
+        for i in 0..vals.len() {
+            let (v, m) = f(vals[i], masks[i], ov[i], om[i]);
+            vals[i] = v;
+            masks[i] = m;
+        }
+        self.normalize();
+    }
+
+    /// Bitwise NOT. `X` and `Z` become `X`.
+    pub fn not(&self) -> Value {
+        let mut out = self.clone();
+        let (vals, masks) = out.planes_mut();
+        for i in 0..vals.len() {
+            vals[i] = !vals[i] | masks[i];
+        }
+        out.normalize();
+        out
+    }
+
+    /// Bitwise AND. A known `0` on either side gives `0`; otherwise any `X`
+    /// or `Z` gives `X`.
+    pub fn and_assign(&mut self, other: &Value) {
+        self.zip_assign(other, |va, ma, vb, mb| {
+            let zero = (!ma & !va) | (!mb & !vb);
+            let one = (!ma & va) & (!mb & vb);
+            let m = !(zero | one);
+            (one | m, m)
+        });
+    }
+
+    /// Bitwise OR. A known `1` on either side gives `1`; otherwise any `X`
+    /// or `Z` gives `X`.
+    pub fn or_assign(&mut self, other: &Value) {
+        self.zip_assign(other, |va, ma, vb, mb| {
+            let one = (!ma & va) | (!mb & vb);
+            let zero = (!ma & !va) & (!mb & !vb);
+            let m = !(zero | one);
+            (one | m, m)
+        });
+    }
+
+    /// Bitwise XOR. Any `X` or `Z` gives `X`.
+    pub fn xor_assign(&mut self, other: &Value) {
+        self.zip_assign(other, |va, ma, vb, mb| {
+            let m = ma | mb;
+            ((va ^ vb) | m, m)
+        });
+    }
+
+    /// Resolves two drivers of equal strength on the same net, per bit:
+    /// `Z` yields to the other driver, equal known values agree, anything
+    /// else gives `X`.
+    ///
+    /// Returns true if any bit had *contention*: one driver driving `0` and
+    /// the other `1`.
+    pub fn resolve_assign(&mut self, other: &Value) -> bool {
+        let mut contention = false;
+        self.zip_assign(other, |va, ma, vb, mb| {
+            let az = ma & !va;
+            let bz = mb & !vb;
+            let both = !az & !bz;
+            let conflict = both & (ma | mb | (va ^ vb));
+            contention |= both & !ma & !mb & (va ^ vb) != 0;
+            let v = (az & vb) | (bz & !az & va) | (both & (va | conflict));
+            let m = (az & mb) | (bz & !az & ma) | (both & conflict);
+            (v, m)
+        });
+        contention
+    }
+
+    /// Replaces every `Z` bit with the corresponding bit of `weak` (used for
+    /// pull-up / pull-down resistors).
+    pub fn fill_z_from(&mut self, weak: &Value) {
+        self.zip_assign(weak, |v, m, wv, wm| {
+            let z = m & !v;
+            ((v & !z) | (wv & z), (m & !z) | (wm & z))
+        });
+    }
+
+    /// Adds two values with a carry-in. Returns `(sum, carry_out)`. If any
+    /// input bit is not known, both results are all `X`.
+    pub fn add(&self, other: &Value, carry_in: Logic) -> (Value, Logic) {
+        assert_eq!(self.width, other.width, "width mismatch");
+        if !self.is_known() || !other.is_known() || !carry_in.is_known() {
+            return (Value::x(self.width), Logic::X);
+        }
+        let mut out = Value::raw(self.width);
+        let mut carry = (carry_in == Logic::One) as u64;
+        {
+            let (a, b) = (self.val_words(), other.val_words());
+            let vals = out.planes_mut().0;
+            for i in 0..vals.len() {
+                let s = a[i] as u128 + b[i] as u128 + carry as u128;
+                vals[i] = s as u64;
+                carry = (s >> 64) as u64;
+            }
+            let r = self.width % 64;
+            if r != 0 {
+                carry = (vals[vals.len() - 1] >> r) & 1;
+            }
+        }
+        out.normalize();
+        (out, Logic::from(carry == 1))
+    }
+
+    /// Parses a value of the given width.
+    ///
+    /// Accepted forms (underscores are ignored):
+    /// * `X` / `Z`: every bit unknown / high impedance
+    /// * `0b0101x`: binary, digits `0 1 x z`
+    /// * `0xF0`: hexadecimal; a digit `x` or `z` sets all four bits
+    /// * `42`: decimal
+    ///
+    /// Short binary and hex values are extended to `width`: with `0`, or with
+    /// `x` / `z` if the leading digit is `x` / `z` (as in Verilog).
+    pub fn parse(text: &str, width: u32) -> Result<Value, ParseValueError> {
+        if width == 0 {
+            return Err(ParseValueError::ZeroWidth);
+        }
+        let s: String = text.trim().chars().filter(|&c| c != '_').collect();
+        if s.is_empty() {
+            return Err(ParseValueError::Empty);
+        }
+        let too_wide = || ParseValueError::TooWide { text: text.to_string(), width };
+        let bad = |digit| ParseValueError::InvalidDigit { text: text.to_string(), digit };
+
+        if s.len() == 1
+            && let Some(l @ (Logic::X | Logic::Z)) = Logic::from_char(s.chars().next().unwrap())
+        {
+            return Ok(Value::filled(width, l));
+        }
+
+        let lower = s.to_ascii_lowercase();
+        let (digits, bits_per_digit) = if let Some(d) = lower.strip_prefix("0b") {
+            (d, 1)
+        } else if let Some(d) = lower.strip_prefix("0x") {
+            (d, 4)
+        } else {
+            // Decimal.
+            let n: u128 =
+                s.parse().map_err(|_| bad(s.chars().find(|c| !c.is_ascii_digit()).unwrap_or('?')))?;
+            let fits = width >= 128 || n >> width == 0;
+            if !fits {
+                return Err(too_wide());
+            }
+            return Ok(Value::from_words(width, &[n as u64, (n >> 64) as u64]));
+        };
+        if digits.is_empty() {
+            return Err(ParseValueError::Empty);
+        }
+
+        // Build bit list, least significant first.
+        let mut bits: Vec<Logic> = Vec::with_capacity(digits.len() * bits_per_digit);
+        for c in digits.chars().rev() {
+            if bits_per_digit == 1 {
+                bits.push(Logic::from_char(c).ok_or_else(|| bad(c))?);
+            } else if let Some(d) = c.to_digit(16) {
+                for i in 0..4 {
+                    bits.push(Logic::from((d >> i) & 1 == 1));
+                }
+            } else {
+                let l = Logic::from_char(c).filter(|l| !l.is_known()).ok_or_else(|| bad(c))?;
+                bits.extend([l; 4]);
+            }
+        }
+        let fill = match bits.last() {
+            Some(l @ (Logic::X | Logic::Z)) => *l,
+            _ => Logic::Zero,
+        };
+        // Anything beyond `width` must be a zero (or the fill) to fit.
+        if bits.len() > width as usize && bits[width as usize..].iter().any(|&b| b != fill) {
+            return Err(too_wide());
+        }
+        let mut out = Value::filled(width, fill);
+        for (i, &b) in bits.iter().take(width as usize).enumerate() {
+            out.set(i as u32, b);
+        }
+        Ok(out)
+    }
+
+    /// Binary digits, most significant first, lower-case `x` / `z` (the
+    /// form VCD files use).
+    pub fn to_binary_string(&self) -> String {
+        (0..self.width).rev().map(|i| self.get(i).to_char().to_ascii_lowercase()).collect()
+    }
+}
+
+impl fmt::Display for Value {
+    /// One bit: `0`, `1`, `X`, `Z`. Fully known and wider than 8 bits:
+    /// hexadecimal (`0x1F`). Otherwise binary (`0b01X1`).
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.width == 1 {
+            return write!(f, "{}", self.get(0));
+        }
+        if self.width > 8 && self.is_known() {
+            let words = self.val_words();
+            let digits = (self.width as usize).div_ceil(4);
+            write!(f, "0x")?;
+            for d in (0..digits).rev() {
+                let nib = (words[d / 16] >> ((d % 16) * 4)) & 0xF;
+                write!(f, "{nib:X}")?;
+            }
+            return Ok(());
+        }
+        write!(f, "0b")?;
+        for i in (0..self.width).rev() {
+            write!(f, "{}", self.get(i))?;
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for Value {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Value({}'{})", self.width, self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Logic::*;
+
+    const ALL: [Logic; 4] = [Zero, One, X, Z];
+
+    fn b(l: Logic) -> Value {
+        Value::bit(l)
+    }
+
+    #[test]
+    fn get_set_roundtrip_all_states() {
+        for width in [1, 7, 64, 65, 130, 2048] {
+            let mut v = Value::zero(width);
+            for i in 0..width {
+                v.set(i, ALL[i as usize % 4]);
+            }
+            for i in 0..width {
+                assert_eq!(v.get(i), ALL[i as usize % 4], "width {width} bit {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn not_truth_table() {
+        assert_eq!(b(Zero).not(), b(One));
+        assert_eq!(b(One).not(), b(Zero));
+        assert_eq!(b(X).not(), b(X));
+        assert_eq!(b(Z).not(), b(X));
+    }
+
+    fn op(f: fn(&mut Value, &Value), a: Logic, c: Logic) -> Logic {
+        let mut v = b(a);
+        f(&mut v, &b(c));
+        v.get(0)
+    }
+
+    #[test]
+    fn and_or_xor_truth_tables() {
+        for &a in &ALL {
+            for &c in &ALL {
+                let and = op(Value::and_assign, a, c);
+                let or = op(Value::or_assign, a, c);
+                let xor = op(Value::xor_assign, a, c);
+                let expect_and = match (a, c) {
+                    (Zero, _) | (_, Zero) => Zero,
+                    (One, One) => One,
+                    _ => X,
+                };
+                let expect_or = match (a, c) {
+                    (One, _) | (_, One) => One,
+                    (Zero, Zero) => Zero,
+                    _ => X,
+                };
+                let expect_xor =
+                    if a.is_known() && c.is_known() { Logic::from((a == One) != (c == One)) } else { X };
+                assert_eq!(and, expect_and, "{a} AND {c}");
+                assert_eq!(or, expect_or, "{a} OR {c}");
+                assert_eq!(xor, expect_xor, "{a} XOR {c}");
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_truth_table() {
+        for &a in &ALL {
+            for &c in &ALL {
+                let mut v = b(a);
+                let contention = v.resolve_assign(&b(c));
+                let expect = match (a, c) {
+                    (Z, o) | (o, Z) => o,
+                    (p, q) if p == q && p.is_known() => p,
+                    _ => X,
+                };
+                assert_eq!(v.get(0), expect, "{a} resolve {c}");
+                assert_eq!(contention, matches!((a, c), (Zero, One) | (One, Zero)));
+            }
+        }
+    }
+
+    #[test]
+    fn fill_z_from_weak() {
+        let mut v = Value::parse("0b01xz", 4).unwrap();
+        v.fill_z_from(&Value::ones(4));
+        assert_eq!(v, Value::parse("0b01x1", 4).unwrap());
+    }
+
+    #[test]
+    fn wide_ops_do_not_leak_above_width() {
+        let v = Value::zero(70).not();
+        assert_eq!(v, Value::ones(70));
+        assert_eq!(v.val_words()[1], (1 << 6) - 1);
+    }
+
+    #[test]
+    fn add_small_and_wide() {
+        let (s, c) = Value::from_u64(8, 200).add(&Value::from_u64(8, 100), Zero);
+        assert_eq!((s.to_u64(), c), (Some(44), One));
+
+        // 2048-bit: all ones + 1 = 0 with carry out.
+        let (s, c) = Value::ones(2048).add(&Value::zero(2048), One);
+        assert_eq!((s, c), (Value::zero(2048), One));
+
+        // 100-bit carry across the word boundary.
+        let a = Value::from_words(100, &[u64::MAX, 0]);
+        let (s, c) = a.add(&Value::from_u64(100, 1), Zero);
+        assert_eq!((s.val_words(), c), (&[0u64, 1][..], Zero));
+
+        let (s, c) = Value::from_u64(4, 1).add(&Value::x(4), Zero);
+        assert_eq!((s, c), (Value::x(4), X));
+    }
+
+    #[test]
+    fn parse_forms() {
+        assert_eq!(Value::parse("0b1010", 4).unwrap().to_u64(), Some(10));
+        assert_eq!(Value::parse("0xff", 8).unwrap().to_u64(), Some(255));
+        assert_eq!(Value::parse("1_000", 16).unwrap().to_u64(), Some(1000));
+        assert_eq!(Value::parse("X", 3).unwrap(), Value::x(3));
+        assert_eq!(Value::parse("0b1", 4).unwrap().to_u64(), Some(1));
+        assert_eq!(Value::parse("0bz1", 4).unwrap().to_binary_string(), "zzz1");
+        assert_eq!(Value::parse("0x1x", 8).unwrap().to_binary_string(), "0001xxxx");
+        assert_eq!(Value::parse("0b0001", 2).unwrap().to_u64(), Some(1));
+        assert!(matches!(Value::parse("0x100", 8), Err(ParseValueError::TooWide { .. })));
+        assert!(matches!(Value::parse("256", 8), Err(ParseValueError::TooWide { .. })));
+        assert!(matches!(Value::parse("0b12", 8), Err(ParseValueError::InvalidDigit { .. })));
+        let wide = Value::parse(&format!("0x1{}", "0".repeat(511)), 2048).unwrap();
+        assert_eq!(wide.get(2044), One);
+    }
+
+    #[test]
+    fn display() {
+        assert_eq!(b(Z).to_string(), "Z");
+        assert_eq!(Value::from_u64(4, 5).to_string(), "0b0101");
+        assert_eq!(Value::from_u64(16, 0xBEEF).to_string(), "0xBEEF");
+        assert_eq!(Value::from_u64(12, 0xABC).to_string(), "0xABC");
+        assert_eq!(Value::parse("0b1x", 10).unwrap().to_string(), "0b000000001X");
+    }
+
+    #[test]
+    fn small_values_are_inline() {
+        assert!(matches!(Value::ones(64).storage, Storage::Inline { .. }));
+        assert!(matches!(Value::ones(65).storage, Storage::Heap(_)));
+        assert_eq!(std::mem::size_of::<Value>(), 32);
+    }
+}

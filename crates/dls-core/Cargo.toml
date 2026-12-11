@@ -1,0 +1,9 @@
+[package]
+name = "dls-core"
+description = "Digilogisim core: 4-state values, netlist, and the event-driven simulation engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+thiserror.workspace = true
