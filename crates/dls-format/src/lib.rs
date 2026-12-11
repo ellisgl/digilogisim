@@ -296,7 +296,9 @@ impl CircuitFile {
     pub fn to_ron(&self) -> String {
         // Struct names only at the top level: `Circuit(...)`, but plain
         // `(...)` for each part, matching hand-written files.
-        let config = ron::ser::PrettyConfig::new().indentor("    ");
+        // Unix line endings on every platform, so a file saved on Windows
+        // diffs cleanly against one saved elsewhere.
+        let config = ron::ser::PrettyConfig::new().indentor("    ").new_line("\n");
         let body = ron_options().to_string_pretty(self, config).expect("circuit files always serialize");
         format!("Circuit{body}\n")
     }

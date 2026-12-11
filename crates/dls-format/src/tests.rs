@@ -40,6 +40,7 @@ fn saved_form_is_readable() {
     assert!(text.contains("\"and\": (\n            kind: And(),"), "{text}");
     assert!(text.contains(r#"delay: "8ns/12ns""#), "{text}");
     assert!(!text.contains("Some("), "implicit Some: {text}");
+    assert!(!text.contains('\r'), "same line endings on every platform");
 }
 
 #[test]
