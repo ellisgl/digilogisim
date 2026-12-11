@@ -340,6 +340,9 @@ pub enum PartKind {
         /// [`CircuitFile::resolve_subcircuits`]).
         #[serde(skip)]
         ports: Vec<PortInfo>,
+        /// The names of the subcircuit's parameters, read with its ports.
+        #[serde(skip)]
+        param_names: Vec<String>,
     },
     /// Rising-edge D flip-flop with asynchronous `set` / `reset`.
     DFlipFlop {
@@ -669,9 +672,10 @@ impl PartKind {
     /// For a subcircuit: reads its ports from the file, relative to `dir`
     /// (on failure it is left with none). Other kinds are unchanged.
     pub fn resolve_ports(&mut self, dir: &Path) -> Result<(), String> {
-        if let PartKind::Subcircuit { path, params, ports } = self {
+        if let PartKind::Subcircuit { path, params, ports, param_names } = self {
             ports.clear();
             let (_, child) = flatten::load_child(dir, path)?;
+            *param_names = child.params.keys().cloned().collect();
             *ports = ports_of(&child.with_params(params)?);
         }
         Ok(())

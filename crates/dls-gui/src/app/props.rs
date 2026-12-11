@@ -70,6 +70,8 @@ pub(super) struct PropsState {
     /// (part, document revision) the buffers were loaded from.
     loaded: Option<(String, u64)>,
     text: BTreeMap<Field, String>,
+    /// Subcircuit parameter values by name; empty for the default.
+    params: BTreeMap<String, String>,
 }
 
 /// Human-readable part type.
@@ -267,12 +269,20 @@ impl EditorApp {
             for &f in kind_fields(&entry.kind) {
                 text.insert(f, get_text(&entry.kind, f));
             }
-            self.props = PropsState { loaded: Some(key), text };
+            let params = match &entry.kind {
+                PartKind::Subcircuit { params, param_names, .. } => param_names
+                    .iter()
+                    .map(|p| (p.clone(), params.get(p).cloned().unwrap_or_default()))
+                    .collect(),
+                _ => BTreeMap::new(),
+            };
+            self.props = PropsState { loaded: Some(key), text, params };
         }
 
         ui.label(format!("Type: {}", type_label(&entry.kind)));
         ui.add_space(4.0);
         let mut commit: Option<Field> = None;
+        let mut commit_params = false;
         egui::Grid::new("props").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             let mut fields = vec![Field::Name];
             fields.extend_from_slice(kind_fields(&entry.kind));
@@ -290,6 +300,17 @@ impl EditorApp {
                 };
                 if response.lost_focus() {
                     commit = Some(f);
+                }
+                ui.end_row();
+            }
+            for (param, value) in &mut self.props.params {
+                let label = ui.label(param.as_str());
+                let response = ui
+                    .add(egui::TextEdit::singleline(value).hint_text("default").desired_width(120.0))
+                    .labelled_by(label.id)
+                    .on_hover_text("A parameter of the subcircuit; leave empty for its own value");
+                if response.lost_focus() {
+                    commit_params = true;
                 }
                 ui.end_row();
             }
@@ -345,6 +366,25 @@ impl EditorApp {
 
         if let Some(field) = commit {
             self.commit_field(&name, field);
+        }
+        if commit_params && let PartKind::Subcircuit { path, .. } = &entry.kind {
+            let params = self
+                .props
+                .params
+                .iter()
+                .filter(|(_, v)| !v.trim().is_empty())
+                .map(|(k, v)| (k.clone(), v.trim().to_string()))
+                .collect();
+            let kind = PartKind::Subcircuit {
+                path: path.clone(),
+                params,
+                ports: Vec::new(),
+                param_names: Vec::new(),
+            };
+            if let Err(e) = self.doc.set_kind(&name, kind) {
+                self.set_error(format!("{name}: {e}"));
+                self.props.loaded = None;
+            }
         }
 
         if let PartKind::Subcircuit { path, .. } = &entry.kind {

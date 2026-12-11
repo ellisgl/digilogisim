@@ -496,3 +496,32 @@ fn waveforms_record_the_chosen_nets() {
     h.run();
     assert!(h.state().waves().tracks().is_empty());
 }
+
+#[test]
+fn subcircuit_parameters_from_the_properties_panel() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/params"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("registers.ron"));
+    h.run();
+    let placed = h.state().document().placed("small").unwrap();
+    let center = placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2);
+    let at = screen(&h, center.x, center.y);
+    click(&mut h, at);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["small"]);
+    set_field(&mut h, "width", "8");
+    let doc = h.state().document();
+    let dls_format::PartKind::Subcircuit { params, ports, .. } = &doc.part("small").unwrap().kind else {
+        panic!()
+    };
+    assert_eq!(params.get("width").map(String::as_str), Some("8"));
+    assert!(ports.iter().any(|p| p.name == "q" && p.width == 8));
+    assert!(!doc.part("small").unwrap().pins.contains_key("q"), "the 4-bit wire no longer fits");
+
+    // A value that is not a number is refused.
+    set_field(&mut h, "width", "wide");
+    let dls_format::PartKind::Subcircuit { params, .. } = &h.state().document().part("small").unwrap().kind
+    else {
+        panic!()
+    };
+    assert_eq!(params.get("width").map(String::as_str), Some("8"));
+}

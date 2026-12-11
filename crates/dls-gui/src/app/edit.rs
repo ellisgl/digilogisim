@@ -377,7 +377,12 @@ impl EditorApp {
             .and_then(|b| file.strip_prefix(b.canonicalize().unwrap_or_else(|_| b.to_path_buf())).ok())
             .or_else(|| base.and_then(|b| file.strip_prefix(b).ok()));
         let path = relative.unwrap_or(file).to_string_lossy().replace('\\', "/");
-        let mut kind = PartKind::Subcircuit { path, params: Default::default(), ports: Vec::new() };
+        let mut kind = PartKind::Subcircuit {
+            path,
+            params: Default::default(),
+            ports: Vec::new(),
+            param_names: Vec::new(),
+        };
         let dir = base.unwrap_or(std::path::Path::new("."));
         match kind.resolve_ports(dir) {
             Ok(()) => {
