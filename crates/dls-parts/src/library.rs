@@ -209,6 +209,42 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "char_lcd",
+        category: "Displays",
+        description: "HD44780 character LCD: parallel bus (8 or 4 bits) or a PCF8574 I2C backpack",
+        params: &[
+            ParamInfo { name: "cols", default: "16", description: "characters across" },
+            ParamInfo { name: "rows", default: "2", description: "lines of characters, 1 to 4" },
+            ParamInfo {
+                name: "bus",
+                default: "parallel",
+                description: "parallel (rs, rw, e, d) or i2c (scl, sda: needs a pull-up)",
+            },
+            ParamInfo { name: "address", default: "0x27", description: "I2C address of the backpack" },
+            ParamInfo { name: "color", default: "green", description: "green, blue, amber or white" },
+        ],
+        dip: None,
+        build: |p| {
+            let address = match p.get("bus") {
+                "parallel" => None,
+                "i2c" => {
+                    let text = p.get("address");
+                    let parsed = match text.strip_prefix("0x") {
+                        Some(hex) => u8::from_str_radix(hex, 16),
+                        None => text.parse(),
+                    };
+                    Some(parsed.map_err(|_| format!("address: expected a number like 0x27, got {text:?}"))?)
+                }
+                other => return Err(format!("bus: {other:?} is not parallel or i2c")),
+            };
+            let name = p.get("color");
+            let colors = crate::io::char_lcd::lcd_colors(name)
+                .ok_or_else(|| format!("color: {name:?} is not green, blue, amber or white"))?;
+            let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
+            Ok(Box::new(crate::io::CharLcd::new(cols, rows, address, colors)?))
+        },
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",

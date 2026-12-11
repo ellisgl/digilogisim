@@ -2,13 +2,17 @@
 //! keyboards. The editor reaches them through
 //! [`dls_core::Simulator::component`].
 
+pub mod char_lcd;
+mod font5x8;
 mod font8x8;
+pub mod i2c;
 pub mod keyboard;
 pub mod lamps;
 pub mod monitor;
 pub mod speaker;
 pub mod text_screen;
 
+pub use char_lcd::CharLcd;
 pub use keyboard::Keyboard;
 pub use lamps::{LedMatrix, SevenSegment};
 pub use monitor::{Frame, Monitor, MonitorConfig};
