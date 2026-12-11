@@ -154,6 +154,8 @@ struct NetState {
     drivers: (u32, u32),
     /// Range into `net_readers`.
     readers: (u32, u32),
+    /// Range into `net_passes`: parts with a pass pin on this net.
+    passes: (u32, u32),
     /// For a net computed from other nets by a wiring part: range into
     /// `pieces`. Empty otherwise.
     source: (u32, u32),
@@ -377,6 +379,7 @@ pub struct Simulator {
     nets: Vec<NetState>,
     net_drivers: Vec<u32>,
     net_readers: Vec<u32>,
+    net_passes: Vec<u32>,
     pieces: Vec<Piece>,
     net_derived: Vec<u32>,
     parts: Vec<PartState>,
@@ -421,6 +424,7 @@ impl Simulator {
         let mut components = Vec::with_capacity(part_defs.len());
         let mut part_names = Vec::with_capacity(part_defs.len());
         let mut wiring_parts: Vec<(u32, Vec<Vec<Wire>>)> = Vec::new();
+        let mut pass_pairs: Vec<(u32, u32)> = Vec::new();
 
         for (pi, def) in part_defs.into_iter().enumerate() {
             let start = pin_nets.len() as u32;
@@ -448,6 +452,7 @@ impl Simulator {
                     reader_pairs.push((net, pi as u32));
                 }
                 if pin.dir == PinDir::Pass {
+                    pass_pairs.push((net, pi as u32));
                     // A strong driver, then its weak twin right after it.
                     pin_drivers.push(drivers.len() as u32);
                     for (strength, pass) in [(Strength::Strong, false), (Strength::Weak, true)] {
@@ -499,6 +504,8 @@ impl Simulator {
         let derived_nets = wire_up(&mut parts, &pin_nets, &pin_drivers, &driver_ranges, wiring_parts);
         reader_pairs.retain(|&(_, part)| !parts[part as usize].wired);
         let (reader_ranges, net_readers) = group_by_net(net_count, &reader_pairs);
+        pass_pairs.dedup();
+        let (pass_ranges, net_passes) = group_by_net(net_count, &pass_pairs);
         drop(reader_pairs);
         let mut source_ranges = vec![(0, 0); net_count];
         let mut wired_by = vec![NONE; net_count];
@@ -524,6 +531,7 @@ impl Simulator {
                 value: Value::z(net_widths[i]),
                 drivers: driver_ranges[i],
                 readers: reader_ranges[i],
+                passes: pass_ranges[i],
                 source: source_ranges[i],
                 derived: derived_ranges[i],
                 wired_by: wired_by[i],
@@ -548,6 +556,7 @@ impl Simulator {
             nets,
             net_drivers,
             net_readers,
+            net_passes,
             pieces,
             net_derived,
             parts,
@@ -900,6 +909,12 @@ impl Simulator {
                 value
             };
             if value == self.nets[n].value {
+                // A driver changed but the net did not: a pass part on it
+                // still sees different "others", so it runs again.
+                let (p0, p1) = self.nets[n].passes;
+                for i in p0..p1 {
+                    self.queue_eval(self.net_passes[i as usize]);
+                }
                 continue;
             }
             self.stats.net_changes += 1;

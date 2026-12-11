@@ -249,4 +249,54 @@ mod tests {
         );
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
     }
+
+    #[test]
+    fn two_buses_meet_through_their_taps() {
+        let mut c = Circuit::new("taps");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
+        c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
+        for (name, bus) in [("tx", x), ("ty", y)] {
+            let pins = [("bus", bus), ("b0", bits[0]), ("b1", bits[1])];
+            c.add_part(name, Box::new(BusTap::new(2)), &pins).unwrap();
+        }
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        assert_eq!(
+            (value(&sim, "x"), value(&sim, "n0"), value(&sim, "y")),
+            ("0bZZ".into(), "Z".into(), "0bZZ".into())
+        );
+        let dx = sim.part("dx").unwrap();
+        sim.set_input(dx, Value::from_u64(2, 2)).unwrap();
+        settle(&mut sim);
+        assert_eq!((value(&sim, "n1"), value(&sim, "y")), ("1".into(), "0b10".into()));
+        sim.set_input(dx, Value::z(2)).unwrap();
+        let dy = sim.part("dy").unwrap();
+        sim.set_input(dy, Value::from_u64(2, 1)).unwrap();
+        settle(&mut sim);
+        assert_eq!(value(&sim, "x"), "0b01");
+    }
+
+    #[test]
+    fn a_tap_follows_other_drivers_even_when_its_net_holds_still() {
+        // At time 0 the tap copies each side's X; both sides then go to Z
+        // without either net changing, as the tap still drives X on both.
+        let mut c = Circuit::new("split");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
+        c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
+        let pins = [("bus", x), ("b0", bits[0]), ("b1", bits[1])];
+        c.add_part("tx", Box::new(BusTap::new(2)), &pins).unwrap();
+        let split = crate::Split::new(vec![1, 1]).unwrap();
+        c.add_part("split", Box::new(split), &[("in", y), ("out0", bits[0]), ("out1", bits[1])]).unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        assert_eq!((value(&sim, "x"), value(&sim, "n0")), ("0bZZ".into(), "Z".into()));
+        let dy = sim.part("dy").unwrap();
+        sim.set_input(dy, Value::from_u64(2, 2)).unwrap();
+        settle(&mut sim);
+        assert_eq!(value(&sim, "x"), "0b10");
+    }
 }
