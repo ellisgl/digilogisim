@@ -217,6 +217,45 @@ pub fn detour(from: GridPos, from_side: Side, to: GridPos, to_side: Side, y: i32
     simplify(vec![from, a, GridPos::new(a.x, y), GridPos::new(b.x, y), b, to])
 }
 
+/// A detour below the parts (see [`detour`]) whose vertical legs and row
+/// are free of other nets and of part bodies: tries rows from `base` down,
+/// and for each, exit and entry columns stepping away from the pins.
+/// Falls back to the plain detour at `base`.
+fn free_detour(
+    occupied: &Occupancy,
+    net: usize,
+    (from, from_side): (GridPos, Side),
+    (to, to_side): (GridPos, Side),
+    rows: impl Iterator<Item = i32>,
+    base: i32,
+) -> Vec<GridPos> {
+    let a = from + from_side.normal();
+    let b = to + to_side.normal();
+    let column = |start: GridPos, dir: i32, y: i32| {
+        (0..8).map(|i| start.x + dir * i).find(|&x| {
+            occupied.column_free(x, start.y, y, net) && occupied.row_free(start.y, start.x, x, net)
+        })
+    };
+    for y in rows {
+        if let Some(xa) = column(a, from_side.normal().x, y)
+            && let Some(xb) = column(b, to_side.normal().x, y)
+            && occupied.row_free(y, xa, xb, net)
+        {
+            return simplify(vec![
+                from,
+                a,
+                GridPos::new(xa, a.y),
+                GridPos::new(xa, y),
+                GridPos::new(xb, y),
+                GridPos::new(xb, b.y),
+                b,
+                to,
+            ]);
+        }
+    }
+    detour(from, from_side, to, to_side, base)
+}
+
 /// Routes every net in the file.
 pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
     use std::collections::BTreeMap;
@@ -254,22 +293,17 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
         for e in ends {
             let a = root.pos + root.side.normal();
             let b = e.pos + e.side.normal();
-            // Route under everything between the two pins, on a free row.
-            let under = |occupied: &Occupancy| {
-                let base = root.bottom.max(e.bottom) + 2;
-                (base..base + 40)
-                    .find(|&y| {
-                        occupied.row_free(y, a.x, b.x, net_index)
-                            && occupied.column_free(a.x, a.y, y, net_index)
-                            && occupied.column_free(b.x, b.y, y, net_index)
-                    })
-                    .unwrap_or(base)
+            // Route under everything between the two pins, on free rows
+            // and columns. Branches of one net try their shared row first.
+            let base = root.bottom.max(e.bottom) + 2;
+            let under = |occupied: &Occupancy, first: Option<i32>| {
+                let rows = first.filter(|&y| y >= base).into_iter().chain(base..base + 40);
+                free_detour(occupied, net_index, (root.pos, root.side), (e.pos, e.side), rows, base)
             };
             let points = if is_backward(root.pos, root.side, e.pos, e.side) {
-                let base = root.bottom.max(e.bottom) + 2;
-                let y = detour_row.filter(|&y| y >= base).unwrap_or_else(|| under(&occupied));
-                detour_row = Some(y);
-                detour(root.pos, root.side, e.pos, e.side, y)
+                let points = under(&occupied, detour_row);
+                detour_row = points.iter().map(|p| p.y).max();
+                points
             } else if root.side.is_horizontal() && e.side.is_horizontal() && a.y != b.y {
                 // A Z: across, a vertical trunk, across. All three legs must
                 // be clear; branches of one net share the trunk.
@@ -287,7 +321,7 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
                         trunk = Some(x);
                         path_via(root.pos, root.side, e.pos, e.side, x)
                     }
-                    None => detour(root.pos, root.side, e.pos, e.side, under(&occupied)),
+                    None => under(&occupied, None),
                 }
             } else if !root.side.is_horizontal() && !e.side.is_horizontal() && a.x != b.x {
                 let (lo, hi) = (a.y.min(b.y), a.y.max(b.y));
@@ -433,6 +467,20 @@ mod tests {
         assert!(!occ.row_free(4, 0, 12, 0), "along the bottom edge");
         assert!(occ.row_free(5, 0, 12, 0));
         assert!(occ.row_free(2, 10, 12, 0), "beside it");
+    }
+
+    #[test]
+    fn detours_take_separate_columns() {
+        // Another net already runs down the column just right of the pin.
+        let mut occ = Occupancy::default();
+        occ.add(&[g(11, 0), g(11, 20)], 0);
+        let p = free_detour(&occ, 1, (g(10, 2), Side::Right), (g(0, 2), Side::Left), 8..20, 8);
+        for w in p.windows(2) {
+            if w[0].x == w[1].x && w[0].y != w[1].y {
+                assert!(occ.column_free(w[0].x, w[0].y, w[1].y, 1), "{p:?}");
+            }
+        }
+        assert_eq!((p[0], *p.last().unwrap()), (g(10, 2), g(0, 2)));
     }
 
     #[test]
