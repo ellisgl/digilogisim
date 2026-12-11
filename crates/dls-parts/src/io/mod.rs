@@ -4,6 +4,8 @@
 
 pub mod keyboard;
 pub mod monitor;
+pub mod speaker;
 
 pub use keyboard::Keyboard;
 pub use monitor::{Frame, Monitor, MonitorConfig};
+pub use speaker::Speaker;

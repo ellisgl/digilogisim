@@ -133,6 +133,23 @@ static CHIPS: &[ChipInfo] = &[
         ],
         build: |p| Ok(Box::new(crate::io::Keyboard::new(p.flag("upper")?, p.flag("bit7")?))),
     },
+    ChipInfo {
+        name: "speaker",
+        category: "Sound",
+        description: "Speaker: plays its input's changes as sound, timed by the simulation",
+        params: &[
+            ParamInfo {
+                name: "bits",
+                default: "1",
+                description: "input width: 1 for on / off, more for a DAC",
+            },
+            ParamInfo { name: "volume", default: "0.5", description: "0 to 1" },
+        ],
+        build: |p| {
+            let volume: f32 = p.get("volume").parse().map_err(|_| "volume: expected a number from 0 to 1")?;
+            Ok(Box::new(crate::io::Speaker::new(p.number("bits")? as u32, volume)?))
+        },
+    },
 ];
 
 /// A monitor: a standard, with any setting overridden.
