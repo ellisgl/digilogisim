@@ -157,24 +157,29 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
             let (w, h) = (cols as f32 * LCD_CELL.0, rows as f32 * LCD_CELL.1);
             Some((w.ceil() as i32 + LCD_LEFT as i32 + 1, ((h + 2.0) / 2.0).ceil() as i32 * 2))
         }
-        "oled" => {
-            let (w, h) = oled_size(params);
-            let (w, h) = (w as f32 * OLED_DOT, h as f32 * OLED_DOT);
+        "oled" | "nokia_lcd" => {
+            let (w, h, pitch) = panel_size(name, params)?;
+            let (w, h) = (w as f32 * pitch, h as f32 * pitch);
             Some((w.ceil() as i32 + LCD_LEFT as i32 + 1, ((h + 2.0) / 2.0).ceil() as i32 * 2))
         }
         _ => None,
     }
 }
 
-/// The pitch of an OLED's pixels, in grid units.
-pub const OLED_DOT: f32 = 0.125;
-
-/// Pixels across and down of an OLED chip, from its parameters.
-pub fn oled_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
+/// Pixels across and down of a graphic display chip, from its
+/// parameters, and their pitch in grid units.
+pub fn panel_size(
+    chip: &str,
+    params: &std::collections::BTreeMap<String, String>,
+) -> Option<(usize, usize, f32)> {
     let get = |k: &str, d: usize, lo: usize, hi: usize| {
         params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(lo, hi)
     };
-    (get("width", 128, 1, 128), get("height", 64, 16, 64))
+    match chip {
+        "oled" => Some((get("width", 128, 1, 128), get("height", 64, 16, 64), 0.125)),
+        "nokia_lcd" => Some((84, 48, 0.1875)),
+        _ => None,
+    }
 }
 
 /// Columns and rows of an LED matrix chip, from its parameters.

@@ -392,7 +392,16 @@ impl Session {
                 ch(16) << 16 | ch(8) << 8 | ch(0)
             };
             let colors = (0..height).map(|y| dim(oled.color().at(y))).collect();
-            return Some(Face::Pixels { lit: oled.pixels(), colors });
+            return Some(Face::Pixels { lit: oled.pixels(), colors, back: 0x08080a });
+        }
+        if let Some(lcd) = any.downcast_ref::<dls_parts::io::NokiaLcd>() {
+            // More contrast, darker dots; the usual setting (0x3F) and up
+            // look black.
+            let level = (lcd.controller().contrast() as f32 / 63.0).min(1.0);
+            let mix = |from: u32, to: u32| (from as f32 + (to as f32 - from as f32) * level) as u32;
+            let ink = mix(0x9a, 0x18) << 16 | mix(0xa8, 0x20) << 8 | mix(0x90, 0x18);
+            let colors = vec![ink; dls_parts::io::nokia_lcd::HEIGHT];
+            return Some(Face::Pixels { lit: lcd.controller().pixels(), colors, back: 0x9aa890 });
         }
         if let Some(m) = any.downcast_ref::<LedMatrix>() {
             let (cols, rows) = m.size();
