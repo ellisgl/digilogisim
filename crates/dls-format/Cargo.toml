@@ -11,3 +11,7 @@ dls-parts.workspace = true
 serde.workspace = true
 ron.workspace = true
 thiserror.workspace = true
+
+[[bench]]
+name = "circuits"
+harness = false

@@ -63,3 +63,6 @@ jobs:
       - run: cargo bench -p dls-parts --bench engine
         env:
           DLS_BENCH_SCALE: "0.1"
+      - run: cargo bench -p dls-format --bench circuits
+        env:
+          DLS_BENCH_SCALE: "0.1"
