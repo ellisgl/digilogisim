@@ -5,6 +5,7 @@
 pub mod acia;
 mod bus;
 pub mod char_lcd;
+pub mod crtc;
 mod font5x8;
 mod font8x8;
 pub mod i2c;
@@ -25,6 +26,7 @@ pub mod via;
 
 pub use acia::{Acia6551, Acia6850};
 pub use char_lcd::CharLcd;
+pub use crtc::Crtc6845;
 pub use joystick::Joystick;
 pub use keyboard::Keyboard;
 pub use lamps::{LedMatrix, SevenSegment};
