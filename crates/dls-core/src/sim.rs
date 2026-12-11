@@ -148,6 +148,9 @@ impl Observer for NullObserver {
 
 const NONE: u32 = u32::MAX;
 
+mod harness;
+pub use harness::{Harness, HarnessEvent};
+
 struct NetState {
     value: Value,
     /// Range into `net_drivers`.
