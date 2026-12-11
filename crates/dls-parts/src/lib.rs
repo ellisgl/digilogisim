@@ -2,14 +2,17 @@
 //!
 //! Logic gates, buffers, tri-state buffers, constants, external inputs,
 //! clocks, pull resistors, an adder, a register, flip-flops and latches,
+//! multiplexers, decoders, a comparator, an ALU, bus splitters / mergers,
 //! and LED / probe indicators. Pin names are listed on each part.
 
 use std::borrow::Cow;
 
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
+mod combinational;
 mod flipflop;
 
+pub use combinational::{Alu, Comparator, Decoder, Merge, Mux, Split};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 
 /// Default propagation delay for logic, roughly a 74LS gate.
