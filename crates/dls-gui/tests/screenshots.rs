@@ -96,7 +96,7 @@ fn screenshots() {
         use egui_kittest::kittest::Queryable;
         h.key_press(eframe::egui::Key::W);
         h.run();
-        for net in ["clk", "step", "bus", "a", "out", "hlt"] {
+        for net in ["clk", "step", "BUS", "a", "out", "HLT"] {
             h.get_by_label("Net").click();
             h.run();
             h.get_by_label("Net").type_text(net);
