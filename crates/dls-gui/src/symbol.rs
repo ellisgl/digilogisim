@@ -235,6 +235,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::Port { .. }
             | PartKind::Tunnel { .. }
             | PartKind::Button
+            | PartKind::Throw { .. }
             | PartKind::Clock { .. }
             | PartKind::PullUp { .. }
             | PartKind::PullDown { .. }
@@ -301,6 +302,23 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
     }
 
     let mut pins = Vec::with_capacity(specs.len());
+    if let PartKind::Throw { poles, .. } = kind {
+        // Each pole: common pin on the left, between its two throws.
+        w = w.max(4);
+        h = (4 * *poles as i32).max(min.map_or(0, |m| m.1));
+        for (i, s) in specs.iter().enumerate() {
+            let pole = (i / 3) as i32;
+            let (x, y, side) = match i % 3 {
+                0 => (0, 4 * pole + 2, Side::Left),
+                1 => (w, 4 * pole + 1, Side::Right),
+                _ => (w, 4 * pole + 3, Side::Right),
+            };
+            pins.push((s, GridPos::new(x, y), side));
+        }
+        left.clear();
+        right.clear();
+        bottom.clear();
+    }
     for (group, side, x) in [(&left, Side::Left, 0), (&right, Side::Right, w)] {
         let top = (h - 2 * group.len() as i32) / 2 + 1;
         for (i, s) in group.iter().enumerate() {
@@ -351,7 +369,7 @@ pub const SWITCH_CELL: f32 = 2.0;
 pub fn styled_switch(entry: &PartEntry) -> Option<(dls_format::SwitchStyle, u32)> {
     let bits = match entry.kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
-        PartKind::Button => 1,
+        PartKind::Button | PartKind::Throw { .. } => 1,
         _ => return None,
     };
     Some((entry.style?, bits.min(64)))

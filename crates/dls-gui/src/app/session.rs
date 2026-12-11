@@ -356,7 +356,10 @@ impl Session {
         self.sim.as_ref()?;
         let entry = file.parts.get(name)?;
         match &entry.kind {
-            PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button => {
+            PartKind::Input { .. }
+            | PartKind::Port { dir: PortDir::In, .. }
+            | PartKind::Button
+            | PartKind::Throw { .. } => {
                 Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
             }
             PartKind::Led | PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
@@ -419,7 +422,7 @@ impl Session {
 fn input_width(kind: &PartKind) -> Option<u32> {
     match kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => Some(*width),
-        PartKind::Button => Some(1),
+        PartKind::Button | PartKind::Throw { .. } => Some(1),
         _ => None,
     }
 }
@@ -440,6 +443,7 @@ fn initial_input(kind: &PartKind) -> Value {
         PartKind::Input { width, initial: Some(text) } => {
             Value::parse(text, *width).unwrap_or_else(|_| Value::from_u64(*width, 0))
         }
+        PartKind::Throw { to_b, .. } => Value::from_u64(1, *to_b as u64),
         _ => Value::from_u64(input_width(kind).unwrap_or(1), 0),
     }
 }
@@ -548,8 +552,10 @@ impl EditorApp {
     /// Flips a switch (a multi-bit switch counts up) or reports why not.
     pub(super) fn poke(&mut self, name: &str) {
         let Some(entry) = self.doc.part(name) else { return };
-        let (PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width }) = entry.kind else {
-            return;
+        let width = match entry.kind {
+            PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
+            PartKind::Throw { .. } => 1,
+            _ => return,
         };
         let current =
             self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
@@ -617,12 +623,12 @@ impl EditorApp {
         {
             match self.doc.part(&name).map(|e| &e.kind) {
                 Some(PartKind::Button) => self.press_button(&name, true),
-                Some(PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. }) => {
-                    match self.switch_clicked(canvas, p, &name) {
-                        Some(bit) => self.flip_bit(&name, bit),
-                        None => self.poke(&name),
-                    }
-                }
+                Some(
+                    PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
+                ) => match self.switch_clicked(canvas, p, &name) {
+                    Some(bit) => self.flip_bit(&name, bit),
+                    None => self.poke(&name),
+                },
                 _ => {}
             }
         }

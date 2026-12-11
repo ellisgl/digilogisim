@@ -1,0 +1,48 @@
+// Double-throw switches with real contacts: the common pin c is thrown to
+// a or b, and a closed contact passes signals both ways. In the Interact
+// tool, click a switch to throw it.
+//   - pick: c reads low (a) or high (b), like a switch wired between
+//     ground and the supply.
+//   - pulled: a pull-up reaches the LED through the contact, and the
+//     ground on b wins when thrown there.
+//   - route: sends the clock to one of two LEDs; pull-downs hold the
+//     open side low.
+//   - reverse: a DPDT swaps two lines, as for reversing a motor.
+Circuit(
+    format_version: 2,
+    name: "switches_spdt",
+    nets: {
+        "low": 1, "high": 1, "picked": 1,
+        "pulled_up": 1, "ground": 1, "pulled_out": 1,
+        "clk": 1, "left": 1, "right": 1,
+        "plus": 1, "minus": 1, "x": 1, "y": 1,
+    },
+    parts: {
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }, pos: (0, 0)),
+        "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }, pos: (0, 4)),
+        "pick": (kind: Throw(), pins: { "c": "picked", "a": "low", "b": "high" }, pos: (10, 0), rotation: 180),
+        "pick_led": (kind: Led, pins: { "in": "picked" }, pos: (18, 0)),
+
+        "pull": (kind: PullUp(), pins: { "out": "pulled_up" }, pos: (0, 10)),
+        "gnd2": (kind: Constant(value: "0"), pins: { "out": "ground" }, pos: (0, 14)),
+        "pulled": (kind: Throw(), pins: { "c": "pulled_out", "a": "pulled_up", "b": "ground" }, pos: (10, 10), rotation: 180),
+        "pulled_led": (kind: Led, pins: { "in": "pulled_out" }, pos: (18, 10)),
+
+        "clock": (kind: Clock(frequency: "100kHz"), pins: { "out": "clk" }, pos: (0, 21)),
+        "route": (kind: Throw(), pins: { "c": "clk", "a": "left", "b": "right" }, pos: (8, 20)),
+        "left_pull": (kind: PullDown(), pins: { "out": "left" }, pos: (14, 26)),
+        "right_pull": (kind: PullDown(), pins: { "out": "right" }, pos: (20, 26)),
+        "left_led": (kind: Led, pins: { "in": "left" }, pos: (18, 18)),
+        "right_led": (kind: Led, pins: { "in": "right" }, pos: (24, 22)),
+
+        "plus_rail": (kind: Constant(value: "1"), pins: { "out": "plus" }, pos: (0, 32)),
+        "minus_rail": (kind: Constant(value: "0"), pins: { "out": "minus" }, pos: (0, 36)),
+        "reverse": (
+            kind: Throw(poles: 2),
+            pins: { "c1": "plus", "a1": "x", "b1": "y", "c2": "minus", "a2": "y", "b2": "x" },
+            pos: (8, 31),
+        ),
+        "x_led": (kind: Led, pins: { "in": "x" }, pos: (18, 31)),
+        "y_led": (kind: Led, pins: { "in": "y" }, pos: (18, 36)),
+    },
+)

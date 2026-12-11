@@ -51,6 +51,8 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Chip { .. } => "chip",
         PartKind::Tunnel { .. } => "tunnel",
         PartKind::Button => "button",
+        PartKind::Throw { poles: 1, .. } => "spdt",
+        PartKind::Throw { .. } => "dpdt",
         PartKind::Clock { .. } => "clock",
         PartKind::PullUp { .. } => "pullup",
         PartKind::PullDown { .. } => "pulldown",

@@ -519,6 +519,30 @@ impl Scene<'_> {
                     if on { p.background } else { p.text },
                 );
             }
+            PartKind::Throw { poles, .. } => {
+                // Contacts, and a lever from each common pin to its throw.
+                let to_b = lit(&value) == Some(Logic::One);
+                let s = Stroke::new(stroke.width, p.text);
+                let r = self.px(0.15);
+                let mut levers = Vec::new();
+                for pole in 0..*poles {
+                    let y = 4.0 * pole as f32;
+                    let (c, a, b) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
+                    painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], s);
+                    for t in [a, b] {
+                        painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], s);
+                        painter.circle_filled(local.to_screen(t.0, t.1), r, p.text);
+                    }
+                    painter.circle_filled(local.to_screen(c.0, c.1), r, p.text);
+                    let t = if to_b { b } else { a };
+                    painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], s);
+                    levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
+                }
+                // Poles thrown together: a dashed link between the levers.
+                if levers.len() > 1 {
+                    painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
+                }
+            }
             PartKind::Led => {
                 let color = match lit(&value) {
                     Some(Logic::One) => p.one,

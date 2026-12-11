@@ -370,6 +370,20 @@ pub enum PartKind {
     /// A momentary push button (1 bit, `1` while pressed). Simulates like an
     /// `Input`; the editor makes it momentary.
     Button,
+    /// A double-throw switch with real contacts (SPDT; DPDT and more with
+    /// `poles`): each pole's common pin `c` is thrown to `a` or `b`, and a
+    /// closed contact passes signals both ways, pull-ups included. Pins
+    /// `c`, `a`, `b`, or `c1`, `a1`, `b1`, `c2`, ... with several poles.
+    /// Set like a 1-bit `Input`: 0 throws to `a`, 1 to `b`.
+    Throw {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        poles: u32,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// Starts thrown to `b`.
+        #[serde(default, skip_serializing_if = "is_false")]
+        to_b: bool,
+    },
     /// Give exactly one of `frequency` (`"1MHz"`) or `period` (`"1us"`).
     Clock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -834,6 +848,7 @@ impl PartKind {
             | TriState { width }
             | Constant { width, .. }
             | Input { width, .. }
+            | Throw { width, .. }
             | PullUp { width }
             | PullDown { width }
             | Adder { width }
@@ -1000,6 +1015,12 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             })
         }
         PartKind::Button => Box::new(parts::Input::new(Value::zero(1))),
+        PartKind::Throw { poles, width, to_b } => {
+            if !(1..=8).contains(&poles) {
+                return Err(format!("poles: {poles} is not 1 to 8"));
+            }
+            Box::new(parts::Throw::new(poles, check_width(width)?, to_b))
+        }
         PartKind::Led => Box::new(parts::Indicator::led()),
         PartKind::Probe { width } => Box::new(parts::Indicator::probe(check_width(width)?)),
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),

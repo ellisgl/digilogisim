@@ -145,6 +145,7 @@ impl CircuitFile {
                 PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => {
                     inputs.push((part.clone(), *width))
                 }
+                PartKind::Throw { .. } => inputs.push((part.clone(), 1)),
                 PartKind::Probe { .. } | PartKind::Led | PartKind::Port { dir: PortDir::Out, .. } => {
                     outputs.push(part.clone())
                 }

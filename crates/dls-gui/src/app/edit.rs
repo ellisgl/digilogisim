@@ -40,6 +40,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "Momentary push button (1 while pressed)",
             },
             PaletteItem {
+                label: "SPDT switch",
+                kind: || PartKind::Throw { poles: 1, width: 1, to_b: false },
+                help: "Switch with real contacts: common pin c thrown to a or b, passing signals both ways",
+            },
+            PaletteItem {
                 label: "Clock",
                 kind: || PartKind::Clock {
                     frequency: Some("1MHz".into()),

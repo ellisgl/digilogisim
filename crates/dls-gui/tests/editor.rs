@@ -674,3 +674,29 @@ fn a_front_panel_shows_its_parts_to_play_and_arrange() {
     h.run();
     assert!(!h.state().showing_panel());
 }
+
+#[test]
+fn a_click_throws_a_double_throw_switch() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/switches_spdt.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.state_mut().run_for(dls_core::US).unwrap();
+    h.run();
+    let value = |h: &Harness<'_, EditorApp>, net| h.state().net_value(net).and_then(|v| v.to_u64());
+    assert_eq!(value(&h, "picked"), Some(0));
+    assert_eq!(value(&h, "pulled_out"), Some(1), "the pull-up reaches through the contact");
+    assert_eq!((value(&h, "x"), value(&h, "y")), (Some(1), Some(0)));
+    h.key_press(Key::I);
+    h.run();
+    for (x, y) in [(12, 2), (12, 12), (10, 35)] {
+        let at = screen(&h, x, y);
+        click(&mut h, at);
+    }
+    h.state_mut().run_for(dls_core::US).unwrap();
+    h.run();
+    assert_eq!(value(&h, "picked"), Some(1));
+    assert_eq!(value(&h, "pulled_out"), Some(0), "grounded");
+    assert_eq!((value(&h, "x"), value(&h, "y")), (Some(0), Some(1)), "reversed");
+}

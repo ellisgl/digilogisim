@@ -24,6 +24,7 @@ pub(super) enum Field {
     Path,
     Label,
     PanelLabel,
+    Poles,
 }
 
 impl Field {
@@ -43,6 +44,7 @@ impl Field {
             Field::Path => "Circuit file",
             Field::Label => "Label",
             Field::PanelLabel => "Panel label",
+            Field::Poles => "Poles",
         }
     }
 
@@ -60,6 +62,7 @@ impl Field {
             Field::Image => "path, relative to the circuit",
             Field::Path => "path, relative to this circuit",
             Field::Label => "tunnels with one label connect",
+            Field::Poles => "1 for SPDT, 2 for DPDT",
             Field::Name | Field::PanelLabel => "",
         }
     }
@@ -92,6 +95,9 @@ fn type_label(kind: &PartKind) -> &'static str {
         Constant { .. } => "Constant",
         Input { .. } => "Switch",
         Button => "Button",
+        Throw { poles: 1, .. } => "SPDT switch",
+        Throw { poles: 2, .. } => "DPDT switch",
+        Throw { .. } => "Double-throw switch",
         Clock { .. } => "Clock",
         PullUp { .. } => "Pull-up",
         PullDown { .. } => "Pull-down",
@@ -143,6 +149,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
+        PartKind::Throw { .. } => &[Field::Poles],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -173,6 +180,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
+        (PartKind::Throw { poles, .. }, Field::Poles) => poles.to_string(),
         _ => String::new(),
     }
 }
@@ -231,6 +239,12 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
                 return Err("a tunnel needs a label".into());
             }
             *label = text.to_string();
+        }
+        (PartKind::Throw { poles, .. }, Field::Poles) => {
+            *poles = match text.parse::<u32>() {
+                Ok(n @ 1..=8) => n,
+                _ => return Err(format!("bad number of poles {text:?}: give 1 to 8")),
+            };
         }
         (PartKind::Subcircuit { path, .. }, Field::Path) => {
             if text.is_empty() {
@@ -428,7 +442,10 @@ impl EditorApp {
 
             if matches!(
                 entry.kind,
-                PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button
+                PartKind::Input { .. }
+                    | PartKind::Port { dir: PortDir::In, .. }
+                    | PartKind::Button
+                    | PartKind::Throw { .. }
             ) {
                 let label = ui.label("Style");
                 let mut style = entry.style;
