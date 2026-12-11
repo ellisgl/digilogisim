@@ -42,4 +42,5 @@ fn run(file: &str, ms: f64) {
 fn main() {
     println!("DLS_BENCH_SCALE = {}", scale());
     run("examples/sap1/computer.ron", 20.0);
+    run("examples/micro6502/computer.ron", 100.0);
 }

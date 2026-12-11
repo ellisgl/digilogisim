@@ -1,0 +1,113 @@
+// A 6502 microcomputer: the M3 real-time target. A behavioral 6502 runs at
+// 1 MHz with 32 KiB of RAM, an 8 KiB ROM (rom.s, built into rom.bin by
+// build.sh), a 40 x 25 text screen, an ASCII keyboard and a speaker. The
+// address decoding and bus glue are gates.
+//
+// Memory map:
+//   $0000-$7FFF RAM          $8000-$83FF screen (write only)
+//   $D010 keyboard           $D020 speaker (any access flips it)
+//   $D030 vertical blank     $E000-$FFFF ROM
+//
+// Every output onto the data bus is enabled only while clk (phi2) is high,
+// so drivers never overlap while the address changes. Writes happen as
+// phi2 falls (on the rising edge of nclk).
+//
+// Run it at "1 s/s (real time)", click the screen and type.
+Circuit(
+    format_version: 2,
+    name: "micro6502",
+    description: "6502 microcomputer with text screen, keyboard and speaker",
+    nets: {
+        "clk": 1, "nclk": 1, "reset": 1, "nreset": 1,
+        "addr": 16, "data": 8, "rw": 1, "nrw": 1,
+        "ram_addr": 15, "a15": 1, "rom_addr": 13, "a13_15": 3,
+        "screen_addr": 10, "a10": 1, "a11": 1, "a12_15": 4, "a10_15_rest": 4, "a10_15": 6,
+        "a0_3": 4, "a4_5": 2, "a6_11": 6,
+        "region0": 1, "region1": 1, "region2": 1, "region3": 1, "region4": 1, "region5": 1, "region6": 1, "region7": 1,
+        "region8": 1, "region9": 1, "region10": 1, "region11": 1, "region12": 1, "region13": 1, "region14": 1, "region15": 1,
+        "io0": 1, "io_kbd": 1, "io_spk": 1, "io_vbl": 1,
+        "ram_sel": 1, "rom_sel": 1, "low_kb": 1, "screen_sel": 1,
+        "ram_oe": 1, "ram_we": 1, "rom_oe": 1,
+        "kbd_data": 8, "kbd_code": 7, "kbd_bit7": 1, "kbd_strobe": 1, "kbd_byte": 8, "kbd_oe": 1, "kbd_ack": 1,
+        "vblank": 1, "zero7": 7, "vbl_byte": 8, "vbl_oe": 1,
+        "one": 1, "spk_clk": 1, "spk": 1,
+    },
+    parts: {
+        // Clock and reset.
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "clk_inv": (kind: Not(), pins: { "in": "clk", "out": "nclk" }, pos: (8, 4)),
+        "reset_button": (kind: Button, pins: { "out": "reset" }, pos: (0, 10)),
+        "reset_inv": (kind: Not(), pins: { "in": "reset", "out": "nreset" }, pos: (8, 10)),
+        "rw_inv": (kind: Not(), pins: { "in": "rw", "out": "nrw" }, pos: (30, 22)),
+
+        // The processor.
+        "cpu": (kind: Chip(name: "6502"), pins: {
+            "clk": "clk", "addr": "addr", "data": "data", "rw": "rw", "reset_n": "nreset",
+        }, pos: (16, 0)),
+
+        // Address lines for each chip, and for decoding.
+        "split_ram": (kind: Split(fields: [15, 1]), pins: { "in": "addr", "out0": "ram_addr", "out1": "a15" }, pos: (34, 0)),
+        "split_rom": (kind: Split(fields: [13, 3]), pins: { "in": "addr", "out0": "rom_addr", "out1": "a13_15" }, pos: (34, 8)),
+        "split_screen": (kind: Split(fields: [10, 6]), pins: { "in": "addr", "out0": "screen_addr", "out1": "a10_15" }, pos: (34, 14)),
+        "split_a10": (kind: Split(fields: [1, 1, 4]), pins: { "in": "a10_15", "out0": "a10", "out1": "a11", "out2": "a10_15_rest" }, pos: (42, 14)),
+        "split_decode": (kind: Split(fields: [4, 2, 6, 4]), pins: {
+            "in": "addr", "out0": "a0_3", "out1": "a4_5", "out2": "a6_11", "out3": "a12_15",
+        }, pos: (34, 24)),
+
+        // Which 4 KiB region: $0xxx .. $Fxxx.
+        "region": (kind: Decoder(select: 4), pins: {
+            "in": "a12_15",
+            "out0": "region0", "out1": "region1", "out2": "region2", "out3": "region3",
+            "out4": "region4", "out5": "region5", "out6": "region6", "out7": "region7",
+            "out8": "region8", "out9": "region9", "out10": "region10", "out11": "region11",
+            "out12": "region12", "out13": "region13", "out14": "region14", "out15": "region15",
+        }, pos: (48, 22)),
+        // $D0x0: keyboard, speaker and vertical blank by address bits 4 and 5.
+        "io_decode": (kind: Decoder(select: 2), pins: {
+            "in": "a4_5", "en": "region13", "out0": "io0", "out1": "io_kbd", "out2": "io_spk", "out3": "io_vbl",
+        }, pos: (60, 50)),
+
+        // Chip selects.
+        "ram_select": (kind: Not(), pins: { "in": "a15", "out": "ram_sel" }, pos: (48, 0)),
+        "rom_select": (kind: Or(), pins: { "in0": "region14", "in1": "region15", "out": "rom_sel" }, pos: (60, 40)),
+        "screen_low_kb": (kind: Nor(), pins: { "in0": "a10", "in1": "a11", "out": "low_kb" }, pos: (50, 14)),
+        "screen_select": (kind: And(), pins: { "in0": "region8", "in1": "low_kb", "out": "screen_sel" }, pos: (60, 16)),
+
+        // Memory.
+        "ram_read": (kind: And(inputs: 3), pins: { "in0": "ram_sel", "in1": "rw", "in2": "clk", "out": "ram_oe" }, pos: (56, 0)),
+        "ram_write": (kind: And(), pins: { "in0": "ram_sel", "in1": "nrw", "out": "ram_we" }, pos: (56, 6)),
+        "ram": (kind: Ram(addr_width: 15, data_width: 8), pins: {
+            "addr": "ram_addr", "d": "data", "we": "ram_we", "clk": "nclk", "oe": "ram_oe", "q": "data",
+        }, pos: (70, 0)),
+        "rom_read": (kind: And(inputs: 3), pins: { "in0": "rom_sel", "in1": "rw", "in2": "clk", "out": "rom_oe" }, pos: (68, 40)),
+        "rom": (kind: Rom(addr_width: 13, data_width: 8, image: "rom.bin"), pins: {
+            "addr": "rom_addr", "oe": "rom_oe", "data": "data",
+        }, pos: (80, 38)),
+
+        // Screen.
+        "screen": (kind: Chip(name: "text_screen"), pins: {
+            "addr": "screen_addr", "clk": "nclk", "d": "data", "we": "nrw", "cs": "screen_sel", "vblank": "vblank",
+        }, pos: (70, 14)),
+        "zeros": (kind: Constant(width: 7, value: "0"), pins: { "out": "zero7" }, pos: (84, 26)),
+        "vbl_merge": (kind: Merge(fields: [7, 1]), pins: { "in0": "zero7", "in1": "vblank", "out": "vbl_byte" }, pos: (92, 24)),
+        "vbl_read": (kind: And(inputs: 3), pins: { "in0": "io_vbl", "in1": "rw", "in2": "clk", "out": "vbl_oe" }, pos: (84, 32)),
+        "vbl_buffer": (kind: TriState(width: 8), pins: { "in": "vbl_byte", "en": "vbl_oe", "out": "data" }, pos: (100, 24)),
+
+        // Keyboard: reading $D010 puts the code and strobe on the bus, and
+        // takes the key when the read ends.
+        "keyboard": (kind: Chip(name: "keyboard", params: { "upper": "1" }), pins: {
+            "data": "kbd_data", "strobe": "kbd_strobe", "ack": "kbd_ack",
+        }, pos: (70, 56)),
+        "kbd_split": (kind: Split(fields: [7, 1]), pins: { "in": "kbd_data", "out0": "kbd_code", "out1": "kbd_bit7" }, pos: (82, 56)),
+        "kbd_merge": (kind: Merge(fields: [7, 1]), pins: { "in0": "kbd_code", "in1": "kbd_strobe", "out": "kbd_byte" }, pos: (90, 56)),
+        "kbd_read": (kind: And(inputs: 3), pins: { "in0": "io_kbd", "in1": "rw", "in2": "clk", "out": "kbd_oe" }, pos: (84, 64)),
+        "kbd_buffer": (kind: TriState(width: 8), pins: { "in": "kbd_byte", "en": "kbd_oe", "out": "data" }, pos: (100, 56)),
+        "kbd_take": (kind: Not(), pins: { "in": "kbd_oe", "out": "kbd_ack" }, pos: (92, 66)),
+
+        // Speaker: a toggle flip-flop flipped by any access to $D020.
+        "high": (kind: Constant(value: "1"), pins: { "out": "one" }, pos: (72, 72)),
+        "spk_access": (kind: And(), pins: { "in0": "io_spk", "in1": "clk", "out": "spk_clk" }, pos: (72, 76)),
+        "spk_flip": (kind: TFlipFlop(initial: "0"), pins: { "t": "one", "clk": "spk_clk", "q": "spk" }, pos: (80, 72)),
+        "speaker": (kind: Chip(name: "speaker"), pins: { "in": "spk" }, pos: (92, 72)),
+    },
+)

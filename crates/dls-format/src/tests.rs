@@ -503,3 +503,29 @@ fn the_test_pattern_reaches_the_monitor() {
     assert_ne!(at(x, y), at(x, y + 8), "neighbours down differ");
     assert_eq!(at(x, y), at(x + 32, y + 8), "diagonals match");
 }
+
+#[test]
+fn the_6502_computer_runs_its_rom() {
+    use dls_parts::io::{Keyboard, TextScreen};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/micro6502/computer.ron");
+    let mut sim = Simulator::new(CircuitFile::load(&path).unwrap().build().unwrap());
+    sim.run_for(40 * dls_core::MS, &mut NullObserver).unwrap();
+    let screen_id = sim.part("screen").unwrap();
+    let text =
+        |sim: &Simulator| sim.component(screen_id).unwrap().downcast_ref::<TextScreen>().unwrap().text();
+    assert!(text(&sim)[0].contains("DIGILOGISIM 6502 MICROCOMPUTER"), "{:#?}", text(&sim));
+    // Type a word and Enter.
+    let kb = sim.part("keyboard").unwrap();
+    for c in b"hello\r" {
+        sim.component_mut(kb).unwrap().downcast_mut::<Keyboard>().unwrap().press(*c);
+    }
+    sim.wake(kb);
+    sim.run_for(150 * dls_core::MS, &mut NullObserver).unwrap();
+    let lines = text(&sim);
+    assert!(lines[3].starts_with("HELLO"), "{lines:#?}");
+    // The status line counts frames: about 60 a second.
+    let status = &lines[24];
+    let count = u32::from_str_radix(&status[36..40], 16).unwrap();
+    assert!((9..=12).contains(&count), "{count} frames in 190 ms: {status:?}");
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
