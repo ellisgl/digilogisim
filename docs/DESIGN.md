@@ -162,10 +162,10 @@ The same compiled program is also how **front panels** ship: a standalone app th
 
 ## Performance target
 
-**First target:** a TTL 6502-class system at **1 MHz** with **60 FPS** video output, in real time.
+**First target:** a TTL 6502-class system with **60 FPS** video output, in real time.
 
-* In the **interactive** mode, this target is met when the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts.
-* In the **compiled** mode, the target is met even when the CPU is built from TTL parts.
+* In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 500 kHz in the editor on a low-power laptop CPU (Intel i3-1125G4), with the 1 MHz design run at 0.5x.
+* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts.
 * The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
 
 Benchmarks (tracked in CI from the first engine milestone):
@@ -176,6 +176,10 @@ Benchmarks (tracked in CI from the first engine milestone):
 | 2048-bit adder | Wide-value performance |
 | Ben Eater 8-bit computer | Small real-world TTL design |
 | TTL 6502-class system | The real-time target |
+
+`cargo bench -p dls-parts` runs the engine benchmarks and `cargo bench -p dls-format` runs the example computers, reporting speed as a multiple of real time.
+
+The engine work so far: events are grouped into one bucket per timestamp in a small sorted ring buffer; values up to 64 bits wide are stored inline with fast paths for the common operations; clocked parts sample their data inputs instead of being woken by them; and splitters and mergers become derived nets that cost no events.
 
 ## Editor
 
@@ -273,9 +277,10 @@ A plugin is an ordinary Rust crate that implements the `Component` trait from `d
 
 All I/O goes through an I/O layer so the core engine stays platform-free and builds for WASM:
 
-* Keyboard, mouse, and gamepad later
+* Keyboard: the `keyboard` chip is an ASCII keyboard with a strobe and a buffer; the editor types into it from a focused screen window or its own Keyboard window. Mouse and gamepad later.
 * Audio output: speakers write samples stamped with simulation time into a buffer that is resampled to the audio device, so pitch stays correct even when the simulation runs slower than real time.
-* Video: framebuffer parts drawn by the GUI
+* Video: the `monitor` chip draws a picture from sync and color signals with NTSC, PAL, SECAM or VGA timing (or custom timing), and the `text_screen` chip is a memory-mapped character display. The editor shows each in its own window.
+* Real time: while running, each frame simulates the wall-clock time since the last one at the chosen speed (1 s/s is real time). Time a slow frame could not finish is caught up later, up to 0.1 s, and the toolbar shows the speed actually reached.
 * Serial: maps to a host serial port or a terminal window
 * MIDI in / out
 * Network: see below

@@ -4,7 +4,7 @@ Yet another digital logic simulator, built in Rust. Besides being like the rest,
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** pre-alpha. Milestones M0 (headless engine and CLI) and M1 (minimal editor) are done; M2 (building real circuits) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** pre-alpha. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits) and M3 (behavioral parts and real-time running) are done; M4 (parts library and I/O) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Getting started
 
@@ -26,19 +26,23 @@ target/release/dls run examples/half_adder.ron --until 100ns \
 target/release/dls run examples/counter.ron --until 20us --vcd counter.vcd
 gtkwave counter.vcd
 
+# A 6502 computer with a text screen, keyboard and speaker: press Space,
+# then click the screen window and type
+target/release/digilogisim examples/micro6502/computer.ron
+
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron
 ```
 
 See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
 
-Development: `cargo test --workspace`, and `cargo bench -p dls-parts` for the engine benchmarks.
+Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine benchmarks, and `cargo bench -p dls-format` for the example computers.
 
 ## Goals
 
 * **Accurate simulation**: 4-state logic (0, 1, X, Z), tri-state buses, per-part propagation delays, multiple clock domains, and combinational loop / oscillation detection.
 * **No arbitrary width limits**: wires and buses of any width, tested to 2048 bits and beyond, without the fixed width cap of Logisim-evolution.
-* **Real-time old computers**: the first target is a TTL 6502-class system running at 1 MHz with 60 FPS video output.
+* **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); the compiled mode aims for the full 1 MHz.
 * **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs.
 * **Parts written in Rust**: any component can be built from gates *or* written directly in Rust (a CPU, a video chip, a UART), and both kinds can be mixed in one circuit.
 * **Cross platform**: Linux, Windows, macOS, and the web (WASM).

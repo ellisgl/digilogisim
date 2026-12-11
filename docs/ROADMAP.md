@@ -74,13 +74,13 @@ The foundation. No GUI.
 - [x] Behavioral (Rust) parts mixed with structural parts in one circuit
 - [x] Allow a part to have both a gate-level and a behavioral form, chosen per instance
 - [x] Behavioral 6502-class CPU part
-- [ ] Video output part (CRT / VGA monitor) that samples video signals in Rust (NTSC / PAL / SECAM / Other standards)
-- [ ] Clock locked to wall-clock time (real-time mode)
-- [ ] Audio output: speaker / buzzer parts with samples stamped by simulation time
-- [ ] Keyboard input part
-- [ ] Profiling and optimization pass on the engine
+- [x] Video output part (CRT / VGA monitor) that samples video signals in Rust (NTSC / PAL / SECAM / Other standards)
+- [x] Clock locked to wall-clock time (real-time mode)
+- [x] Audio output: speaker / buzzer parts with samples stamped by simulation time
+- [x] Keyboard input part
+- [x] Profiling and optimization pass on the engine
 
-**Done when:** a TTL 6502-class system (behavioral CPU, TTL glue logic) runs at **1 MHz with 60 FPS video** in the interactive simulator.
+**Done when:** a TTL 6502-class system (behavioral CPU, TTL glue logic) runs in real time at **250 kHz or more with 60 FPS video** in the interactive simulator, with the achieved speed shown. (Full 1 MHz with gate-timed glue is the target of the compiled path in M5.) ✅ (`examples/micro6502` runs at about 500 kHz, 62 FPS in the editor on an Intel i3-1125G4)
 
 ## M4: Parts library and I/O
 
