@@ -308,6 +308,29 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "midi_out",
+        category: "Sound",
+        description: "MIDI instrument: plays what the circuit sends on its MIDI out (31250 baud) with a simple synthesizer",
+        params: &[ParamInfo { name: "volume", default: "0.5", description: "0 to 1" }],
+        dip: None,
+        build: |p| {
+            let text = p.get("volume");
+            let volume: f32 = text.trim().parse().map_err(|_| format!("volume: {text:?} is not a number"))?;
+            if !(0.0..=1.0).contains(&volume) {
+                return Err(format!("volume: {volume} is not 0 to 1"));
+            }
+            Ok(Box::new(crate::io::MidiOut::new(volume)))
+        },
+    },
+    ChipInfo {
+        name: "midi_in",
+        category: "Input devices",
+        description: "MIDI keyboard into the circuit's MIDI in (31250 baud): play it in its window",
+        params: &[ParamInfo { name: "channel", default: "1", description: "MIDI channel, 1 to 16" }],
+        dip: None,
+        build: |p| Ok(Box::new(crate::io::MidiIn::new(p.number("channel")?.min(255) as u8)?)),
+    },
+    ChipInfo {
         name: "keyboard",
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
