@@ -366,6 +366,26 @@ impl Session {
         }
     }
 
+    /// What a display part shows now.
+    pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
+        use crate::canvas::Face;
+        use dls_parts::io::{LedMatrix, SevenSegment};
+        let sim = self.sim.as_ref()?;
+        let any = sim.component(sim.part(name)?)?;
+        let now = sim.now();
+        // The eye blends about 1/25 s of light: that much simulated time
+        // at the running speed, up to the real-time persistence.
+        let window = if self.running { (self.speed / 25).min(dls_parts::io::lamps::PERSISTENCE) } else { 0 };
+        if let Some(d) = any.downcast_ref::<SevenSegment>() {
+            return Some(Face::Segments { lit: d.lit(now, window), color: d.color() });
+        }
+        if let Some(m) = any.downcast_ref::<LedMatrix>() {
+            let (cols, rows) = m.size();
+            return Some(Face::Leds { cols, rows, lit: m.lit(now, window), color: m.color() });
+        }
+        None
+    }
+
     pub fn look(&self, net: &str) -> WireLook {
         self.net_value(net).map_or(WireLook::Plain, WireLook::of)
     }

@@ -143,6 +143,31 @@ fn body_width(kind: &PartKind) -> i32 {
     }
 }
 
+/// Room a display chip needs for what it shows, if it is one.
+fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
+    let PartKind::Chip { name, params } = kind else { return None };
+    match name.as_str() {
+        "7seg" => Some((7, 16)),
+        "led_matrix" => {
+            let (cols, rows) = matrix_size(params);
+            Some((cols as i32 + 3, (rows as i32 + 2) / 2 * 2))
+        }
+        _ => None,
+    }
+}
+
+/// Columns and rows of an LED matrix chip, from its parameters.
+pub fn matrix_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
+    let get = |k: &str, d: usize| params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(1, 64);
+    (get("cols", 8), get("rows", 1))
+}
+
+/// The lamp color a display chip is set to.
+pub fn chip_color(params: &std::collections::BTreeMap<String, String>) -> u32 {
+    let name = params.get("color").map_or("red", |c| c.trim());
+    dls_format::parts_lamp_color(name).unwrap_or(0xff3030)
+}
+
 /// True for box-shaped parts whose pins need names: everything except
 /// gates, buffers and single-pin sources and indicators.
 pub fn has_pin_labels(kind: &PartKind) -> bool {
@@ -210,8 +235,12 @@ pub fn symbol(kind: &PartKind, rotation: u16) -> Symbol {
     } else {
         0
     };
-    let w = body_width(kind).max(2 * bottom.len() as i32 + 1).max(labels);
-    let h = 2 * left.len().max(right.len()).max(1) as i32;
+    let mut w = body_width(kind).max(2 * bottom.len() as i32 + 1).max(labels);
+    let mut h = 2 * left.len().max(right.len()).max(1) as i32;
+    if let Some((min_w, min_h)) = display_size(kind) {
+        w = w.max(min_w);
+        h = h.max(min_h);
+    }
 
     let mut pins = Vec::with_capacity(specs.len());
     for (group, side, x) in [(&left, Side::Left, 0), (&right, Side::Right, w)] {

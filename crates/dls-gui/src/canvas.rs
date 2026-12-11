@@ -141,6 +141,21 @@ pub struct Scene<'a> {
     /// Simulation value seen by a part's first pin (for LEDs, probes,
     /// switches).
     pub part_value: &'a dyn Fn(&str) -> Option<Value>,
+    /// What a display part shows, by part name.
+    pub part_face: &'a dyn Fn(&str) -> Option<Face>,
+}
+
+/// What a display part shows right now.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Face {
+    /// A 7-segment digit: segments a .. g, dp lit in bits 0 .. 7.
+    Segments { lit: u8, color: u32 },
+    /// A grid of LEDs, row by row.
+    Leds { cols: usize, rows: usize, lit: Vec<bool>, color: u32 },
+}
+
+fn rgb(color: u32) -> Color32 {
+    Color32::from_rgb((color >> 16) as u8, (color >> 8) as u8, color as u8)
 }
 
 impl Scene<'_> {
@@ -385,6 +400,22 @@ impl Scene<'_> {
                 let at = local.to_screen((local.w + 1.0) / 2.0, local.h / 2.0);
                 self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, p.text);
             }
+            PartKind::Chip { name: chip, params } if chip == "7seg" => {
+                let face = (self.part_face)(name);
+                let (lit, color) = match face {
+                    Some(Face::Segments { lit, color }) => (lit, color),
+                    _ => (0, crate::symbol::chip_color(params)),
+                };
+                self.draw_digit(painter, local, lit, color);
+            }
+            PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
+                let (cols, rows) = crate::symbol::matrix_size(params);
+                let (lit, color) = match (self.part_face)(name) {
+                    Some(Face::Leds { lit, color, .. }) => (lit, color),
+                    _ => (vec![false; cols * rows], crate::symbol::chip_color(params)),
+                };
+                self.draw_leds(painter, local, cols, rows, &lit, color);
+            }
             PartKind::Chip { name, .. } => {
                 self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
                 if !placed.symbol.package.is_empty() {
@@ -430,6 +461,54 @@ impl Scene<'_> {
                 placed.pos.y as f32 - 0.2,
             );
             self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
+        }
+    }
+
+    /// A 7-segment digit filling the right part of the body.
+    fn draw_digit(&self, painter: &egui::Painter, local: &LocalFrame, lit: u8, color: u32) {
+        let on = rgb(color);
+        let off = self.palette.body_stroke.gamma_multiply(0.25);
+        // Digit box in local units, leaving the left side for pin labels.
+        let (x0, x1) = (local.w * 0.35, local.w - 0.8);
+        let (y0, y1) = (1.0, local.h - 1.5);
+        let ym = (y0 + y1) / 2.0;
+        let t = ((x1 - x0) * 0.12).max(0.2);
+        let stroke_of = |i: u8| Stroke::new(self.px(t), if lit >> i & 1 == 1 { on } else { off });
+        let seg = |i: u8, a: (f32, f32), b: (f32, f32)| {
+            painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke_of(i));
+        };
+        let g = t * 0.9;
+        seg(0, (x0 + g, y0), (x1 - g, y0));
+        seg(1, (x1, y0 + g), (x1, ym - g));
+        seg(2, (x1, ym + g), (x1, y1 - g));
+        seg(3, (x0 + g, y1), (x1 - g, y1));
+        seg(4, (x0, ym + g), (x0, y1 - g));
+        seg(5, (x0, y0 + g), (x0, ym - g));
+        seg(6, (x0 + g, ym), (x1 - g, ym));
+        let dp = local.to_screen(x1 + 0.4, y1);
+        painter.circle_filled(dp, self.px(t * 0.6), if lit >> 7 & 1 == 1 { on } else { off });
+    }
+
+    /// LEDs on a grid of one unit, inside the body.
+    fn draw_leds(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        cols: usize,
+        rows: usize,
+        lit: &[bool],
+        color: u32,
+    ) {
+        let on = rgb(color);
+        let off = self.palette.body_stroke.gamma_multiply(0.25);
+        let x0 = local.w - cols as f32 - 0.5;
+        let y0 = (local.h - rows as f32) / 2.0 + 0.5;
+        for r in 0..rows {
+            for c in 0..cols {
+                let at = local.to_screen(x0 + c as f32, y0 + r as f32);
+                let l = lit.get(r * cols + c).copied().unwrap_or(false);
+                painter.circle_filled(at, self.px(0.35), if l { on } else { off });
+            }
         }
     }
 

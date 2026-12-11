@@ -468,6 +468,7 @@ impl EditorApp {
             hovered_pin: self.edit.hovered_pin.as_ref(),
             net_look: &|net| self.session.look(net),
             part_value: &|name| self.session.part_value(self.doc.file(), name),
+            part_face: &|name| self.session.part_face(name),
         };
         scene.draw(&painter);
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
