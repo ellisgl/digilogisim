@@ -94,3 +94,42 @@ fn speed_against_the_simulator() {
         );
     }
 }
+
+/// Writes the 6502 computer out as a crate, builds it with cargo, runs it
+/// and compares every net with the interpreter's.
+#[test]
+fn generated_code_builds_and_runs_as_the_interpreter() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let circuit = workspace.join("examples/micro6502/computer.ron");
+    let file = CircuitFile::load(&circuit).unwrap();
+    let dir = std::env::temp_dir().join(format!("dls-compiled-{}", std::process::id()));
+    for (path, text) in emit_crate(&plan(file.netlist().unwrap()).unwrap(), &circuit, &workspace) {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    // The workspace's lock and target directory, so nothing is fetched and
+    // the Digilogisim crates are not built again.
+    std::fs::copy(workspace.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(&cargo)
+        .args(["build", "--quiet", "--offline"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", workspace.join("target/compiled"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "the generated crate builds");
+    let exe =
+        workspace.join("target/compiled/debug").join(format!("micro6502{}", std::env::consts::EXE_SUFFIX));
+    let out = std::process::Command::new(exe).args(["2ms", "--dump"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    let dumped = String::from_utf8(out.stdout).unwrap();
+
+    let p = plan(file.netlist().unwrap()).unwrap();
+    let names = p.net_names.clone();
+    let mut m = p.machine();
+    m.run_until(2 * dls_core::MS);
+    let expected: String = names.iter().enumerate().map(|(i, n)| format!("{n} {}\n", m.net(i))).collect();
+    assert_eq!(dumped, expected);
+    std::fs::remove_dir_all(&dir).ok();
+}

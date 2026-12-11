@@ -12,6 +12,7 @@ dls-core = { path = "crates/dls-core" }
 dls-parts = { path = "crates/dls-parts" }
 dls-format = { path = "crates/dls-format" }
 dls-runtime = { path = "crates/dls-runtime" }
+dls-compile = { path = "crates/dls-compile" }
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 clap = { version = "4", features = ["derive"] }

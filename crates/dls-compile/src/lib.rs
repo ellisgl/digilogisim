@@ -6,10 +6,13 @@
 //! the sorted gates directly, and the code generator writes them out as
 //! Rust.
 
+mod emit;
+
 use dls_core::analysis::strongly_connected_components;
-use dls_core::{Harness, Logic, PinDir, Strength, Value};
+use dls_core::{Harness, PinDir, Strength};
 use dls_format::{Netlist, PartKind};
 use dls_parts::GateOp;
+use dls_runtime::ops::{self, Combine};
 use dls_runtime::{Block, Layout, Machine, State};
 
 /// What a gate computes.
@@ -224,84 +227,49 @@ impl Block for Interpreter {
     }
 }
 
-/// Computes one gate. Returns true if an output net changed.
-pub fn run(op: &Op, state: &mut State) -> bool {
-    let input = |i: usize| state.net(op.inputs[i] as usize);
-    match &op.kind {
-        OpKind::Gate(g) => {
-            let mut acc = input(0).clone();
-            for i in 1..op.inputs.len() {
-                let v = input(i);
-                match g {
-                    GateOp::And | GateOp::Nand => acc.and_assign(v),
-                    GateOp::Or | GateOp::Nor => acc.or_assign(v),
-                    GateOp::Xor | GateOp::Xnor => acc.xor_assign(v),
-                }
-            }
-            if matches!(g, GateOp::Nand | GateOp::Nor | GateOp::Xnor) {
-                acc = acc.not();
-            } else if op.inputs.len() == 1 {
-                acc.and_assign(&Value::ones(op.widths[0]));
-            }
-            state.drive(op.outputs[0] as usize, acc)
-        }
-        OpKind::Not => {
-            let v = input(0).not();
-            state.drive(op.outputs[0] as usize, v)
-        }
-        OpKind::Buffer => {
-            let mut v = input(0).clone();
-            v.and_assign(&Value::ones(op.widths[0]));
-            state.drive(op.outputs[0] as usize, v)
-        }
-        OpKind::TriState => {
-            let w = op.widths[0];
-            let v = match input(1).get(0) {
-                Logic::One => {
-                    let mut v = input(0).clone();
-                    v.and_assign(&Value::ones(w));
-                    v
-                }
-                Logic::Zero => Value::z(w),
-                _ => Value::x(w),
-            };
-            state.drive(op.outputs[0] as usize, v)
-        }
-        OpKind::Mux => {
-            let n = op.inputs.len() - 1;
-            let w = op.widths[0];
-            let v = match input(n).to_u64() {
-                Some(sel) => {
-                    let mut v = input(sel as usize).clone();
-                    v.and_assign(&Value::ones(w));
-                    v
-                }
-                None => Value::x(w),
-            };
-            state.drive(op.outputs[0] as usize, v)
-        }
-        OpKind::Split(fields) => {
-            let src = input(0).clone();
-            let mut changed = false;
-            let mut lo = 0;
-            for (i, &w) in fields.iter().enumerate() {
-                let v = src.slice(lo, w);
-                changed |= state.drive(op.outputs[i] as usize, v);
-                lo += w;
-            }
-            changed
-        }
-        OpKind::Merge(fields) => {
-            let mut out = Value::zero(op.widths[0]);
-            let mut lo = 0;
-            for (i, &w) in fields.iter().enumerate() {
-                out.splice(lo, input(i));
-                lo += w;
-            }
-            state.drive(op.outputs[0] as usize, out)
-        }
+/// How a gate kind combines its inputs, and whether it inverts.
+pub(crate) fn combine(g: GateOp) -> (Combine, bool) {
+    match g {
+        GateOp::And => (Combine::And, false),
+        GateOp::Or => (Combine::Or, false),
+        GateOp::Xor => (Combine::Xor, false),
+        GateOp::Nand => (Combine::And, true),
+        GateOp::Nor => (Combine::Or, true),
+        GateOp::Xnor => (Combine::Xor, true),
     }
 }
+
+/// Computes one gate.
+pub fn run(op: &Op, state: &mut State) {
+    let out = op.outputs[0] as usize;
+    let w = op.widths[0];
+    let v = match &op.kind {
+        OpKind::Gate(g) => {
+            let (c, invert) = combine(*g);
+            ops::gate(state, c, invert, &op.inputs, w)
+        }
+        OpKind::Not => ops::not(state, op.inputs[0]),
+        OpKind::Buffer => ops::buffer(state, op.inputs[0], w),
+        OpKind::TriState => ops::tri_state(state, op.inputs[0], op.inputs[1], w),
+        OpKind::Mux => {
+            let (data, select) = op.inputs.split_at(op.inputs.len() - 1);
+            ops::mux(state, data, select[0], w)
+        }
+        OpKind::Split(fields) => {
+            let mut lo = 0;
+            for (i, &fw) in fields.iter().enumerate() {
+                let v = ops::field(state, op.inputs[0], lo, fw);
+                state.drive(op.outputs[i] as usize, v);
+                lo += fw;
+            }
+            return;
+        }
+        OpKind::Merge(_) => ops::merge(state, &op.inputs, w),
+    };
+    state.drive(out, v);
+}
+
+pub use emit::{emit_crate, emit_gates};
 
 #[cfg(test)]
 mod tests;

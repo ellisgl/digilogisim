@@ -12,6 +12,8 @@ use std::collections::BinaryHeap;
 
 use dls_core::{Harness, HarnessEvent, Strength, Time, Value};
 
+pub mod ops;
+
 /// The nets of a compiled circuit, and the drivers on them.
 pub struct State {
     nets: Vec<Value>,
