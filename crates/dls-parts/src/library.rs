@@ -4,7 +4,11 @@
 
 use std::collections::BTreeMap;
 
+use std::sync::OnceLock;
+
 use dls_core::{Component, Time, parse_frequency, parse_time};
+
+use crate::dip::{self, CMOS_SUPPLIES, DipChip, DipDef, Family, TTL_FAMILIES};
 
 /// One parameter a chip takes.
 #[derive(Clone, Copy, Debug)]
@@ -23,6 +27,8 @@ pub struct ChipInfo {
     pub category: &'static str,
     pub description: &'static str,
     pub params: &'static [ParamInfo],
+    /// For a 7400 or 4000 series chip: its package and function.
+    pub dip: Option<&'static DipDef>,
     build: fn(&ChipParams) -> Result<Box<dyn Component>, String>,
 }
 
@@ -89,6 +95,7 @@ static CHIPS: &[ChipInfo] = &[
         category: "Processors",
         description: "NMOS 6502 processor: one bus cycle per clock, as the real chip",
         params: &[],
+        dip: None,
         build: |_| Ok(Box::new(crate::Mos6502::new())),
     },
     ChipInfo {
@@ -121,6 +128,7 @@ static CHIPS: &[ChipInfo] = &[
             },
             ParamInfo { name: "v_active", default: "", description: "visible lines" },
         ],
+        dip: None,
         build: monitor,
     },
     ChipInfo {
@@ -132,6 +140,7 @@ static CHIPS: &[ChipInfo] = &[
             ParamInfo { name: "rows", default: "25", description: "lines of characters" },
             ParamInfo { name: "color", default: "green", description: "green, amber or white on black" },
         ],
+        dip: None,
         build: |p| {
             let fg = match p.get("color") {
                 "green" => 0x33ff66,
@@ -151,6 +160,7 @@ static CHIPS: &[ChipInfo] = &[
             ParamInfo { name: "upper", default: "0", description: "1: letters as capitals" },
             ParamInfo { name: "bit7", default: "0", description: "1: bit 7 set on every code" },
         ],
+        dip: None,
         build: |p| Ok(Box::new(crate::io::Keyboard::new(p.flag("upper")?, p.flag("bit7")?))),
     },
     ChipInfo {
@@ -165,6 +175,7 @@ static CHIPS: &[ChipInfo] = &[
             },
             ParamInfo { name: "volume", default: "0.5", description: "0 to 1" },
         ],
+        dip: None,
         build: |p| {
             let volume: f32 = p.get("volume").parse().map_err(|_| "volume: expected a number from 0 to 1")?;
             Ok(Box::new(crate::io::Speaker::new(p.number("bits")? as u32, volume)?))
@@ -228,14 +239,58 @@ fn monitor(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     Ok(Box::new(crate::io::Monitor::new(c)?))
 }
 
-/// Every chip in the library.
-pub fn chips() -> &'static [ChipInfo] {
-    CHIPS
+const TTL_PARAMS: &[ParamInfo] = &[ParamInfo {
+    name: "family",
+    default: "LS",
+    description: "LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high",
+}];
+
+const CMOS_PARAMS: &[ParamInfo] =
+    &[ParamInfo { name: "supply", default: "5V", description: "5V, 10V or 15V: higher is faster" }];
+
+/// Builds a 7400 or 4000 series chip in its chosen family.
+fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let def = p.info.dip.expect("DIP chips have a definition");
+    let (param, families): (&str, &[Family]) =
+        if def.name.starts_with("74") { ("family", TTL_FAMILIES) } else { ("supply", CMOS_SUPPLIES) };
+    let wanted = p.get(param);
+    let family = families.iter().find(|f| f.name.eq_ignore_ascii_case(wanted)).ok_or_else(|| {
+        let names: Vec<&str> = families.iter().map(|f| f.name).collect();
+        format!("{param}: {wanted:?} is not one of {}", names.join(", "))
+    })?;
+    Ok(Box::new(DipChip::new(def, family)))
 }
 
-/// The chip called `name`, if there is one. Case is ignored.
+/// Every chip in the library.
+pub fn chips() -> &'static [ChipInfo] {
+    static ALL: OnceLock<Vec<ChipInfo>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let mut all: Vec<ChipInfo> = CHIPS.iter().map(|c| ChipInfo { ..*c }).collect();
+        for def in dip::all() {
+            let ttl = def.name.starts_with("74");
+            all.push(ChipInfo {
+                name: def.name,
+                category: if ttl { "7400 series" } else { "4000 series" },
+                description: def.description,
+                params: if ttl { TTL_PARAMS } else { CMOS_PARAMS },
+                dip: Some(def),
+                build: dip_chip,
+            });
+        }
+        all
+    })
+}
+
+/// The chip called `name`, if there is one. Case is ignored, and a 7400
+/// series name may include a family: `74HC00` finds the `7400`.
 pub fn chip(name: &str) -> Option<&'static ChipInfo> {
-    CHIPS.iter().find(|c| c.name.eq_ignore_ascii_case(name.trim()))
+    let name = name.trim();
+    let find = |n: &str| chips().iter().find(|c| c.name.eq_ignore_ascii_case(n));
+    find(name).or_else(|| {
+        let rest = name.get(..2).filter(|p| *p == "74").map(|_| &name[2..])?;
+        let number = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+        (number.len() < rest.len()).then(|| find(&format!("74{number}"))).flatten()
+    })
 }
 
 #[cfg(test)]

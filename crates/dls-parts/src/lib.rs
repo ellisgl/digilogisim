@@ -12,6 +12,7 @@ use std::borrow::Cow;
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
 mod combinational;
+pub mod dip;
 mod flipflop;
 pub mod io;
 pub mod library;

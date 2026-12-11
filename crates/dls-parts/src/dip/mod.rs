@@ -1,0 +1,343 @@
+//! Chips in dual in-line packages: the 7400 and 4000 series.
+//!
+//! Each chip is a [`DipDef`]: its pinout, written as on the datasheet's
+//! connection diagram, and a function that computes the outputs from the
+//! pins, addressed by pin number. Every pin is one bit wide and named as
+//! on the datasheet, with active-low names starting with `~`.
+
+mod cmos;
+mod ttl;
+
+use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+
+pub use cmos::CMOS;
+pub use ttl::TTL;
+
+/// What a package pin does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DipPinKind {
+    Input,
+    Output,
+    /// Output that is high impedance when disabled.
+    TriState,
+    /// Open-collector (open-drain) output: pulls low, or lets go; needs a
+    /// pull-up resistor to go high.
+    OpenCollector,
+    /// Both an input and a tri-state output, like a bus transceiver's.
+    Bidir,
+    /// Supply pin: shown on the package, not simulated.
+    Power,
+    /// Not connected inside the chip.
+    NoConnect,
+}
+
+/// One pin of a package.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DipPin {
+    /// Pin number, from 1.
+    pub number: u8,
+    pub name: &'static str,
+    pub kind: DipPinKind,
+}
+
+/// The pins a chip's function reads and writes, by pin number.
+pub struct Pins {
+    /// Input levels now. A TTL input left floating reads high.
+    now: [Logic; 41],
+    /// Input levels at the evaluation before this one, to find edges.
+    before: [Logic; 41],
+    /// Output levels to drive.
+    out: [Logic; 41],
+    /// Free for the chip's registers and counters.
+    pub state: [u64; 8],
+    /// Free for chips with memory.
+    pub mem: Vec<u8>,
+}
+
+impl Pins {
+    fn new() -> Pins {
+        Pins {
+            now: [Logic::X; 41],
+            before: [Logic::X; 41],
+            out: [Logic::X; 41],
+            state: [0; 8],
+            mem: Vec::new(),
+        }
+    }
+
+    /// The level on pin `n`.
+    pub fn get(&self, n: u8) -> Logic {
+        self.now[n as usize]
+    }
+
+    /// Pin `n` as a known level, or `None` for X.
+    pub fn level(&self, n: u8) -> Option<bool> {
+        match self.now[n as usize] {
+            Logic::Zero => Some(false),
+            Logic::One => Some(true),
+            _ => None,
+        }
+    }
+
+    /// True if pin `n` is high now (an unknown level counts as neither
+    /// high nor low: both `high` and `low` are false).
+    pub fn high(&self, n: u8) -> bool {
+        self.now[n as usize] == Logic::One
+    }
+
+    pub fn low(&self, n: u8) -> bool {
+        self.now[n as usize] == Logic::Zero
+    }
+
+    /// True if pin `n` went from low to high since the last evaluation.
+    pub fn rose(&self, n: u8) -> bool {
+        self.before[n as usize] == Logic::Zero && self.now[n as usize] == Logic::One
+    }
+
+    /// True if pin `n` went from high to low since the last evaluation.
+    pub fn fell(&self, n: u8) -> bool {
+        self.before[n as usize] == Logic::One && self.now[n as usize] == Logic::Zero
+    }
+
+    /// Pins as a number, first pin least significant; `None` if any is not
+    /// a known level.
+    pub fn bus(&self, pins: &[u8]) -> Option<u64> {
+        let mut v = 0;
+        for (i, &n) in pins.iter().enumerate() {
+            v |= (self.level(n)? as u64) << i;
+        }
+        Some(v)
+    }
+
+    /// Drives pin `n`.
+    pub fn set(&mut self, n: u8, level: Logic) {
+        self.out[n as usize] = level;
+    }
+
+    pub fn set_bool(&mut self, n: u8, high: bool) {
+        self.set(n, Logic::from(high));
+    }
+
+    /// Drives pins from a number, first pin least significant; `None`
+    /// drives X on all of them.
+    pub fn set_bus(&mut self, pins: &[u8], value: Option<u64>) {
+        for (i, &n) in pins.iter().enumerate() {
+            self.set(n, value.map_or(Logic::X, |v| Logic::from(v >> i & 1 == 1)));
+        }
+    }
+
+    /// Drives the same level on several pins (such as Z on a bus).
+    pub fn set_all(&mut self, pins: &[u8], level: Logic) {
+        for &n in pins {
+            self.set(n, level);
+        }
+    }
+}
+
+/// NOT of a level; X and Z give X.
+pub fn not(a: Logic) -> Logic {
+    match a {
+        Logic::Zero => Logic::One,
+        Logic::One => Logic::Zero,
+        _ => Logic::X,
+    }
+}
+
+/// AND of levels: any 0 gives 0, all 1 gives 1, otherwise X.
+pub fn and(levels: &[Logic]) -> Logic {
+    if levels.contains(&Logic::Zero) {
+        Logic::Zero
+    } else if levels.iter().all(|&l| l == Logic::One) {
+        Logic::One
+    } else {
+        Logic::X
+    }
+}
+
+/// OR of levels: any 1 gives 1, all 0 gives 0, otherwise X.
+pub fn or(levels: &[Logic]) -> Logic {
+    if levels.contains(&Logic::One) {
+        Logic::One
+    } else if levels.iter().all(|&l| l == Logic::Zero) {
+        Logic::Zero
+    } else {
+        Logic::X
+    }
+}
+
+/// XOR of two levels; any unknown gives X.
+pub fn xor(a: Logic, b: Logic) -> Logic {
+    match (a, b) {
+        (Logic::Zero | Logic::One, Logic::Zero | Logic::One) => {
+            Logic::from((a == Logic::One) != (b == Logic::One))
+        }
+        _ => Logic::X,
+    }
+}
+
+/// A chip: name, pinout and function.
+pub struct DipDef {
+    /// Number without a family, such as `"7400"` or `"4011"`.
+    pub name: &'static str,
+    pub description: &'static str,
+    /// Pin names from pin 1 up, separated by spaces. A name starting with
+    /// `>` is an output, `}` a tri-state output, `%` an open-collector
+    /// output and `=` a bidirectional pin; the marker is not part of the
+    /// name. `VCC`, `GND`, `VDD` and `VSS` are supply pins and `NC` is not
+    /// connected. Anything else is an input.
+    pub pinout: &'static str,
+    /// Typical propagation delay in the reference family (74LS, or a 4000
+    /// part at 5 V), in nanoseconds.
+    pub delay_ns: u32,
+    /// Sets the outputs from the inputs. Called when any input changes.
+    pub eval: fn(&mut Pins),
+}
+
+impl DipDef {
+    /// The package pins in pin-number order.
+    pub fn pins(&self) -> Vec<DipPin> {
+        self.pinout
+            .split_whitespace()
+            .enumerate()
+            .map(|(i, token)| {
+                let number = i as u8 + 1;
+                let (kind, name) = match token.as_bytes()[0] {
+                    b'>' => (DipPinKind::Output, &token[1..]),
+                    b'}' => (DipPinKind::TriState, &token[1..]),
+                    b'%' => (DipPinKind::OpenCollector, &token[1..]),
+                    b'=' => (DipPinKind::Bidir, &token[1..]),
+                    _ => match token {
+                        "VCC" | "GND" | "VDD" | "VSS" => (DipPinKind::Power, token),
+                        "NC" => (DipPinKind::NoConnect, token),
+                        _ => (DipPinKind::Input, token),
+                    },
+                };
+                DipPin { number, name, kind }
+            })
+            .collect()
+    }
+}
+
+/// Logic family: how fast the chip is and how its inputs float.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Family {
+    pub name: &'static str,
+    /// Delay relative to the reference family.
+    pub speed: f64,
+    /// Bipolar TTL: an unconnected input reads high. CMOS inputs left
+    /// floating read as unknown.
+    pub ttl_inputs: bool,
+}
+
+/// 7400-series families, the reference (LS) first.
+pub const TTL_FAMILIES: &[Family] = &[
+    Family { name: "LS", speed: 1.0, ttl_inputs: true },
+    Family { name: "std", speed: 1.0, ttl_inputs: true },
+    Family { name: "S", speed: 0.35, ttl_inputs: true },
+    Family { name: "ALS", speed: 0.5, ttl_inputs: true },
+    Family { name: "F", speed: 0.35, ttl_inputs: true },
+    Family { name: "HC", speed: 0.9, ttl_inputs: false },
+    Family { name: "HCT", speed: 1.1, ttl_inputs: false },
+    Family { name: "AC", speed: 0.5, ttl_inputs: false },
+    Family { name: "ACT", speed: 0.55, ttl_inputs: false },
+];
+
+/// 4000-series supply voltages: higher is faster.
+pub const CMOS_SUPPLIES: &[Family] = &[
+    Family { name: "5V", speed: 1.0, ttl_inputs: false },
+    Family { name: "10V", speed: 0.45, ttl_inputs: false },
+    Family { name: "15V", speed: 0.32, ttl_inputs: false },
+];
+
+/// A chip in a circuit.
+pub struct DipChip {
+    def: &'static DipDef,
+    delay: Time,
+    ttl_inputs: bool,
+    /// Simulated pins in [`Component::pins`] order.
+    pins: Vec<DipPin>,
+    state: Pins,
+}
+
+impl DipChip {
+    pub fn new(def: &'static DipDef, family: &Family) -> DipChip {
+        let pins: Vec<DipPin> = def
+            .pins()
+            .into_iter()
+            .filter(|p| !matches!(p.kind, DipPinKind::Power | DipPinKind::NoConnect))
+            .collect();
+        let mut state = Pins::new();
+        for p in &pins {
+            if p.kind == DipPinKind::Bidir || p.kind == DipPinKind::TriState {
+                state.out[p.number as usize] = Logic::Z;
+            }
+        }
+        let delay = (def.delay_ns as f64 * family.speed * NS as f64).round() as Time;
+        DipChip { def, delay: delay.max(1), ttl_inputs: family.ttl_inputs, pins, state }
+    }
+
+    pub fn def(&self) -> &'static DipDef {
+        self.def
+    }
+}
+
+impl Component for DipChip {
+    fn type_name(&self) -> &'static str {
+        self.def.name
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        self.pins
+            .iter()
+            .map(|p| match p.kind {
+                DipPinKind::Input => PinSpec::input(p.name, 1),
+                DipPinKind::Bidir => PinSpec::inout(p.name, 1),
+                _ => PinSpec::output(p.name, 1),
+            })
+            .collect()
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(self.delay)
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let s = &mut self.state;
+        s.before = s.now;
+        for (i, p) in self.pins.iter().enumerate() {
+            if matches!(p.kind, DipPinKind::Input | DipPinKind::Bidir) {
+                let mut level = ctx.input(i).get(0);
+                if level == Logic::Z && self.ttl_inputs {
+                    level = Logic::One;
+                }
+                s.now[p.number as usize] = level;
+            }
+        }
+        (self.def.eval)(s);
+        for (i, p) in self.pins.iter().enumerate() {
+            let mut level = s.out[p.number as usize];
+            match p.kind {
+                DipPinKind::Input => continue,
+                DipPinKind::OpenCollector if level == Logic::One => level = Logic::Z,
+                DipPinKind::Output | DipPinKind::OpenCollector if level == Logic::Z => level = Logic::X,
+                _ => {}
+            }
+            ctx.drive(i, Value::bit(level));
+        }
+    }
+
+    /// Flip-flops, latches, registers, counters and memories: their
+    /// outputs do not follow their inputs combinationally.
+    fn is_sequential(&self) -> bool {
+        let d = self.def.description.to_ascii_lowercase();
+        ["flip-flop", "latch", "register", "counter", "ram"].iter().any(|w| d.contains(w))
+    }
+}
+
+/// Every DIP chip, 7400 series then 4000 series.
+pub fn all() -> impl Iterator<Item = &'static DipDef> {
+    TTL.iter().chain(CMOS)
+}
+
+#[cfg(test)]
+mod tests;
