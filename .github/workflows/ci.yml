@@ -22,6 +22,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
+      - name: Circuit tests
+        shell: bash
+        run: cargo run -q -p dls-cli -- test examples/*.ron
 
   lint:
     name: Format and clippy
