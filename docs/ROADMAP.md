@@ -104,7 +104,7 @@ The foundation. No GUI.
 - [x] Joystick and controller input
   - Digital (Atari-style) and analog sticks, NES and SNES pads, played from on-screen controls or the keyboard. Real gamepads are not done yet.
 - [x] Front panels: user-facing view that hides the logic
-- [ ] 65C02 CPU: the CMOS 6502 as a variant of the 6502 part (new instructions and addressing modes, decimal mode fixes, `BBR` / `BBS` / `RMB` / `SMB`, `WAI` / `STP`)
+- [x] 65C02 CPU: the CMOS 6502 as a variant of the 6502 part (new instructions and addressing modes, decimal mode fixes, `BBR` / `BBS` / `RMB` / `SMB`, `WAI` / `STP`)
 - [ ] 6502 / 65C02 support chips - Block and chip visuals
   - 6520 / 6821 PIA (parallel ports)
   - 6522 / W65C22 VIA (parallel ports, timers, shift register)
