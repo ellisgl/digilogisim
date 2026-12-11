@@ -138,12 +138,15 @@ The foundation. No GUI.
 - [ ] WebSocket bridge for Telnet-to-UART in the browser
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
-- [ ] Profiling and optimization pass on the engine
+- [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
 - [ ] Tag and release as V1.0.0
 
 ## Future versions
 
 Deliberately left out of the first release.
+
+### Ternary Logic
+- [ ] Ternary logic support
 
 ### Importers
 
