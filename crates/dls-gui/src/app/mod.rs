@@ -58,6 +58,10 @@ pub struct EditorApp {
     tests: testing::TestsState,
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
+    /// Sound output, opened when a running circuit has a speaker.
+    audio: Option<crate::audio::AudioOut>,
+    /// Set when sound could not be opened, so it is tried only once.
+    audio_failed: bool,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -104,6 +108,8 @@ impl EditorApp {
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
+            audio: None,
+            audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
         };
         let settings: Settings =
@@ -140,6 +146,8 @@ impl EditorApp {
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
+            audio: None,
+            audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
         }
     }

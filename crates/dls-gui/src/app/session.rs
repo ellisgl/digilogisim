@@ -104,6 +104,8 @@ pub(super) struct Session {
     held: Option<String>,
     pub breakpoints: Vec<Breakpoint>,
     pub waves: Waves,
+    /// Play the circuit's speakers.
+    pub sound: bool,
 }
 
 impl Default for Session {
@@ -120,6 +122,7 @@ impl Default for Session {
             held: None,
             breakpoints: Vec::new(),
             waves: Waves::default(),
+            sound: true,
         }
     }
 }
@@ -359,8 +362,40 @@ impl EditorApp {
                     self.set_error(format!("Simulation stopped: {e}"));
                 }
             }
+            self.play_sound();
             ctx.request_repaint();
         }
+    }
+
+    /// Queues the sound the circuit's speakers made since the last frame.
+    fn play_sound(&mut self) {
+        let has_speakers = self.session.sim().is_some_and(|s| !s.parts_of_type("speaker").is_empty());
+        if !self.session.sound || !has_speakers {
+            return;
+        }
+        if self.audio.is_none() && !self.audio_failed {
+            match crate::audio::AudioOut::open() {
+                Ok(audio) => self.audio = Some(audio),
+                Err(e) => {
+                    self.audio_failed = true;
+                    self.set_error(format!("No sound: {e}"));
+                }
+            }
+        }
+        let (Some(audio), Some(sim)) = (&self.audio, self.session.sim_mut()) else { return };
+        let now = sim.now();
+        let mut mixed = Vec::new();
+        let mut samples = Vec::new();
+        for id in sim.parts_of_type("speaker") {
+            if let Some(speaker) =
+                sim.component_mut(id).and_then(|c| c.downcast_mut::<dls_parts::io::Speaker>())
+            {
+                samples.clear();
+                speaker.render(now, audio.rate(), &mut samples);
+                crate::audio::mix(&mut mixed, &samples);
+            }
+        }
+        audio.push(&mixed);
     }
 
     pub(super) fn toggle_running(&mut self) {
@@ -560,6 +595,7 @@ impl EditorApp {
         if ui.add(egui::Button::new("Breakpoints...").shortcut_text("Ctrl+B")).clicked() {
             self.toggle_breakpoints();
         }
+        ui.checkbox(&mut self.session.sound, "Sound").on_hover_text("Play the circuit's speakers");
         ui.separator();
         ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
         ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");
