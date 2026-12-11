@@ -353,6 +353,16 @@ impl Document {
         Ok(())
     }
 
+    /// Replaces the circuit's tests.
+    pub fn set_tests(&mut self, tests: Vec<dls_format::TestCase>) {
+        if self.file.tests == tests {
+            return;
+        }
+        self.checkpoint();
+        self.file.tests = tests;
+        self.changed();
+    }
+
     /// Renames a part.
     pub fn rename_part(&mut self, old: &str, new: &str) -> Result<(), String> {
         let new = new.trim();

@@ -3,6 +3,7 @@
 mod edit;
 mod props;
 mod session;
+mod testing;
 
 pub use session::Tool;
 
@@ -50,6 +51,7 @@ pub struct EditorApp {
     ctx: Option<egui::Context>,
     props: props::PropsState,
     session: session::Session,
+    tests: testing::TestsState,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
 }
@@ -92,6 +94,7 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
+            tests: testing::TestsState::default(),
             canvas_rect: egui::Rect::NOTHING,
         };
         let settings: Settings =
@@ -124,6 +127,7 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
+            tests: testing::TestsState::default(),
             canvas_rect: egui::Rect::NOTHING,
         }
     }
@@ -250,14 +254,18 @@ impl EditorApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (new, open, save_as, save) = ctx.input_mut(|i| {
+        let (new, open, save_as, save, tests) = ctx.input_mut(|i| {
             (
                 i.consume_shortcut(&SHORTCUT_NEW),
                 i.consume_shortcut(&SHORTCUT_OPEN),
                 i.consume_shortcut(&SHORTCUT_SAVE_AS),
                 i.consume_shortcut(&SHORTCUT_SAVE),
+                i.consume_shortcut(&testing::SHORTCUT_TESTS),
             )
         });
+        if tests {
+            self.toggle_tests();
+        }
         if new {
             self.request(Pending::New);
         }
@@ -504,6 +512,7 @@ impl EditorApp {
             self.show_help = !self.show_help;
         }
         self.help_window(&ctx);
+        self.tests_window(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }
@@ -533,6 +542,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             (".", "Step to the next event"),
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),
+            ("Ctrl+T", "Show / hide the tests"),
         ],
     ),
     (

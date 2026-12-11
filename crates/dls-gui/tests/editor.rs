@@ -388,3 +388,35 @@ fn subcircuits_show_their_ports_and_simulate() {
     let entry = doc.part("full_adder1").expect("named after the file");
     assert!(matches!(&entry.kind, dls_format::PartKind::Subcircuit { path, .. } if path == "full_adder.ron"));
 }
+
+#[test]
+fn run_and_record_tests() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("full_adder.ron"));
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    h.get_by_label("Run all").click();
+    h.run();
+    assert!(h.query_by_label("PASS  truth table").is_some());
+
+    h.get_by_label("Record truth table").click();
+    h.run();
+    assert_eq!(h.state().document().file().tests.len(), 2);
+    assert_eq!(h.state().document().file().tests[1].name(), "truth table 2");
+    h.get_by_label("Run all").click();
+    h.run();
+    assert!(h.query_by_label("PASS  truth table 2").is_some());
+
+    h.get_by_label("PASS  truth table 2").click();
+    h.run();
+    h.get_by_label("Delete").scroll_to_me();
+    h.run();
+    h.get_by_label("Delete").click();
+    h.run();
+    assert_eq!(h.state().document().file().tests.len(), 1);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().document().file().tests.len(), 2, "deleting can be undone");
+}

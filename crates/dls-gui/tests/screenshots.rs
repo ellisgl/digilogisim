@@ -49,6 +49,22 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(ex.trim_end_matches(".ron"), app, |_| {});
     }
+    // The Tests window with a failing test open.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("ripple_counter.ron"));
+    shoot("tests_window", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::T);
+        h.run();
+        h.get_by_label("Record truth table").click();
+        h.run();
+        h.get_by_label("New script").click();
+        h.run();
+        h.get_by_label("Run all").click();
+        h.run();
+        h.get_by_label("PASS  counts to 8").click();
+        h.run();
+    });
     // The counter after running for a while.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("counter.ron"));

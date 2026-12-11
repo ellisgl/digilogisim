@@ -381,6 +381,10 @@ impl EditorApp {
             }
         }
         ui.separator();
+        if ui.add(egui::Button::new("Tests...").shortcut_text("Ctrl+T")).clicked() {
+            self.toggle_tests();
+        }
+        ui.separator();
         ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
         ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");
     }
