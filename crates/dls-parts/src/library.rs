@@ -316,6 +316,22 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "6520",
+        category: "Interfaces",
+        description: "6520 PIA: two 8-bit ports, each with two handshake / interrupt lines",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::Pia6821::new())),
+    },
+    ChipInfo {
+        name: "6821",
+        category: "Interfaces",
+        description: "6821 PIA: the 6800 bus's two-port interface, the same as the 6520",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::Pia6821::new())),
+    },
+    ChipInfo {
         name: "6522",
         category: "Interfaces",
         description: "6522 VIA: two 8-bit ports with handshake lines, two timers and a shift register",
