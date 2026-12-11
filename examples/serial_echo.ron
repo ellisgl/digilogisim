@@ -1,0 +1,14 @@
+// A serial port looped back on itself: what you type in its terminal
+// window goes out on tx, comes back on rx, and shows. Watch the line to
+// see each frame: a start bit, eight data bits, a stop bit.
+// To type from telnet instead, set the port's tcp parameter (say 2323)
+// and run `telnet localhost 2323`.
+Circuit(
+    format_version: 2,
+    name: "serial_echo",
+    nets: { "line": 1 },
+    parts: {
+        "port": (kind: Chip(name: "serial", params: { "baud": "9600" }), pins: { "tx": "line", "rx": "line" }, pos: (0, 0)),
+        "level": (kind: Led, pins: { "in": "line" }, pos: (12, 0)),
+    },
+)

@@ -4,6 +4,7 @@ mod breakpoints;
 mod edit;
 mod props;
 mod screens;
+mod serial;
 mod session;
 mod testing;
 mod waves_panel;
@@ -58,6 +59,7 @@ pub struct EditorApp {
     tests: testing::TestsState,
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
+    terminals: serial::Terminals,
     /// Sound output, opened when a running circuit has a speaker.
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
@@ -108,6 +110,7 @@ impl EditorApp {
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
+            terminals: serial::Terminals::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -146,6 +149,7 @@ impl EditorApp {
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
+            terminals: serial::Terminals::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -362,6 +366,13 @@ impl EditorApp {
                 if ui.button("Show monitors").on_hover_text("Reopen closed monitor windows").clicked() {
                     self.show_screens();
                 }
+                if ui
+                    .button("Show terminals")
+                    .on_hover_text("Reopen closed serial terminal windows")
+                    .clicked()
+                {
+                    self.show_terminals();
+                }
                 ui.separator();
                 ui.label("Theme");
                 for t in ThemeChoice::ALL {
@@ -564,6 +575,7 @@ impl EditorApp {
         self.tests_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
+        self.serial_windows(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }

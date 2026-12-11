@@ -182,7 +182,7 @@ impl EditorApp {
 
 /// ASCII codes for the keys in `events`: text, Enter, Backspace, Tab,
 /// Escape, Delete, and Ctrl with a letter for control codes.
-fn keys_typed(events: &[egui::Event]) -> Vec<u8> {
+pub(super) fn keys_typed(events: &[egui::Event]) -> Vec<u8> {
     let mut out = Vec::new();
     for event in events {
         match event {

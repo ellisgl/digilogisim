@@ -544,3 +544,21 @@ fn a_click_flips_one_switch_of_a_styled_row() {
     click(&mut h, bit2);
     assert_eq!(panel(&h), Some(0xab9));
 }
+
+#[test]
+fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    h.get_by_label("Typing goes to the circuit. Click elsewhere to stop.");
+    h.event(Event::Text("Echo!".into()));
+    h.run();
+    // Five frames of ten bits at 9600 baud: about 5.2 ms.
+    h.state_mut().run_for(10 * dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(h.state().terminal_text("port").as_deref(), Some("Echo!"));
+}
