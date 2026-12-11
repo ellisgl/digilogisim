@@ -146,8 +146,7 @@ The foundation. No GUI.
 Deliberately left out of the first release.
 
 ### Ternary Logic
-- [ ] Ternary logic support
-
+- [ ] 
 ### Importers
 
 - [ ] Logisim-evolution `.circ` (XML)
