@@ -72,18 +72,52 @@ pub enum SimError {
 /// A non-fatal problem found during simulation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Diagnostic {
-    /// Two strong drivers drove opposite values onto a net.
-    Contention { time: Time, net: String },
+    /// Strong drivers drove opposite values onto a net. One diagnostic per
+    /// net covers every time it happened: brief overlaps while one driver
+    /// turns off and another on are common and usually harmless; long ones
+    /// are bus fights.
+    Contention {
+        net: String,
+        /// When it first happened.
+        first: Time,
+        /// How many times it happened.
+        count: u64,
+        /// The longest it lasted.
+        longest: Time,
+        /// True if it is still happening.
+        ongoing: bool,
+    },
 }
 
 impl std::fmt::Display for Diagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Diagnostic::Contention { time, net } => {
-                write!(f, "{}: contention on net {net:?} (drivers disagree)", FormatTime(*time))
+            Diagnostic::Contention { net, first, count, longest, ongoing } => {
+                write!(f, "contention on net {net:?} (drivers disagree) ")?;
+                if *count == 1 {
+                    write!(f, "at {}", FormatTime(*first))?;
+                } else {
+                    write!(f, "{count} times from {}", FormatTime(*first))?;
+                }
+                if *ongoing {
+                    write!(f, ", still going after {}", FormatTime(*longest))
+                } else if *count == 1 {
+                    write!(f, ", lasting {}", FormatTime(*longest))
+                } else {
+                    write!(f, ", longest {}", FormatTime(*longest))
+                }
             }
         }
     }
+}
+
+/// Contention seen on one net, for [`Diagnostic::Contention`].
+#[derive(Debug, Clone)]
+struct ContentionRecord {
+    net: u32,
+    first: Time,
+    count: u64,
+    longest: Time,
 }
 
 /// Counters for performance measurement.
@@ -124,6 +158,10 @@ struct NetState {
     dirty: bool,
     watched: bool,
     in_contention: bool,
+    /// When the current contention began.
+    contention_start: Time,
+    /// Index of this net's record in `contention`, or `NONE`.
+    contention: u32,
     /// Oscillation window this net's `changes` counter belongs to.
     epoch: u64,
     changes: u32,
@@ -307,7 +345,8 @@ pub struct Simulator {
     stamp: u64,
     dirty: Vec<u32>,
     eval_queue: Vec<u32>,
-    diagnostics: Vec<Diagnostic>,
+    /// Nets that have had contention.
+    contention: Vec<ContentionRecord>,
     stats: SimStats,
 }
 
@@ -405,6 +444,8 @@ impl Simulator {
                 dirty: false,
                 watched: false,
                 in_contention: false,
+                contention_start: 0,
+                contention: NONE,
                 epoch: 0,
                 changes: 0,
             });
@@ -430,7 +471,7 @@ impl Simulator {
             stamp: 0,
             dirty: Vec::new(),
             eval_queue: Vec::new(),
-            diagnostics: Vec::new(),
+            contention: Vec::new(),
             stats: SimStats::default(),
         };
 
@@ -509,8 +550,40 @@ impl Simulator {
     }
 
     /// Non-fatal problems found so far.
-    pub fn diagnostics(&self) -> &[Diagnostic] {
-        &self.diagnostics
+    pub fn diagnostics(&self) -> Vec<Diagnostic> {
+        self.contention
+            .iter()
+            .map(|c| {
+                let net = &self.nets[c.net as usize];
+                let ongoing = net.in_contention;
+                let current = if ongoing { self.sched.now - net.contention_start } else { 0 };
+                Diagnostic::Contention {
+                    net: self.net_names[c.net as usize].clone(),
+                    first: c.first,
+                    count: c.count,
+                    longest: c.longest.max(current),
+                    ongoing,
+                }
+            })
+            .collect()
+    }
+
+    /// Records contention starting or ending on net `n` at time `t`.
+    fn contention_changed(&mut self, n: usize, contention: bool, t: Time) {
+        let state = &mut self.nets[n];
+        state.in_contention = contention;
+        if contention {
+            state.contention_start = t;
+            if state.contention == NONE {
+                state.contention = self.contention.len() as u32;
+                self.contention.push(ContentionRecord { net: n as u32, first: t, count: 1, longest: 0 });
+            } else {
+                self.contention[state.contention as usize].count += 1;
+            }
+        } else {
+            let record = &mut self.contention[state.contention as usize];
+            record.longest = record.longest.max(t - state.contention_start);
+        }
     }
 
     pub fn stats(&self) -> SimStats {
@@ -654,10 +727,9 @@ impl Simulator {
             let n = net as usize;
             self.nets[n].dirty = false;
             let (value, contention) = self.resolve(n);
-            if contention && !self.nets[n].in_contention {
-                self.diagnostics.push(Diagnostic::Contention { time: t, net: self.net_names[n].clone() });
+            if contention != self.nets[n].in_contention {
+                self.contention_changed(n, contention, t);
             }
-            self.nets[n].in_contention = contention;
             if value == self.nets[n].value {
                 continue;
             }

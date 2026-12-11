@@ -140,11 +140,26 @@ fn tristate_bus_resolution_and_contention() {
     sim.set_input(b, bit(true)).unwrap();
     sim.run_for(US, &mut NullObserver).unwrap();
     assert_eq!(sim.value(net), &Value::x(4), "0101 vs 1010 fight on every bit");
-    assert!(matches!(sim.diagnostics(), [Diagnostic::Contention { net, .. }] if net == "bus"));
+    assert!(matches!(
+        sim.diagnostics().as_slice(),
+        [Diagnostic::Contention { net, count: 1, ongoing: true, .. }] if net == "bus"
+    ));
 
     sim.set_input(a, bit(false)).unwrap();
     sim.run_for(US, &mut NullObserver).unwrap();
     assert_eq!(sim.value(net).to_u64(), Some(0xA));
+    let d = sim.diagnostics().remove(0);
+    assert!(matches!(d, Diagnostic::Contention { count: 1, ongoing: false, longest: US, .. }), "{d:?}");
+    assert_eq!(d.to_string(), "contention on net \"bus\" (drivers disagree) at 2.01us, lasting 1us");
+
+    // Again: one diagnostic per net, counting each time.
+    sim.set_input(a, bit(true)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    sim.set_input(a, bit(false)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let d = sim.diagnostics();
+    assert_eq!(d.len(), 1);
+    assert!(d[0].to_string().contains("2 times from 2.01us, longest 1us"), "{}", d[0]);
 }
 
 #[test]
