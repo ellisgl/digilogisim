@@ -117,6 +117,15 @@ fn last_word_mask(width: u32) -> u64 {
     }
 }
 
+/// The 64 bits of a little-endian word array starting at bit `at`
+/// (missing bits read as 0).
+fn word_at(words: &[u64], at: u32) -> u64 {
+    let (w, b) = ((at / 64) as usize, at % 64);
+    let lo = words.get(w).copied().unwrap_or(0) >> b;
+    let hi = if b == 0 { 0 } else { words.get(w + 1).copied().unwrap_or(0) << (64 - b) };
+    lo | hi
+}
+
 /// Error from [`Value::parse`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ParseValueError {
@@ -259,6 +268,53 @@ impl Value {
     /// True when any bit is `Z`.
     pub fn has_z(&self) -> bool {
         self.val_words().iter().zip(self.mask_words()).any(|(&v, &m)| m & !v != 0)
+    }
+
+    /// Bits `lo .. lo + width` as a new value.
+    pub fn slice(&self, lo: u32, width: u32) -> Value {
+        assert!(lo + width <= self.width, "bits {lo}..{} out of range for width {}", lo + width, self.width);
+        let mut out = Value::raw(width);
+        let (sv, sm) = (self.val_words(), self.mask_words());
+        let (vals, masks) = out.planes_mut();
+        for i in 0..vals.len() {
+            let at = lo + 64 * i as u32;
+            vals[i] = word_at(sv, at);
+            masks[i] = word_at(sm, at);
+        }
+        out.normalize();
+        out
+    }
+
+    /// Overwrites bits `lo .. lo + part.width()` with `part`.
+    pub fn splice(&mut self, lo: u32, part: &Value) {
+        assert!(
+            lo + part.width <= self.width,
+            "bits {lo}..{} out of range for width {}",
+            lo + part.width,
+            self.width
+        );
+        let (pv, pm) = (part.val_words(), part.mask_words());
+        let (vals, masks) = self.planes_mut();
+        let mut done = 0;
+        while done < part.width {
+            let at = lo + done;
+            let (w, b) = ((at / 64) as usize, at % 64);
+            let n = (64 - b).min(part.width - done);
+            let field = if n == 64 { !0 } else { ((1u64 << n) - 1) << b };
+            vals[w] = (vals[w] & !field) | ((word_at(pv, done) << b) & field);
+            masks[w] = (masks[w] & !field) | ((word_at(pm, done) << b) & field);
+            done += n;
+        }
+    }
+
+    /// Compares two fully known values as unsigned integers. `None` if
+    /// either has an `X` or `Z` bit.
+    pub fn cmp_unsigned(&self, other: &Value) -> Option<std::cmp::Ordering> {
+        assert_eq!(self.width, other.width, "width mismatch");
+        if !self.is_known() || !other.is_known() {
+            return None;
+        }
+        Some(self.val_words().iter().rev().cmp(other.val_words().iter().rev()))
     }
 
     /// The value as an integer, if every bit is known and it fits in 64 bits.
@@ -635,5 +691,37 @@ mod tests {
         assert!(matches!(Value::ones(64).storage, Storage::Inline { .. }));
         assert!(matches!(Value::ones(65).storage, Storage::Heap(_)));
         assert_eq!(std::mem::size_of::<Value>(), 32);
+    }
+
+    #[test]
+    fn slice_and_splice() {
+        let v = Value::parse("0b1z0x_1010", 8).unwrap();
+        assert_eq!(v.slice(0, 4), Value::parse("0b1010", 4).unwrap());
+        assert_eq!(v.slice(4, 4).to_binary_string(), "1z0x");
+        assert_eq!(v.slice(3, 3).to_binary_string(), "0x1");
+
+        let mut w = Value::zero(8);
+        w.splice(2, &Value::parse("0bz1x", 3).unwrap());
+        assert_eq!(w.to_binary_string(), "000z1x00");
+
+        // Across word boundaries, wider than 64 bits.
+        let mut big = Value::zero(200);
+        let part = Value::from_words(100, &[0xdead_beef_0123_4567, 0xf_ffff_ffff]);
+        big.splice(60, &part);
+        assert_eq!(big.slice(60, 100), part);
+        assert_eq!(big.slice(0, 60), Value::zero(60));
+        assert_eq!(big.slice(160, 40), Value::zero(40));
+        assert_eq!(big.slice(64, 64).to_u64(), Some(0xfdea_dbee_f012_3456));
+    }
+
+    #[test]
+    fn unsigned_compare() {
+        use std::cmp::Ordering::*;
+        let n = |v| Value::from_u64(8, v);
+        assert_eq!(n(3).cmp_unsigned(&n(200)), Some(Less));
+        assert_eq!(n(7).cmp_unsigned(&n(7)), Some(Equal));
+        let big = |hi, lo| Value::from_words(100, &[lo, hi]);
+        assert_eq!(big(1, 0).cmp_unsigned(&big(0, u64::MAX)), Some(Greater));
+        assert_eq!(n(1).cmp_unsigned(&Value::x(8)), None);
     }
 }
