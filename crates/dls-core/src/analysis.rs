@@ -15,7 +15,7 @@ pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
     // Edge p -> r when p's output feeds r's input and p is combinational.
     let adjacency: Vec<Vec<u32>> = (0..n)
         .map(|p| {
-            if sim.component(p).is_sequential() {
+            if sim.part_component(p).is_sequential() {
                 return Vec::new();
             }
             let mut out: Vec<u32> =

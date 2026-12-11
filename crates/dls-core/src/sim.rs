@@ -518,6 +518,32 @@ impl Simulator {
         self.components[part.index()].type_name()
     }
 
+    /// A part, for parts that offer themselves through
+    /// [`Component::as_any`]: `sim.component(id)?.downcast_ref::<Screen>()`.
+    pub fn component(&self, part: PartId) -> Option<&dyn std::any::Any> {
+        self.components[part.index()].as_any()
+    }
+
+    /// Mutable form of [`Simulator::component`]. Call [`Simulator::wake`]
+    /// after changing a part.
+    pub fn component_mut(&mut self, part: PartId) -> Option<&mut dyn std::any::Any> {
+        self.components[part.index()].as_any_mut()
+    }
+
+    /// Every part of the given type name (see [`Component::type_name`]).
+    pub fn parts_of_type(&self, type_name: &str) -> Vec<PartId> {
+        (0..self.components.len())
+            .filter(|&i| self.components[i].type_name() == type_name)
+            .map(|i| PartId(i as u32))
+            .collect()
+    }
+
+    /// Evaluates `part` at the current time, as a wake-up, on the next
+    /// call to a run method.
+    pub fn wake(&mut self, part: PartId) {
+        self.sched.push(self.sched.now, EventKind::Wake { part: part.0 });
+    }
+
     /// For input parts: the width of the value they take. See
     /// [`Simulator::set_input`].
     pub fn input_width(&self, part: PartId) -> Option<u32> {
@@ -884,7 +910,7 @@ impl Simulator {
 
     // ---- Topology access for analysis ----------------------------------
 
-    pub(crate) fn component(&self, part: usize) -> &dyn Component {
+    pub(crate) fn part_component(&self, part: usize) -> &dyn Component {
         self.components[part].as_ref()
     }
 

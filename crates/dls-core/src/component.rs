@@ -167,4 +167,17 @@ pub trait Component: Send {
 
     /// Sets the external value. The part is evaluated right after.
     fn set_external(&mut self, _value: &Value) {}
+
+    /// For parts the user interface shows or drives itself, such as a
+    /// screen or a keyboard: the part, to downcast to its own type. See
+    /// [`crate::Simulator::component`].
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        None
+    }
+
+    /// Mutable form of [`Component::as_any`]. After changing a part this
+    /// way, call [`crate::Simulator::wake`] so it can update its outputs.
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        None
+    }
 }
