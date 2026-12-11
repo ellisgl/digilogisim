@@ -3,7 +3,7 @@
 use super::*;
 use dls_core::analysis::combinational_loops;
 use dls_core::{
-    Circuit, DelayMode, Diagnostic, NetId, NullObserver, Observer, SimError, Simulator, US, VcdWriter,
+    Circuit, DelayMode, Diagnostic, NetId, NullObserver, Observer, PartId, SimError, Simulator, US, VcdWriter,
 };
 
 /// Records every change on watched nets.
@@ -523,4 +523,88 @@ fn sampled_inputs_do_not_evaluate_their_part() {
     sim.set_input(clk_in, bit(true)).unwrap();
     sim.run_for(US, &mut NullObserver).unwrap();
     assert_eq!(sim.value(q).to_u64(), Some(9), "d is read at the clock edge");
+}
+
+/// `in` (8 bits) -> split into nibbles -> merge high nibble first -> `out`.
+fn nibble_swap(split_delay: Option<Delay>) -> Simulator {
+    let mut c = Circuit::new("swap");
+    let a = c.add_net("a", 8).unwrap();
+    let (lo, hi) = (c.add_net("lo", 4).unwrap(), c.add_net("hi", 4).unwrap());
+    let y = c.add_net("y", 8).unwrap();
+    c.add_part("in", Box::new(Input::new(Value::zero(8))), &[("out", a)]).unwrap();
+    let split = Split::new(vec![4, 4]).unwrap();
+    let split = c.add_part("split", Box::new(split), &[("in", a), ("out0", lo), ("out1", hi)]).unwrap();
+    if let Some(delay) = split_delay {
+        c.set_delay(split, delay);
+    }
+    let merge = Merge::new(vec![4, 4]).unwrap();
+    c.add_part("merge", Box::new(merge), &[("in0", hi), ("in1", lo), ("out", y)]).unwrap();
+    Simulator::new(c)
+}
+
+#[test]
+fn splitters_and_mergers_are_just_wiring() {
+    let mut sim = nibble_swap(None);
+    let (input, y, hi) = (sim.part("in").unwrap(), sim.net("y").unwrap(), sim.net("hi").unwrap());
+    sim.watch(y);
+    sim.watch(hi);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(y).to_u64(), Some(0));
+    let before = sim.stats().evaluations;
+    sim.set_input(input, Value::from_u64(8, 0x3c)).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    assert_eq!(sim.stats().evaluations, before + 1, "only the input part runs");
+    assert_eq!(rec.changes(hi), [(US, "0b0011")]);
+    assert_eq!(rec.changes(y), [(US, "0b11000011")]);
+}
+
+#[test]
+fn a_splitter_with_a_delay_is_simulated() {
+    let mut sim = nibble_swap(Some(Delay::uniform(5 * NS)));
+    let (input, y) = (sim.part("in").unwrap(), sim.net("y").unwrap());
+    sim.watch(y);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    sim.set_input(input, Value::from_u64(8, 0x3c)).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    assert_eq!(rec.changes(y), [(US + 5 * NS, "0b11000011")]);
+}
+
+#[test]
+fn a_splitter_sharing_its_output_is_simulated() {
+    // A tri-state buffer also drives one of the split's outputs.
+    let mut c = Circuit::new("shared");
+    let (a, b, en) = (c.add_net("a", 2).unwrap(), c.add_net("b", 1).unwrap(), c.add_net("en", 1).unwrap());
+    let (lo, hi) = (c.add_net("lo", 1).unwrap(), c.add_net("hi", 1).unwrap());
+    c.add_part("a_in", Box::new(Input::new(Value::from_u64(2, 0b01))), &[("out", a)]).unwrap();
+    c.add_part("b_in", Box::new(Input::new(bit(false))), &[("out", b)]).unwrap();
+    c.add_part("en_in", Box::new(Input::new(bit(true))), &[("out", en)]).unwrap();
+    let split = Split::new(vec![1, 1]).unwrap();
+    c.add_part("split", Box::new(split), &[("in", a), ("out0", lo), ("out1", hi)]).unwrap();
+    c.add_part("buf", Box::new(TriState::new(1)), &[("in", b), ("en", en), ("out", lo)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let lo = sim.net("lo").unwrap();
+    assert_eq!(sim.value(lo).get(0), Logic::X, "1 and 0 fight");
+    assert_eq!(sim.diagnostics().len(), 1);
+}
+
+#[test]
+fn wiring_in_a_loop_still_runs_and_is_reported() {
+    // a -> split -> b -> split -> a: no driver anywhere else.
+    let mut c = Circuit::new("loop");
+    let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
+    c.add_part("s1", Box::new(Split::new(vec![1]).unwrap()), &[("in", a), ("out0", b)]).unwrap();
+    c.add_part("s2", Box::new(Split::new(vec![1]).unwrap()), &[("in", b), ("out0", a)]).unwrap();
+    // An inverter loop through a split.
+    let (x, y) = (c.add_net("x", 1).unwrap(), c.add_net("y", 1).unwrap());
+    c.add_part("inv", Box::new(Not::new(1)), &[("in", x), ("out", y)]).unwrap();
+    c.add_part("s3", Box::new(Split::new(vec![1]).unwrap()), &[("in", y), ("out0", x)]).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let loops = combinational_loops(&sim);
+    let names = |l: &Vec<PartId>| l.iter().map(|&p| sim.part_name(p).to_string()).collect::<Vec<_>>();
+    let loops: Vec<Vec<String>> = loops.iter().map(names).collect();
+    assert_eq!(loops, [vec!["s1", "s2"], vec!["inv", "s3"]]);
 }

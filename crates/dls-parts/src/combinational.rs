@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value, Wire};
 
 use crate::GATE_DELAY;
 
@@ -354,6 +354,20 @@ impl Component for Split {
         pins
     }
 
+    fn wiring(&self) -> Option<Vec<Vec<Wire>>> {
+        let mut lo = 0;
+        Some(
+            self.fields
+                .iter()
+                .map(|&width| {
+                    let wire = Wire { input: 0, lo, width };
+                    lo += width;
+                    vec![wire]
+                })
+                .collect(),
+        )
+    }
+
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let mut lo = 0;
         for (i, &w) in self.fields.iter().enumerate() {
@@ -390,6 +404,11 @@ impl Component for Merge {
             self.fields.iter().enumerate().map(|(i, &w)| PinSpec::input(indexed("in", i), w)).collect();
         pins.push(PinSpec::output("out", self.width));
         pins
+    }
+
+    fn wiring(&self) -> Option<Vec<Vec<Wire>>> {
+        let wires = self.fields.iter().enumerate().map(|(input, &width)| Wire { input, lo: 0, width });
+        Some(vec![wires.collect()])
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {

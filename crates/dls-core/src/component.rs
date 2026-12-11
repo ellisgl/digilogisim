@@ -28,6 +28,17 @@ pub enum Strength {
     Weak,
 }
 
+/// A run of input bits carried to an output by a wiring part. See
+/// [`Component::wiring`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Wire {
+    /// Index of the input pin in [`Component::pins`].
+    pub input: usize,
+    /// First bit of that pin.
+    pub lo: u32,
+    pub width: u32,
+}
+
 /// Description of one pin of a part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinSpec {
@@ -171,6 +182,15 @@ pub trait Component: Send {
 
     /// Sets the external value. The part is evaluated right after.
     fn set_external(&mut self, _value: &Value) {}
+
+    /// For parts that only route bits from inputs to outputs, such as
+    /// splitters and mergers: for each output pin, in pin order, the input
+    /// bits it carries, least significant first. When such a part has no
+    /// delay and nothing else drives its outputs, the simulator computes
+    /// the outputs straight from the inputs and never evaluates the part.
+    fn wiring(&self) -> Option<Vec<Vec<Wire>>> {
+        None
+    }
 
     /// For parts the user interface shows or drives itself, such as a
     /// screen or a keyboard: the part, to downcast to its own type. See

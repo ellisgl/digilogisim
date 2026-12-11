@@ -99,6 +99,8 @@ pub trait Component: Send {
 
 An input pin can be **sampled**: a change on it does not evaluate the part, which reads it only when woken for another reason. Clocked parts mark their data inputs this way (a register's `d` matters only at a clock edge), so a busy data bus does not wake every register on it.
 
+Splitters and mergers only route bits, and say so through `Component::wiring`. When such a part has no delay and nothing else drives its outputs, its output nets become **derived nets**: the simulator recomputes them from their source nets in the same delta cycle the sources change, and never evaluates the part. A 16-bit address bus split into lines then costs nothing beyond the parts that read the lines. Wiring parts in a loop with each other are simulated as normal parts.
+
 Parts come in two kinds that can be mixed freely in one circuit:
 
 * **Structural**: built from other parts (a 74LS161 made from flip-flops and gates).

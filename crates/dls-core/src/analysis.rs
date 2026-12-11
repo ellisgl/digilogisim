@@ -18,8 +18,7 @@ pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
             if sim.part_component(p).is_sequential() {
                 return Vec::new();
             }
-            let mut out: Vec<u32> =
-                sim.part_output_nets(p).flat_map(|net| sim.net_readers(net).iter().copied()).collect();
+            let mut out: Vec<u32> = sim.part_output_nets(p).flat_map(|net| sim.net_readers(net)).collect();
             out.sort_unstable();
             out.dedup();
             out

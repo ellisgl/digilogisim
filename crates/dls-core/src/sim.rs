@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
-use crate::component::{Component, Delay, DelayMode, Strength};
+use crate::component::{Component, Delay, DelayMode, Strength, Wire};
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::Value;
@@ -154,6 +154,13 @@ struct NetState {
     drivers: (u32, u32),
     /// Range into `net_readers`.
     readers: (u32, u32),
+    /// For a net computed from other nets by a wiring part: range into
+    /// `pieces`. Empty otherwise.
+    source: (u32, u32),
+    /// Range into `net_derived`: nets computed from this one.
+    derived: (u32, u32),
+    /// The wiring part that computes this net, or `NONE`.
+    wired_by: u32,
     has_weak: bool,
     dirty: bool,
     watched: bool,
@@ -185,6 +192,15 @@ struct PartState {
     /// Equal to the simulator's stamp when queued for evaluation.
     queued_stamp: u64,
     wake: bool,
+    /// A wiring part whose outputs are computed as derived nets.
+    wired: bool,
+}
+
+/// Bits `lo .. lo + width` of `net`, one piece of a derived net.
+struct Piece {
+    net: u32,
+    lo: u32,
+    width: u32,
 }
 
 enum EventKind {
@@ -309,6 +325,8 @@ pub struct Simulator {
     nets: Vec<NetState>,
     net_drivers: Vec<u32>,
     net_readers: Vec<u32>,
+    pieces: Vec<Piece>,
+    net_derived: Vec<u32>,
     parts: Vec<PartState>,
     pin_nets: Vec<u32>,
     pin_drivers: Vec<u32>,
@@ -350,9 +368,16 @@ impl Simulator {
         let mut parts = Vec::with_capacity(part_defs.len());
         let mut components = Vec::with_capacity(part_defs.len());
         let mut part_names = Vec::with_capacity(part_defs.len());
+        let mut wiring_parts: Vec<(u32, Vec<Vec<Wire>>)> = Vec::new();
 
         for (pi, def) in part_defs.into_iter().enumerate() {
             let start = pin_nets.len() as u32;
+            if def.delay.rise == 0
+                && def.delay.fall == 0
+                && let Some(wiring) = def.component.wiring()
+            {
+                wiring_parts.push((pi as u32, wiring));
+            }
             for (pin, conn) in def.pins.iter().zip(&def.connections) {
                 let net = match conn {
                     Some(n) => n.0,
@@ -392,6 +417,7 @@ impl Simulator {
                 delay: def.delay,
                 queued_stamp: 0,
                 wake: false,
+                wired: false,
             });
             components.push(def.component);
             part_names.push(def.name);
@@ -403,8 +429,24 @@ impl Simulator {
         let driver_pairs: Vec<(u32, u32)> =
             drivers.iter().enumerate().map(|(i, d)| (d.net, i as u32)).collect();
         let (driver_ranges, net_drivers) = group_by_net(net_count, &driver_pairs);
+        let derived_nets = wire_up(&mut parts, &pin_nets, &pin_drivers, &driver_ranges, wiring_parts);
+        reader_pairs.retain(|&(_, part)| !parts[part as usize].wired);
         let (reader_ranges, net_readers) = group_by_net(net_count, &reader_pairs);
         drop(reader_pairs);
+        let mut source_ranges = vec![(0, 0); net_count];
+        let mut wired_by = vec![NONE; net_count];
+        let mut pieces = Vec::new();
+        let mut derived_pairs = Vec::new();
+        for (net, part, net_pieces) in &derived_nets.nets {
+            let start = pieces.len() as u32;
+            for p in net_pieces {
+                derived_pairs.push((p.net, *net));
+                pieces.push(Piece { ..*p });
+            }
+            source_ranges[*net as usize] = (start, pieces.len() as u32);
+            wired_by[*net as usize] = *part;
+        }
+        let (derived_ranges, net_derived) = group_by_net(net_count, &derived_pairs);
         let mut nets = Vec::with_capacity(net_count);
         for i in 0..net_count {
             let (d0, d1) = driver_ranges[i];
@@ -415,6 +457,9 @@ impl Simulator {
                 value: Value::z(net_widths[i]),
                 drivers: driver_ranges[i],
                 readers: reader_ranges[i],
+                source: source_ranges[i],
+                derived: derived_ranges[i],
+                wired_by: wired_by[i],
                 has_weak,
                 dirty: false,
                 watched: false,
@@ -436,6 +481,8 @@ impl Simulator {
             nets,
             net_drivers,
             net_readers,
+            pieces,
+            net_derived,
             parts,
             pin_nets,
             pin_drivers,
@@ -455,9 +502,14 @@ impl Simulator {
             let (value, _) = sim.resolve(n);
             sim.nets[n].value = value;
         }
+        for &(net, _, _) in &derived_nets.nets {
+            sim.nets[net as usize].value = sim.derive(net as usize);
+        }
         // Initialize parts.
         for p in 0..sim.parts.len() {
-            sim.call_part(p as u32, false, true);
+            if !sim.parts[p].wired {
+                sim.call_part(p as u32, false, true);
+            }
         }
         sim
     }
@@ -762,15 +814,24 @@ impl Simulator {
         }
         self.sched.queue.recycle(events);
 
-        // 2. Re-resolve changed nets and queue their readers.
+        // 2. Re-resolve changed nets and queue their readers. Nets derived
+        // from a changed net are added to the list as it is walked.
         let mut dirty = std::mem::take(&mut self.dirty);
-        for &net in &dirty {
+        let mut i = 0;
+        while i < dirty.len() {
+            let net = dirty[i];
+            i += 1;
             let n = net as usize;
             self.nets[n].dirty = false;
-            let (value, contention) = self.resolve(n);
-            if contention != self.nets[n].in_contention {
-                self.contention_changed(n, contention, t);
-            }
+            let value = if self.nets[n].wired_by != NONE {
+                self.derive(n)
+            } else {
+                let (value, contention) = self.resolve(n);
+                if contention != self.nets[n].in_contention {
+                    self.contention_changed(n, contention, t);
+                }
+                value
+            };
             if value == self.nets[n].value {
                 continue;
             }
@@ -795,9 +856,18 @@ impl Simulator {
                 obs.net_changed(t, NetId(net), &state.value);
             }
             let (r0, r1) = state.readers;
+            let (d0, d1) = state.derived;
             for i in r0..r1 {
                 let reader = self.net_readers[i as usize];
                 self.queue_eval(reader);
+            }
+            for j in d0..d1 {
+                let d = self.net_derived[j as usize];
+                let dn = &mut self.nets[d as usize];
+                if !dn.dirty {
+                    dn.dirty = true;
+                    dirty.push(d);
+                }
             }
         }
         dirty.clear();
@@ -841,6 +911,22 @@ impl Simulator {
             self.stats.evaluations += 1;
             component.evaluate(&mut ctx);
         }
+    }
+
+    /// Computes derived net `n` from the nets it is wired from.
+    fn derive(&self, n: usize) -> Value {
+        let (s, e) = self.nets[n].source;
+        let pieces = &self.pieces[s as usize..e as usize];
+        if let [p] = pieces {
+            return self.nets[p.net as usize].value.slice(p.lo, p.width);
+        }
+        let mut out = Value::zero(self.nets[n].value.width());
+        let mut pos = 0;
+        for p in pieces {
+            out.splice(pos, &self.nets[p.net as usize].value.slice(p.lo, p.width));
+            pos += p.width;
+        }
+        out
     }
 
     /// Resolves all drivers of net `n`. Returns the value and whether
@@ -920,9 +1006,104 @@ impl Simulator {
         (s..e).filter(|&i| self.pin_drivers[i as usize] != NONE).map(|i| self.pin_nets[i as usize])
     }
 
-    /// Parts that read `net`.
-    pub(crate) fn net_readers(&self, net: u32) -> &[u32] {
+    /// Parts that read `net`, including wiring parts computing nets from it.
+    pub(crate) fn net_readers(&self, net: u32) -> impl Iterator<Item = u32> + '_ {
         let (r0, r1) = self.nets[net as usize].readers;
-        &self.net_readers[r0 as usize..r1 as usize]
+        let (d0, d1) = self.nets[net as usize].derived;
+        self.net_readers[r0 as usize..r1 as usize]
+            .iter()
+            .copied()
+            .chain(self.net_derived[d0 as usize..d1 as usize].iter().map(|&d| self.nets[d as usize].wired_by))
     }
+}
+
+/// Derived nets chosen by [`wire_up`]: `(net, wiring part, pieces)`, in an
+/// order where every net comes after the derived nets it is computed from.
+struct DerivedNets {
+    nets: Vec<(u32, u32, Vec<Piece>)>,
+}
+
+/// Picks the wiring parts whose outputs can be derived nets: each output
+/// has no other driver, and no derived net depends on itself. Marks them
+/// `wired` and returns their output nets.
+fn wire_up(
+    parts: &mut [PartState],
+    pin_nets: &[u32],
+    pin_drivers: &[u32],
+    driver_ranges: &[(u32, u32)],
+    candidates: Vec<(u32, Vec<Vec<Wire>>)>,
+) -> DerivedNets {
+    // net -> (part, pieces) for every candidate output.
+    let mut chosen: HashMap<u32, (u32, Vec<Piece>)> = HashMap::new();
+    'parts: for (part, wiring) in candidates {
+        let (s, e) = parts[part as usize].pins;
+        let pins = s as usize..e as usize;
+        let outputs: Vec<usize> = pins.clone().filter(|&i| pin_drivers[i] != NONE).collect();
+        if outputs.len() != wiring.len() {
+            continue;
+        }
+        let mut nets = Vec::new();
+        for (&pin, wires) in outputs.iter().zip(&wiring) {
+            let net = pin_nets[pin];
+            let (d0, d1) = driver_ranges[net as usize];
+            let mut pieces = Vec::new();
+            for w in wires {
+                let Some(&src) =
+                    pin_nets.get(s as usize + w.input).filter(|_| s as usize + w.input < e as usize)
+                else {
+                    continue 'parts;
+                };
+                if pin_drivers[s as usize + w.input] != NONE || src == net {
+                    continue 'parts;
+                }
+                pieces.push(Piece { net: src, lo: w.lo, width: w.width });
+            }
+            if d1 - d0 != 1 || chosen.contains_key(&net) {
+                continue 'parts;
+            }
+            nets.push((net, pieces));
+        }
+        for (net, pieces) in nets {
+            chosen.insert(net, (part, pieces));
+        }
+    }
+
+    // Order the derived nets so sources come first (Kahn's algorithm).
+    // Whatever is left over is in or behind a loop of wiring parts; those
+    // parts go back to being simulated.
+    let mut waiting: HashMap<u32, usize> = HashMap::new();
+    let mut dependents: HashMap<u32, Vec<u32>> = HashMap::new();
+    for (&net, (_, pieces)) in &chosen {
+        let count = pieces.iter().filter(|p| chosen.contains_key(&p.net)).count();
+        waiting.insert(net, count);
+        for p in pieces.iter().filter(|p| chosen.contains_key(&p.net)) {
+            dependents.entry(p.net).or_default().push(net);
+        }
+    }
+    let mut ready: Vec<u32> = waiting.iter().filter(|&(_, &c)| c == 0).map(|(&n, _)| n).collect();
+    ready.sort_unstable();
+    let mut order = Vec::with_capacity(chosen.len());
+    while let Some(net) = ready.pop() {
+        order.push(net);
+        for &d in dependents.get(&net).map_or(&[][..], |v| v) {
+            let c = waiting.get_mut(&d).expect("dependents are chosen");
+            *c -= 1;
+            if *c == 0 {
+                ready.push(d);
+            }
+        }
+    }
+    if order.len() < chosen.len() {
+        let ordered: std::collections::HashSet<u32> = order.iter().copied().collect();
+        let looped: std::collections::HashSet<u32> =
+            chosen.iter().filter(|(n, _)| !ordered.contains(n)).map(|(_, (p, _))| *p).collect();
+        order.retain(|n| !looped.contains(&chosen[n].0));
+    }
+    let mut result = DerivedNets { nets: Vec::with_capacity(order.len()) };
+    for net in order {
+        let (part, pieces) = chosen.remove(&net).expect("ordered nets are chosen");
+        parts[part as usize].wired = true;
+        result.nets.push((net, part, pieces));
+    }
+    result
 }
