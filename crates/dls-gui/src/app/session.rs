@@ -169,6 +169,10 @@ impl Session {
         self.sim.as_ref()
     }
 
+    pub fn sim_mut(&mut self) -> Option<&mut Simulator> {
+        self.sim.as_mut()
+    }
+
     pub fn now(&self) -> Option<Time> {
         self.sim.as_ref().map(Simulator::now)
     }
