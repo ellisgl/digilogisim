@@ -1,6 +1,6 @@
 # Digilogisim
 
-Yet another digital logic simulator, built in Rust. Besides being like the rest, the aim is to have the ability to simulate old computers near or at realtime speeds.
+Yet another digital logic simulator emulator, built in Rust. Besides being like the rest, the aim is to have the ability to simulate old computers near or at realtime speeds.
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
