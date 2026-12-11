@@ -283,8 +283,13 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
     // Labelled parts are wide enough for the longest names on each side,
     // with room between them.
     let longest = |pins: &[&PinSpec]| pins.iter().map(|p| p.name.len()).max().unwrap_or(0) as f32;
+    // A chip's name goes between its pin names.
+    let name = match kind {
+        PartKind::Chip { name, .. } => name.len() as f32 * 0.55,
+        _ => 0.0,
+    };
     let labels = if has_pin_labels(kind) {
-        ((longest(&left) + longest(&right)) * 0.45 + 2.0).ceil() as i32
+        ((longest(&left) + longest(&right)) * 0.45 + name + 2.0).ceil() as i32
     } else {
         0
     };
