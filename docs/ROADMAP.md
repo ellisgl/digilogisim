@@ -112,8 +112,6 @@ The foundation. No GUI.
   - [x] 6551 / W65C51 ACIA and 6850 ACIA (serial, to the UART terminals and Telnet bridge)
   - [x] 6545 / 6845 CRTC (video timing for character displays)
   - [x] Package views for chips with buses (the 6502s too): each bus bit on its own package pin
-- [ ] Z80 CPU
-- [ ] RCA CDP1802 CPU
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
 
@@ -149,6 +147,7 @@ The foundation. No GUI.
 Deliberately left out of the first release.
 
 ### Ternary Logic
+
 - [ ] Ternary logic support
 
 ### Importers
@@ -161,6 +160,8 @@ Expect behavior differences (delay models, treatment of undefined values). Impor
 ### More Parts and I/O
 
 - [ ] Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) - See: https://github.com/ellisgl/Am29XXX - There are some outstanding questions around some of the parts that were not figured out from available datasheets.
+- [ ] Z80 CPU
+- [ ] RCA CDP1802 CPU
 
 ### HDL
 
