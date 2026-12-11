@@ -78,10 +78,53 @@ pub struct CircuitFile {
     /// Tests of the circuit, run by `dls test` and the editor.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestCase>,
+    /// The front panel: the parts a user plays, laid out on their own
+    /// with the logic hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub panel: Option<Panel>,
     /// The directory the file was loaded from or saved to. Memory image
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
     pub base_dir: Option<PathBuf>,
+}
+
+/// A front panel: some of the circuit's parts, each at its own place on
+/// the panel, and text labels. The parts keep their rotation and look.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Panel {
+    /// The panel's color: a name or `#rrggbb`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+    /// Part name to its place on the panel.
+    #[serde(default)]
+    pub parts: BTreeMap<String, PanelPart>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub labels: Vec<PanelLabel>,
+}
+
+/// A part's place on a front panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelPart {
+    /// Top-left corner, in grid units.
+    pub pos: (i32, i32),
+    /// Text under the part, in place of its name. An empty label shows
+    /// nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+/// Text printed on a front panel.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PanelLabel {
+    pub text: String,
+    /// The text's top-left corner, in grid units.
+    pub pos: (i32, i32),
+    /// Text height in grid units; 1 by default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<f32>,
 }
 
 /// A circuit's behavioral form: one part that does what the circuit does.
@@ -541,6 +584,7 @@ impl CircuitFile {
             params: BTreeMap::new(),
             behavioral: None,
             tests: Vec::new(),
+            panel: None,
             base_dir: None,
         }
     }
@@ -575,6 +619,14 @@ impl CircuitFile {
             }
         }
         file.behavioral_pins().map_err(|message| LoadError::Part { part: "behavioral".into(), message })?;
+        if let Some(panel) = &file.panel
+            && let Some(name) = panel.parts.keys().find(|name| !file.parts.contains_key(*name))
+        {
+            return Err(LoadError::Part {
+                part: name.clone(),
+                message: "is on the panel but not in the circuit".into(),
+            });
+        }
         Ok(file)
     }
 

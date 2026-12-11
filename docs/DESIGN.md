@@ -217,6 +217,23 @@ Circuit(
 
 Parts may also carry a schematic position, `pos: (x, y)` in grid units, and `rotation: 0 | 90 | 180 | 270` (degrees clockwise). These are layout only: connectivity always comes from `pins`, so a file without positions still simulates, and the editor places such parts automatically. Format version 2 added these fields; version 1 files load unchanged.
 
+### Front panels
+
+A circuit can carry a front panel: a user-facing view of some of its parts (displays, lights, switches, buttons) at their own places, with the wires and logic hidden. A part on the panel is the same part as on the schematic, so it shows and takes the same values; only its place differs. The panel can have a color, which draws a plate behind its parts, and text labels. A part's `label` replaces its name under it on the panel; an empty label shows nothing. Every part the panel names must exist in the circuit, which is checked when the file loads.
+
+```ron
+panel: (
+    color: "navy",
+    parts: {
+        "lights": (pos: (4, 4), label: "ACCUMULATOR"),
+        "switch_register": (pos: (4, 10), label: "SWITCH REGISTER"),
+    },
+    labels: [(text: "digilogisim 12", pos: (4, 0), size: 1.5)],
+),
+```
+
+In the editor, P (or the toolbar) switches between the schematic and the panel, each with its own view. A part's properties put it on the panel and set its label. On the panel, the Edit tool drags parts to arrange them, and Delete takes them off the panel without removing them from the circuit; the Interact tool plays it. See `examples/front_panel.ron`. Exporting a panel as a standalone app comes with compiled simulation (M5).
+
 ### Subcircuits and parameters
 
 A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:

@@ -1,0 +1,45 @@
+// A 12-bit counter behind a minicomputer-style front panel.
+// Press P (or pick Front panel in the toolbar) to see only the panel, and
+// use the Interact tool to play it:
+//   - Set a number on the paddle switches and press LOAD.
+//   - Flip RUN to count up at the clock, and CLEAR to start over.
+//   - The lights show the count, the most significant bit on the left.
+// On the schematic, tick "On the front panel" in a part's properties to
+// add it; on the panel, drag parts to arrange them and Delete to take one
+// off.
+Circuit(
+    format_version: 2,
+    name: "front_panel",
+    nets: {
+        "clk": 1, "switches": 12, "count": 12, "run": 1, "load": 1, "clear": 1, "carry": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 12)),
+        "switch_register": (kind: Input(width: 12, initial: "0b001010011100"), pins: { "out": "switches" }, pos: (0, 0), style: Paddle),
+        "run_switch": (kind: Input(), pins: { "out": "run" }, pos: (0, 16), style: Lit, color: "green"),
+        "load_button": (kind: Button, pins: { "out": "load" }, pos: (0, 20), style: Lit, color: "amber"),
+        "clear_button": (kind: Button, pins: { "out": "clear" }, pos: (0, 24), style: Lit, color: "red"),
+        "counter": (
+            kind: Counter(width: 12, initial: "0"),
+            pins: { "d": "switches", "clk": "clk", "q": "count", "load": "load", "en": "run", "clr": "clear", "carry": "carry" },
+            pos: (30, 8),
+        ),
+        "lights": (kind: Chip(name: "led_matrix", params: { "cols": "12", "color": "amber" }), pins: { "in": "count" }, pos: (42, 8), rotation: 180),
+        "carry_light": (kind: Led, pins: { "in": "carry" }, pos: (42, 14)),
+        "count_value": (kind: Probe(width: 12), pins: { "in": "count" }, pos: (42, 18)),
+    },
+    panel: (
+        color: "navy",
+        parts: {
+            "lights": (pos: (4, 4), label: "ACCUMULATOR"),
+            "carry_light": (pos: (32, 4), label: "CARRY"),
+            "switch_register": (pos: (4, 10), label: "SWITCH REGISTER"),
+            "run_switch": (pos: (4, 17), label: "RUN"),
+            "load_button": (pos: (10, 17), label: "LOAD"),
+            "clear_button": (pos: (16, 17), label: "CLEAR"),
+        },
+        labels: [
+            (text: "digilogisim 12", pos: (4, 0), size: 1.5),
+        ],
+    ),
+)
