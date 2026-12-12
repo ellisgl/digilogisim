@@ -239,6 +239,12 @@ static CHIPS: &[ChipInfo] = &[
                 choices: &["direct", "scanned"],
             },
             ParamInfo {
+                name: "order",
+                default: "lsb",
+                description: "lsb (bit 0 at the top left) or msb (the top bit at the top left)",
+                choices: &["lsb", "msb"],
+            },
+            ParamInfo {
                 name: "color",
                 default: "red",
                 description: "red, green, yellow, amber, blue or white",
@@ -247,13 +253,18 @@ static CHIPS: &[ChipInfo] = &[
         ],
         dip: None,
         build: |p| {
+            let msb = match p.get("order") {
+                "lsb" => false,
+                "msb" => true,
+                other => return Err(format!("order: {other:?} is not lsb or msb")),
+            };
             let scanned = match p.get("wiring") {
                 "direct" => false,
                 "scanned" => true,
                 other => return Err(format!("wiring: {other:?} is not direct or scanned")),
             };
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
-            Ok(Box::new(crate::io::LedMatrix::new(cols, rows, scanned, color_param(p)?)?))
+            Ok(Box::new(crate::io::LedMatrix::new(cols, rows, scanned, color_param(p)?)?.msb_first(msb)))
         },
     },
     ChipInfo {

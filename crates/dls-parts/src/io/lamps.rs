@@ -110,10 +110,13 @@ impl Component for SevenSegment {
 /// Wired directly, pin `in` has one bit per LED, row by row from the top
 /// left. Scanned, pins `row` and `col` select LEDs: one lights while its
 /// row bit is high and its column bit is low, as in a common-row matrix.
+/// Bit 0 is the top left LED, or with [`LedMatrix::msb_first`] the
+/// bottom right, so the top bit is first.
 pub struct LedMatrix {
     cols: usize,
     rows: usize,
     scanned: bool,
+    msb_first: bool,
     color: u32,
     lamps: Lamps,
 }
@@ -123,7 +126,13 @@ impl LedMatrix {
         if cols == 0 || rows == 0 || cols > 64 || rows > 64 {
             return Err("from 1 to 64 columns and rows".into());
         }
-        Ok(LedMatrix { cols, rows, scanned, color, lamps: Lamps::new(cols * rows) })
+        Ok(LedMatrix { cols, rows, scanned, msb_first: false, color, lamps: Lamps::new(cols * rows) })
+    }
+
+    /// Puts the most significant bit at the top left.
+    pub fn msb_first(mut self, msb_first: bool) -> LedMatrix {
+        self.msb_first = msb_first;
+        self
     }
 
     pub fn size(&self) -> (usize, usize) {
@@ -158,10 +167,16 @@ impl Component for LedMatrix {
         for r in 0..self.rows {
             for c in 0..self.cols {
                 let i = r * self.cols + c;
-                let on = if self.scanned {
-                    ctx.input(0).get(r as u32) == Logic::One && ctx.input(1).get(c as u32) == Logic::Zero
+                // The bits for this LED, reversed when the top bit is first.
+                let (br, bc, bi) = if self.msb_first {
+                    (self.rows - 1 - r, self.cols - 1 - c, self.rows * self.cols - 1 - i)
                 } else {
-                    ctx.input(0).get(i as u32) == Logic::One
+                    (r, c, i)
+                };
+                let on = if self.scanned {
+                    ctx.input(0).get(br as u32) == Logic::One && ctx.input(1).get(bc as u32) == Logic::Zero
+                } else {
+                    ctx.input(0).get(bi as u32) == Logic::One
                 };
                 self.lamps.set(i, on, now);
             }
@@ -222,5 +237,19 @@ mod tests {
         b.set(&[("row", "0b10"), ("col", "0b110")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, false, true, false, false]);
+    }
+
+    #[test]
+    fn a_matrix_can_put_the_top_bit_first() {
+        let mut b = Bench::new(LedMatrix::new(4, 1, false, 0).unwrap().msb_first(true), &[]);
+        b.set(&[("in", "0b0011")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, true, true]);
+
+        let mut b = Bench::new(LedMatrix::new(3, 2, true, 0).unwrap().msb_first(true), &[]);
+        // Row bit 1 high, column bit 0 low: the top left LED.
+        b.set(&[("row", "0b10"), ("col", "0b110")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, true, false, false, false]);
     }
 }
