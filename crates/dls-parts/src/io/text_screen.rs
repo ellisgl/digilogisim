@@ -7,7 +7,7 @@
 //! `vblank` for a while so software can time itself to the picture. No
 //! pixel is simulated as a signal, so it costs nothing between frames.
 
-use dls_core::{Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
+use dls_core::{BitIo, Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
 
 use super::Frame;
 use super::font8x8::FONT8X8;
@@ -148,6 +148,41 @@ impl Component for TextScreen {
             && let Some(cell) = self.memory.get_mut(addr as usize)
         {
             *cell = d as u8;
+        }
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.prev_clk = Logic::from(io.input(CLK) & 1 == 1);
+        io.drive(VBLANK_PIN, 0);
+        io.wake_after(FRAME_PERIOD);
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        if io.is_wakeup() {
+            let into = io.now() % FRAME_PERIOD;
+            if into < VBLANK {
+                self.draw();
+                io.drive(VBLANK_PIN, 1);
+                io.wake_after(VBLANK);
+            } else {
+                io.drive(VBLANK_PIN, 0);
+                io.wake_after(FRAME_PERIOD - into);
+            }
+        }
+        let clk = Logic::from(io.input(CLK) & 1 == 1);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let selected = (io.input(CS) | io.floating(CS)) & 1 == 1;
+        if edge
+            && selected
+            && io.input(WE) & 1 == 1
+            && let Some(cell) = self.memory.get_mut(io.input(ADDR) as usize)
+        {
+            *cell = io.input(DATA) as u8;
         }
     }
 
