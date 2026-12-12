@@ -56,10 +56,11 @@ pub fn load(path: &Path, data_width: u32) -> Result<Vec<u64>, String> {
     let shown = path.display();
     let binary = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
     if binary {
-        let bytes = std::fs::read(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
+        let bytes = crate::files::read(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
         Ok(parse_binary(&bytes, data_width))
     } else {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
+        let text =
+            crate::files::read_to_string(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
         parse_text(&text, data_width).map_err(|e| format!("image {shown}: {e}"))
     }
 }

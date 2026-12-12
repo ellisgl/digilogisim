@@ -31,6 +31,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub mod files;
 mod flatten;
 pub mod image;
 pub mod testbench;
@@ -818,7 +819,7 @@ impl CircuitFile {
 
     /// Loads a file without reading its subcircuits' ports.
     pub(crate) fn load_unresolved(path: &Path) -> Result<CircuitFile, LoadError> {
-        let text = std::fs::read_to_string(path)
+        let text = files::read_to_string(path)
             .map_err(|source| LoadError::Io { path: path.display().to_string(), source })?;
         let mut file = CircuitFile::from_ron(&text)?;
         file.base_dir = Some(path.parent().map_or_else(|| PathBuf::from("."), Path::to_path_buf));

@@ -70,7 +70,8 @@ pub(crate) fn port_pin(dir: PortDir) -> &'static str {
 /// Loads a subcircuit file, relative to `dir`.
 pub(crate) fn load_child(dir: &Path, path: &str) -> Result<(PathBuf, CircuitFile), String> {
     let full = dir.join(path);
-    let canonical = full.canonicalize().map_err(|e| format!("cannot open subcircuit {path:?}: {e}"))?;
+    let canonical =
+        crate::files::canonicalize(&full).map_err(|e| format!("cannot open subcircuit {path:?}: {e}"))?;
     let file = CircuitFile::load_unresolved(&canonical).map_err(|e| format!("subcircuit {path:?}: {e}"))?;
     Ok((canonical, file))
 }
