@@ -79,11 +79,13 @@ pub fn emit_program(
         dep("dls-runtime"),
     );
     let main = format!(
-        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump]
+        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify]
 //! With no TIME, runs the circuit in a window, in real time. With one, runs
 //! it that long as fast as it can and reports the speed; with --dump (and
 //! a TIME, or 1s), prints every net at the end, and how many parts were
-//! computed.
+//! computed. With --verify (and a TIME, or 100ms), runs it beside the
+//! interactive simulator, compares every net just before each rising clock
+//! edge and exits with status 1 if any differs.
 
 mod code;
 
@@ -104,12 +106,12 @@ static CANONICAL: &[(&str, &str)] = &[
 fn main() {{
     dls_format::files::build_in(FILES, CANONICAL);
     let mut until = None;
-    let mut dump = false;
+    let (mut dump, mut verify) = (false, false);
     for arg in std::env::args().skip(1) {{
-        if arg == "--dump" {{
-            dump = true;
-        }} else {{
-            until = Some(dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms"));
+        match arg.as_str() {{
+            "--dump" => dump = true,
+            "--verify" => verify = true,
+            _ => until = Some(dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms")),
         }}
     }}
     let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
@@ -121,6 +123,22 @@ fn main() {{
             std::process::exit(2);
         }}
     }};
+    if verify {{
+        let until = until.unwrap_or(100 * dls_core::MS);
+        let start = Instant::now();
+        match dls_compile::verify(&file, &mut k, until) {{
+            Ok(verified) => {{
+                println!("{{verified}}");
+                let took = start.elapsed().as_secs_f64();
+                eprintln!("verified {{}} in {{took:.3}} s", dls_core::format_time(until));
+                std::process::exit(if verified.mismatches.is_empty() {{ 0 }} else {{ 1 }});
+            }}
+            Err(e) => {{
+                eprintln!("{{e}}");
+                std::process::exit(1);
+            }}
+        }}
+    }}
     let Some(until) = until.or(dump.then_some(dls_core::SEC)) else {{
         if let Err(e) = dls_runtime::run(k, file) {{
             eprintln!("{{e}}");

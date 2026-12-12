@@ -351,10 +351,16 @@ fn generated_kernel_code_runs_as_the_kernel() {
         dep("dls-compile")
     );
     std::fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
+    // Runs a circuit with its code, then prints every net, or with
+    // `verify`, compares it with the simulator.
     let mut main = String::from(
         "use dls_compile::kernel::{Code, Kernel};\n\n\
-         fn run<C: Code>(netlist: dls_format::Netlist, code: C, until: dls_core::Time) {\n\
-         \x20   let mut k = Kernel::with_code(netlist, code).unwrap();\n\
+         fn run<C: Code>(file: dls_format::CircuitFile, code: C, until: dls_core::Time, verify: bool) {\n\
+         \x20   let mut k = Kernel::with_code(file.netlist().unwrap(), code).unwrap();\n\
+         \x20   if verify {\n\
+         \x20       println!(\"{}\", dls_compile::verify(&file, &mut k, until).unwrap());\n\
+         \x20       return;\n\
+         \x20   }\n\
          \x20   k.run_until(until).unwrap();\n\
          \x20   for (n, name) in k.net_names().iter().enumerate() {\n\
          \x20       println!(\"{name} {:#x}\", k.value(n as u32));\n\
@@ -369,11 +375,10 @@ fn generated_kernel_code_runs_as_the_kernel() {
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
     main += "    let file = dls_format::CircuitFile::load(std::path::Path::new(&args[2])).unwrap();\n";
-    main +=
-        "    let (netlist, until) = (file.netlist().unwrap(), dls_core::parse_time(&args[3]).unwrap());\n";
+    main += "    let (until, verify) = (dls_core::parse_time(&args[3]).unwrap(), args.len() > 4);\n";
     main += "    match args[1].as_str() {\n";
     for i in 0..examples.len() {
-        main += &format!("        \"{i}\" => run(netlist, c{i}::Code::default(), until),\n");
+        main += &format!("        \"{i}\" => run(file, c{i}::Code::default(), until, verify),\n");
     }
     main += "        _ => unreachable!(),\n    }\n}\n";
     std::fs::write(dir.join("src/main.rs"), main).unwrap();
@@ -401,6 +406,14 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let mut k = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
         k.run_until(2 * dls_core::MS).unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), kernel_dump(&k), "{path}");
+        // And as the simulator does, at every clock edge.
+        let out = std::process::Command::new(&exe)
+            .args([&i.to_string(), circuit.to_str().unwrap(), "1ms", "verify"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
+        let verified = String::from_utf8(out.stdout).unwrap();
+        assert!(verified.trim_end().ends_with(": alike"), "{path}: {verified}");
     }
     std::fs::remove_dir_all(&dir).ok();
 }

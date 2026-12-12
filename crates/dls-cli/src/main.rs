@@ -367,8 +367,9 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
             println!("built: run it with `cargo run --release -- 1s` in {}", args.out.display());
         } else {
             println!(
-                "built: in {}, `cargo run --release` runs it in a window, `cargo run --release -- 1s` \
-                 times a second of it",
+                "built: in {},\n  `cargo run --release` runs it in a window,\n  \
+                 `cargo run --release -- 1s` times a second of it,\n  \
+                 `cargo run --release -- --verify` compares it with the simulator at its clock edges",
                 args.out.display()
             );
         }
