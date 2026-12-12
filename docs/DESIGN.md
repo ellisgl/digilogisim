@@ -213,7 +213,8 @@ The same editor runs in a browser, built for WebAssembly by `dls-web` (`scripts/
 * **Files.** The example circuits, with their ROM images, are built into the program and kept in a small in-memory file system under `/examples`, which File > Examples lists; subcircuits and ROMs load from it as from a disk. File > Open reads a file the user picks, and Save downloads the circuit.
 * **Sound** plays through Web Audio: each frame's samples become a buffer, queued to start as the one before ends. The audio starts when Run is pressed, since a page may only make sound once the user has done something.
 * **Speed.** The simulation runs on the page's one thread, between frames, as on the desktop. WebAssembly is slower than native code, so a large circuit reaches less of real time.
-* **Not yet:** Telnet-to-UART (browsers cannot open TCP sockets; see below) and plugins loaded at run time.
+* **Serial.** A page cannot listen on a TCP port, so there is no Telnet-to-UART bridge: a serial port's terminal window is the other end of the line.
+* **Not yet:** plugins loaded at run time.
 
 ## File format
 
@@ -337,7 +338,7 @@ The first network feature is a **Telnet-to-UART bridge**. A UART part can be set
 
 * Handles basic Telnet option negotiation (character mode, echo off) so clients behave like a serial terminal.
 * Baud rate is honored in simulation time, so a running program sees realistic UART timing.
-* Desktop only at first. Browsers cannot open raw TCP sockets, so the WASM build would need a WebSocket bridge (later).
+* Desktop only. Browsers cannot listen on TCP ports; in the browser, the serial port's terminal window is the terminal.
 * Simulated Ethernet controllers and other network features are left for later versions.
 
 ## Analog-ish parts
@@ -376,9 +377,3 @@ Accessibility is a requirement from M1 onward, not a later polish task:
 ## License
 
 BSD-3-Clause. Logisim-evolution and Digital are GPL: reading their file formats is fine, but code must not be ported from them.
-
-## Open questions
-
-| Question | Needed by | Notes |
-|---|---|---|
-| WebSocket bridge for the Telnet-to-UART feature in the WASM build | M6 | Browsers cannot open raw TCP sockets. |

@@ -4,7 +4,8 @@
 //! What a serial port receives from the circuit shows in its window and
 //! goes to a telnet client, if one is connected; what is typed in either
 //! goes to the circuit. A bridge listens on this computer only
-//! (127.0.0.1), on the port the part's `tcp` parameter gives.
+//! (127.0.0.1), on the port the part's `tcp` parameter gives; the editor
+//! in a browser has none, since a page cannot listen on a port.
 
 use std::collections::BTreeMap;
 use std::io::{ErrorKind, Read, Write};
@@ -91,9 +92,14 @@ struct Bridge {
 
 impl Bridge {
     fn new(port: u16) -> Bridge {
-        let listener = TcpListener::bind(("127.0.0.1", port))
-            .and_then(|l| l.set_nonblocking(true).map(|_| l))
-            .map_err(|e| e.to_string());
+        // A page cannot listen on a TCP port.
+        let listener = if cfg!(target_arch = "wasm32") {
+            Err("only in the desktop editor".to_string())
+        } else {
+            TcpListener::bind(("127.0.0.1", port))
+                .and_then(|l| l.set_nonblocking(true).map(|_| l))
+                .map_err(|e| e.to_string())
+        };
         Bridge { port, listener, client: None, telnet: Telnet::default() }
     }
 
