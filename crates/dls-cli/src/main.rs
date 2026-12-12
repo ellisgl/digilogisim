@@ -318,9 +318,9 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
         None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
     };
     let crates = crates.canonicalize().map_err(|e| format!("{}: {e}", crates.display()))?;
-    if !crates.join("crates/dls-runtime").is_dir() {
+    if !crates.join("crates/dls-compile").is_dir() {
         return Err(format!(
-            "{} has no crates/dls-runtime; give the source directory with --crates",
+            "{} has no crates/dls-compile; give the source directory with --crates",
             crates.display()
         ));
     }
