@@ -10,7 +10,7 @@ Circuits are built and debugged in an interactive simulator that is slower but f
 
 To try it without installing anything, open the editor in a browser: <https://ellisgl.github.io/digilogisim/> (File > Examples has the example circuits).
 
-Binaries for Linux and Windows are on the [releases page](https://github.com/ellisgl/digilogisim/releases). To build from source, with a [Rust toolchain](https://rustup.rs/) installed:
+Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed:
 
 ```sh
 cargo build --release
