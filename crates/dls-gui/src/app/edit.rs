@@ -305,16 +305,11 @@ pub(super) enum Hit {
 impl EditorApp {
     /// The thing under a screen point: pins first, then parts, then wires.
     pub(super) fn hit_test(&mut self, canvas: Rect, at: Pos2) -> Hit {
-        let (x, y) = self.view.to_grid(canvas, at);
         // A front panel shows parts only: no pins or wires to pick.
         if self.panel {
-            for (name, placed) in self.doc.layout(true).into_iter().rev() {
-                if placed.contains(x, y) {
-                    return Hit::Part(name);
-                }
-            }
-            return Hit::Nothing;
+            return crate::panel::part_at(&self.doc, &self.view, canvas, at).map_or(Hit::Nothing, Hit::Part);
         }
+        let (x, y) = self.view.to_grid(canvas, at);
         let pin_radius = (6.0 / self.view.scale).max(0.4);
         let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
         for (name, entry) in &self.doc.file().parts {

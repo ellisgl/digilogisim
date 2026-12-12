@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{Logic, NetId, Observer, Simulator, Time, Value};
+use dls_core::{NetId, Observer, Simulator, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
 use crate::canvas::WireLook;
+use crate::panel::{initial_input, input_width};
 use crate::waves::Waves;
 
 /// Simulated time per real second.
@@ -385,14 +386,6 @@ impl Session {
 }
 
 /// The width of the value a switch or button takes.
-fn input_width(kind: &PartKind) -> Option<u32> {
-    match kind {
-        PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => Some(*width),
-        PartKind::Button | PartKind::Throw { .. } => Some(1),
-        _ => None,
-    }
-}
-
 /// The measured speed, as simulated time per second, and as a multiple
 /// of real time when near or above it.
 fn rate_text(rate: f64) -> String {
@@ -401,17 +394,6 @@ fn rate_text(rate: f64) -> String {
     let step = if ps >= 100.0 { 10f64.powi(ps.log10().floor() as i32 - 2) } else { 1.0 };
     let per_sec = dls_core::format_time(((ps / step).round() * step) as Time);
     if rate >= 0.01 { format!("{per_sec}/s ({rate:.2}x real time)") } else { format!("{per_sec}/s") }
-}
-
-/// A switch's or button's value before the user touches it.
-fn initial_input(kind: &PartKind) -> Value {
-    match kind {
-        PartKind::Input { width, initial: Some(text) } => {
-            Value::parse(text, *width).unwrap_or_else(|_| Value::from_u64(*width, 0))
-        }
-        PartKind::Throw { to_b, .. } => Value::from_u64(1, *to_b as u64),
-        _ => Value::from_u64(input_width(kind).unwrap_or(1), 0),
-    }
 }
 
 impl EditorApp {
@@ -518,19 +500,9 @@ impl EditorApp {
     /// Flips a switch (a multi-bit switch counts up) or reports why not.
     pub(super) fn poke(&mut self, name: &str) {
         let Some(entry) = self.doc.part(name) else { return };
-        let width = match entry.kind {
-            PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
-            PartKind::Throw { .. } => 1,
-            _ => return,
-        };
         let current =
             self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
-        let next = if width == 1 {
-            Value::from_u64(1, (current.get(0) != Logic::One) as u64)
-        } else {
-            let n = current.to_u64().map_or(0, |v| v.wrapping_add(1));
-            Value::from_u64(width, n & mask(width))
-        };
+        let Some(next) = crate::panel::poked(&entry.kind, &current) else { return };
         if let Err(e) = self.session.set_input(name, next) {
             self.set_error(format!("Simulation stopped: {e}"));
         }
@@ -539,14 +511,7 @@ impl EditorApp {
     /// The bit of a styled row of switches under the pointer at `at`, if
     /// the part is one.
     fn switch_clicked(&self, canvas: egui::Rect, at: egui::Pos2, name: &str) -> Option<u32> {
-        let entry = self.doc.part(name)?;
-        let (_, bits) = crate::symbol::styled_switch(entry)?;
-        if bits < 2 {
-            return None;
-        }
-        let (x, y) = self.view.to_grid(canvas, at);
-        let (lx, _) = self.doc.placed_in(name, self.panel)?.local(x, y);
-        Some(crate::symbol::switch_at(bits, lx))
+        crate::panel::switch_bit_at(&self.doc, &self.view, canvas, at, name, self.panel)
     }
 
     /// Flips one bit of a multi-bit switch.
@@ -554,16 +519,7 @@ impl EditorApp {
         let Some(entry) = self.doc.part(name) else { return };
         let current =
             self.session.part_value(self.doc.file(), name).unwrap_or_else(|| initial_input(&entry.kind));
-        let mut next = current.clone();
-        // An unknown bit becomes 1, like a switch that was off.
-        next.set(bit, if current.get(bit) == Logic::One { Logic::Zero } else { Logic::One });
-        // Other unknown bits start at 0.
-        for b in 0..next.width() {
-            if !next.get(b).is_known() {
-                next.set(b, Logic::Zero);
-            }
-        }
-        if let Err(e) = self.session.set_input(name, next) {
+        if let Err(e) = self.session.set_input(name, crate::panel::flipped(&current, bit)) {
             self.set_error(format!("Simulation stopped: {e}"));
         }
     }
@@ -747,10 +703,6 @@ impl EditorApp {
         ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
         ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");
     }
-}
-
-fn mask(width: u32) -> u64 {
-    if width >= 64 { u64::MAX } else { (1u64 << width) - 1 }
 }
 
 #[cfg(test)]
