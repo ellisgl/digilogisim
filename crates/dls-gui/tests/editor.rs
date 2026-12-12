@@ -792,3 +792,18 @@ fn an_led_takes_its_color_from_a_drop_down() {
     h.run();
     assert_eq!(h.state().document().part(&name).unwrap().color.as_deref(), Some("blue"));
 }
+
+#[test]
+fn palette_groups_fold_away() {
+    let mut h = harness();
+    assert!(h.query_by_label("AND").is_some());
+    h.get_by_label("Gates").click();
+    h.run();
+    assert!(h.query_by_label("AND").is_none());
+    // A search shows the folded group's matches.
+    h.get_by_label("Find a part (/)").click();
+    h.run();
+    h.event(Event::Text("and".into()));
+    h.run();
+    assert!(h.query_by_label("AND").is_some());
+}

@@ -391,24 +391,29 @@ impl EditorApp {
                 if !items.iter().any(matches) {
                     continue;
                 }
-                ui.add_space(4.0);
-                ui.strong(group.as_str());
-                for item in items.iter().filter(|i| matches(i)) {
-                    let selected = self.edit.placing.as_ref() == Some(&item.kind);
-                    let response = ui
-                        .add_sized(
-                            [ui.available_width(), 0.0],
-                            egui::Button::selectable(selected, item.label.as_str()),
-                        )
-                        .on_hover_text(item.help.as_str());
-                    if response.clicked() {
-                        if selected {
-                            self.edit.placing = None;
-                        } else {
-                            self.start_placing(item);
+                // Collapsible; a search shows every group with a match.
+                let header = egui::CollapsingHeader::new(egui::RichText::new(group.as_str()).strong())
+                    .id_salt(("palette group", group))
+                    .default_open(true)
+                    .open(if filter.is_empty() { None } else { Some(true) });
+                header.show(ui, |ui| {
+                    for item in items.iter().filter(|i| matches(i)) {
+                        let selected = self.edit.placing.as_ref() == Some(&item.kind);
+                        let response = ui
+                            .add_sized(
+                                [ui.available_width(), 0.0],
+                                egui::Button::selectable(selected, item.label.as_str()),
+                            )
+                            .on_hover_text(item.help.as_str());
+                        if response.clicked() {
+                            if selected {
+                                self.edit.placing = None;
+                            } else {
+                                self.start_placing(item);
+                            }
                         }
                     }
-                }
+                });
             }
         });
     }
