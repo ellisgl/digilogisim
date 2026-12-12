@@ -305,6 +305,17 @@ fn the_kernel_keeps_rom_and_ram_words() {
     assert!(k.memory_mut("clock").is_none());
 }
 
+/// The kernel finds the parts it runs by their own code, by type.
+#[test]
+fn the_kernel_finds_parts_by_type() {
+    let k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("text_screen"), ["screen"]);
+    assert_eq!(k.parts_of_type("keyboard"), ["keyboard"]);
+    let screen = k.component("screen").and_then(|c| c.as_any());
+    assert!(screen.is_some_and(|s| s.is::<dls_parts::io::TextScreen>()));
+    assert!(k.component("clock").is_none());
+}
+
 /// Every net of a kernel, and how many parts it has computed.
 fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
     let mut out: String = k

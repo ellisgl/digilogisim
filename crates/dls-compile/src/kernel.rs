@@ -1191,8 +1191,33 @@ impl<C: Code> Kernel<C> {
         self.settle()
     }
 
+    /// The parts the kernel runs by their own code (see
+    /// [`Kernel::component`]) whose type is `type_name` (see
+    /// [`Component::type_name`]), by name.
+    pub fn parts_of_type(&self, type_name: &str) -> Vec<String> {
+        self.parts
+            .iter()
+            .filter(|p| match &p.body {
+                Body::Hosted { component, .. } | Body::Bits { component, .. } => {
+                    component.type_name() == type_name
+                }
+                _ => false,
+            })
+            .map(|p| p.name.clone())
+            .collect()
+    }
+
     /// The simulation code of part `name`, if the kernel runs it that way
-    /// (to type on a keyboard, or read a screen). Call
+    /// (to read a screen).
+    pub fn component(&self, name: &str) -> Option<&dyn Component> {
+        let p = *self.part_index.get(name)?;
+        match &self.parts[p as usize].body {
+            Body::Hosted { component, .. } | Body::Bits { component, .. } => Some(component.as_ref()),
+            _ => None,
+        }
+    }
+
+    /// Mutable form of [`Kernel::component`] (to type on a keyboard). Call
     /// [`Kernel::wake_part`] after changing it.
     pub fn component_mut(&mut self, name: &str) -> Option<&mut dyn Component> {
         let p = *self.part_index.get(name)?;
