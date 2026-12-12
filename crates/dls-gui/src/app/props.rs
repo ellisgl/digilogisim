@@ -324,6 +324,14 @@ impl EditorApp {
         };
         if let Some(chip) = chip {
             ui.label(chip.description);
+            if WINDOWED.contains(&chip.name)
+                && ui.button("Show window").on_hover_text("Open this part's window again").clicked()
+            {
+                self.show_screen(&name);
+                self.show_terminal(&name);
+                self.show_midi_of(&name);
+                self.show_control(&name);
+            }
         }
         ui.add_space(4.0);
         let mut commit: Option<Field> = None;
@@ -529,6 +537,26 @@ impl EditorApp {
                 }
             }
 
+            if matches!(entry.kind, PartKind::Led) {
+                let label = ui.label("Color");
+                let mut color = entry.color.clone();
+                egui::ComboBox::from_id_salt("led color")
+                    .selected_text(color.as_deref().unwrap_or("Default"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut color, None, "Default");
+                        for &c in LED_COLORS {
+                            ui.selectable_value(&mut color, Some(c.to_string()), c);
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("The color of the lit LED. In the file, any name or #rrggbb");
+                ui.end_row();
+                if color != entry.color {
+                    self.doc.set_style(&name, entry.style, color);
+                }
+            }
+
             ui.label("Rotation");
             ui.horizontal(|ui| {
                 ui.label(format!("{} deg", entry.rotation));
@@ -652,6 +680,12 @@ impl EditorApp {
         }
     }
 }
+
+/// Chips that show a window while the simulation runs.
+const WINDOWED: &[&str] = &["monitor", "text_screen", "serial", "midi_in", "midi_out", "mouse", "joystick"];
+
+/// Colors offered for an LED.
+const LED_COLORS: &[&str] = &["red", "green", "yellow", "amber", "blue", "white"];
 
 /// Colors offered for a styled switch.
 const SWITCH_COLORS: &[&str] =

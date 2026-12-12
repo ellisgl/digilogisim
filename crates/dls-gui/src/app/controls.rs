@@ -262,4 +262,9 @@ impl EditorApp {
     pub(super) fn show_controls(&mut self) {
         self.controls.closed.clear();
     }
+
+    /// Opens the window of the mouse or joystick `name` if it was closed.
+    pub(super) fn show_control(&mut self, name: &str) {
+        self.controls.closed.remove(name);
+    }
 }

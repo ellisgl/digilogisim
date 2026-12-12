@@ -759,3 +759,24 @@ fn a_double_throw_switch_offers_poles_but_no_width() {
     h.get_by_label("Poles");
     assert!(h.query_by_label("Width").is_none());
 }
+
+#[test]
+fn a_closed_part_window_opens_again_from_its_properties() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = "Click the terminal to type to the circuit.";
+    h.get_by_label(hint);
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(h.query_by_label(hint).is_none());
+    let (x, y) = pos_of(&h, "port");
+    let at = screen(&h, x, y);
+    click(&mut h, at);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["port"]);
+    h.get_by_label("Show window").click();
+    h.run();
+    h.get_by_label(hint);
+}

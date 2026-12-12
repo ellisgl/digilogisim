@@ -178,6 +178,11 @@ impl EditorApp {
     pub(super) fn show_screens(&mut self) {
         self.screens.closed.clear();
     }
+
+    /// Opens the window of the monitor `name` if it was closed.
+    pub(super) fn show_screen(&mut self, name: &str) {
+        self.screens.closed.remove(name);
+    }
 }
 
 /// ASCII codes for the keys in `events`: text, Enter, Backspace, Tab,

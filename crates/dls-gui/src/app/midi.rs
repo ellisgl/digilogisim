@@ -247,6 +247,12 @@ impl EditorApp {
     pub(super) fn show_midi(&mut self) {
         self.midi.closed.clear();
     }
+
+    /// Opens the windows of the MIDI part `name` if they were closed.
+    pub(super) fn show_midi_of(&mut self, name: &str) {
+        self.midi.closed.remove(&format!("in {name}"));
+        self.midi.closed.remove(&format!("out {name}"));
+    }
 }
 
 #[cfg(test)]

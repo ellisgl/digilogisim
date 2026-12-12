@@ -326,6 +326,13 @@ impl EditorApp {
         self.terminals.by_name.get(name).map(|t| t.screen.text())
     }
 
+    /// Opens the terminal window of `name` if it was closed.
+    pub(super) fn show_terminal(&mut self, name: &str) {
+        if let Some(t) = self.terminals.by_name.get_mut(name) {
+            t.open = true;
+        }
+    }
+
     /// Opens the terminal windows that were closed.
     pub(super) fn show_terminals(&mut self) {
         for t in self.terminals.by_name.values_mut() {
