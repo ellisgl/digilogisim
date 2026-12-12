@@ -36,7 +36,7 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
             },
             PaletteItem {
                 label: "Button",
-                kind: || PartKind::Button,
+                kind: || PartKind::Button { active_low: false },
                 help: "Momentary push button (1 while pressed)",
             },
             PaletteItem {

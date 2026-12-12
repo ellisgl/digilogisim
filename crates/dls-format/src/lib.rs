@@ -27,6 +27,8 @@
 //!
 //! * 1: netlist only.
 //! * 2: adds `pos` and `rotation`. Version 1 files load unchanged.
+//! * 3: `Button` takes fields (`Button(active_low: true)`). A bare `Button`,
+//!   as earlier versions wrote it, still reads as `Button()`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -52,7 +54,7 @@ use serde::{Deserialize, Serialize};
 pub use testbench::{Step, TestCase, TestReport};
 
 /// The format version this build writes and the newest it reads.
-pub const FORMAT_VERSION: u32 = 2;
+pub const FORMAT_VERSION: u32 = 3;
 
 /// A circuit file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,9 +434,13 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
-    /// A momentary push button (1 bit, `1` while pressed). Simulates like an
+    /// A momentary push button (1 bit): `1` while pressed, else `0`, or
+    /// with `active_low`, `0` while pressed, else `1`. Simulates like an
     /// `Input`; the editor makes it momentary.
-    Button,
+    Button {
+        #[serde(default, skip_serializing_if = "is_false")]
+        active_low: bool,
+    },
     /// A double-throw switch with real contacts (SPDT; DPDT and more with
     /// `poles`): each pole's common pin `c` is thrown to `a` or `b`, and a
     /// closed contact passes signals both ways, pull-ups included. Pins
@@ -644,6 +650,34 @@ pub(crate) fn ron_options() -> ron::Options {
     ron::Options::default().with_default_extension(Extensions::IMPLICIT_SOME)
 }
 
+/// Parses a circuit file, reading a bare `Button` (as files before format
+/// version 3 wrote it) as `Button()`: where the parser wants the fields of
+/// a `Button`, give it none.
+fn parse_file(text: &str) -> Result<CircuitFile, ron::error::SpannedError> {
+    let mut text = std::borrow::Cow::Borrowed(text);
+    loop {
+        match ron_options().from_str(&text) {
+            Err(e) if e.code == ron::Error::ExpectedStructLike => {
+                let at = byte_offset(&text, e.span.start);
+                if !at.is_some_and(|at| text[..at].trim_end().ends_with("Button")) {
+                    return Err(e);
+                }
+                text.to_mut().insert_str(at.unwrap(), "()");
+            }
+            parsed => return parsed,
+        }
+    }
+}
+
+/// The byte offset in `text` of a parser's position (line and column, from
+/// 1, in characters).
+fn byte_offset(text: &str, at: ron::error::Position) -> Option<usize> {
+    let line_start = if at.line <= 1 { 0 } else { text.match_indices('\n').nth(at.line - 2)?.0 + 1 };
+    let line = &text[line_start..];
+    let column = line.char_indices().nth(at.col.checked_sub(1)?).map_or(line.len(), |(i, _)| i);
+    Some(line_start + column)
+}
+
 /// Reads just `format_version`, ignoring the rest.
 #[derive(Deserialize)]
 #[serde(rename = "Circuit")]
@@ -679,8 +713,9 @@ impl CircuitFile {
             0 => return Err(LoadError::BadVersion(0)),
             _ => {}
         }
-        let mut file: CircuitFile = opts.from_str(text).map_err(|e| LoadError::Parse(e.to_string()))?;
-        // Version 1 -> 2 only added optional layout fields: nothing to convert.
+        let mut file = parse_file(text).map_err(|e| LoadError::Parse(e.to_string()))?;
+        // Version 1 -> 2 only added optional layout fields, and 2 -> 3 a
+        // button's fields: nothing to convert.
         file.format_version = FORMAT_VERSION;
         for (name, part) in &file.parts {
             if !matches!(part.rotation, 0 | 90 | 180 | 270) {
@@ -933,7 +968,7 @@ impl PartKind {
             | Tunnel { width, .. }
             | Ram { data_width: width, .. }
             | Probe { width } => Some(width),
-            Button
+            Button { .. }
             | Clock { .. }
             | Led
             | DFlipFlop { .. }
@@ -1085,7 +1120,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
                 None => parts::Clock::with_duty(period, duty)?,
             })
         }
-        PartKind::Button => Box::new(parts::Input::new(Value::zero(1))),
+        PartKind::Button { active_low } => Box::new(parts::Input::new(Value::from_u64(1, active_low as u64))),
         PartKind::Throw { poles, width, to_b } => {
             if !(1..=8).contains(&poles) {
                 return Err(format!("poles: {poles} is not 1 to 8"));

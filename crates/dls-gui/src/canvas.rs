@@ -489,8 +489,10 @@ impl Scene<'_> {
         if let Some(entry) = self.doc.file().parts.get(name)
             && let Some((style, bits)) = crate::symbol::styled_switch(entry)
         {
+            // A button shows its press, whatever it gives.
+            let low = matches!(entry.kind, PartKind::Button { active_low: true });
             let on: Vec<bool> =
-                (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One)).collect();
+                (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One) != low).collect();
             self.draw_switches(painter, local, style, entry.color.as_deref(), &on);
             return;
         }
@@ -510,15 +512,14 @@ impl Scene<'_> {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
             }
-            PartKind::Button => {
-                // A round cap in a square housing, lit while the output is
-                // 1. Pressed, it sits lower: smaller, in shadow.
-                let on = lit(&value) == Some(Logic::One);
-                let pressed = on;
+            PartKind::Button { active_low } => {
+                // A round cap in a square housing. Pressed, it sits lower
+                // (smaller, in shadow) and is lit, whatever it gives.
+                let pressed = value.as_ref().is_some_and(|v| (v.get(0) == Logic::One) != *active_low);
                 let outline = Stroke::new(stroke.width, p.text);
                 let housing = Rect::from_center_size(center, Vec2::splat(self.px(1.7)));
                 painter.rect(housing, self.px(0.25), p.body_fill, outline, egui::StrokeKind::Middle);
-                let cap = if on { p.one } else { p.body_fill.lerp_to_gamma(p.text, 0.3) };
+                let cap = if pressed { p.one } else { p.body_fill.lerp_to_gamma(p.text, 0.3) };
                 if pressed {
                     painter.circle_filled(center, self.px(0.62), Color32::from_black_alpha(80));
                     painter.circle(center, self.px(0.48), cap, outline);

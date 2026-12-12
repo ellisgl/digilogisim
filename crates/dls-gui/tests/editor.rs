@@ -250,6 +250,34 @@ fn interact_tool_flips_a_switch() {
     assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["switch1"]);
 }
 
+/// A button whose default value is 1 gives 0 only while it is held down.
+#[test]
+fn a_button_with_a_default_of_one() {
+    let mut h = harness();
+    place(&mut h, "Button", 4, 10);
+    place(&mut h, "LED", 14, 10);
+    let (from, to) = (screen(&h, 6, 10), screen(&h, 13, 10));
+    drag(&mut h, from, to);
+    let net = h.state().document().net_of(&PinRef::new("led1", "in")).unwrap().to_string();
+    let led = |h: &Harness<'_, EditorApp>| h.state().net_value(&net).and_then(|v| v.to_u64());
+    assert_eq!(led(&h), Some(0));
+    let button = screen(&h, 4, 10);
+    click(&mut h, button);
+    h.get_by_label("1").click();
+    h.run();
+    let kind = &h.state().document().part("button1").unwrap().kind;
+    assert_eq!(*kind, dls_format::PartKind::Button { active_low: true });
+    assert_eq!(led(&h), Some(1), "released");
+    h.key_press(Key::I);
+    h.run();
+    press(&mut h, button, true);
+    h.run();
+    assert_eq!(led(&h), Some(0), "held down");
+    press(&mut h, button, false);
+    h.run();
+    assert_eq!(led(&h), Some(1), "let go");
+}
+
 /// While the simulation runs, the circuit cannot be edited: the canvas
 /// works its switches, and edits wait until it is paused.
 #[test]

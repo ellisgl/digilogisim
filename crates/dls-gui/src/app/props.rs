@@ -94,7 +94,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         TriState { .. } => "Tri-state buffer",
         Constant { .. } => "Constant",
         Input { .. } => "Switch",
-        Button => "Button",
+        Button { .. } => "Button",
         Throw { poles: 1, .. } => "SPDT switch",
         Throw { poles: 2, .. } => "DPDT switch",
         Throw { .. } => "Double-throw switch",
@@ -457,6 +457,22 @@ impl EditorApp {
                 }
             }
 
+            if let PartKind::Button { active_low } = entry.kind {
+                let label = ui.label("Default value");
+                let mut low = active_low;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut low, false, "0");
+                    ui.selectable_value(&mut low, true, "1");
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text("What the button gives while it is not pressed; pressed, it gives the other");
+                ui.end_row();
+                if low != active_low {
+                    self.apply_kind(&name, PartKind::Button { active_low: low });
+                }
+            }
+
             if let PartKind::Subcircuit { form, has_behavioral: true, .. } = &entry.kind {
                 let label = ui.label("Form");
                 let mut chosen = *form;
@@ -498,7 +514,7 @@ impl EditorApp {
                 entry.kind,
                 PartKind::Input { .. }
                     | PartKind::Port { dir: PortDir::In, .. }
-                    | PartKind::Button
+                    | PartKind::Button { .. }
                     | PartKind::Throw { .. }
             ) {
                 let label = ui.label("Style");

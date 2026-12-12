@@ -207,7 +207,7 @@ impl Panel {
         match &entry.kind {
             PartKind::Input { .. }
             | PartKind::Port { dir: PortDir::In, .. }
-            | PartKind::Button
+            | PartKind::Button { .. }
             | PartKind::Throw { .. } => {
                 Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
             }
@@ -230,8 +230,8 @@ impl Panel {
     fn press<C: Code>(&mut self, s: &mut Shared<C>, rect: Rect, at: egui::Pos2) {
         let Some(name) = part_at(&self.doc, &self.view, rect, at) else { return };
         let Some(kind) = self.doc.part(&name).map(|e| e.kind.clone()) else { return };
-        if kind == PartKind::Button {
-            self.set(s, &name, Value::from_u64(1, 1));
+        if let PartKind::Button { active_low } = kind {
+            self.set(s, &name, Value::from_u64(1, !active_low as u64));
             self.held = Some(name);
             return;
         }
@@ -248,7 +248,8 @@ impl Panel {
     /// Lets go of the button held down, if any.
     fn release<C: Code>(&mut self, s: &mut Shared<C>) {
         if let Some(name) = self.held.take() {
-            self.set(s, &name, Value::from_u64(1, 0));
+            let rest = initial_input(&self.doc.part(&name).map_or(PartKind::Led, |e| e.kind.clone()));
+            self.set(s, &name, rest);
         }
     }
 

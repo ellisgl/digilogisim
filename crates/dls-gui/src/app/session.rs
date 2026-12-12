@@ -359,7 +359,7 @@ impl Session {
         match &entry.kind {
             PartKind::Input { .. }
             | PartKind::Port { dir: PortDir::In, .. }
-            | PartKind::Button
+            | PartKind::Button { .. }
             | PartKind::Throw { .. } => {
                 Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
             }
@@ -545,11 +545,9 @@ impl EditorApp {
     }
 
     pub(super) fn press_button(&mut self, name: &str, down: bool) {
-        if !matches!(self.doc.part(name).map(|e| &e.kind), Some(PartKind::Button)) {
-            return;
-        }
+        let Some(&PartKind::Button { active_low }) = self.doc.part(name).map(|e| &e.kind) else { return };
         self.session.held = down.then(|| name.to_string());
-        if let Err(e) = self.session.set_input(name, Value::from_u64(1, down as u64)) {
+        if let Err(e) = self.session.set_input(name, Value::from_u64(1, (down != active_low) as u64)) {
             self.set_error(format!("Simulation stopped: {e}"));
         }
     }
@@ -564,7 +562,7 @@ impl EditorApp {
             && let super::edit::Hit::Part(name) = self.hit_test(canvas, p)
         {
             match self.doc.part(&name).map(|e| &e.kind) {
-                Some(PartKind::Button) => self.press_button(&name, true),
+                Some(PartKind::Button { .. }) => self.press_button(&name, true),
                 Some(
                     PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
                 ) => match self.switch_clicked(canvas, p, &name) {

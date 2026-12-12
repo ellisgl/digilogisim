@@ -225,7 +225,7 @@ Circuit(
 )
 ```
 
-Parts may also carry a schematic position, `pos: (x, y)` in grid units, and `rotation: 0 | 90 | 180 | 270` (degrees clockwise). These are layout only: connectivity always comes from `pins`, so a file without positions still simulates, and the editor places such parts automatically. Format version 2 added these fields; version 1 files load unchanged.
+Parts may also carry a schematic position, `pos: (x, y)` in grid units, and `rotation: 0 | 90 | 180 | 270` (degrees clockwise). These are layout only: connectivity always comes from `pins`, so a file without positions still simulates, and the editor places such parts automatically. Format version 2 added these fields; version 1 files load unchanged. Version 3 gave `Button` fields: `Button(active_low: true)` gives 1 until it is pressed. A bare `Button`, as older files have it, still loads.
 
 ### Front panels
 

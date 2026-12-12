@@ -257,6 +257,38 @@ fn indicator_and_button_parts() {
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
 }
 
+/// A button written bare, as before format version 3, reads as one with
+/// no fields, wherever the line breaks; text in strings stays as written.
+#[test]
+fn a_bare_button_reads_as_a_button_with_no_fields() {
+    let text = "Circuit(format_version: 2, name: \"t\", description: \"kind: Button,\",
+        nets: { \"a\": 1, \"b\": 1, \"c\": 1 },
+        parts: {
+            \"one\": (kind: Button, pins: { \"out\": \"a\" }),
+            \"two\": (kind: Button
+                , pins: { \"out\": \"b\" }),
+            \"low\": (kind: Button(active_low: true), pins: { \"out\": \"c\" }),
+        })";
+    let file = CircuitFile::from_ron(text).unwrap();
+    assert_eq!(file.description, "kind: Button,");
+    assert_eq!(file.parts["one"].kind, PartKind::Button { active_low: false });
+    assert_eq!(file.parts["two"].kind, PartKind::Button { active_low: false });
+    assert_eq!(file.parts["low"].kind, PartKind::Button { active_low: true });
+    // Saved, each has its parentheses.
+    let saved = file.to_ron();
+    let plain: Result<CircuitFile, _> = crate::ron_options().from_str(&saved);
+    assert!(plain.is_ok(), "{saved}");
+    assert_eq!(CircuitFile::from_ron(&saved).unwrap(), file);
+    // Released, an active-low button gives 1.
+    let mut sim = Simulator::new(file.build().unwrap());
+    sim.run_until(US, &mut NullObserver).unwrap();
+    let value = |sim: &Simulator, net| sim.value(sim.net(net).unwrap()).to_u64();
+    assert_eq!((value(&sim, "a"), value(&sim, "c")), (Some(0), Some(1)));
+    // Other parts still need their parentheses.
+    let bad = text.replace("kind: Button(active_low: true)", "kind: Not");
+    assert!(CircuitFile::from_ron(&bad).is_err());
+}
+
 #[test]
 fn version_checks() {
     let newer = minimal("").replace("format_version: 1", "format_version: 99");

@@ -399,7 +399,7 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
         Split { fields } => Body::Split(fields.clone()),
         Merge { fields } => Body::Merge(fields.clone()),
         Constant { .. } => Body::Constant(first_drive(component)?),
-        Input { .. } | Button => Body::Input(first_drive(component)?),
+        Input { .. } | Button { .. } => Body::Input(first_drive(component)?),
         _ => return None,
     })
 }

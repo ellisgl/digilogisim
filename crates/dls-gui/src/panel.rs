@@ -13,7 +13,7 @@ use crate::model::Document;
 pub fn input_width(kind: &PartKind) -> Option<u32> {
     match kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => Some(*width),
-        PartKind::Button | PartKind::Throw { .. } => Some(1),
+        PartKind::Button { .. } | PartKind::Throw { .. } => Some(1),
         _ => None,
     }
 }
@@ -25,6 +25,7 @@ pub fn initial_input(kind: &PartKind) -> Value {
             Value::parse(text, *width).unwrap_or_else(|_| Value::from_u64(*width, 0))
         }
         PartKind::Throw { to_b, .. } => Value::from_u64(1, *to_b as u64),
+        PartKind::Button { active_low } => Value::from_u64(1, *active_low as u64),
         _ => Value::from_u64(input_width(kind).unwrap_or(1), 0),
     }
 }
@@ -113,6 +114,7 @@ mod tests {
     fn switches_start_as_set_in_the_file() {
         let kind = PartKind::Input { width: 8, initial: Some("0x15".into()) };
         assert_eq!(initial_input(&kind), Value::from_u64(8, 0x15));
-        assert_eq!(initial_input(&PartKind::Button), Value::from_u64(1, 0));
+        assert_eq!(initial_input(&PartKind::Button { active_low: false }), Value::from_u64(1, 0));
+        assert_eq!(initial_input(&PartKind::Button { active_low: true }), Value::from_u64(1, 1));
     }
 }

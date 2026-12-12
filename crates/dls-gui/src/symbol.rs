@@ -130,7 +130,7 @@ fn body_width(kind: &PartKind) -> i32 {
         PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => 3,
         PartKind::Input { .. }
         | PartKind::Port { dir: PortDir::In, .. }
-        | PartKind::Button
+        | PartKind::Button { .. }
         | PartKind::Clock { .. }
         | PartKind::Constant { .. }
         | PartKind::PullUp { .. }
@@ -258,7 +258,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::Input { .. }
             | PartKind::Port { .. }
             | PartKind::Tunnel { .. }
-            | PartKind::Button
+            | PartKind::Button { .. }
             | PartKind::Throw { .. }
             | PartKind::Clock { .. }
             | PartKind::PullUp { .. }
@@ -491,7 +491,7 @@ pub const SWITCH_CELL: f32 = 2.0;
 pub fn styled_switch(entry: &PartEntry) -> Option<(dls_format::SwitchStyle, u32)> {
     let bits = match entry.kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
-        PartKind::Button | PartKind::Throw { .. } => 1,
+        PartKind::Button { .. } | PartKind::Throw { .. } => 1,
         _ => return None,
     };
     Some((entry.style?, bits.min(64)))
