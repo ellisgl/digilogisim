@@ -104,7 +104,9 @@ fn read_bits(cells: &Cells, io: &mut BitIo<'_>, addr: usize, oe: usize, out: usi
 #[derive(Clone)]
 pub struct Rom {
     addr_width: u32,
-    cells: Cells,
+    /// Shared by the ROM's copies ([`Component::snapshot`]): it never
+    /// changes.
+    cells: std::sync::Arc<Cells>,
 }
 
 impl Rom {
@@ -112,7 +114,7 @@ impl Rom {
         check(addr_width, data_width)?;
         let mut cells = Cells::new(addr_width, data_width, false);
         cells.load(image)?;
-        Ok(Rom { addr_width, cells })
+        Ok(Rom { addr_width, cells: std::sync::Arc::new(cells) })
     }
 
     /// The words, two-state: an unknown word reads 0.
