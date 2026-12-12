@@ -562,6 +562,42 @@ fn step_clock_runs_to_each_rising_edge() {
 }
 
 #[test]
+fn back_goes_to_earlier_moments_and_the_slider_forward_again() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("counter.ron"));
+    h.run();
+    let count = |h: &Harness<'_, EditorApp>| h.state().net_value("count").and_then(|v| v.to_u64());
+    for _ in 0..5 {
+        h.key_press(Key::Comma);
+        h.run();
+    }
+    assert_eq!(count(&h), Some(5));
+    h.key_press(Key::B);
+    h.run();
+    assert_eq!(count(&h), Some(4));
+    h.get_by_label("Back").click();
+    h.run();
+    assert_eq!(count(&h), Some(3));
+
+    // Forward again along the history, with the slider's arrow keys.
+    h.get_by_role(eframe::egui::accesskit::Role::Slider).focus();
+    h.run();
+    h.key_press(Key::ArrowRight);
+    h.run();
+    assert_eq!(count(&h), Some(4), "forward to a later moment");
+
+    // Stepping from there starts a new history: the later moment is gone.
+    h.key_press(Key::Escape);
+    h.key_press(Key::Comma);
+    h.run();
+    assert_eq!(count(&h), Some(5));
+    h.key_press(Key::B);
+    h.run();
+    assert_eq!(count(&h), Some(4));
+}
+
+#[test]
 fn breakpoint_pauses_the_run() {
     let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
     let mut h = harness();

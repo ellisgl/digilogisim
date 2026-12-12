@@ -7,6 +7,7 @@ mod controls;
 mod edit;
 mod midi;
 mod props;
+mod rewind;
 mod screens;
 mod serial;
 mod session;
@@ -744,6 +745,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Space", "Run / pause (a running circuit cannot be edited)"),
             (".", "Step to the next event"),
             (",", "Run to the next rising clock edge"),
+            ("B", "Go back to an earlier moment"),
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),
             ("Ctrl+T", "Show / hide the tests"),

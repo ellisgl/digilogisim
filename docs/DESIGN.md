@@ -145,7 +145,7 @@ A part may have both forms. A 74LS181 can be simulated at gate level for teachin
 * VCD export
 * Breakpoints on signal conditions (`cpu/pc == 0xFFFC`, rising edge of a net, contention detected)
 * Step by event, step by clock edge, run for N cycles
-* Rewind (later milestone): periodic snapshots plus a replay of input events
+* Rewind: `Simulator::snapshot` copies a running simulation (net values, pending events and each part, through `Component::snapshot`) and `Simulator::restore` goes back to it. The editor keeps up to 64 snapshots: about ten a second while running, and one after each step or switch flip; when there are more, every other old one goes, so they reach back to the start, closer together near the present. Back (B) goes to the newest before now, and a slider moves through them both ways until the circuit runs on and starts a new history. Landing between two snapshots, by replaying the inputs recorded since the earlier one, is not done yet.
 
 ## Compiled simulation
 

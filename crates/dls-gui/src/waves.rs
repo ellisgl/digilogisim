@@ -62,6 +62,16 @@ impl Waves {
         }
     }
 
+    /// Forgets the changes after `time`, the simulation having gone back
+    /// to it.
+    pub fn rewind(&mut self, time: Time) {
+        for track in &mut self.tracks {
+            while track.changes.back().is_some_and(|(t, _)| *t > time) {
+                track.changes.pop_back();
+            }
+        }
+    }
+
     /// Records a change reported by the simulator.
     pub fn record(&mut self, time: Time, net: NetId, value: &Value) {
         for track in self.tracks.iter_mut().filter(|t| t.id == Some(net)) {

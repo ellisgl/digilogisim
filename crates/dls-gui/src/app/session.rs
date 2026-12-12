@@ -124,6 +124,8 @@ pub(super) struct Session {
     pub waves: Waves,
     /// Play the circuit's speakers.
     pub sound: bool,
+    /// Snapshots to go back to.
+    pub history: super::rewind::History,
 }
 
 impl Default for Session {
@@ -145,6 +147,7 @@ impl Default for Session {
             breakpoints: Vec::new(),
             waves: Waves::default(),
             sound: true,
+            history: Default::default(),
         }
     }
 }
@@ -176,6 +179,8 @@ impl Session {
                 let settled =
                     sim.settle(SETTLE_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None });
                 self.build_error = settled.err().map(|e| e.to_string());
+                self.history.clear();
+                self.history.record(&sim, &self.inputs);
                 self.sim = Some(sim);
             }
             Err(e) => {
@@ -300,6 +305,40 @@ impl Session {
         }
     }
 
+    /// Takes a snapshot to go back to, after a step or a switch flip.
+    fn remember(&mut self) {
+        if let Some(sim) = &self.sim {
+            self.history.record(sim, &self.inputs);
+        }
+    }
+
+    /// While running: takes a snapshot if it is time for one.
+    fn remember_due(&mut self, wall: Instant) {
+        if let Some(sim) = &self.sim {
+            self.history.record_due(sim, &self.inputs, wall);
+        }
+    }
+
+    /// Goes back (or forward) to snapshot `i` of the history, paused.
+    /// Returns its time.
+    pub fn go_to(&mut self, i: usize) -> Option<Time> {
+        let sim = self.sim.as_mut()?;
+        let point = self.history.points().get(i)?;
+        sim.restore(point.snapshot());
+        self.inputs.clone_from(&point.inputs);
+        self.held = None;
+        self.running = false;
+        self.waves.rewind(point.time());
+        Some(point.time())
+    }
+
+    /// The snapshot of the history the simulation is at, or the newest
+    /// before it.
+    pub fn history_position(&self) -> Option<usize> {
+        let now = self.now()?;
+        self.history.points().iter().rposition(|p| p.time() <= now)
+    }
+
     /// Runs for `time` of simulated time, however long that takes.
     pub fn run_for(&mut self, time: Time) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
@@ -309,17 +348,20 @@ impl Session {
     /// Processes the next pending time step.
     pub fn step(&mut self) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
-        sim.step(&mut Recorder { waves: &mut self.waves, breaks: None })
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+        sim.step(&mut Recorder { waves: &mut self.waves, breaks: None }).map_err(|e| e.to_string())?;
+        self.remember();
+        Ok(())
     }
 
     /// Runs to the next rising clock edge and lets the circuit settle.
     /// Returns false if there was no edge to run to.
     pub fn step_clock(&mut self) -> Result<bool, String> {
         let Some(sim) = &mut self.sim else { return Ok(false) };
-        sim.step_clock(STEP_CLOCK_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None })
-            .map_err(|e| e.to_string())
+        let stepped = sim
+            .step_clock(STEP_CLOCK_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None })
+            .map_err(|e| e.to_string())?;
+        self.remember();
+        Ok(stepped)
     }
 
     /// Sets a switch or button and settles the circuit.
@@ -334,7 +376,9 @@ impl Session {
             let now = sim.now();
             sim.run_until(now, &mut rec).map_err(|e| e.to_string())
         } else {
-            sim.settle(SETTLE_LIMIT, &mut rec).map(|_| ()).map_err(|e| e.to_string())
+            sim.settle(SETTLE_LIMIT, &mut rec).map_err(|e| e.to_string())?;
+            self.remember();
+            Ok(())
         }
     }
 
@@ -420,6 +464,9 @@ impl EditorApp {
                 }
             }
             self.session.measure_rate(now);
+            if self.session.running {
+                self.session.remember_due(now);
+            }
             self.play_sound();
             ctx.request_repaint();
         } else {
@@ -516,6 +563,21 @@ impl EditorApp {
         }
     }
 
+    /// Goes back to the newest snapshot before now.
+    pub(super) fn back_simulation(&mut self) {
+        if let Some(part) = self.session.history.unavailable {
+            self.set_error(format!("Cannot go back: a {part} part cannot be copied"));
+            return;
+        }
+        let Some(i) = self.session.now().and_then(|now| self.session.history.before(now)) else {
+            self.set_status("Nothing earlier to go back to");
+            return;
+        };
+        if let Some(t) = self.session.go_to(i) {
+            self.set_status(format!("Back at {}", dls_core::format_time(t)));
+        }
+    }
+
     pub(super) fn reset_simulation(&mut self) {
         self.session.reset();
         self.set_status("Simulation reset");
@@ -592,7 +654,7 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (run, step, step_clock, toggle, edit, interact, waves) = ctx.input(|i| {
+        let (run, step, step_clock, toggle, edit, interact, waves, back) = ctx.input(|i| {
             let plain = |k| i.modifiers.is_none() && i.key_pressed(k);
             (
                 plain(Key::Space),
@@ -602,8 +664,12 @@ impl EditorApp {
                 plain(Key::E),
                 plain(Key::I),
                 plain(Key::W),
+                plain(Key::B),
             )
         });
+        if back {
+            self.back_simulation();
+        }
         if waves {
             self.toggle_waves();
         }
@@ -627,6 +693,49 @@ impl EditorApp {
         }
         if interact {
             self.session.tool = Tool::Interact;
+        }
+    }
+
+    /// Back, and a slider through the snapshots to go back (or forward)
+    /// to.
+    fn history_controls(&mut self, ui: &mut egui::Ui) {
+        let unavailable = self.session.history.unavailable;
+        let earlier = self.session.now().and_then(|now| self.session.history.before(now)).is_some();
+        let back = ui
+            .add_enabled(unavailable.is_none() && earlier, egui::Button::new("Back"))
+            .on_hover_text("Go back to an earlier moment (B)");
+        let back = match unavailable {
+            Some(part) => {
+                back.on_disabled_hover_text(format!("Cannot go back: a {part} part cannot be copied"))
+            }
+            None => back.on_disabled_hover_text("Nothing earlier to go back to"),
+        };
+        if back.clicked() {
+            self.back_simulation();
+        }
+        let times: Vec<Time> = self.session.history.points().iter().map(|p| p.time()).collect();
+        if times.len() < 2 {
+            return;
+        }
+        let Some(mut i) = self.session.history_position() else { return };
+        let slider = egui::Slider::new(&mut i, 0..=times.len() - 1)
+            .show_value(false)
+            .custom_formatter(|v, _| dls_core::format_time(times[v as usize]));
+        let changed = ui
+            .scope(|ui| {
+                ui.spacing_mut().slider_width = 90.0;
+                ui.add(slider)
+            })
+            .inner
+            .on_hover_text(format!(
+                "Go back or forward through the run: {} moments, {} to {}",
+                times.len(),
+                dls_core::format_time(times[0]),
+                dls_core::format_time(times[times.len() - 1])
+            ))
+            .changed();
+        if changed && let Some(t) = self.session.go_to(i) {
+            self.set_status(format!("At {}", dls_core::format_time(t)));
         }
     }
 
@@ -674,6 +783,7 @@ impl EditorApp {
             if ui.button("Step clock").on_hover_text("Run to the next rising clock edge (,)").clicked() {
                 self.step_clock_simulation();
             }
+            self.history_controls(ui);
             if ui.button("Reset").on_hover_text("Restart at time 0 with switches off").clicked() {
                 self.reset_simulation();
             }
@@ -722,6 +832,9 @@ impl EditorApp {
         }
         if ui.add(egui::Button::new("Step clock").shortcut_text(",")).clicked() {
             self.step_clock_simulation();
+        }
+        if ui.add(egui::Button::new("Back").shortcut_text("B")).clicked() {
+            self.back_simulation();
         }
         if ui.button("Reset").clicked() {
             self.reset_simulation();
