@@ -115,7 +115,7 @@ The foundation. No GUI.
 
 **Done when:** each part has a test bench checked against its datasheet's function table.
 
-## M5: Compile to Rust
+## M5: Compile to Rust ✅
 
 - [x] Flatten and levelize the netlist
 - [x] Rust code generator: registers as state, combinational logic as straight-line code
