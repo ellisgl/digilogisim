@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** pre-alpha. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running) and M4 (parts library and I/O) are done; M5 (compile to Rust) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** pre-alpha. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running) and M4 (parts library and I/O) are done; M5 (compile to Rust) is under way. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Getting started
 
@@ -34,6 +34,11 @@ target/release/digilogisim examples/micro6502/computer.ron
 # I for the Interact tool, then set the switches and press LOAD
 target/release/digilogisim examples/front_panel.ron
 
+# Compile a circuit to a native program and run 1 s of it: TTL-8, whose
+# CPU is 7400-series chips, runs faster than real time
+target/release/dls compile examples/ttl8/computer.ron --out ttl8 --build
+(cd ttl8 && cargo run --release -- 1s)
+
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron
 ```
@@ -46,7 +51,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 * **Accurate simulation**: 4-state logic (0, 1, X, Z), tri-state buses, per-part propagation delays, multiple clock domains, and combinational loop / oscillation detection.
 * **No arbitrary width limits**: wires and buses of any width, tested to 2048 bits and beyond, without the fixed width cap of Logisim-evolution.
-* **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); the compiled mode aims for the full 1 MHz, even with a CPU of 7400-series chips ([`examples/ttl8`](examples/ttl8)).
+* **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); compiled, a 1 MHz computer whose CPU is 7400-series chips runs faster than real time ([`examples/ttl8`](examples/ttl8)).
 * **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs.
 * **Parts written in Rust**: any component can be built from gates *or* written directly in Rust (a CPU, a video chip, a UART), and both kinds can be mixed in one circuit.
 * **Cross platform**: Linux, Windows, macOS, and the web (WASM).
