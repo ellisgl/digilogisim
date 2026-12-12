@@ -10,16 +10,17 @@
 //! them high and an unwired pin reads as unwired.
 //!
 //! Time moves from clock edge to clock edge (and to the wake-ups parts ask
-//! for). At each, the parts are settled in two phases until nothing
-//! changes:
+//! for). At each, the parts woken are settled in steps of one gate delay
+//! until nothing changes:
 //!
-//! 1. Combinational parts are computed in order, inputs before outputs,
-//!    each driving at once; a loop is computed again until it settles.
-//!    A clock reaches every part through its inverters and gates before
-//!    any register changes, as clock wiring is faster than a register.
-//! 2. Sequential parts (registers, counters, memories) woken by a change
-//!    are computed from the values before any of them changes, as at a
-//!    real clock edge, and only then drive their outputs.
+//! 1. Every combinational part woken computes from the values of the step
+//!    before, and its outputs change at the end of the step. A clock
+//!    reaches parts through its inverters and gates a step at a time, as
+//!    through real gates.
+//! 2. Sequential parts (registers, counters, memories) woken in a step
+//!    sample the same values, as at a real clock edge, but drive their
+//!    outputs only once the gates are quiet: a register is slower than a
+//!    gate.
 //!
 //! Gates, buffers, splits, merges, constants, clocks and inputs are
 //! computed by the kernel itself. Other parts run their own two-state code
@@ -46,6 +47,8 @@ const SEQUENTIAL: u32 = 1 << 31;
 /// whose fall changes nothing.
 const CLOCK_SHIFT: u32 = 24;
 const INDEX: u32 = (1 << CLOCK_SHIFT) - 1;
+/// In `order`: a part in a loop, whose drives wait for the end of the step.
+const HELD: u32 = 1 << 31;
 
 /// Times the parts are settled at one instant before giving up on them
 /// settling (an oscillating loop).
@@ -120,6 +123,9 @@ struct Part {
     sequential: bool,
     /// Place in the combinational order, or `NONE` for a sequential part.
     rank: u32,
+    /// True for a combinational part in a loop: its drives wait for the
+    /// end of each step.
+    held: bool,
 }
 
 /// How a net gets its value.
@@ -268,6 +274,8 @@ impl Kernel {
         let mut driver_weak: Vec<bool> = Vec::new();
         let mut driver_always: Vec<bool> = Vec::new();
         let mut wakes: Vec<(u32, u32)> = Vec::new();
+        // Every input pin's (net, part), sampled or not.
+        let mut reads: Vec<(u32, u32)> = Vec::new();
         for mut p in netlist.parts {
             let pins = p.component.pins();
             if pins.iter().any(|s| s.dir == PinDir::Pass) {
@@ -309,6 +317,9 @@ impl Kernel {
                     driver_always.push(!can_let_go && spec.strength == Strength::Strong);
                 } else {
                     drivers.push(NONE);
+                }
+                if spec.is_input() {
+                    reads.push((net, parts.len() as u32));
                 }
                 if spec.is_input() && !spec.sampled {
                     let clock = match &clocks {
@@ -370,6 +381,7 @@ impl Kernel {
                 widths: pins.iter().map(|s| s.width).collect(),
                 sequential,
                 rank: NONE,
+                held: false,
             });
         }
 
@@ -403,12 +415,14 @@ impl Kernel {
             .collect();
 
         // The combinational parts in order: an edge from each to the
-        // combinational parts its outputs wake.
+        // combinational parts reading its outputs. A part in a loop (one
+        // that reads itself, through others or not) is held.
         let comb: Vec<u32> = (0..parts.len() as u32).filter(|&i| !parts[i as usize].sequential).collect();
         let mut place = vec![NONE; parts.len()];
         for (k, &i) in comb.iter().enumerate() {
             place[i as usize] = k as u32;
         }
+        let (read_ranges, net_reads) = group(&reads);
         let adjacency: Vec<Vec<u32>> = comb
             .iter()
             .map(|&i| {
@@ -418,11 +432,11 @@ impl Kernel {
                     if d == NONE {
                         continue;
                     }
-                    let (s, e) = reader_ranges[p.nets[pin] as usize];
+                    let (s, e) = read_ranges[p.nets[pin] as usize];
                     out.extend(
-                        net_readers[s as usize..e as usize]
+                        net_reads[s as usize..e as usize]
                             .iter()
-                            .map(|&r| place[(r & INDEX) as usize])
+                            .map(|&r| place[r as usize])
                             .filter(|&k| k != NONE),
                     );
                 }
@@ -433,9 +447,16 @@ impl Kernel {
             .collect();
         let mut sccs = strongly_connected_components(&adjacency);
         sccs.reverse();
-        let order: Vec<u32> = sccs.into_iter().flatten().map(|k| comb[k as usize]).collect();
-        for (rank, &i) in order.iter().enumerate() {
-            parts[i as usize].rank = rank as u32;
+        let mut order: Vec<u32> = Vec::with_capacity(comb.len());
+        for scc in sccs {
+            let held = scc.len() > 1 || adjacency[scc[0] as usize].contains(&scc[0]);
+            for k in scc {
+                let i = comb[k as usize];
+                let part = &mut parts[i as usize];
+                part.rank = order.len() as u32;
+                part.held = held;
+                order.push(if held { i | HELD } else { i });
+            }
         }
         if parts.len() as u32 > INDEX {
             return Err(err(format!("{} parts: the kernel takes up to {INDEX}", parts.len())));
@@ -461,6 +482,7 @@ impl Kernel {
         let (dip_ranges, dip_pins) = group(&dip_list);
 
         let n_drivers = driver_net.len();
+        let n_dirty = order.len().div_ceil(64);
         let part_index = parts.iter().enumerate().map(|(i, p)| (p.name.clone(), i as u32)).collect();
         let mut k = Kernel {
             now: 0,
@@ -486,12 +508,12 @@ impl Kernel {
             in_queue: vec![false; parts.len()],
             parts,
             part_index,
-            dirty: vec![0; order.len().div_ceil(64)],
+            dirty: vec![0; n_dirty],
             order,
             queued: Vec::new(),
             pending: Vec::new(),
             later: Vec::new(),
-            scratch: Vec::new(),
+            scratch: vec![0; n_dirty],
             timers: BinaryHeap::new(),
             evaluations: 0,
         };
@@ -656,10 +678,7 @@ impl Kernel {
                     }
                 }
                 if !hold {
-                    while self.pending.len() > from {
-                        let (d, v, en) = self.pending.swap_remove(from);
-                        self.drive(d, v, en);
-                    }
+                    self.drain(from);
                 }
                 return;
             }
@@ -703,10 +722,7 @@ impl Kernel {
                     }
                 }
                 if !hold {
-                    while self.pending.len() > from {
-                        let (d, v, en) = self.pending.swap_remove(from);
-                        self.drive(d, v, en);
-                    }
+                    self.drain(from);
                 }
                 return;
             }
@@ -738,10 +754,7 @@ impl Kernel {
                     }
                 }
                 if !hold {
-                    while self.pending.len() > from {
-                        let (d, v, en) = self.pending.swap_remove(from);
-                        self.drive(d, v, en);
-                    }
+                    self.drain(from);
                 }
                 return;
             }
@@ -774,6 +787,17 @@ impl Kernel {
         }
     }
 
+    /// Makes the drives in `pending` from `from` on, in order.
+    fn drain(&mut self, from: usize) {
+        let mut i = from;
+        while i < self.pending.len() {
+            let (d, v, en) = self.pending[i];
+            self.drive(d, v, en);
+            i += 1;
+        }
+        self.pending.truncate(from);
+    }
+
     fn drive_or_hold(&mut self, d: u32, v: u64, en: u64, hold: bool) {
         if hold {
             self.pending.push((d, v, en));
@@ -786,7 +810,7 @@ impl Kernel {
     fn settle(&mut self) -> Result<(), KernelError> {
         let mut last = NONE;
         let mut changes = std::mem::take(&mut self.later);
-        let mut scratch = std::mem::take(&mut self.scratch);
+        let mut woken = std::mem::take(&mut self.scratch);
         let mut result = Ok(());
         'rounds: for _ in 0..SETTLE_LIMIT {
             // Steps of one gate delay: every part woken computes from the
@@ -805,21 +829,7 @@ impl Kernel {
                     });
                     break 'rounds;
                 }
-                scratch.clear();
-                scratch.extend_from_slice(&self.dirty);
-                self.dirty.iter_mut().for_each(|w| *w = 0);
-                for (word, &bits) in scratch.iter().enumerate() {
-                    let mut bits = bits;
-                    while bits != 0 {
-                        let bit = bits.trailing_zeros() as usize;
-                        bits &= bits - 1;
-                        let p = self.order[word * 64 + bit];
-                        self.compute(p, false, true);
-                        last = p;
-                    }
-                }
-                let gates = std::mem::take(&mut self.pending);
-                // Sequential parts sample now; they drive once the gates
+                // Sequential parts sample first; they drive once the gates
                 // have settled, as a register is slower than a gate.
                 let queued = std::mem::take(&mut self.queued);
                 for &p in &queued {
@@ -830,13 +840,22 @@ impl Kernel {
                 self.queued = queued;
                 self.queued.clear();
                 changes.append(&mut self.pending);
-                self.pending = gates;
-                let gates = std::mem::take(&mut self.pending);
-                for &(d, v, en) in &gates {
-                    self.drive(d, v, en);
+                // Then the gates, last rank first: each reads its inputs
+                // before the parts driving them, of lower ranks, change
+                // them. Parts in loops drive at the end of the step.
+                self.dirty.swap_with_slice(&mut woken);
+                for word in (0..woken.len()).rev() {
+                    let mut bits = std::mem::take(&mut woken[word]);
+                    while bits != 0 {
+                        let bit = 63 - bits.leading_zeros() as usize;
+                        bits &= !(1 << bit);
+                        let entry = self.order[word * 64 + bit];
+                        let p = entry & !HELD;
+                        self.compute(p, false, entry & HELD != 0);
+                        last = p;
+                    }
                 }
-                self.pending = gates;
-                self.pending.clear();
+                self.drain(0);
             }
             if changes.is_empty() {
                 break;
@@ -847,7 +866,7 @@ impl Kernel {
             changes.clear();
         }
         self.later = changes;
-        self.scratch = scratch;
+        self.scratch = woken;
         result
     }
 
