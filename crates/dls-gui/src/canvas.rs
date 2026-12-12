@@ -355,9 +355,11 @@ impl Scene<'_> {
         let look = (self.net_look)(&route.net);
         let (stroke, style) = self.wire_stroke(&look);
         for branch in &route.branches {
-            let pts: Vec<Pos2> =
+            let corners: Vec<Pos2> =
                 branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
-            if self.selected_wire == Some(&branch.sink) {
+            let pts = turn_corners(&corners, branch.corners, self.px(0.6));
+            let selected = self.selected_wire == Some(&branch.sink);
+            if selected {
                 let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(0.5));
                 painter.add(Shape::line(pts.clone(), halo));
             }
@@ -372,6 +374,14 @@ impl Scene<'_> {
                     painter.add(Shape::line(pts.clone(), Stroke::new(1.0, stroke.color)));
                     painter.extend(Shape::dotted_line(&pts, stroke.color, self.px(0.5), stroke.width * 0.75));
                 }
+            }
+        }
+        // Handles on the selected wire's corners, to drag.
+        for branch in route.branches.iter().filter(|b| self.selected_wire == Some(&b.sink)) {
+            for &p in &branch.points[1..branch.points.len().saturating_sub(1)] {
+                let at = self.view.grid_to_screen(self.canvas, p);
+                let r = egui::Rect::from_center_size(at, vec2(7.0, 7.0));
+                painter.rect_filled(r, 1.0, self.palette.selection);
             }
         }
         for &j in &route.junctions {
@@ -1288,9 +1298,67 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
     })
 }
 
+/// A wire's polyline with its corners cut off at 45 degrees or rounded,
+/// by up to `r` (and at most half of each run) on each side.
+pub fn turn_corners(pts: &[Pos2], corners: dls_format::Corners, r: f32) -> Vec<Pos2> {
+    use dls_format::Corners;
+    if corners == Corners::Square || pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let mut out = vec![pts[0]];
+    for w in pts.windows(3) {
+        let (a, v, b) = (w[0], w[1], w[2]);
+        let (to_a, to_b) = (a - v, b - v);
+        let d = r.min(to_a.length() / 2.0).min(to_b.length() / 2.0);
+        // Straight on, or doubling back: nothing to cut.
+        if d <= 0.0 || to_a.normalized().dot(to_b.normalized()) < -0.999 {
+            out.push(v);
+            continue;
+        }
+        let (p, q) = (v + to_a.normalized() * d, v + to_b.normalized() * d);
+        match corners {
+            Corners::Bevel => out.extend([p, q]),
+            _ => {
+                // A quadratic curve from p to q, pulled toward the corner.
+                const STEPS: usize = 6;
+                out.extend((0..=STEPS).map(|i| {
+                    let t = i as f32 / STEPS as f32;
+                    let u = 1.0 - t;
+                    Pos2::new(
+                        u * u * p.x + 2.0 * u * t * v.x + t * t * q.x,
+                        u * u * p.y + 2.0 * u * t * v.y + t * t * q.y,
+                    )
+                }));
+            }
+        }
+    }
+    out.push(pts[pts.len() - 1]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn corners_are_cut_or_rounded() {
+        use dls_format::Corners;
+        let l = [Pos2::new(0.0, 0.0), Pos2::new(10.0, 0.0), Pos2::new(10.0, 10.0)];
+        assert_eq!(turn_corners(&l, Corners::Square, 2.0), l.to_vec());
+        assert_eq!(
+            turn_corners(&l, Corners::Bevel, 2.0),
+            vec![l[0], Pos2::new(8.0, 0.0), Pos2::new(10.0, 2.0), l[2]]
+        );
+        let round = turn_corners(&l, Corners::Round, 2.0);
+        assert_eq!((round[1], round[round.len() - 2]), (Pos2::new(8.0, 0.0), Pos2::new(10.0, 2.0)));
+        // The curve bends inside the corner.
+        assert!(
+            round[2..round.len() - 2].iter().all(|p| p.x > 8.0 && p.y < 2.0 && p.x <= 10.0 && p.y >= 0.0)
+        );
+        // Short runs are cut by at most half their length.
+        let short = [Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 10.0)];
+        assert_eq!(turn_corners(&short, Corners::Bevel, 2.0)[1], Pos2::new(0.5, 0.0));
+    }
     use eframe::egui::pos2;
 
     #[test]

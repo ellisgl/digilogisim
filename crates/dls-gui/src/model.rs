@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use dls_format::{CircuitFile, PartEntry, PartKind, PortDir};
+use dls_format::{CircuitFile, Corners, PartEntry, PartKind, PortDir, Wire};
 
 use crate::symbol::{GridPos, Placed, symbol_of};
 
@@ -22,6 +22,12 @@ pub struct PinRef {
 impl PinRef {
     pub fn new(part: impl Into<String>, pin: impl Into<String>) -> PinRef {
         PinRef { part: part.into(), pin: pin.into() }
+    }
+
+    /// Reads `part.pin`, as the file's `wires` are keyed.
+    pub fn parse(text: &str) -> Option<PinRef> {
+        let (part, pin) = text.rsplit_once('.')?;
+        Some(PinRef::new(part, pin))
     }
 }
 
@@ -282,6 +288,57 @@ impl Document {
                 let (x, y) = e.pos.unwrap_or_default();
                 e.pos = Some((x + delta.x, y + delta.y));
             }
+        }
+        // A wire drawn by hand moves along when everything it joins does.
+        let moved: Vec<String> =
+            self.file.wires.keys().filter(|key| self.net_within(key, names)).cloned().collect();
+        for key in moved {
+            if let Some(via) = self.file.wires.get_mut(&key).and_then(|w| w.via.as_mut()) {
+                for p in via {
+                    *p = (p.0 + delta.x, p.1 + delta.y);
+                }
+            }
+        }
+        self.changed();
+    }
+
+    /// True if every pin on the net of the wire ending at pin `key` is on
+    /// one of `parts`.
+    fn net_within(&self, key: &str, parts: &BTreeSet<String>) -> bool {
+        let Some(net) = PinRef::parse(key).and_then(|p| self.net_of(&p).map(str::to_owned)) else {
+            return false;
+        };
+        self.pins_on(&net).iter().all(|p| parts.contains(&p.part))
+    }
+
+    /// How the wire ending at `sink` is drawn, if not the usual way.
+    pub fn wire(&self, sink: &PinRef) -> Option<&Wire> {
+        self.file.wires.get(&sink.to_string())
+    }
+
+    /// Sets the points the wire ending at `sink` passes through (`None`
+    /// to route it automatically), without recording undo: call
+    /// [`Document::checkpoint`] when a drag starts.
+    pub fn set_wire_via(&mut self, sink: &PinRef, via: Option<Vec<GridPos>>) {
+        let via = via.map(|v| v.into_iter().map(|p| (p.x, p.y)).collect());
+        self.edit_wire(sink, |w| w.via = via);
+    }
+
+    /// Sets how the wire ending at `sink` turns its corners.
+    pub fn set_wire_corners(&mut self, sink: &PinRef, corners: Corners) {
+        if self.wire(sink).map_or(Corners::Square, |w| w.corners) == corners {
+            return;
+        }
+        self.checkpoint();
+        self.edit_wire(sink, |w| w.corners = corners);
+    }
+
+    fn edit_wire(&mut self, sink: &PinRef, change: impl FnOnce(&mut Wire)) {
+        let key = sink.to_string();
+        let mut wire = self.file.wires.remove(&key).unwrap_or_default();
+        change(&mut wire);
+        if wire != Wire::default() {
+            self.file.wires.insert(key, wire);
         }
         self.changed();
     }
@@ -574,6 +631,13 @@ impl Document {
         {
             panel.parts.insert(new.to_string(), at);
         }
+        self.file.wires = std::mem::take(&mut self.file.wires)
+            .into_iter()
+            .map(|(key, w)| match PinRef::parse(&key) {
+                Some(p) if p.part == old => (PinRef::new(new, p.pin).to_string(), w),
+                _ => (key, w),
+            })
+            .collect();
         self.changed();
         Ok(())
     }
@@ -592,6 +656,11 @@ impl Document {
             e.pins.retain(|_, n| keep(n));
         }
         self.file.nets.retain(|n, _| keep(n));
+        let parts = &self.file.parts;
+        self.file.wires.retain(|key, _| {
+            PinRef::parse(key)
+                .is_some_and(|p| parts.get(&p.part).is_some_and(|e| e.pins.contains_key(&p.pin)))
+        });
     }
 
     // ---- Clipboard -----------------------------------------------------
@@ -603,6 +672,11 @@ impl Document {
         for n in names {
             if let Some(e) = self.file.parts.get(n) {
                 frag.parts.insert(n.clone(), e.clone());
+            }
+        }
+        for (key, w) in &self.file.wires {
+            if self.net_within(key, names) {
+                frag.wires.insert(key.clone(), w.clone());
             }
         }
         let mut frag_doc = Document::from_parts(frag);
@@ -631,6 +705,7 @@ impl Document {
             net_map.insert(n.clone(), name);
         }
         let mut added = BTreeSet::new();
+        let mut part_map = BTreeMap::new();
         for (n, e) in &frag.parts {
             let mut e = e.clone();
             let (x, y) = e.pos.unwrap_or_default();
@@ -643,7 +718,19 @@ impl Document {
                 n.clone()
             };
             self.file.parts.insert(name.clone(), e);
+            part_map.insert(n.clone(), name.clone());
             added.insert(name);
+        }
+        for (key, w) in &frag.wires {
+            let Some(p) = PinRef::parse(key) else { continue };
+            let Some(part) = part_map.get(&p.part) else { continue };
+            let mut w = w.clone();
+            if let Some(via) = &mut w.via {
+                for q in via {
+                    *q = (q.0 + offset.x, q.1 + offset.y);
+                }
+            }
+            self.file.wires.insert(PinRef::new(part, p.pin).to_string(), w);
         }
         self.changed();
         added
@@ -781,6 +868,27 @@ mod tests {
         let a = d.add_part(and2(), GridPos::new(0, 0));
         let b = d.add_part(and2(), GridPos::new(10, 0));
         (d, a, b)
+    }
+
+    #[test]
+    fn wires_drawn_by_hand_are_copied_and_pasted_with_their_parts() {
+        let (mut d, a, b) = doc_with_gates();
+        let c = d.add_part(PartKind::Led, GridPos::new(20, 0));
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        d.connect(&PinRef::new(&b, "out"), &PinRef::new(&c, "in")).unwrap();
+        d.set_wire_via(&PinRef::new(&b, "in0"), Some(vec![GridPos::new(6, 5)]));
+        d.set_wire_via(&PinRef::new(&c, "in"), Some(vec![GridPos::new(16, 5)]));
+        // Copying the two gates takes their wire, not the one to the LED.
+        let frag = d.copy(&BTreeSet::from([a.clone(), b.clone()]));
+        assert_eq!(frag.wires.keys().collect::<Vec<_>>(), [&format!("{b}.in0")]);
+        let added = d.paste(&frag, GridPos::new(0, 10));
+        assert_eq!(added.len(), 2);
+        let pasted = added.iter().find(|n| d.part(n).unwrap().pins.contains_key("in0")).unwrap();
+        let wire = d.wire(&PinRef::new(pasted, "in0")).unwrap();
+        assert_eq!(wire.via, Some(vec![(6, 15)]), "shifted with the parts");
+        assert_eq!(d.file().wires.len(), 3);
+        d.delete_parts(&BTreeSet::from([c]));
+        assert_eq!(d.file().wires.len(), 2, "gone with the LED");
     }
 
     #[test]

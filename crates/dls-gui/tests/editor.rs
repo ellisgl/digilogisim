@@ -8,8 +8,15 @@ use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
 fn harness() -> Harness<'static, EditorApp> {
+    harness_stepping(0.25)
+}
+
+/// A harness whose frames are `step_dt` seconds apart (a quarter second
+/// is too slow for a double click).
+fn harness_stepping(step_dt: f32) -> Harness<'static, EditorApp> {
     let mut h = Harness::builder()
         .with_size([1000.0, 700.0])
+        .with_step_dt(step_dt)
         .build_ui_state(|ui, app: &mut EditorApp| app.frame(ui), EditorApp::for_tests());
     h.run();
     h
@@ -175,6 +182,79 @@ fn delete_selected_wire() {
     let doc = h.state().document();
     assert!(doc.file().nets.is_empty());
     assert_eq!(doc.file().parts.len(), 2, "deleting a wire keeps the parts");
+}
+
+#[test]
+fn wires_are_drawn_by_hand_with_their_own_corners() {
+    let mut h = harness_stepping(0.05);
+    place(&mut h, "Switch", 4, 10);
+    place(&mut h, "LED", 14, 10);
+    let (from, to) = (screen(&h, 6, 10), screen(&h, 13, 10));
+    drag(&mut h, from, to);
+    let via = |h: &Harness<'_, EditorApp>| {
+        h.state().document().file().wires.get("led1.in").and_then(|w| w.via.clone())
+    };
+    assert_eq!(via(&h), None, "routed automatically");
+
+    // Dragging the wire bends it at a new corner.
+    let (from, to) = (screen(&h, 10, 10), screen(&h, 10, 14));
+    drag(&mut h, from, to);
+    assert_eq!(via(&h), Some(vec![(10, 14)]));
+    // Its corner moves.
+    let (from, to) = (screen(&h, 10, 14), screen(&h, 8, 15));
+    drag(&mut h, from, to);
+    assert_eq!(via(&h), Some(vec![(8, 15)]));
+    // A second bend, on the run from the corner to the LED.
+    let (from, to) = (screen(&h, 13, 10).lerp(screen(&h, 8, 15), 0.4), screen(&h, 12, 16));
+    drag(&mut h, from, to);
+    assert_eq!(via(&h), Some(vec![(8, 15), (12, 16)]));
+    // Double-clicking a corner takes it out.
+    let at = screen(&h, 12, 16);
+    for _ in 0..2 {
+        press(&mut h, at, true);
+        press(&mut h, at, false);
+    }
+    h.run();
+    assert_eq!(via(&h), Some(vec![(8, 15)]));
+
+    // Round corners, from the properties.
+    h.get_by_label("Corners").click();
+    h.run();
+    h.get_by_label("Round").click();
+    h.run();
+    let wire = h.state().document().file().wires["led1.in"].clone();
+    assert_eq!(wire.corners, dls_format::Corners::Round);
+
+    // Moving both parts moves the corner with them.
+    let (a, b) = (screen(&h, 1, 7), screen(&h, 18, 13));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().selection().count(), 2);
+    let (from, to) = (screen(&h, 4, 10), screen(&h, 6, 11));
+    drag(&mut h, from, to);
+    assert_eq!(via(&h), Some(vec![(10, 16)]));
+
+    // Back to automatic routing, keeping the round corners.
+    let at = screen(&h, 10, 16);
+    click(&mut h, at);
+    h.get_by_label("Route automatically").click();
+    h.run();
+    assert_eq!(via(&h), None);
+    assert!(h.state().document().file().wires.contains_key("led1.in"), "the corners stay");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(via(&h), Some(vec![(10, 16)]), "undo");
+
+    // Renamed with its part; gone with the connection.
+    let body = screen(&h, 17, 11);
+    click(&mut h, body);
+    set_field(&mut h, "Name", "lamp");
+    assert!(h.state().document().file().wires.contains_key("lamp.in"));
+    let run = screen(&h, 10, 16).lerp(screen(&h, 15, 11), 0.5);
+    click(&mut h, run);
+    h.key_press(Key::Delete);
+    h.run();
+    assert!(h.state().document().file().nets.is_empty());
+    assert!(h.state().document().file().wires.is_empty());
 }
 
 /// Types into a labelled property field and presses Enter.

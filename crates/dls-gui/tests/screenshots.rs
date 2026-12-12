@@ -44,12 +44,29 @@ fn screenshots() {
         "alu.ron",
         "adder4.ron",
         "tunnel_bus.ron",
+        "drawn_wires.ron",
         "sap1/computer.ron",
     ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
         shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
     }
+    // A wire drawn by hand, selected: its corners to drag, its properties.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("drawn_wires.ron"));
+    shoot("drawn_wire_selected", app, |h| {
+        let at = h.state().screen_pos(dls_gui::symbol::GridPos::new(7, 7)) + eframe::egui::vec2(5.0, 5.0);
+        h.event(eframe::egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(eframe::egui::Event::PointerButton {
+                pos: at,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: eframe::egui::Modifiers::NONE,
+            });
+            h.step();
+        }
+    });
     // The Tests window with a failing test open.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("ripple_counter.ron"));

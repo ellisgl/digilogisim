@@ -282,12 +282,55 @@ impl EditorApp {
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
     }
 
+    /// The selected wire's properties: how it is drawn.
+    fn wire_properties(&mut self, ui: &mut egui::Ui, sink: &crate::model::PinRef) {
+        use dls_format::Corners;
+        let net = self.doc.net_of(sink).unwrap_or("").to_string();
+        ui.label(format!("Wire of net {net}, to {sink}"));
+        let wire = self.doc.wire(sink).cloned().unwrap_or_default();
+        let mut corners = wire.corners;
+        ui.horizontal(|ui| {
+            let label = ui.label("Corners");
+            egui::ComboBox::from_id_salt("wire_corners")
+                .selected_text(match corners {
+                    Corners::Square => "Square",
+                    Corners::Bevel => "45 degrees",
+                    Corners::Round => "Round",
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut corners, Corners::Square, "Square");
+                    ui.selectable_value(&mut corners, Corners::Bevel, "45 degrees");
+                    ui.selectable_value(&mut corners, Corners::Round, "Round");
+                })
+                .response
+                .labelled_by(label.id);
+        });
+        if corners != wire.corners {
+            self.doc.set_wire_corners(sink, corners);
+        }
+        if wire.via.is_some() {
+            ui.weak("Drawn by hand.");
+            if ui.button("Route automatically").on_hover_text("Forget the corners drawn by hand").clicked() {
+                self.doc.checkpoint();
+                self.doc.set_wire_via(sink, None);
+            }
+        } else {
+            ui.weak("Routed automatically.");
+        }
+        ui.weak("Drag the wire to bend it, or a corner to move it; double-click a corner to take it out.");
+    }
+
     /// The selected part's properties.
     fn part_properties(&mut self, ui: &mut egui::Ui) {
         let name = match self.edit.selection.len() {
             1 => self.edit.selection.iter().next().cloned().unwrap(),
             0 => {
-                ui.weak("Select a part to edit it.");
+                match self.edit.selected_wire.clone() {
+                    Some(sink) => self.wire_properties(ui, &sink),
+                    None => {
+                        ui.weak("Select a part to edit it.");
+                    }
+                }
                 return;
             }
             n => {

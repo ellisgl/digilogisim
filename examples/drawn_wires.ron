@@ -1,0 +1,28 @@
+// A half adder with wires drawn by hand: drag a wire in the editor to
+// bend it, and pick square, 45 degree or round corners in its
+// properties. Wires not listed under `wires` are routed automatically.
+Circuit(
+    format_version: 3,
+    name: "drawn_wires",
+    description: "A half adder, its wires drawn by hand",
+    nets: {
+        "a": 1,
+        "b": 1,
+        "sum": 1,
+        "carry": 1,
+    },
+    parts: {
+        "in_a": (kind: Input(), pins: { "out": "a" }, pos: (0, 2)),
+        "in_b": (kind: Input(), pins: { "out": "b" }, pos: (0, 10)),
+        "xor": (kind: Xor(), pins: { "in0": "a", "in1": "b", "out": "sum" }, pos: (14, 0)),
+        "and": (kind: And(), pins: { "in0": "a", "in1": "b", "out": "carry" }, pos: (14, 10)),
+        "sum_light": (kind: Led, pins: { "in": "sum" }, pos: (24, 1)),
+        "carry_light": (kind: Led, pins: { "in": "carry" }, pos: (24, 11)),
+    },
+    wires: {
+        "xor.in0": (via: [(7, 3), (7, 1)], corners: Round),
+        "and.in0": (via: [(5, 3), (5, 5), (10, 10), (10, 11)], corners: Bevel),
+        "xor.in1": (via: [(8, 11), (8, 3)], corners: Round),
+        "carry_light.in": (corners: Round),
+    },
+)

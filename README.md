@@ -74,7 +74,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 ## Planned features
 
-* **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, wire auto-routing.
+* **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, wire auto-routing, and wires drawn by hand with square, 45 degree or round corners.
 * **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, splitters / mergers, tunnels.
 * **Debugging**: probes, waveform viewer, VCD export, clock and single-step control, breakpoints on signal conditions.
 * **Testing**: test vectors / truth-table tests, and a headless CLI to run them in CI.

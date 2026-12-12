@@ -279,6 +279,9 @@ pub(super) enum Drag {
     Wire { from: PinRef, from_pos: GridPos },
     /// Rubber-band selection from a screen point.
     Box { start: Pos2 },
+    /// Moving corner `index` of the wire ending at `sink`, drawing it by
+    /// hand.
+    Bend { sink: PinRef, index: usize },
 }
 
 /// Editing state that is not part of the document.
@@ -304,6 +307,9 @@ pub(super) enum Hit {
     Pin(PinRef, GridPos),
     Part(String),
     Wire(PinRef),
+    /// A corner of the selected wire: its index among the wire's inner
+    /// points.
+    Corner(PinRef, usize),
     Nothing,
 }
 
@@ -315,6 +321,18 @@ impl EditorApp {
             return crate::panel::part_at(&self.doc, &self.view, canvas, at).map_or(Hit::Nothing, Hit::Part);
         }
         let (x, y) = self.view.to_grid(canvas, at);
+        let handle_radius = (6.0 / self.view.scale).max(0.4);
+        if let Some(sink) = self.edit.selected_wire.clone()
+            && let Some(points) = self.wire_points(&sink)
+        {
+            let inner = &points[1..points.len().saturating_sub(1)];
+            if let Some(i) = inner
+                .iter()
+                .position(|p| ((p.x as f32 - x).powi(2) + (p.y as f32 - y).powi(2)).sqrt() <= handle_radius)
+            {
+                return Hit::Corner(sink, i);
+            }
+        }
         let pin_radius = (6.0 / self.view.scale).max(0.4);
         let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
         for (name, entry) in &self.doc.file().parts {
@@ -347,6 +365,55 @@ impl EditorApp {
             }
         }
         Hit::Nothing
+    }
+
+    /// The points of the wire ending at `sink`, as drawn: from the net's
+    /// driver to `sink`.
+    pub(super) fn wire_points(&mut self, sink: &PinRef) -> Option<Vec<GridPos>> {
+        self.routes().iter().flat_map(|r| &r.branches).find(|b| &b.sink == sink).map(|b| b.points.clone())
+    }
+
+    /// Starts drawing the wire ending at `sink` by hand: its inner points
+    /// as drawn now become its own, with a new corner at `at` if the press
+    /// was on a run rather than a corner. Returns the corner to drag.
+    fn start_bend(
+        &mut self,
+        sink: &PinRef,
+        corner: Option<usize>,
+        at: (f32, f32),
+        snapped: GridPos,
+    ) -> Option<usize> {
+        let points = self.wire_points(sink)?;
+        let mut inner = points[1..points.len() - 1].to_vec();
+        let index = match corner {
+            Some(i) => i,
+            None => {
+                // After the corner that starts the nearest run.
+                let run = (0..points.len() - 1).min_by(|&i, &j| {
+                    let d = |k: usize| distance_to_segment(at.0, at.1, points[k], points[k + 1]);
+                    d(i).total_cmp(&d(j))
+                })?;
+                inner.insert(run, snapped);
+                run
+            }
+        };
+        self.doc.checkpoint();
+        self.doc.set_wire_via(sink, Some(inner));
+        self.edit.selection.clear();
+        self.edit.selected_wire = Some(sink.clone());
+        Some(index)
+    }
+
+    /// Takes corner `index` out of the wire ending at `sink`.
+    fn remove_corner(&mut self, sink: &PinRef, index: usize) {
+        let Some(points) = self.wire_points(sink) else { return };
+        let mut inner = points[1..points.len() - 1].to_vec();
+        if index < inner.len() {
+            inner.remove(index);
+            self.doc.checkpoint();
+            self.doc.set_wire_via(sink, Some(inner));
+            self.set_status("Removed a corner");
+        }
     }
 
     /// The parts palette (left panel).
@@ -514,13 +581,43 @@ impl EditorApp {
                     self.doc.checkpoint();
                     Drag::Move { last: self.view.snap(canvas, press) }
                 }
-                Hit::Wire(_) | Hit::Nothing => {
+                Hit::Corner(sink, i) => {
+                    let at = self.view.to_grid(canvas, press);
+                    match self.start_bend(&sink, Some(i), at, self.view.snap(canvas, press)) {
+                        Some(index) => Drag::Bend { sink, index },
+                        None => Drag::None,
+                    }
+                }
+                Hit::Wire(sink) => {
+                    let at = self.view.to_grid(canvas, press);
+                    match self.start_bend(&sink, None, at, self.view.snap(canvas, press)) {
+                        Some(index) => Drag::Bend { sink, index },
+                        None => Drag::None,
+                    }
+                }
+                Hit::Nothing => {
                     if !toggle {
                         self.edit.selection.clear();
                     }
                     Drag::Box { start: press }
                 }
             };
+        }
+
+        if response.dragged_by(egui::PointerButton::Primary)
+            && let Some(p) = response.interact_pointer_pos()
+            && let Drag::Bend { sink, index } = &self.edit.drag
+        {
+            let (sink, index) = (sink.clone(), *index);
+            let now = self.view.snap(canvas, p);
+            if let Some(mut via) = self.doc.wire(&sink).and_then(|w| w.via.clone())
+                && let Some(corner) = via.get_mut(index)
+                && *corner != (now.x, now.y)
+            {
+                *corner = (now.x, now.y);
+                self.doc
+                    .set_wire_via(&sink, Some(via.into_iter().map(|(x, y)| GridPos::new(x, y)).collect()));
+            }
         }
 
         if response.dragged_by(egui::PointerButton::Primary)
@@ -559,8 +656,18 @@ impl EditorApp {
                         }
                     }
                 }
+                Drag::Bend { sink, .. } => self.set_status(format!("Drew the wire to {sink} by hand")),
                 Drag::Move { .. } | Drag::None => {}
             }
+        }
+
+        if response.double_clicked()
+            && let Some(p) = pointer
+            && let Hit::Corner(sink, i) = self.hit_test(canvas, p)
+        {
+            // Not a click as well: the wire stays selected.
+            self.remove_corner(&sink, i);
+            return;
         }
 
         if response.clicked()
@@ -577,7 +684,7 @@ impl EditorApp {
                         self.edit.selection = BTreeSet::from([name]);
                     }
                 }
-                Hit::Wire(sink) => {
+                Hit::Wire(sink) | Hit::Corner(sink, _) => {
                     self.edit.selection.clear();
                     self.edit.selected_wire = Some(sink);
                 }

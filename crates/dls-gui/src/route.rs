@@ -1,8 +1,10 @@
-//! Automatic wire drawing: each net is drawn as orthogonal branches from
-//! its driver pin to every other pin on it.
+//! Wire drawing: each net is drawn as branches from its driver pin to
+//! every other pin on it. A branch drawn by hand goes through its points;
+//! the rest are routed automatically, orthogonally, around parts and the
+//! wires already drawn.
 
 use dls_core::PinDir;
-use dls_format::CircuitFile;
+use dls_format::{CircuitFile, Corners};
 
 use crate::model::PinRef;
 use crate::symbol::{GridPos, Placed, Side};
@@ -14,6 +16,9 @@ pub struct Branch {
     pub sink: PinRef,
     /// Polyline from the root pin to the sink pin.
     pub points: Vec<GridPos>,
+    /// Drawn by hand, through points in the file.
+    pub drawn: bool,
+    pub corners: Corners,
 }
 
 /// How a whole net is drawn.
@@ -212,6 +217,9 @@ impl Search {
     fn add(&mut self, pts: &[GridPos], net: usize) {
         for seg in pts.windows(2) {
             let (a, b) = (seg[0], seg[1]);
+            if a.x != b.x && a.y != b.y {
+                continue; // a slanting run of a wire drawn by hand
+            }
             let (step, n) = if a.x == b.x {
                 (GridPos::new(0, (b.y - a.y).signum()), (b.y - a.y).abs())
             } else {
@@ -394,8 +402,8 @@ fn l_route(
 fn on_polyline(p: GridPos, pts: &[GridPos]) -> bool {
     pts.windows(2).any(|w| {
         let (a, b) = (w[0], w[1]);
-        (a.x == b.x && p.x == a.x && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y))
-            || (a.y == b.y && p.y == a.y && p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x))
+        let cross = (b.x - a.x) as i64 * (p.y - a.y) as i64 - (b.y - a.y) as i64 * (p.x - a.x) as i64;
+        cross == 0 && p.x >= a.x.min(b.x) && p.x <= a.x.max(b.x) && p.y >= a.y.min(b.y) && p.y <= a.y.max(b.y)
     })
 }
 
@@ -496,18 +504,42 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
         occupied.bodies.push((placed.pos, placed.pos + placed.symbol.size));
     }
     let mut search = Search::new(&occupied.bodies, ends.values().flatten().map(|e| e.pos));
+    // Root: the first driver (outputs before inputs), stable by name.
+    let root_of = |ends: &[End]| ends.iter().position(|e| e.driver).unwrap_or(0);
+    // Wires drawn by hand first, so the others go around them.
+    let mut drawn: BTreeMap<PinRef, Vec<GridPos>> = BTreeMap::new();
+    for (net_index, ends) in ends.values().enumerate() {
+        if ends.len() < 2 {
+            continue;
+        }
+        let root = &ends[root_of(ends)];
+        for e in ends.iter().filter(|e| e.pin != root.pin) {
+            let Some(via) = file.wires.get(&e.pin.to_string()).and_then(|w| w.via.as_ref()) else { continue };
+            let mut points = vec![root.pos];
+            points.extend(via.iter().map(|&(x, y)| GridPos::new(x, y)));
+            points.push(e.pos);
+            let points = simplify(points);
+            occupied.add(&points, net_index);
+            search.add(&points, net_index);
+            drawn.insert(e.pin.clone(), points);
+        }
+    }
     for (net_index, (net, mut ends)) in ends.into_iter().enumerate() {
         if ends.len() < 2 {
             continue;
         }
-        // Root: the first driver (outputs before inputs), stable by name.
-        let root_index = ends.iter().position(|e| e.driver).unwrap_or(0);
-        let root = ends.remove(root_index);
+        let root = ends.remove(root_of(&ends));
         // Branches of one net share their trunk column / detour row.
         let mut trunk: Option<i32> = None;
         let mut detour_row: Option<i32> = None;
         let mut branches = Vec::with_capacity(ends.len());
         for e in ends {
+            let wire = file.wires.get(&e.pin.to_string());
+            let corners = wire.map_or(Corners::Square, |w| w.corners);
+            if let Some(points) = drawn.remove(&e.pin) {
+                branches.push(Branch { points, sink: e.pin, drawn: true, corners });
+                continue;
+            }
             let a = root.pos + root.side.normal();
             let b = e.pos + e.side.normal();
             // Route under everything between the two pins, on free rows
@@ -564,7 +596,7 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
             };
             occupied.add(&points, net_index);
             search.add(&points, net_index);
-            branches.push(Branch { points, sink: e.pin });
+            branches.push(Branch { points, sink: e.pin, drawn: false, corners });
         }
         let junctions = junctions(&branches, root.pos);
         routes.push(NetRoute { net: net.to_string(), root: root.pin, branches, junctions });
@@ -706,6 +738,30 @@ mod tests {
             }
         }
         assert_eq!((p[0], *p.last().unwrap()), (g(10, 2), g(0, 2)));
+    }
+
+    #[test]
+    fn wires_drawn_by_hand_go_through_their_points() {
+        let text = r#"Circuit(format_version: 3, name: "w", nets: { "a": 1 }, parts: {
+            "sw": (kind: Input(width: 1), pins: { "out": "a" }, pos: (0, 0)),
+            "led": (kind: Led, pins: { "in": "a" }, pos: (20, 0)),
+            "led2": (kind: Led, pins: { "in": "a" }, pos: (20, 10)),
+        }, wires: { "led.in": (via: [(8, 6), (12, 6)], corners: Bevel) })"#;
+        let file = CircuitFile::from_ron(text).unwrap();
+        let routes = route_all(&file);
+        let branches = &routes[0].branches;
+        let drawn = branches.iter().find(|b| b.sink.part == "led").unwrap();
+        let root = branches[0].points[0];
+        assert_eq!(drawn.points, vec![root, g(8, 6), g(12, 6), drawn.points[3]]);
+        assert!(drawn.drawn);
+        assert_eq!(drawn.corners, Corners::Bevel);
+        let auto = branches.iter().find(|b| b.sink.part == "led2").unwrap();
+        assert!(!auto.drawn);
+        assert_eq!(auto.corners, Corners::Square);
+        // A point on a slanting run is on the wire.
+        assert!(on_polyline(g(10, 6), &drawn.points));
+        assert!(on_polyline(g(2, 3), &[g(0, 1), g(4, 5)]));
+        assert!(!on_polyline(g(2, 4), &[g(0, 1), g(4, 5)]));
     }
 
     #[test]
