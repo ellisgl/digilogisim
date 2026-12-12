@@ -141,7 +141,7 @@ The foundation. No GUI.
 - [x] WASM build of the simulator and editor
 - [x] Rewind / time travel (snapshots plus input replay)
 - [x] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
-  - A plugin crate built for WASM with its `wasm` feature is a module that the editor (File > Plugins) and `dls --plugin` load (`dls-plugin-host`); the LFSR example is a 99 KB module. Not yet: pass pins and editor-driven devices in a module.
+  - A plugin crate built for WASM with its `wasm` feature is a module that the editor (File > Plugins) and `dls --plugin` load (`dls-plugin-host`); the LFSR example is a 99 KB module.
 - [x] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
@@ -151,6 +151,9 @@ The foundation. No GUI.
 
 - [ ] Fix bugs found from GH issues.
 - [ ] Add suggestions from GH issues.
+- [ ] Pass pins (switch contacts) in plugins loaded as WASM modules
+- [ ] Devices the editor shows or drives (screens, keyboards, ...) in plugins loaded as WASM modules
+- [ ] Stop a plugin's part that never returns (a module that loops forever freezes the editor, as a part built in would)
 - [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
 - [ ] Tag and release as 0.7.0 - "Beta 2"
 
