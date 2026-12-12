@@ -8,6 +8,7 @@ pub mod app;
 pub mod audio;
 pub mod canvas;
 pub mod devices;
+pub mod export;
 pub mod model;
 pub mod panel;
 pub mod route;
