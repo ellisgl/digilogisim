@@ -379,11 +379,108 @@ pub fn symbol_of(entry: &PartEntry) -> Symbol {
     {
         return package_symbol(def, entry.rotation);
     }
+    if let Some((fields, merge)) = splitter(entry) {
+        if let Some(fan) = entry.fan {
+            return fan_symbol(entry, fields, merge, fan);
+        }
+        let mut s = symbol(&entry.kind, entry.rotation);
+        if entry.msb_first {
+            // The same places, the fields in the other order.
+            let bus = if merge { "out" } else { "in" };
+            let at: Vec<usize> = (0..s.pins.len()).filter(|&i| s.pins[i].name != bus).collect();
+            let offsets: Vec<GridPos> = at.iter().map(|&i| s.pins[i].offset).collect();
+            for (&i, &o) in at.iter().zip(offsets.iter().rev()) {
+                s.pins[i].offset = o;
+            }
+        }
+        return s;
+    }
     if let Some((_, bits)) = styled_switch(entry) {
         let w = (bits as i32 * SWITCH_CELL as i32 + 1).max(3);
         return symbol_sized(&entry.kind, entry.rotation, Some((w, 4)));
     }
     symbol(&entry.kind, entry.rotation)
+}
+
+/// A new part of `kind` as the editor places it: splitters and mergers
+/// as left-handed fans.
+pub fn new_entry(kind: PartKind) -> PartEntry {
+    let mut entry = PartEntry::new(kind);
+    if splitter(&entry).is_some() {
+        entry.fan = Some(dls_format::FanStyle::Left);
+    }
+    entry
+}
+
+/// A bus splitter's or merger's fields, low first, and true for a merger.
+pub fn splitter(entry: &PartEntry) -> Option<(&[u32], bool)> {
+    match &entry.kind {
+        PartKind::Split { fields } => Some((fields, false)),
+        PartKind::Merge { fields } => Some((fields, true)),
+        _ => None,
+    }
+}
+
+/// The bits each field of a splitter carries, low field first: "0",
+/// "1-3".
+pub fn field_ranges(fields: &[u32]) -> Vec<String> {
+    let mut low = 0;
+    fields
+        .iter()
+        .map(|&w| {
+            let r = if w <= 1 { low.to_string() } else { format!("{low}-{}", low + w - 1) };
+            low += w;
+            r
+        })
+        .collect()
+}
+
+/// Where a fan's bus pin and its fields go, facing east before rotation:
+/// the bus's y, and the y of each field, low field first. The fan is two
+/// units wide, its spine at x = 1, with a unit above and below for the
+/// labels.
+pub fn fan_layout(fan: dls_format::FanStyle, n: usize, msb_first: bool) -> (i32, Vec<i32>) {
+    use dls_format::FanStyle;
+    let n = n.max(1) as i32;
+    let (bus, first) = match fan {
+        FanStyle::Left => (1, 3),
+        FanStyle::Right => (2 * n + 1, 1),
+        FanStyle::Centered => (n, 1),
+    };
+    let ys = (0..n).map(|i| first + 2 * if msb_first { n - 1 - i } else { i }).collect();
+    (bus, ys)
+}
+
+/// A splitter or merger drawn as a fan.
+fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: dls_format::FanStyle) -> Symbol {
+    let specs = entry.kind.pin_specs().unwrap_or_default();
+    let (bus_y, ys) = fan_layout(fan, fields.len(), entry.msb_first);
+    let w = 2;
+    let h = ys.iter().copied().chain([bus_y]).max().unwrap_or(0) + 1;
+    let (bus_x, bus_side, field_x, field_side) =
+        if merge { (w, Side::Right, 0, Side::Left) } else { (0, Side::Left, w, Side::Right) };
+    let bus = if merge { "out" } else { "in" };
+    let quarters = ((entry.rotation / 90) % 4) as u8;
+    let mut next = ys.iter();
+    let pins = specs
+        .iter()
+        .map(|s| {
+            let (p, side) = if s.name == bus {
+                (GridPos::new(bus_x, bus_y), bus_side)
+            } else {
+                (GridPos::new(field_x, *next.next().unwrap_or(&0)), field_side)
+            };
+            PinGeom {
+                name: s.name.to_string(),
+                offset: rotate(p, w, h, quarters),
+                side: side.rotated(quarters),
+                dir: s.dir,
+                width: s.width,
+            }
+        })
+        .collect();
+    let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
+    Symbol { size, pins, quarters, package: Vec::new() }
 }
 
 /// The width of one styled switch, in grid units.
@@ -566,5 +663,33 @@ mod tests {
         let s = symbol(&PartKind::Or { inputs: 5, width: 1 }, 0);
         assert_eq!(s.size.y, 10);
         assert_eq!(s.pin("out").unwrap().offset.y, 5);
+    }
+
+    #[test]
+    fn a_splitter_fans_out_and_orders_its_fields() {
+        let pin = |s: &Symbol, n: &str| s.pins.iter().find(|p| p.name == n).unwrap().offset;
+        let mut e = new_entry(PartKind::Split { fields: vec![1, 3, 4] });
+        // Left-handed: the bus at the top, low field first below it.
+        let s = symbol_of(&e);
+        assert_eq!(s.size, GridPos::new(2, 8));
+        assert_eq!(pin(&s, "in"), GridPos::new(0, 1));
+        assert_eq!([pin(&s, "out0").y, pin(&s, "out1").y, pin(&s, "out2").y], [3, 5, 7]);
+        e.msb_first = true;
+        let s = symbol_of(&e);
+        assert_eq!([pin(&s, "out0").y, pin(&s, "out1").y, pin(&s, "out2").y], [7, 5, 3]);
+        // Right-handed merger: the bus at the bottom right, fields on the left.
+        let mut m = new_entry(PartKind::Merge { fields: vec![4, 4] });
+        m.fan = Some(dls_format::FanStyle::Right);
+        let s = symbol_of(&m);
+        assert_eq!(pin(&s, "out"), GridPos::new(2, 5));
+        assert_eq!([pin(&s, "in0"), pin(&s, "in1")], [GridPos::new(0, 1), GridPos::new(0, 3)]);
+        // A box keeps its pin places; the order swaps which field is where.
+        let mut b = PartEntry::new(PartKind::Split { fields: vec![2, 2] });
+        let before = symbol_of(&b);
+        b.msb_first = true;
+        let after = symbol_of(&b);
+        assert_eq!(pin(&after, "out0"), pin(&before, "out1"));
+        assert_eq!(pin(&after, "in"), pin(&before, "in"));
+        assert_eq!(field_ranges(&[1, 3, 4]), ["0", "1-3", "4-7"]);
     }
 }

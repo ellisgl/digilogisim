@@ -537,6 +537,38 @@ impl EditorApp {
                 }
             }
 
+            if matches!(entry.kind, PartKind::Split { .. } | PartKind::Merge { .. }) {
+                let label = ui.label("Look");
+                let mut fan = entry.fan;
+                egui::ComboBox::from_id_salt("splitter look")
+                    .selected_text(fan.map_or("Box", |f| f.name()))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut fan, None, "Box");
+                        for f in dls_format::FanStyle::ALL {
+                            ui.selectable_value(&mut fan, Some(f), f.name());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("A box, or a fan of wires with the bus at the top, bottom or middle");
+                ui.end_row();
+                let label = ui.label("Bit order");
+                let mut msb_first = entry.msb_first;
+                egui::ComboBox::from_id_salt("splitter order")
+                    .selected_text(if msb_first { "High bits first" } else { "Low bits first" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut msb_first, false, "Low bits first");
+                        ui.selectable_value(&mut msb_first, true, "High bits first");
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("Which field comes first, at the top");
+                ui.end_row();
+                if fan != entry.fan || msb_first != entry.msb_first {
+                    self.doc.set_fan(&name, fan, msb_first);
+                }
+            }
+
             if matches!(entry.kind, PartKind::Led) {
                 let label = ui.label("Color");
                 let mut color = entry.color.clone();

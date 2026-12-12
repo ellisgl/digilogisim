@@ -10,7 +10,7 @@ use super::EditorApp;
 use crate::canvas::View;
 use crate::model::PinRef;
 use crate::route::distance_to_segment;
-use crate::symbol::{GridPos, Placed, symbol};
+use crate::symbol::{GridPos, Placed, new_entry, symbol_of};
 
 pub(super) const SHORTCUT_UNDO: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
 pub(super) const SHORTCUT_REDO: KeyboardShortcut =
@@ -461,7 +461,7 @@ impl EditorApp {
     /// Places the part being placed with its top-left at `at`.
     fn place_at(&mut self, at: GridPos, keep_placing: bool) {
         let Some(kind) = self.edit.placing.clone() else { return };
-        let size = symbol(&kind, 0).size;
+        let size = symbol_of(&new_entry(kind.clone())).size;
         let pos = GridPos::new(at.x - size.x / 2, at.y - size.y / 2);
         let name = self.doc.add_part(kind, pos);
         self.edit.selection = BTreeSet::from([name.clone()]);
@@ -614,7 +614,7 @@ impl EditorApp {
             _ => {}
         }
         if let (Some(kind), Some(at)) = (&self.edit.placing, self.edit.pointer_grid) {
-            let size = symbol(kind, 0).size;
+            let size = symbol_of(&new_entry(kind.clone())).size;
             let min = GridPos::new(at.x - size.x / 2, at.y - size.y / 2);
             let r = Rect::from_two_pos(
                 self.view.grid_to_screen(canvas, min),

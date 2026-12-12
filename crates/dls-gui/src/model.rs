@@ -262,7 +262,7 @@ impl Document {
             _ => kind_prefix(&kind).to_string(),
         };
         let name = Self::unique_name(&self.file.parts, &prefix);
-        let mut entry = PartEntry::new(kind);
+        let mut entry = crate::symbol::new_entry(kind);
         entry.pos = Some((pos.x, pos.y));
         self.file.parts.insert(name.clone(), entry);
         self.changed();
@@ -349,6 +349,24 @@ impl Document {
         self.checkpoint();
         let e = self.file.parts.get_mut(name).unwrap();
         e.rotation = (e.rotation + 90) % 360;
+        let after = symbol_of(e).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
+    /// Draws a splitter or merger as a `fan` (a box when `None`), with its
+    /// highest field first if `msb_first`, keeping its center.
+    pub fn set_fan(&mut self, name: &str, fan: Option<dls_format::FanStyle>, msb_first: bool) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.fan == fan && e.msb_first == msb_first {
+            return;
+        }
+        let before = symbol_of(e).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.fan = fan;
+        e.msb_first = msb_first;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));

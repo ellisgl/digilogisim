@@ -413,43 +413,45 @@ impl Scene<'_> {
             kind,
             PartKind::Nand { .. } | PartKind::Nor { .. } | PartKind::Xnor { .. } | PartKind::Not { .. }
         );
-        let body_right = if inverted { w - 0.5 } else { w };
-        match kind {
-            PartKind::And { .. } | PartKind::Nand { .. } => {
-                let pts = and_outline(body_right, h);
-                self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
-            }
-            PartKind::Or { .. } | PartKind::Nor { .. } | PartKind::Xor { .. } | PartKind::Xnor { .. } => {
-                let pts = or_outline(body_right, h);
-                self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
-                if matches!(kind, PartKind::Xor { .. } | PartKind::Xnor { .. }) {
-                    let ctrl_x = h * 0.08 + body_right * 0.12 - 0.4;
-                    let back: Vec<Pos2> = quad_curve((-0.4, h), (ctrl_x, h / 2.0), (-0.4, 0.0))
-                        .into_iter()
-                        .map(|(x, y)| local.to_screen(x, y))
-                        .collect();
-                    painter.add(Shape::line(back, stroke));
+        if !self.draw_fan(painter, name, &local, stroke) {
+            let body_right = if inverted { w - 0.5 } else { w };
+            match kind {
+                PartKind::And { .. } | PartKind::Nand { .. } => {
+                    let pts = and_outline(body_right, h);
+                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+                }
+                PartKind::Or { .. } | PartKind::Nor { .. } | PartKind::Xor { .. } | PartKind::Xnor { .. } => {
+                    let pts = or_outline(body_right, h);
+                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+                    if matches!(kind, PartKind::Xor { .. } | PartKind::Xnor { .. }) {
+                        let ctrl_x = h * 0.08 + body_right * 0.12 - 0.4;
+                        let back: Vec<Pos2> = quad_curve((-0.4, h), (ctrl_x, h / 2.0), (-0.4, 0.0))
+                            .into_iter()
+                            .map(|(x, y)| local.to_screen(x, y))
+                            .collect();
+                        painter.add(Shape::line(back, stroke));
+                    }
+                }
+                PartKind::Tunnel { .. } => {
+                    // A tag pointing at its pin.
+                    let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
+                    self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+                }
+                PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
+                    let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
+                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
+                }
+                _ => {
+                    let pts = vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
+                    self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
                 }
             }
-            PartKind::Tunnel { .. } => {
-                // A tag pointing at its pin.
-                let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
-                self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+            if inverted {
+                let c = local.to_screen(w - 0.25, h / 2.0);
+                painter.circle(c, self.px(0.25), p.body_fill, stroke);
             }
-            PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
-                let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
-                self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
-            }
-            _ => {
-                let pts = vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
-                self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
-            }
+            self.draw_part_face(painter, name, placed, kind, &local, stroke);
         }
-        if inverted {
-            let c = local.to_screen(w - 0.25, h / 2.0);
-            painter.circle(c, self.px(0.25), p.body_fill, stroke);
-        }
-        self.draw_part_face(painter, name, placed, kind, &local, stroke);
         // On the schematic, pins and the part's name above it (a panel
         // puts its label below).
         if !self.panel {
@@ -976,6 +978,53 @@ impl Scene<'_> {
         }
     }
 
+    /// A splitter or merger drawn as a fan: its spine, a wire to each
+    /// field labelled with its bits, and one to the bus. False for any
+    /// other part.
+    fn draw_fan(&self, painter: &egui::Painter, name: &str, local: &LocalFrame, stroke: Stroke) -> bool {
+        let Some(entry) = self.doc.file().parts.get(name) else { return false };
+        let (Some(fan), Some((fields, merge))) = (entry.fan, crate::symbol::splitter(entry)) else {
+            return false;
+        };
+        let (bus, ys) = crate::symbol::fan_layout(fan, fields.len(), entry.msb_first);
+        let (bus_x, field_x) = if merge { (2.0, 0.0) } else { (0.0, 2.0) };
+        let line = |a: (f32, f32), b: (f32, f32), s: Stroke| {
+            painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], s);
+        };
+        let thick = Stroke::new(stroke.width * 2.0, stroke.color);
+        // The bus meets the spine on a diagonal, or straight when centered.
+        let bus = bus as f32;
+        let corner = match fan {
+            dls_format::FanStyle::Left => bus + 1.0,
+            dls_format::FanStyle::Right => bus - 1.0,
+            dls_format::FanStyle::Centered => bus,
+        };
+        line((bus_x, bus), (1.0, corner), thick);
+        let lo = ys.iter().map(|&y| y as f32).fold(corner, f32::min);
+        let hi = ys.iter().map(|&y| y as f32).fold(corner, f32::max);
+        line((1.0, lo), (1.0, hi), thick);
+        let show = self.view.scale >= 10.0;
+        for (&y, range) in ys.iter().zip(crate::symbol::field_ranges(fields)) {
+            let y = y as f32;
+            line((1.0, y), (field_x, y), stroke);
+            if show {
+                // Beside the wire, on its upper side before rotation.
+                let mid = (1.0 + field_x) / 2.0;
+                let at = local.to_screen(mid, y - 0.1);
+                let up = local.to_screen(mid, y - 1.0) - local.to_screen(mid, y);
+                let align = if up.y.abs() >= up.x.abs() {
+                    if up.y < 0.0 { Align2::CENTER_BOTTOM } else { Align2::CENTER_TOP }
+                } else if up.x < 0.0 {
+                    Align2::RIGHT_CENTER
+                } else {
+                    Align2::LEFT_CENTER
+                };
+                self.label(painter, at, &range, align, 0.5, self.palette.text.gamma_multiply(0.8));
+            }
+        }
+        true
+    }
+
     fn draw_pins(&self, painter: &egui::Painter, name: &str, placed: &Placed) {
         let p = &self.palette;
         let entry = &self.doc.file().parts[name];
@@ -992,7 +1041,8 @@ impl Scene<'_> {
                 painter.circle_stroke(at, r, Stroke::new(1.0, p.body_stroke));
             }
             // Pin labels on box parts, when zoomed in enough to read.
-            if has_pin_labels(&entry.kind) && self.view.scale >= 10.0 && pin.name != "clk" {
+            let fan = entry.fan.is_some() && crate::symbol::splitter(entry).is_some();
+            if has_pin_labels(&entry.kind) && !fan && self.view.scale >= 10.0 && pin.name != "clk" {
                 let inward = -vec2(pin.side.normal().x as f32, pin.side.normal().y as f32);
                 let align = match pin.side {
                     Side::Left => Align2::LEFT_CENTER,

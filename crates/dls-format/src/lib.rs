@@ -220,6 +220,36 @@ pub struct PartEntry {
     /// Where the editor writes the part's name. Left out, above it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<LabelPlace>,
+    /// How a bus splitter or merger looks: a fan of wires from a spine,
+    /// as in Logisim-Evolution. Left out, a box. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fan: Option<FanStyle>,
+    /// Puts a splitter's or merger's highest field first (at the top)
+    /// instead of its lowest. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub msb_first: bool,
+}
+
+/// Where a splitter's bus joins its spine, facing east: at the top, the
+/// fields fanning out below (left-handed); at the bottom (right-handed);
+/// or in the middle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FanStyle {
+    Left,
+    Right,
+    Centered,
+}
+
+impl FanStyle {
+    pub const ALL: [FanStyle; 3] = [FanStyle::Left, FanStyle::Right, FanStyle::Centered];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            FanStyle::Left => "Left-handed",
+            FanStyle::Right => "Right-handed",
+            FanStyle::Centered => "Centered",
+        }
+    }
 }
 
 /// Where the editor writes a part's name on the schematic.
@@ -301,6 +331,8 @@ impl PartEntry {
             style: None,
             color: None,
             label: None,
+            fan: None,
+            msb_first: false,
         }
     }
 }

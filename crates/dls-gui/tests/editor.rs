@@ -820,3 +820,22 @@ fn a_part_name_moves_below_it() {
     let part = h.state().document().part(&name).unwrap();
     assert_eq!(part.label, Some(dls_format::LabelPlace::Below));
 }
+
+#[test]
+fn a_splitter_picks_its_look_and_bit_order() {
+    let mut h = harness();
+    place(&mut h, "Splitter", 10, 10);
+    let name = h.state().selection().next().unwrap().to_string();
+    assert_eq!(h.state().document().part(&name).unwrap().fan, Some(dls_format::FanStyle::Left));
+    h.get_by_label("Look").click();
+    h.run();
+    h.get_by_label("Centered").click();
+    h.run();
+    h.get_by_label("Bit order").click();
+    h.run();
+    h.get_by_label("High bits first").click();
+    h.run();
+    let part = h.state().document().part(&name).unwrap();
+    assert_eq!(part.fan, Some(dls_format::FanStyle::Centered));
+    assert!(part.msb_first);
+}
