@@ -474,6 +474,26 @@ impl EditorApp {
             return;
         }
         self.session.running = !self.session.running;
+        if self.session.running {
+            // A running circuit cannot be edited.
+            self.edit.placing = None;
+            self.edit.drag = Default::default();
+        }
+    }
+
+    /// The tool the canvas uses: the Interact tool while the simulation
+    /// runs, as a running circuit cannot be edited.
+    pub(super) fn tool(&self) -> Tool {
+        if self.session.running { Tool::Interact } else { self.session.tool }
+    }
+
+    /// True if the circuit may be edited; false, saying why, while the
+    /// simulation runs.
+    pub(super) fn can_edit(&mut self) -> bool {
+        if self.session.running {
+            self.set_status("Pause the simulation (Space) to edit the circuit");
+        }
+        !self.session.running
     }
 
     pub(super) fn step_simulation(&mut self) {
@@ -596,6 +616,7 @@ impl EditorApp {
         }
         if edit {
             self.session.tool = Tool::Edit;
+            self.can_edit();
         }
         if interact {
             self.session.tool = Tool::Interact;
@@ -605,10 +626,22 @@ impl EditorApp {
     /// Run controls under the menu bar.
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let tool = &mut self.session.tool;
-            ui.selectable_value(tool, Tool::Edit, "Edit").on_hover_text("Select, move and wire parts (E)");
-            ui.selectable_value(tool, Tool::Interact, "Interact")
-                .on_hover_text("Flip switches and press buttons (I)");
+            let (tool, running) = (self.tool(), self.session.running);
+            if ui
+                .add_enabled(!running, egui::Button::selectable(tool == Tool::Edit, "Edit"))
+                .on_hover_text("Select, move and wire parts (E)")
+                .on_disabled_hover_text("Pause the simulation (Space) to edit the circuit")
+                .clicked()
+            {
+                self.session.tool = Tool::Edit;
+            }
+            if ui
+                .add(egui::Button::selectable(tool == Tool::Interact, "Interact"))
+                .on_hover_text("Flip switches and press buttons (I)")
+                .clicked()
+            {
+                self.session.tool = Tool::Interact;
+            }
             ui.separator();
             if ui.selectable_label(!self.panel, "Schematic").on_hover_text("Show the circuit (P)").clicked()
                 && self.panel
@@ -700,8 +733,13 @@ impl EditorApp {
         ui.checkbox(&mut self.session.sound, "Sound")
             .on_hover_text("Play the circuit's speakers and MIDI instruments");
         ui.separator();
-        ui.radio_value(&mut self.session.tool, Tool::Edit, "Edit tool (E)");
-        ui.radio_value(&mut self.session.tool, Tool::Interact, "Interact tool (I)");
+        let (tool, running) = (self.tool(), self.session.running);
+        if ui.add_enabled(!running, egui::RadioButton::new(tool == Tool::Edit, "Edit tool (E)")).clicked() {
+            self.session.tool = Tool::Edit;
+        }
+        if ui.radio(tool == Tool::Interact, "Interact tool (I)").clicked() {
+            self.session.tool = Tool::Interact;
+        }
     }
 }
 

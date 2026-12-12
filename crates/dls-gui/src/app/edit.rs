@@ -456,6 +456,9 @@ impl EditorApp {
     /// Places the part being placed with its top-left at `at`.
     fn place_at(&mut self, at: GridPos, keep_placing: bool) {
         let Some(kind) = self.edit.placing.clone() else { return };
+        if !self.can_edit() {
+            return;
+        }
         let size = symbol_of(&new_entry(kind.clone())).size;
         let pos = GridPos::new(at.x - size.x / 2, at.y - size.y / 2);
         let name = self.doc.add_part(kind, pos);
@@ -681,7 +684,7 @@ impl EditorApp {
         if next || prev {
             self.cycle_selection(next);
         }
-        if arrows != GridPos::default() && !self.edit.selection.is_empty() {
+        if arrows != GridPos::default() && !self.edit.selection.is_empty() && self.can_edit() {
             let step = if big { 5 } else { 1 };
             self.doc.checkpoint();
             let selection = self.edit.selection.clone();
@@ -719,6 +722,10 @@ impl EditorApp {
     }
 
     pub(super) fn delete_selection(&mut self) {
+        let nothing = self.edit.selection.is_empty() && self.edit.selected_wire.is_none();
+        if nothing || !self.can_edit() {
+            return;
+        }
         if let Some(sink) = self.edit.selected_wire.take() {
             self.doc.disconnect(&sink);
             self.set_status(format!("Disconnected {sink}"));
@@ -735,13 +742,16 @@ impl EditorApp {
     }
 
     pub(super) fn rotate_selection(&mut self) {
+        if self.edit.selection.is_empty() || !self.can_edit() {
+            return;
+        }
         for name in self.edit.selection.clone() {
             self.doc.rotate(&name);
         }
     }
 
     pub(super) fn undo(&mut self) {
-        if self.doc.undo() {
+        if self.doc.can_undo() && self.can_edit() && self.doc.undo() {
             self.edit.selection.retain(|n| self.doc.part(n).is_some());
             self.edit.selected_wire = None;
             self.set_status("Undone");
@@ -749,7 +759,7 @@ impl EditorApp {
     }
 
     pub(super) fn redo(&mut self) {
-        if self.doc.redo() {
+        if self.doc.can_redo() && self.can_edit() && self.doc.redo() {
             self.edit.selection.retain(|n| self.doc.part(n).is_some());
             self.edit.selected_wire = None;
             self.set_status("Redone");
@@ -769,7 +779,7 @@ impl EditorApp {
     }
 
     pub(super) fn cut(&mut self, ctx: &egui::Context) {
-        if self.copy(ctx) {
+        if !self.edit.selection.is_empty() && self.can_edit() && self.copy(ctx) {
             let selection = std::mem::take(&mut self.edit.selection);
             self.doc.delete_parts(&selection);
         }
@@ -777,6 +787,9 @@ impl EditorApp {
 
     pub(super) fn paste(&mut self) {
         let Some(frag) = self.edit.clipboard.clone() else { return };
+        if !self.can_edit() {
+            return;
+        }
         let added = self.doc.paste(&frag, GridPos::new(2, 2));
         self.set_status(format!("Pasted {} part(s)", added.len()));
         self.edit.selection = added;
@@ -833,35 +846,53 @@ impl EditorApp {
     pub(super) fn edit_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let has_selection = !self.edit.selection.is_empty();
+        // A running circuit cannot be edited.
+        let editable = !self.session.running;
+        if !editable {
+            ui.weak("Pause the simulation to edit");
+            ui.separator();
+        }
         let sc = |s: &KeyboardShortcut| ctx.format_shortcut(s);
         if ui
-            .add_enabled(self.doc.can_undo(), egui::Button::new("Undo").shortcut_text(sc(&SHORTCUT_UNDO)))
+            .add_enabled(
+                editable && self.doc.can_undo(),
+                egui::Button::new("Undo").shortcut_text(sc(&SHORTCUT_UNDO)),
+            )
             .clicked()
         {
             self.undo();
         }
         if ui
-            .add_enabled(self.doc.can_redo(), egui::Button::new("Redo").shortcut_text(sc(&SHORTCUT_REDO)))
+            .add_enabled(
+                editable && self.doc.can_redo(),
+                egui::Button::new("Redo").shortcut_text(sc(&SHORTCUT_REDO)),
+            )
             .clicked()
         {
             self.redo();
         }
         ui.separator();
-        if ui.add_enabled(has_selection, egui::Button::new("Cut").shortcut_text("Ctrl+X")).clicked() {
+        if ui
+            .add_enabled(editable && has_selection, egui::Button::new("Cut").shortcut_text("Ctrl+X"))
+            .clicked()
+        {
             self.cut(&ctx);
         }
         if ui.add_enabled(has_selection, egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
             self.copy(&ctx);
         }
         if ui
-            .add_enabled(self.edit.clipboard.is_some(), egui::Button::new("Paste").shortcut_text("Ctrl+V"))
+            .add_enabled(
+                editable && self.edit.clipboard.is_some(),
+                egui::Button::new("Paste").shortcut_text("Ctrl+V"),
+            )
             .clicked()
         {
             self.paste();
         }
         if ui
             .add_enabled(
-                has_selection || self.edit.selected_wire.is_some(),
+                editable && (has_selection || self.edit.selected_wire.is_some()),
                 egui::Button::new("Delete").shortcut_text("Del"),
             )
             .clicked()
@@ -869,7 +900,8 @@ impl EditorApp {
             self.delete_selection();
         }
         ui.separator();
-        if ui.add_enabled(has_selection, egui::Button::new("Rotate").shortcut_text("R")).clicked() {
+        if ui.add_enabled(editable && has_selection, egui::Button::new("Rotate").shortcut_text("R")).clicked()
+        {
             self.rotate_selection();
         }
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {

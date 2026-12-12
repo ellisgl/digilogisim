@@ -198,7 +198,7 @@ The editor (`dls-gui`) edits the same `CircuitFile` that the CLI runs; there is 
 * **Wires are connections, not drawings.** Dragging from one pin to another joins them in a net (merging nets if needed, and refusing mismatched widths). The file stores only nets and pin mappings, plus part `pos` / `rotation`. Wire paths are routed automatically every time the circuit changes: orthogonal, one trunk per net, avoiding part bodies and other nets where it can, and routing feedback wires underneath. Manual waypoints are planned.
 * **Undo** keeps whole snapshots of the file (up to 200). Edits are small and files are small, so this is simpler and safer than command objects.
 * **Simulation in the editor** builds a `Simulator` from the document and rebuilds it after every edit, starting again at time 0 but keeping switch settings. Each frame advances simulated time by the chosen speed (simulated time per real second), within a wall-clock budget, so a busy circuit slows down rather than freezing the UI.
-* **Tools**: the Edit tool selects, moves and wires; the Interact tool flips switches and holds buttons. Most actions also have keys (F1 lists them).
+* **Tools**: the Edit tool selects, moves and wires; the Interact tool flips switches and holds buttons. Most actions also have keys (F1 lists them). While the simulation runs, the circuit cannot be edited: the canvas takes the Interact tool, and the palette, the properties and the edit commands wait until it is paused.
 * **Testing**: UI tests drive the real app through simulated mouse and keyboard input with `egui_kittest`, no window or GPU needed. An ignored test renders screenshots for visual review.
 
 ## File format

@@ -250,6 +250,51 @@ fn interact_tool_flips_a_switch() {
     assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["switch1"]);
 }
 
+/// While the simulation runs, the circuit cannot be edited: the canvas
+/// works its switches, and edits wait until it is paused.
+#[test]
+fn a_running_circuit_cannot_be_edited() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 10);
+    place(&mut h, "LED", 14, 10);
+    let (from, to) = (screen(&h, 6, 10), screen(&h, 13, 10));
+    drag(&mut h, from, to);
+    let net = h.state().document().net_of(&PinRef::new("led1", "in")).unwrap().to_string();
+    let led = |h: &Harness<'_, EditorApp>| h.state().net_value(&net).and_then(|v| v.to_u64());
+    let revision = h.state().document().revision();
+    h.get_by_label("Run").click();
+    h.step();
+    // In the Edit tool, a click on the switch flips it.
+    let sw = screen(&h, 4, 10);
+    press(&mut h, sw, true);
+    press(&mut h, sw, false);
+    assert_eq!(led(&h), Some(1));
+    // Dragging the LED (still selected), deleting, rotating, moving and
+    // undoing change nothing.
+    let at = screen(&h, 14, 10);
+    press(&mut h, at, true);
+    for i in 1..=8 {
+        h.event(Event::PointerMoved(at + eframe::egui::vec2(8.0 * i as f32, 0.0)));
+        h.step();
+    }
+    press(&mut h, at + eframe::egui::vec2(64.0, 0.0), false);
+    for key in [Key::Delete, Key::R, Key::ArrowRight] {
+        h.key_press(key);
+        h.step();
+    }
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.step();
+    assert_eq!(h.state().document().revision(), revision, "the circuit is unchanged");
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["led1"]);
+    assert!(h.query_all_by_label_contains("to edit the circuit").next().is_some(), "says why");
+    // Paused, it edits again.
+    h.get_by_label("Pause").click();
+    h.run();
+    h.key_press(Key::Delete);
+    h.run();
+    assert!(h.state().document().part("led1").is_none());
+}
+
 #[test]
 fn ui_scale_from_the_keyboard() {
     let mut h = harness();
@@ -271,7 +316,7 @@ fn shortcuts_window() {
     h.key_press(Key::F1);
     h.run();
     h.get_by_label("Keyboard shortcuts");
-    assert!(h.query_by_label("Run / pause").is_some());
+    assert!(h.query_by_label_contains("Run / pause").is_some());
 }
 
 /// Drags a wire between two pins, found from the document.

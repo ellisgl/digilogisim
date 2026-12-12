@@ -74,6 +74,8 @@ impl EditorApp {
         }
         self.sync_tests();
         let palette = self.theme.palette();
+        // A running circuit cannot be edited, its tests included.
+        let editable = !self.session.running;
         let mut open = true;
         let mut action = None;
         let at = self.canvas_rect.left_top() + egui::vec2(16.0, 16.0);
@@ -85,13 +87,13 @@ impl EditorApp {
                         action = Some(Action::RunAll);
                     }
                     if ui
-                        .button("Record truth table")
+                        .add_enabled(editable, egui::Button::new("Record truth table"))
                         .on_hover_text("A table of what the circuit does now")
                         .clicked()
                     {
                         action = Some(Action::Record);
                     }
-                    if ui.button("New script").clicked() {
+                    if ui.add_enabled(editable, egui::Button::new("New script")).clicked() {
                         action = Some(Action::NewScript);
                     }
                 });
@@ -134,10 +136,10 @@ impl EditorApp {
                                 action = Some(Action::Run(i));
                             }
                             let edited = self.tests.texts[i] != self.tests.synced[i].to_ron();
-                            if ui.add_enabled(edited, egui::Button::new("Apply")).clicked() {
+                            if ui.add_enabled(editable && edited, egui::Button::new("Apply")).clicked() {
                                 action = Some(Action::Apply(i));
                             }
-                            if ui.button("Delete").clicked() {
+                            if ui.add_enabled(editable, egui::Button::new("Delete")).clicked() {
                                 action = Some(Action::Delete(i));
                             }
                         });
@@ -146,6 +148,11 @@ impl EditorApp {
             },
         );
         self.tests.open = open;
+        let edits =
+            matches!(action, Some(Action::Record | Action::NewScript | Action::Apply(_) | Action::Delete(_)));
+        if edits && !self.can_edit() {
+            return;
+        }
         match action {
             None => {}
             Some(Action::RunAll) => self.run_tests(),

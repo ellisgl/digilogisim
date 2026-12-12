@@ -271,6 +271,16 @@ impl EditorApp {
     /// one is selected.
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Properties");
+        // A running circuit cannot be edited.
+        let editable = !self.session.running;
+        if !editable && !self.edit.selection.is_empty() {
+            ui.weak("Pause the simulation (Space) to edit.");
+        }
+        ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
+    }
+
+    /// The selected part's properties.
+    fn part_properties(&mut self, ui: &mut egui::Ui) {
         let name = match self.edit.selection.len() {
             1 => self.edit.selection.iter().next().cloned().unwrap(),
             0 => {

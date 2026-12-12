@@ -516,7 +516,7 @@ impl EditorApp {
             }
         }
 
-        match self.session.tool {
+        match self.tool() {
             Tool::Edit => self.canvas_input(ui, &response, canvas),
             Tool::Interact => self.interact_input(ui, &response, canvas),
         }
@@ -616,10 +616,11 @@ impl EditorApp {
                 .show(ui, |ui| self.waves_panel(ui));
         }
         if !self.panel {
-            egui::Panel::left("palette")
-                .resizable(true)
-                .default_size(130.0)
-                .show(ui, |ui| self.palette_panel(ui));
+            egui::Panel::left("palette").resizable(true).default_size(130.0).show(ui, |ui| {
+                // A running circuit cannot be edited.
+                let editable = !self.session.running;
+                ui.add_enabled_ui(editable, |ui| self.palette_panel(ui));
+            });
         }
         egui::Panel::right("properties")
             .resizable(true)
@@ -661,7 +662,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
     (
         "Simulation",
         &[
-            ("Space", "Run / pause"),
+            ("Space", "Run / pause (a running circuit cannot be edited)"),
             (".", "Step to the next event"),
             (",", "Run to the next rising clock edge"),
             ("T", "Flip the selected switches"),
