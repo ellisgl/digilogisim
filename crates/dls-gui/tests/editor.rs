@@ -310,6 +310,25 @@ fn an_spdt_button_is_thrown_while_held() {
     assert_eq!(thrown(&h), Some(1));
 }
 
+/// Y mirrors a switch with contacts, and undo puts it back; a part
+/// without contacts is not mirrored.
+#[test]
+fn mirror_a_switch_with_contacts() {
+    let mut h = harness();
+    let mirrored = |h: &Harness<'_, EditorApp>, part: &str| h.state().document().part(part).unwrap().mirror;
+    place(&mut h, "SPDT switch", 10, 10);
+    h.key_press(Key::Y);
+    h.run();
+    assert!(mirrored(&h, "spdt1"));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert!(!mirrored(&h, "spdt1"));
+    place(&mut h, "AND", 20, 10);
+    h.key_press(Key::Y);
+    h.run();
+    assert!(!mirrored(&h, "and1"));
+}
+
 /// While the simulation runs, the circuit cannot be edited: the canvas
 /// works its switches, and edits wait until it is paused.
 #[test]

@@ -669,6 +669,20 @@ impl EditorApp {
             });
             ui.end_row();
 
+            if crate::symbol::mirrorable(&entry.kind) {
+                let label = ui.label("Mirror");
+                let mut mirror = entry.mirror;
+                let changed = ui
+                    .checkbox(&mut mirror, "Mirrored")
+                    .labelled_by(label.id)
+                    .on_hover_text("Mirrored left to right, about its own vertical axis (Y)")
+                    .changed();
+                ui.end_row();
+                if changed {
+                    self.doc.mirror(&name);
+                }
+            }
+
             let label = ui.label("Panel");
             let mut on = self.doc.on_panel(&name);
             let changed = ui

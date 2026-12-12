@@ -29,7 +29,7 @@
 //! * 2: adds `pos` and `rotation`. Version 1 files load unchanged.
 //! * 3: `Button` takes fields (`Button(active_low: true)`). A bare `Button`,
 //!   as earlier versions wrote it, still reads as `Button()`. `Throw` takes
-//!   `momentary`.
+//!   `momentary`, and parts take `mirror`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -207,6 +207,10 @@ pub struct PartEntry {
     /// Clockwise rotation in degrees: 0, 90, 180 or 270.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rotation: u16,
+    /// Mirrored left to right, about its own vertical axis, before it is
+    /// rotated. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mirror: bool,
     /// Draw a chip as its package, pins in datasheet order, instead of
     /// as a block with inputs on the left. A chip with buses is then wired
     /// a pin per bit (`d3`, bit 3 of `d`).
@@ -331,6 +335,7 @@ impl PartEntry {
             delay_mode: None,
             pos: None,
             rotation: 0,
+            mirror: false,
             package: false,
             style: None,
             color: None,

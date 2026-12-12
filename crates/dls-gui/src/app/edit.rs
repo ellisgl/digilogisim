@@ -643,7 +643,7 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (esc, enter, delete, rotate, fit, next, prev, arrows, big, panel) = ctx.input(|i| {
+        let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel) = ctx.input(|i| {
             let plain = i.modifiers.is_none() || i.modifiers.shift_only();
             let d = |k| i.key_pressed(k) && plain;
             (
@@ -651,6 +651,7 @@ impl EditorApp {
                 i.key_pressed(Key::Enter),
                 i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace),
                 d(Key::R),
+                d(Key::Y),
                 d(Key::F),
                 d(Key::CloseBracket),
                 d(Key::OpenBracket),
@@ -682,6 +683,9 @@ impl EditorApp {
         }
         if rotate {
             self.rotate_selection();
+        }
+        if mirror {
+            self.mirror_selection();
         }
         if fit {
             self.fit_pending = true;
@@ -752,6 +756,30 @@ impl EditorApp {
         }
         for name in self.edit.selection.clone() {
             self.doc.rotate(&name);
+        }
+    }
+
+    /// Mirrors the selected switches and buttons with contacts about their
+    /// own vertical axes.
+    pub(super) fn mirror_selection(&mut self) {
+        let names: Vec<String> = self
+            .edit
+            .selection
+            .iter()
+            .filter(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)))
+            .cloned()
+            .collect();
+        if names.is_empty() {
+            if !self.edit.selection.is_empty() {
+                self.set_status("Only switches and buttons with contacts can be mirrored");
+            }
+            return;
+        }
+        if !self.can_edit() {
+            return;
+        }
+        for name in names {
+            self.doc.mirror(&name);
         }
     }
 
@@ -908,6 +936,18 @@ impl EditorApp {
         if ui.add_enabled(editable && has_selection, egui::Button::new("Rotate").shortcut_text("R")).clicked()
         {
             self.rotate_selection();
+        }
+        let mirrorable = self
+            .edit
+            .selection
+            .iter()
+            .any(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)));
+        if ui
+            .add_enabled(editable && mirrorable, egui::Button::new("Mirror").shortcut_text("Y"))
+            .on_hover_text("Mirror the selected switches with contacts left to right")
+            .clicked()
+        {
+            self.mirror_selection();
         }
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();

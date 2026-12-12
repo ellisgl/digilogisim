@@ -659,6 +659,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("[ / ]", "Select the previous / next part"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
+            ("Y", "Mirror the selected switches with contacts about their Y axis"),
             ("Delete", "Delete the selection or the selected wire"),
             ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"),
             ("Ctrl+X / C / V", "Cut / copy / paste"),

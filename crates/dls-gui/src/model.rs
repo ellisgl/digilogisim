@@ -344,6 +344,17 @@ impl Document {
         self.changed();
     }
 
+    /// Mirrors a part left to right, about its own vertical axis.
+    pub fn mirror(&mut self, name: &str) {
+        if !self.file.parts.contains_key(name) {
+            return;
+        }
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.mirror = !e.mirror;
+        self.changed();
+    }
+
     /// Rotates a part 90 degrees clockwise about its center.
     pub fn rotate(&mut self, name: &str) {
         let Some(e) = self.file.parts.get(name) else { return };

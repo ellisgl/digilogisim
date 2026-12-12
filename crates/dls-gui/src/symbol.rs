@@ -100,6 +100,8 @@ pub struct Symbol {
     pub pins: Vec<PinGeom>,
     /// Clockwise quarter turns.
     pub quarters: u8,
+    /// Mirrored left to right before it is turned.
+    pub mirrored: bool,
     /// For a chip drawn as its package: every package pin, including the
     /// supply pins that are not simulated. Empty otherwise.
     pub package: Vec<PackagePin>,
@@ -367,12 +369,57 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
         })
         .collect();
     let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
-    Symbol { size, pins, quarters, package: Vec::new() }
+    Symbol { size, pins, quarters, mirrored: false, package: Vec::new() }
 }
 
 /// The geometry of a placed part: [`symbol`], or the package of a chip
-/// set to be drawn as one.
+/// set to be drawn as one; mirrored if the part is.
 pub fn symbol_of(entry: &PartEntry) -> Symbol {
+    let mut s = unmirrored_symbol(entry);
+    if entry.mirror {
+        mirror(&mut s);
+    }
+    s
+}
+
+/// True for a part the editor mirrors: a switch or button with contacts,
+/// whose common pins may face either way.
+pub fn mirrorable(kind: &PartKind) -> bool {
+    matches!(kind, PartKind::Throw { .. })
+}
+
+/// Mirrors a symbol about the part's own vertical axis, wherever its
+/// turns have put it: across for a part turned by a half or none, up and
+/// down for one turned a quarter either way.
+fn mirror(s: &mut Symbol) {
+    let (across, size) = (s.quarters.is_multiple_of(2), s.size);
+    let flip = |offset: &mut GridPos, side: &mut Side| {
+        if across {
+            offset.x = size.x - offset.x;
+            *side = match *side {
+                Side::Left => Side::Right,
+                Side::Right => Side::Left,
+                other => other,
+            };
+        } else {
+            offset.y = size.y - offset.y;
+            *side = match *side {
+                Side::Top => Side::Bottom,
+                Side::Bottom => Side::Top,
+                other => other,
+            };
+        }
+    };
+    for pin in &mut s.pins {
+        flip(&mut pin.offset, &mut pin.side);
+    }
+    for pin in &mut s.package {
+        flip(&mut pin.offset, &mut pin.side);
+    }
+    s.mirrored = true;
+}
+
+fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
     if entry.package
         && let PartKind::Chip { name, .. } = &entry.kind
         && let Some(def) = dls_format::library::chip(name).and_then(|c| c.dip)
@@ -480,7 +527,7 @@ fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: dls_format::F
         })
         .collect();
     let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
-    Symbol { size, pins, quarters, package: Vec::new() }
+    Symbol { size, pins, quarters, mirrored: false, package: Vec::new() }
 }
 
 /// The width of one styled switch, in grid units.
@@ -540,7 +587,7 @@ fn package_symbol(def: &dls_format::library::DipDef, rotation: u16) -> Symbol {
         package.push(PackagePin { number: p.number, name: p.name.to_string(), offset, side, passive });
     }
     let size = if quarters % 2 == 1 { GridPos::new(h, w) } else { GridPos::new(w, h) };
-    Symbol { size, pins, quarters, package }
+    Symbol { size, pins, quarters, mirrored: false, package }
 }
 
 /// A part's symbol and position together.
@@ -566,12 +613,13 @@ impl Placed {
         // Unrotated width and height.
         let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
         let (w, h) = (w as f32, h as f32);
-        match s.quarters % 4 {
+        let (x, y) = match s.quarters % 4 {
             0 => (rx, ry),
             1 => (ry, h - rx),
             2 => (w - rx, h - ry),
             _ => (w - ry, rx),
-        }
+        };
+        if s.mirrored { (w - x, y) } else { (x, y) }
     }
 
     /// True if `p` (in grid units, fractional) is inside the body.
@@ -589,6 +637,27 @@ mod tests {
         PartKind::And { inputs: 2, width: 1 }
     }
 
+    /// Mirrored, an SPDT switch has its common pin on the right with `a`
+    /// still at the top; turned too, wherever the turn takes them.
+    #[test]
+    fn a_mirrored_switch_faces_the_other_way() {
+        let mut e = PartEntry::new(PartKind::Throw { poles: 1, width: 1, to_b: false, momentary: false });
+        let pins = |e: &PartEntry| {
+            let s = symbol_of(e);
+            ["c", "a", "b"].map(|name| {
+                let p = s.pin(name).unwrap();
+                (p.offset.x, p.offset.y, p.side)
+            })
+        };
+        assert_eq!(pins(&e), [(0, 2, Side::Left), (4, 1, Side::Right), (4, 3, Side::Right)]);
+        e.mirror = true;
+        assert_eq!(pins(&e), [(4, 2, Side::Right), (0, 1, Side::Left), (0, 3, Side::Left)]);
+        e.rotation = 90;
+        assert_eq!(pins(&e), [(2, 4, Side::Bottom), (3, 0, Side::Top), (1, 0, Side::Top)]);
+        e.rotation = 180;
+        assert_eq!(pins(&e), [(0, 2, Side::Left), (4, 3, Side::Right), (4, 1, Side::Right)]);
+    }
+
     #[test]
     fn a_styled_switch_row_maps_clicks_to_bits() {
         let mut e = PartEntry::new(PartKind::Input { width: 12, initial: None });
@@ -599,7 +668,8 @@ mod tests {
         assert_eq!(switch_at(12, 24.0), 0);
         assert_eq!(switch_at(12, 3.0), 10);
         // Every rotation maps a point back to where it is on the part.
-        for rotation in [0, 90, 180, 270] {
+        for (rotation, mirror) in [0, 90, 180, 270].into_iter().flat_map(|r| [(r, false), (r, true)]) {
+            e.mirror = mirror;
             e.rotation = rotation;
             e.pos = Some((5, 7));
             let placed = Placed::of(&e);
@@ -608,7 +678,7 @@ mod tests {
             let local: Vec<(f32, f32)> = corners.iter().map(|&(x, y)| placed.local(x, y)).collect();
             let mut xs: Vec<f32> = local.iter().map(|p| p.0).collect();
             xs.sort_by(f32::total_cmp);
-            assert_eq!((xs[0], xs[3]), (0.0, 25.0), "rotation {rotation}: {local:?}");
+            assert_eq!((xs[0], xs[3]), (0.0, 25.0), "rotation {rotation}, mirror {mirror}: {local:?}");
         }
     }
 

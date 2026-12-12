@@ -1188,6 +1188,8 @@ struct LocalFrame {
     w: f32,
     h: f32,
     quarters: u8,
+    /// Mirrored left to right before it is turned.
+    mirrored: bool,
     pos: (f32, f32),
     view: View,
     canvas: Rect,
@@ -1201,6 +1203,7 @@ impl LocalFrame {
             w: w as f32,
             h: h as f32,
             quarters: s.quarters,
+            mirrored: s.mirrored,
             pos: (placed.pos.x as f32, placed.pos.y as f32),
             view,
             canvas,
@@ -1209,6 +1212,7 @@ impl LocalFrame {
 
     fn to_screen(&self, x: f32, y: f32) -> Pos2 {
         let (w, h) = (self.w, self.h);
+        let x = if self.mirrored { w - x } else { x };
         let (rx, ry) = match self.quarters % 4 {
             0 => (x, y),
             1 => (h - y, x),
@@ -1222,12 +1226,13 @@ impl LocalFrame {
     fn unrotate(&self, p: GridPos) -> (f32, f32) {
         let (x, y) = (p.x as f32, p.y as f32);
         let (w, h) = (self.w, self.h);
-        match self.quarters % 4 {
+        let (x, y) = match self.quarters % 4 {
             0 => (x, y),
             1 => (y, h - x),
             2 => (w - x, h - y),
             _ => (w - y, x),
-        }
+        };
+        if self.mirrored { (w - x, y) } else { (x, y) }
     }
 }
 
