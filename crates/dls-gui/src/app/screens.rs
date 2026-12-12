@@ -2,11 +2,11 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{PartId, Simulator};
-use dls_parts::io::{Frame, Keyboard, Monitor, TextScreen};
+use dls_parts::io::Keyboard;
 use eframe::egui;
 
 use super::EditorApp;
+use crate::devices::{image, keys_typed, picture};
 
 /// One window per monitor, by part name.
 #[derive(Default)]
@@ -15,33 +15,6 @@ pub(super) struct Screens {
     textures: BTreeMap<String, (egui::TextureHandle, u64)>,
     /// Monitors whose windows the user closed.
     closed: BTreeMap<String, bool>,
-}
-
-/// A display's picture, its frame count (`u64::MAX` for a picture still
-/// being drawn) and the width-to-height ratio to show it at.
-fn picture(sim: &Simulator, id: PartId) -> Option<(&Frame, u64, f32)> {
-    let part = sim.component(id)?;
-    if let Some(m) = part.downcast_ref::<Monitor>() {
-        // Until a whole picture is drawn, show the one in progress. A CRT
-        // is 4:3 whatever its pixel count.
-        return Some(match m.frames() {
-            0 => (m.drawing(), u64::MAX, 4.0 / 3.0),
-            n => (m.frame(), n, 4.0 / 3.0),
-        });
-    }
-    let t = part.downcast_ref::<TextScreen>()?;
-    let f = t.frame();
-    // Square pixels, doubled up.
-    Some((f, t.frames(), f.width as f32 / f.height as f32))
-}
-
-fn image(frame: &Frame) -> egui::ColorImage {
-    let pixels = frame
-        .pixels
-        .iter()
-        .map(|&p| egui::Color32::from_rgb((p >> 16) as u8, (p >> 8) as u8, p as u8))
-        .collect();
-    egui::ColorImage::new([frame.width, frame.height], pixels)
 }
 
 impl EditorApp {
@@ -57,7 +30,7 @@ impl EditorApp {
         let monitors: Vec<_> = ids.into_iter().map(|id| (sim.part_name(id).to_string(), id)).collect();
         self.screens.textures.retain(|name, _| monitors.iter().any(|(n, _)| n == name));
         for (i, (name, id)) in monitors.into_iter().enumerate() {
-            let Some((frame, count, aspect)) = picture(sim, id) else { continue };
+            let Some((frame, count, aspect)) = sim.component(id).and_then(picture) else { continue };
             let texture = match self.screens.textures.get_mut(&name) {
                 Some((texture, shown)) => {
                     if *shown != count || count == u64::MAX {
@@ -182,57 +155,5 @@ impl EditorApp {
     /// Opens the window of the monitor `name` if it was closed.
     pub(super) fn show_screen(&mut self, name: &str) {
         self.screens.closed.remove(name);
-    }
-}
-
-/// ASCII codes for the keys in `events`: text, Enter, Backspace, Tab,
-/// Escape, Delete, and Ctrl with a letter for control codes.
-pub(super) fn keys_typed(events: &[egui::Event]) -> Vec<u8> {
-    let mut out = Vec::new();
-    for event in events {
-        match event {
-            egui::Event::Text(text) => out.extend(text.chars().filter(char::is_ascii).map(|c| c as u8)),
-            egui::Event::Key { key, pressed: true, modifiers, .. } => {
-                let code = match key {
-                    egui::Key::Enter => Some(0x0d),
-                    egui::Key::Backspace => Some(0x08),
-                    egui::Key::Tab => Some(0x09),
-                    egui::Key::Escape => Some(0x1b),
-                    egui::Key::Delete => Some(0x7f),
-                    _ if modifiers.ctrl => {
-                        let name = key.name();
-                        let mut chars = name.chars();
-                        match (chars.next(), chars.next()) {
-                            (Some(c), None) if c.is_ascii_alphabetic() => {
-                                Some(c.to_ascii_uppercase() as u8 - b'@')
-                            }
-                            _ => None,
-                        }
-                    }
-                    _ => None,
-                };
-                out.extend(code);
-            }
-            _ => {}
-        }
-    }
-    out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn keys_become_ascii() {
-        let key = |key, ctrl| egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: egui::Modifiers { ctrl, ..Default::default() },
-        };
-        let events = [egui::Event::Text("Hi!".into()), key(egui::Key::Enter, false), key(egui::Key::C, true)];
-        assert_eq!(keys_typed(&events), b"Hi!\r\x03");
     }
 }

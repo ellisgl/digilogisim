@@ -371,53 +371,12 @@ impl Session {
 
     /// What a display part shows now.
     pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
-        use crate::canvas::Face;
-        use dls_parts::io::{LedMatrix, SevenSegment};
         let sim = self.sim.as_ref()?;
-        let any = sim.component(sim.part(name)?)?;
-        let now = sim.now();
+        let part = sim.component(sim.part(name)?)?;
         // The eye blends about 1/25 s of light: that much simulated time
         // at the running speed, up to the real-time persistence.
         let window = if self.running { (self.speed / 25).min(dls_parts::io::lamps::PERSISTENCE) } else { 0 };
-        if let Some(d) = any.downcast_ref::<SevenSegment>() {
-            return Some(Face::Segments {
-                lit: d.digits_lit(now, window),
-                colon: d.colon_lit(now, window),
-                color: d.color(),
-            });
-        }
-        if let Some(led) = any.downcast_ref::<dls_parts::io::RgbLed>() {
-            return Some(Face::Rgb { lit: led.lit(now, window) });
-        }
-        if let Some(lcd) = any.downcast_ref::<dls_parts::io::CharLcd>() {
-            let (ink, paper) = lcd.colors();
-            return Some(Face::Lcd { dots: lcd.dots(now), ink, paper, backlight: lcd.backlight() });
-        }
-        if let Some(oled) = any.downcast_ref::<dls_parts::io::Oled>() {
-            let (_, height) = oled.size();
-            // Lower contrast dims the panel, never to black.
-            let level = 0.35 + 0.65 * oled.controller().contrast() as f32 / 255.0;
-            let dim = |c: u32| {
-                let ch = |s: u32| ((c >> s & 0xff) as f32 * level) as u32;
-                ch(16) << 16 | ch(8) << 8 | ch(0)
-            };
-            let colors = (0..height).map(|y| dim(oled.color().at(y))).collect();
-            return Some(Face::Pixels { lit: oled.pixels(), colors, back: 0x08080a });
-        }
-        if let Some(lcd) = any.downcast_ref::<dls_parts::io::NokiaLcd>() {
-            // More contrast, darker dots; the usual setting (0x3F) and up
-            // look black.
-            let level = (lcd.controller().contrast() as f32 / 63.0).min(1.0);
-            let mix = |from: u32, to: u32| (from as f32 + (to as f32 - from as f32) * level) as u32;
-            let ink = mix(0x9a, 0x18) << 16 | mix(0xa8, 0x20) << 8 | mix(0x90, 0x18);
-            let colors = vec![ink; dls_parts::io::nokia_lcd::HEIGHT];
-            return Some(Face::Pixels { lit: lcd.controller().pixels(), colors, back: 0x9aa890 });
-        }
-        if let Some(m) = any.downcast_ref::<LedMatrix>() {
-            let (cols, rows) = m.size();
-            return Some(Face::Leds { cols, rows, lit: m.lit(now, window), color: m.color() });
-        }
-        None
+        crate::devices::face(part, sim.now(), window)
     }
 
     pub fn look(&self, net: &str) -> WireLook {

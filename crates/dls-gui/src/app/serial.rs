@@ -300,7 +300,7 @@ impl EditorApp {
                                 escape: true,
                             };
                             ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-                            to_circuit.extend(ui.input(|i| super::screens::keys_typed(&i.events)));
+                            to_circuit.extend(ui.input(|i| crate::devices::keys_typed(&i.events)));
                             ui.painter().rect_stroke(
                                 response.rect,
                                 0.0,
