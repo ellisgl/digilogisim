@@ -74,7 +74,12 @@ impl ThemeChoice {
             v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, fg);
             v.selection.stroke = egui::Stroke::new(2.0, fg);
         }
-        ctx.set_visuals(v);
+        // egui keeps a style for each theme and follows the system's by
+        // default: a browser set to light would show the light style
+        // beside a dark canvas. The editor's choice decides instead.
+        let theme = if self.is_dark() { egui::Theme::Dark } else { egui::Theme::Light };
+        ctx.set_theme(theme);
+        ctx.set_visuals_of(theme, v);
     }
 
     pub fn palette(self) -> Palette {
@@ -176,6 +181,22 @@ pub struct Palette {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The theme chosen holds whatever the system's is, as in a browser
+    /// set to light.
+    #[test]
+    fn the_chosen_theme_holds_against_the_systems() {
+        for (choice, system) in
+            [(ThemeChoice::Dark, egui::Theme::Light), (ThemeChoice::Light, egui::Theme::Dark)]
+        {
+            let ctx = egui::Context::default();
+            choice.apply(&ctx);
+            let input = egui::RawInput { system_theme: Some(system), ..Default::default() };
+            ctx.run_ui(input, |_| {}).textures_delta.clear();
+            assert_eq!(ctx.theme() == egui::Theme::Dark, choice.is_dark(), "{choice:?}");
+            assert_eq!(ctx.global_style().visuals.dark_mode, choice.is_dark(), "{choice:?}");
+        }
+    }
 
     /// WCAG relative luminance.
     fn luminance(c: Color32) -> f32 {
