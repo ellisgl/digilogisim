@@ -137,7 +137,7 @@ The foundation. No GUI.
 
 ## M6: Web build and polish
 
-- [ ] Allow for manual wire routing, which will allow for 45 degree and curved corners, instead of just 90 degree ones
+- [x] Allow for manual wire routing, which will allow for 45 degree and curved corners, instead of just 90 degree ones
 - [x] WASM build of the simulator and editor
 - [x] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
