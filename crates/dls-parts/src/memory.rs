@@ -113,6 +113,11 @@ impl Rom {
         cells.load(image)?;
         Ok(Rom { addr_width, cells })
     }
+
+    /// The words, two-state: an unknown word reads 0.
+    pub fn words(&self) -> Vec<u64> {
+        (0..self.cells.words.len()).map(|a| self.cells.word(a)).collect()
+    }
 }
 
 impl Component for Rom {
@@ -148,6 +153,10 @@ impl Component for Rom {
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         read_bits(&self.cells, io, 0, 1, 2);
     }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 /// Read-write memory with separate data in and out, written on the rising
@@ -169,6 +178,11 @@ impl Ram {
         let mut cells = Cells::new(addr_width, data_width, true);
         cells.load(image)?;
         Ok(Ram { addr_width, cells, prev_clk: Logic::X })
+    }
+
+    /// The words, two-state: an unknown word reads 0.
+    pub fn words(&self) -> Vec<u64> {
+        (0..self.cells.words.len()).map(|a| self.cells.word(a)).collect()
     }
 }
 
@@ -248,6 +262,10 @@ impl Component for Ram {
         }
         self.prev_clk = clk;
         read_bits(&self.cells, io, 0, 4, 5);
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 
