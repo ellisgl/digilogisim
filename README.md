@@ -34,10 +34,11 @@ target/release/digilogisim examples/micro6502/computer.ron
 # I for the Interact tool, then set the switches and press LOAD
 target/release/digilogisim examples/front_panel.ron
 
-# Compile a circuit to a native program and run 1 s of it: TTL-8, whose
-# CPU is 7400-series chips, runs faster than real time
+# Compile a circuit to a native program and run it in a window: TTL-8,
+# whose CPU is 7400-series chips, keeps to real time (type on it). With
+# `-- 1s`, it runs a second as fast as it can and reports the speed.
 target/release/dls compile examples/ttl8/computer.ron --out ttl8 --build
-(cd ttl8 && cargo run --release -- 1s)
+(cd ttl8 && cargo run --release)
 
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron

@@ -18,7 +18,8 @@ Both modes run the same netlist, and the same circuit must produce the same resu
 | `dls-core` | Signal values, netlist, component trait, interactive simulation engine. No GUI dependencies; builds for WASM. |
 | `dls-parts` | Built-in parts library (gates, memory, 7400/4000 series, Am2900, displays, ...) |
 | `dls-format` | RON file format, schema versioning, migrations |
-| `dls-compile` | Netlist to Rust code generator and runtime support crate |
+| `dls-compile` | Netlist to Rust code generator: the two-state kernel and the code it runs |
+| `dls-runtime` | The window a compiled circuit runs in: screens, keyboards, speakers |
 | `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile |
 | `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
 | `dls-plugin-api` | Stable interface for third-party Rust components |
@@ -152,6 +153,8 @@ The compiled program is aimed at running finished machines at full speed. `dls c
 The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, ROMs and RAMs itself. Other parts run their own two-state code (`Component::eval_bits`), as the common 7400-series chips do, or else their simulation code, hosted by the kernel.
 
 **Generated code.** `kernel::emit_code` writes out the kernel's work for one circuit as Rust: a function for each gate, chip, ROM and RAM, for each driver and for each net, with every index a constant and the state in fixed-size arrays. A gate calls the functions of the drivers it drives, and a net's function wakes the parts that read it, with nothing looked up. The kernel runs this code, and computes the rest itself: clocks, inputs, and behavioral parts such as a CPU or a text screen. The code carries a fingerprint of the circuit it was generated from, and the program refuses to run if the circuit has changed since.
+
+**The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen, sends what is typed to the keyboards and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
 
 **Trade-offs, by design:**
 
