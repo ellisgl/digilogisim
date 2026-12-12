@@ -1,4 +1,4 @@
-//! Writing a plan out as Rust: the gates as straight-line code, and a
+//! Writing a plan out as Rust: the block as straight-line code, and a
 //! crate around them that runs the circuit.
 
 use std::fmt::Write;
@@ -68,6 +68,11 @@ pub fn emit_gates(plan: &Plan) -> String {
             if group.looped {
                 writeln!(o, "{indent}    ran = true;").unwrap();
             }
+            if let OpKind::Part(_) = op.kind {
+                writeln!(o, "{indent}    s.part({index});\n{indent}}}").unwrap();
+                index += 1;
+                continue;
+            }
             let w = op.widths[0];
             let i = &op.inputs;
             let value = match &op.kind {
@@ -92,6 +97,7 @@ pub fn emit_gates(plan: &Plan) -> String {
                     }
                     None
                 }
+                OpKind::Part(_) => unreachable!(),
             };
             if let Some(v) = value {
                 writeln!(o, "{indent}    let v = {v};").unwrap();

@@ -12,7 +12,8 @@
 //!   processed in *delta cycles*: apply every pending change, re-resolve
 //!   the nets that changed, then evaluate every part that reads those nets.
 //!   Zero-delay changes made during a delta land in the next delta of the
-//!   same timestep.
+//!   same timestep. A simulator with a compiled block ([`gates`]) then runs
+//!   the block, and evaluates the parts it woke.
 //!
 //! # Oscillation detection
 //!
@@ -131,6 +132,8 @@ pub struct SimStats {
     pub evaluations: u64,
     /// Timesteps processed.
     pub timesteps: u64,
+    /// Passes through a compiled block.
+    pub block_passes: u64,
 }
 
 /// Receives net changes during a run. Only nets marked with
@@ -201,6 +204,8 @@ struct PartState {
     wake: bool,
     /// A wiring part whose outputs are computed as derived nets.
     wired: bool,
+    /// The part's item in the compiled block, or `NONE`.
+    block_item: u32,
 }
 
 /// Bits `lo .. lo + width` of `net`, one piece of a derived net.
@@ -260,6 +265,9 @@ pub struct EvalContext<'a> {
     delay: Delay,
     part: u32,
     wake: bool,
+    /// In a compiled block: the part's drives, as (driver, value), instead
+    /// of events.
+    capture: Option<&'a mut Vec<(u32, Value)>>,
 }
 
 impl EvalContext<'_> {
@@ -289,6 +297,10 @@ impl EvalContext<'_> {
     pub fn drive_after(&mut self, pin: usize, value: Value, delay: Time) {
         let driver = self.pin_drivers[pin];
         assert_ne!(driver, NONE, "pin {pin} is not an output");
+        if let Some(out) = &mut self.capture {
+            out.push((driver, value));
+            return;
+        }
         self.sched.drive(driver, value, delay, self.delay.mode);
     }
 
@@ -337,6 +349,11 @@ impl EvalContext<'_> {
     pub fn drive_pass(&mut self, pin: usize, strong: Value, weak: Value, delay: Time) {
         let driver = self.pin_drivers[pin];
         assert!(self.is_pass_twin(driver), "pin {pin} is not a pass pin");
+        if let Some(out) = &mut self.capture {
+            out.push((driver, strong));
+            out.push((driver + 1, weak));
+            return;
+        }
         self.sched.drive(driver, strong, delay, self.delay.mode);
         self.sched.drive(driver + 1, weak, delay, self.delay.mode);
     }
@@ -344,6 +361,7 @@ impl EvalContext<'_> {
     /// Asks to be evaluated again after `delay`, with
     /// [`EvalContext::is_wakeup`] true.
     pub fn wake_after(&mut self, delay: Time) {
+        debug_assert!(self.capture.is_none(), "a part in a compiled block asked to be woken");
         let time = self.sched.now + delay;
         self.sched.push(time, EventKind::Wake { part: self.part });
     }
@@ -515,6 +533,7 @@ impl Simulator {
                 queued_stamp: 0,
                 wake: false,
                 wired: false,
+                block_item: NONE,
             });
             components.push(def.component);
             part_names.push(def.name);
@@ -533,6 +552,15 @@ impl Simulator {
                     generation: 0,
                     pass: false,
                 });
+            }
+        }
+
+        // Parts computed in the block.
+        if let Some((_, layout)) = &block {
+            for (i, item) in layout.items.iter().enumerate() {
+                if let gates::BlockItem::Part(part) = item {
+                    parts[part.index()].block_item = i as u32;
+                }
             }
         }
 
@@ -626,10 +654,29 @@ impl Simulator {
         for &(net, _, _) in &derived_nets.nets {
             sim.nets[net as usize].value = sim.derive(net as usize);
         }
-        // Initialize parts.
+        // Initialize parts. Parts in the block drive their initial values
+        // at once.
+        let mut out = Vec::new();
         for p in 0..sim.parts.len() {
-            if !sim.parts[p].wired {
+            if sim.parts[p].block_item != NONE {
+                sim.call_part_into(p as u32, &mut out, true);
+            } else if !sim.parts[p].wired {
                 sim.call_part(p as u32, false, true);
+            }
+        }
+        if !out.is_empty() {
+            for (driver, value) in out {
+                let d = &mut sim.sched.drivers[driver as usize];
+                d.scheduled = value.clone();
+                d.value = value;
+            }
+            for n in 0..sim.nets.len() {
+                if sim.nets[n].wired_by == NONE {
+                    sim.nets[n].value = sim.resolve(n).0;
+                }
+            }
+            for &(net, _, _) in &derived_nets.nets {
+                sim.nets[net as usize].value = sim.derive(net as usize);
             }
         }
         sim.run_block(0, &mut NullObserver);
@@ -642,14 +689,22 @@ impl Simulator {
             return;
         }
         let Some(mut slot) = self.block.take() else { return };
-        {
-            slot.data.pending = false;
+        let mut passes = 0;
+        loop {
+            slot.data.cursor = 0;
+            slot.data.rerun = false;
             slot.code.settle(&mut gates::Gates { sim: self, data: &mut slot.data });
-            // Gates the block just ran were marked again by their inputs.
-            slot.data.pending = false;
-            for n in slot.data.changed.drain(..) {
-                obs.net_changed(t, NetId(n), &self.nets[n as usize].value);
+            // Run again if an item the block had passed was marked: one
+            // computed out of order.
+            passes += 1;
+            self.stats.block_passes += 1;
+            if !slot.data.rerun || passes > self.config.max_deltas {
+                break;
             }
+        }
+        slot.data.pending = false;
+        for n in slot.data.changed.drain(..) {
+            obs.net_changed(t, NetId(n), &self.nets[n as usize].value);
         }
         self.block = Some(slot);
     }
@@ -1021,9 +1076,20 @@ impl Simulator {
         }
         dirty.clear();
         self.dirty = dirty;
-        self.run_block(t, obs);
 
         // 3. Evaluate.
+        self.evaluate_queued();
+
+        // 4. Compiled items, then the parts they woke.
+        if self.block.as_ref().is_some_and(|b| b.data.pending) {
+            self.stamp += 1;
+            self.run_block(t, obs);
+            self.evaluate_queued();
+        }
+        Ok(())
+    }
+
+    fn evaluate_queued(&mut self) {
         let mut queue = std::mem::take(&mut self.eval_queue);
         for &part in &queue {
             let wake = std::mem::take(&mut self.parts[part as usize].wake);
@@ -1031,11 +1097,16 @@ impl Simulator {
         }
         queue.clear();
         self.eval_queue = queue;
-        Ok(())
     }
 
     fn queue_eval(&mut self, part: u32) {
         let p = &mut self.parts[part as usize];
+        if p.block_item != NONE {
+            if let Some(block) = &mut self.block {
+                block.data.mark(p.block_item as usize);
+            }
+            return;
+        }
         if p.queued_stamp != self.stamp {
             p.queued_stamp = self.stamp;
             self.eval_queue.push(part);
@@ -1054,6 +1125,33 @@ impl Simulator {
             delay: p.delay,
             part,
             wake,
+            capture: None,
+        };
+        let component = &mut self.components[part as usize];
+        if init {
+            component.init(&mut ctx);
+        } else {
+            self.stats.evaluations += 1;
+            component.evaluate(&mut ctx);
+        }
+    }
+
+    /// Evaluates (or with `init`, initializes) `part`, adding its drives
+    /// to `out` instead of scheduling them.
+    pub(crate) fn call_part_into(&mut self, part: u32, out: &mut Vec<(u32, Value)>, init: bool) {
+        let p = &mut self.parts[part as usize];
+        let wake = std::mem::take(&mut p.wake);
+        let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
+        let mut ctx = EvalContext {
+            sched: &mut self.sched,
+            nets: &self.nets,
+            net_drivers: &self.net_drivers,
+            pin_nets: &self.pin_nets[s..e],
+            pin_drivers: &self.pin_drivers[s..e],
+            delay: p.delay,
+            part,
+            wake,
+            capture: Some(out),
         };
         let component = &mut self.components[part as usize];
         if init {

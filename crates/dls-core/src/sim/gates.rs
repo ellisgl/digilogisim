@@ -1,40 +1,69 @@
-//! Compiled gates inside the simulator.
+//! Compiled gates and parts inside the simulator.
 //!
-//! A circuit's plain gates can leave the event queue: a [`Block`] computes
-//! them all, in an order that puts each gate after the gates feeding it,
-//! with no delay. The simulator runs the block once a delta cycle, after
-//! the nets have changed and before the parts they wake are evaluated.
-//! The block drives its outputs through its own drivers, so its nets
-//! resolve, wake parts and show contention as any other.
+//! A circuit's plain gates, and its combinational parts that need no
+//! timers ([`crate::Component::is_timeless`]), can leave the event queue:
+//! a [`Block`] computes them all, in an order that puts each after the
+//! items feeding it, with no delay. Gates drive their outputs through the
+//! block's own drivers and parts through their own, so the nets resolve,
+//! wake parts and show contention as any other.
+//!
+//! The simulator runs the block once a delta cycle, after the parts woken
+//! in it have been evaluated, and then evaluates the parts the block
+//! woke. So a part clocked by an edge reads its inputs as they were
+//! before the block reacted to the same edge, as if the block's items took
+//! a moment: a processor reading memory as its clock falls still sees the
+//! data, though the falling clock turns the memory's output off through
+//! the block.
 
 use super::*;
 
 /// Compiled gates: generated code, or an interpreter.
 pub trait Block {
-    /// Computes the gates whose inputs changed ([`Gates::take_dirty`]),
-    /// driving their outputs through [`Gates::drive`], each gate after
-    /// the gates that feed it.
+    /// Computes the items whose inputs changed ([`Gates::take_dirty`] or
+    /// [`Gates::next_dirty`]), gates driving their outputs through
+    /// [`Gates::drive`] and parts computed with [`Gates::part`], each
+    /// after the items that feed it.
     fn settle(&mut self, gates: &mut Gates<'_>);
 }
 
-/// Where a block's gates connect.
+/// Where a block's gates connect, and which parts it computes.
 pub struct BlockLayout {
-    /// The net each of the block's drivers drives: driver `i` is the
+    /// The net each of the block's gate drivers drives: driver `i` is the
     /// block's `i`.
     pub drivers: Vec<NetId>,
-    /// For each gate, in the block's order, the nets it reads.
-    pub gate_inputs: Vec<Vec<NetId>>,
+    /// The block's items, in its order.
+    pub items: Vec<BlockItem>,
+}
+
+/// One thing a block computes.
+pub enum BlockItem {
+    /// A gate, with the nets it reads.
+    Gate(Vec<NetId>),
+    /// A combinational part of the circuit.
+    Part(PartId),
 }
 
 /// The simulator's record of its block.
 pub(super) struct BlockData {
     pub(super) first_driver: u32,
+    /// For each item: its part, or `NONE` for a gate.
+    item_part: Vec<u32>,
+    /// Nets to update, while a drive updates derived nets.
+    scratch: Vec<u32>,
+    /// A part's drives while it is computed.
+    captured: Vec<(u32, Value)>,
     /// Gates reading each net: ranges into `gate_list`.
     pub(super) net_gates: Vec<(u32, u32)>,
     pub(super) gate_list: Vec<u32>,
-    pub(super) dirty: Vec<bool>,
+    /// One bit an item: its inputs changed since it last ran.
+    dirty: Vec<u64>,
     /// A gate is dirty: the block must run.
     pub(super) pending: bool,
+    /// The item the block took last ([`Gates::take_dirty`]).
+    pub(super) cursor: usize,
+    /// An item at or before the cursor was marked: the block must run
+    /// again.
+    pub(super) rerun: bool,
     /// Watched nets the block changed, to report.
     pub(super) changed: Vec<u32>,
 }
@@ -46,21 +75,47 @@ pub(super) struct BlockSlot {
 
 impl BlockData {
     pub(super) fn new(layout: &BlockLayout, first_driver: u32, net_count: usize) -> BlockData {
-        let pairs: Vec<(u32, u32)> = layout
-            .gate_inputs
-            .iter()
-            .enumerate()
-            .flat_map(|(g, nets)| nets.iter().map(move |n| (n.0, g as u32)))
-            .collect();
+        let mut pairs: Vec<(u32, u32)> = Vec::new();
+        let mut item_part = Vec::with_capacity(layout.items.len());
+        for (i, item) in layout.items.iter().enumerate() {
+            match item {
+                BlockItem::Gate(nets) => {
+                    pairs.extend(nets.iter().map(|n| (n.0, i as u32)));
+                    item_part.push(NONE);
+                }
+                // Parts are marked when the simulator would queue them.
+                BlockItem::Part(part) => item_part.push(part.0),
+            }
+        }
         let (net_gates, gate_list) = group_by_net(net_count, &pairs);
         BlockData {
             first_driver,
+            item_part,
+            captured: Vec::new(),
             net_gates,
             gate_list,
-            dirty: vec![true; layout.gate_inputs.len()],
+            dirty: {
+                let n = layout.items.len();
+                let mut bits = vec![!0u64; n.div_ceil(64)];
+                if !n.is_multiple_of(64) {
+                    *bits.last_mut().unwrap() = (1 << (n % 64)) - 1;
+                }
+                bits
+            },
+            scratch: Vec::new(),
             pending: true,
+            cursor: 0,
+            rerun: false,
             changed: Vec::new(),
         }
+    }
+
+    /// Marks item `item` to run.
+    #[inline]
+    pub(super) fn mark(&mut self, item: usize) {
+        self.dirty[item / 64] |= 1 << (item % 64);
+        self.pending = true;
+        self.rerun |= item <= self.cursor;
     }
 
     /// Marks the gates reading net `n`.
@@ -68,8 +123,9 @@ impl BlockData {
     pub(super) fn touch(&mut self, n: usize) {
         let (g0, g1) = self.net_gates[n];
         for &g in &self.gate_list[g0 as usize..g1 as usize] {
-            self.dirty[g as usize] = true;
+            self.dirty[g as usize / 64] |= 1 << (g % 64);
             self.pending = true;
+            self.rerun |= g as usize <= self.cursor;
         }
     }
 }
@@ -87,32 +143,86 @@ impl Gates<'_> {
         &self.sim.nets[net].value
     }
 
-    /// True if gate `gate`'s inputs changed since it last ran; clears it.
+    /// True if item `item`'s inputs changed since it last ran; clears it.
     #[inline]
-    pub fn take_dirty(&mut self, gate: usize) -> bool {
-        std::mem::replace(&mut self.data.dirty[gate], false)
+    pub fn take_dirty(&mut self, item: usize) -> bool {
+        self.data.cursor = item;
+        let (w, bit) = (&mut self.data.dirty[item / 64], 1 << (item % 64));
+        let was = *w & bit != 0;
+        *w &= !bit;
+        was
+    }
+
+    /// The first item from `from` up to (not including) `to` whose inputs
+    /// changed, which it clears, as [`Gates::take_dirty`].
+    #[inline]
+    pub fn next_dirty(&mut self, from: usize, to: usize) -> Option<usize> {
+        let dirty = &mut self.data.dirty;
+        let mut w = from / 64;
+        let mut bits = dirty.get(w)? & (!0u64 << (from % 64));
+        loop {
+            if bits != 0 {
+                let item = w * 64 + bits.trailing_zeros() as usize;
+                if item >= to {
+                    return None;
+                }
+                dirty[w] &= !(1 << (item % 64));
+                self.data.cursor = item;
+                return Some(item);
+            }
+            w += 1;
+            if w * 64 >= to {
+                return None;
+            }
+            bits = dirty[w];
+        }
     }
 
     /// Drives `value` on the block's driver `driver` now. Returns true if
     /// its net changed.
+    #[inline]
     pub fn drive(&mut self, driver: usize, value: Value) -> bool {
+        self.drive_driver(self.data.first_driver + driver as u32, value)
+    }
+
+    /// Computes item `item`, a part.
+    pub fn part(&mut self, item: usize) {
+        let mut out = std::mem::take(&mut self.data.captured);
+        self.sim.call_part_into(self.data.item_part[item], &mut out, false);
+        for (driver, value) in out.drain(..) {
+            self.drive_driver(driver, value);
+        }
+        self.data.captured = out;
+    }
+
+    /// Drives `value` on the simulator's driver `driver` now.
+    fn drive_driver(&mut self, driver: u32, value: Value) -> bool {
         let sim = &mut *self.sim;
-        let d = &mut sim.sched.drivers[self.data.first_driver as usize + driver];
+        let d = &mut sim.sched.drivers[driver as usize];
         if d.value == value {
             return false;
         }
+        // Cancels any change still waiting in the queue.
+        d.generation = d.generation.wrapping_add(1);
         d.scheduled = value.clone();
-        d.value = value;
         let n = d.net as usize;
-        let (value, contention) = sim.resolve(n);
-        if contention != sim.nets[n].in_contention {
-            let now = sim.sched.now;
-            sim.contention_changed(n, contention, now);
+        let net = &sim.nets[n];
+        if net.drivers.1 - net.drivers.0 == 1 && d.strength == Strength::Strong {
+            // The only driver: the net takes its value.
+            d.value = value.clone();
+            sim.nets[n].value = value;
+        } else {
+            d.value = value;
+            let (value, contention) = sim.resolve(n);
+            if contention != sim.nets[n].in_contention {
+                let now = sim.sched.now;
+                sim.contention_changed(n, contention, now);
+            }
+            if value == sim.nets[n].value {
+                return false;
+            }
+            sim.nets[n].value = value;
         }
-        if value == sim.nets[n].value {
-            return false;
-        }
-        sim.nets[n].value = value;
         self.changed(n);
         // Nets derived from this one follow it now.
         let (d0, d1) = self.sim.nets[n].derived;
@@ -120,7 +230,9 @@ impl Gates<'_> {
             return true;
         }
         let mut i = 0;
-        let mut stack = vec![n as u32];
+        let mut stack = std::mem::take(&mut self.data.scratch);
+        stack.clear();
+        stack.push(n as u32);
         while i < stack.len() {
             let (d0, d1) = self.sim.nets[stack[i] as usize].derived;
             i += 1;
@@ -134,6 +246,7 @@ impl Gates<'_> {
                 }
             }
         }
+        self.data.scratch = stack;
         true
     }
 
@@ -147,7 +260,12 @@ impl Gates<'_> {
         let (r0, r1) = sim.nets[n].readers;
         for i in r0..r1 {
             let reader = sim.net_readers[i as usize];
-            sim.queue_eval(reader);
+            let item = sim.parts[reader as usize].block_item;
+            if item == NONE {
+                sim.queue_eval(reader);
+            } else {
+                self.data.mark(item as usize);
+            }
         }
         self.data.touch(n);
     }

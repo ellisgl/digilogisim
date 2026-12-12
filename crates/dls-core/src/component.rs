@@ -178,6 +178,15 @@ pub trait Component: Send {
         false
     }
 
+    /// True if the part's outputs follow only from its inputs and its own
+    /// state: it never asks to be woken ([`EvalContext::wake_after`]),
+    /// reads the time, drives pass pins or takes a value from outside.
+    /// Compiled simulation may then compute it in its block with no delay
+    /// (see [`crate::gates`]).
+    fn is_timeless(&self) -> bool {
+        false
+    }
+
     /// True for clock sources. Each clock edge starts a new window for
     /// oscillation detection.
     fn is_clock_source(&self) -> bool {

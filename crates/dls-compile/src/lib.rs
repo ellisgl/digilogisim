@@ -1,17 +1,17 @@
-//! The circuit compiler: the plain gates of a flattened circuit become a
-//! block computed in order, inputs before outputs, with no delay, inside a
-//! simulator that runs the other parts as usual (see
-//! [`dls_core::gates`]).
+//! The circuit compiler: the plain gates of a flattened circuit, and its
+//! parts that need no timers, become a block computed in order, inputs
+//! before outputs, with no delay, inside a simulator that runs the other
+//! parts as usual (see [`dls_core::gates`]).
 //!
-//! [`plan`] sorts the gates; [`Interpreter`] runs the sorted gates
-//! directly, and [`emit_gates`] writes them out as Rust.
+//! [`plan`] sorts the block; [`Interpreter`] runs it directly, and
+//! [`emit_gates`] writes it out as Rust.
 
 mod emit;
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::gates::ops::{self, Combine};
-use dls_core::gates::{Block, BlockLayout, Gates};
-use dls_core::{Circuit, NetId, SimConfig, Simulator};
+use dls_core::gates::{Block, BlockItem, BlockLayout, Gates};
+use dls_core::{Circuit, NetId, PartId, SimConfig, Simulator};
 use dls_format::{Netlist, PartKind};
 use dls_parts::GateOp;
 
@@ -31,9 +31,12 @@ pub enum OpKind {
     Split(Vec<u32>),
     /// One input per field, one output.
     Merge(Vec<u32>),
+    /// A combinational part of the circuit, computed by the part itself.
+    Part(PartId),
 }
 
-/// One gate: its inputs (nets) and outputs (the block's drivers).
+/// One item of the block: its inputs (nets) and outputs (for a gate, the
+/// block's drivers; for a part, the nets it drives).
 #[derive(Clone, Debug)]
 pub struct Op {
     pub kind: OpKind,
@@ -113,13 +116,51 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
     }
     let mut drivers: Vec<u32> = Vec::new();
     let mut ops: Vec<Op> = Vec::new();
+    // Nets computed from each net by splits and merges, which stay in the
+    // simulator as derived nets: the order must follow them.
+    let mut derived: Vec<Vec<u32>> = vec![Vec::new(); nets.len()];
     for part in netlist.parts {
+        if matches!(part.kind, Some(PartKind::Split { .. } | PartKind::Merge { .. })) {
+            let specs = part.component.pins();
+            let net_of = |name: &str| part.pins.iter().find(|(p, _)| p == name).map(|&(_, n)| n as u32);
+            for i in specs.iter().filter(|p| p.is_input()).filter_map(|p| net_of(&p.name)) {
+                for o in specs.iter().filter(|p| p.is_output()).filter_map(|p| net_of(&p.name)) {
+                    derived[i as usize].push(o);
+                }
+            }
+        }
         let Some(kind) = part.kind.as_ref().and_then(op_kind) else {
+            let pins = part.component.pins();
+            let timeless = part.component.is_timeless();
+            let sequential = part.component.is_sequential();
             let conns: Vec<(&str, NetId)> =
                 part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[*net])).collect();
             let id = circuit.add_part(&part.name, part.component, &conns).map_err(err)?;
             if let Some(delay) = part.delay {
                 circuit.set_delay(id, delay);
+            }
+            // Sequential parts keep their delays: a pass of the block
+            // for each of their changes would cost more than it saves.
+            if timeless && !sequential {
+                let mut op = Op {
+                    kind: OpKind::Part(id),
+                    inputs: Vec::new(),
+                    outputs: Vec::new(),
+                    widths: Vec::new(),
+                    part: part.name.clone(),
+                };
+                for spec in &pins {
+                    if let Some(&(_, net)) = part.pins.iter().find(|(p, _)| *p == spec.name) {
+                        if spec.is_input() {
+                            op.inputs.push(net as u32);
+                        }
+                        if spec.is_output() {
+                            op.outputs.push(net as u32);
+                            op.widths.push(spec.width);
+                        }
+                    }
+                }
+                ops.push(op);
             }
             continue;
         };
@@ -149,22 +190,33 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
         ops.push(op);
     }
 
-    // Order the gates: an edge from each gate to the gates reading its
+    // Order the items: an edge from each item to the items reading its
     // outputs.
+    let out_nets = |op: &Op| -> Vec<u32> {
+        match op.kind {
+            OpKind::Part(_) => op.outputs.clone(),
+            _ => op.outputs.iter().map(|&d| drivers[d as usize]).collect(),
+        }
+    };
     let mut readers: Vec<Vec<u32>> = vec![Vec::new(); nets.len()];
     for (i, op) in ops.iter().enumerate() {
         for &net in &op.inputs {
             readers[net as usize].push(i as u32);
         }
     }
+    derived.resize(nets.len(), Vec::new());
     let adjacency: Vec<Vec<u32>> = ops
         .iter()
         .map(|op| {
-            let mut out: Vec<u32> = op
-                .outputs
-                .iter()
-                .flat_map(|&d| readers[drivers[d as usize] as usize].iter().copied())
-                .collect();
+            let mut out: Vec<u32> = Vec::new();
+            let mut seen = std::collections::HashSet::new();
+            let mut stack = out_nets(op);
+            while let Some(n) = stack.pop() {
+                if seen.insert(n) {
+                    out.extend(&readers[n as usize]);
+                    stack.extend(&derived[n as usize]);
+                }
+            }
             out.sort_unstable();
             out.dedup();
             out
@@ -173,7 +225,7 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
     let mut sccs = strongly_connected_components(&adjacency);
     sccs.reverse();
     let mut warnings = Vec::new();
-    let groups = sccs
+    let groups: Vec<Group> = sccs
         .into_iter()
         .map(|scc| {
             let looped = scc.len() > 1 || adjacency[scc[0] as usize].contains(&scc[0]);
@@ -189,14 +241,18 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
 }
 
 impl Plan {
-    /// The block's layout: its drivers' nets and each gate's inputs.
+    /// The block's layout: its drivers' nets and its items.
     pub fn layout(&self) -> BlockLayout {
         BlockLayout {
             drivers: self.drivers.iter().map(|&n| self.ids[n as usize]).collect(),
-            gate_inputs: self
+            items: self
                 .groups
                 .iter()
-                .flat_map(|g| g.ops.iter().map(|o| o.inputs.iter().map(|&n| self.ids[n as usize]).collect()))
+                .flat_map(|g| g.ops.iter())
+                .map(|o| match o.kind {
+                    OpKind::Part(id) => BlockItem::Part(id),
+                    _ => BlockItem::Gate(o.inputs.iter().map(|&n| self.ids[n as usize]).collect()),
+                })
                 .collect(),
         }
     }
@@ -209,7 +265,10 @@ impl Plan {
 
     /// A simulator running this plan with its gates interpreted.
     pub fn simulator(self) -> Simulator {
-        let block = Interpreter { groups: self.groups.clone() };
+        let block = Interpreter {
+            ops: self.groups.iter().flat_map(|g| g.ops.iter().cloned()).collect(),
+            segments: self.segments(),
+        };
         self.simulator_with(Box::new(block), SimConfig::default())
     }
 }
@@ -217,28 +276,53 @@ impl Plan {
 /// Times a looped group is computed before giving up on it settling.
 pub const LOOP_LIMIT: u32 = 1000;
 
-/// Runs a plan's gates directly: the reference for generated code.
+/// Runs a plan's block directly: the reference for generated code.
 pub struct Interpreter {
-    groups: Vec<Group>,
+    ops: Vec<Op>,
+    segments: Vec<Segment>,
+}
+
+/// A run of the block's items scanned together: consecutive groups that
+/// are not loops, or one loop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    pub start: usize,
+    pub end: usize,
+    pub looped: bool,
+}
+
+impl Plan {
+    /// The block's items as segments, in order.
+    pub fn segments(&self) -> Vec<Segment> {
+        let mut out: Vec<Segment> = Vec::new();
+        let mut start = 0;
+        for g in &self.groups {
+            let end = start + g.ops.len();
+            match out.last_mut() {
+                Some(last) if !g.looped && !last.looped => last.end = end,
+                _ => out.push(Segment { start, end, looped: g.looped }),
+            }
+            start = end;
+        }
+        out
+    }
 }
 
 impl Block for Interpreter {
     fn settle(&mut self, state: &mut Gates<'_>) {
-        let mut first = 0;
-        for group in &self.groups {
+        for seg in &self.segments {
             for _ in 0..LOOP_LIMIT {
                 let mut ran = false;
-                for (i, op) in group.ops.iter().enumerate() {
-                    if state.take_dirty(first + i) {
-                        run(op, state);
-                        ran = true;
-                    }
+                let mut from = seg.start;
+                while let Some(item) = state.next_dirty(from, seg.end) {
+                    run(item, &self.ops[item], state);
+                    ran = true;
+                    from = item + 1;
                 }
-                if !group.looped || !ran {
+                if !seg.looped || !ran {
                     break;
                 }
             }
-            first += group.ops.len();
         }
     }
 }
@@ -255,8 +339,11 @@ pub(crate) fn combine(g: GateOp) -> (Combine, bool) {
     }
 }
 
-/// Computes one gate.
-pub fn run(op: &Op, state: &mut Gates<'_>) {
+/// Computes item `item`, `op`.
+pub fn run(item: usize, op: &Op, state: &mut Gates<'_>) {
+    if let OpKind::Part(_) = op.kind {
+        return state.part(item);
+    }
     let out = op.outputs[0] as usize;
     let w = op.widths[0];
     let v = match &op.kind {
@@ -281,6 +368,7 @@ pub fn run(op: &Op, state: &mut Gates<'_>) {
             return;
         }
         OpKind::Merge(_) => ops::merge(state, &op.inputs, w),
+        OpKind::Part(_) => unreachable!(),
     };
     state.drive(out, v);
 }
