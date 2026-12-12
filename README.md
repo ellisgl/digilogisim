@@ -43,6 +43,11 @@ target/release/dls compile examples/ttl8/computer.ron --out ttl8 --build
 
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron
+
+# A plugin: chips written in Rust outside Digilogisim. The lfsr-noise
+# plugin's examples are the editor and dls with it built in.
+cargo run --release -p lfsr-noise --example digilogisim -- examples/plugins/lfsr-noise/noise.ron
+cargo run --release -p lfsr-noise --example dls -- test examples/plugins/lfsr-noise/noise.ron
 ```
 
 See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
@@ -81,7 +86,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Displays: LEDs, 7-segment, character and graphic LCDs, CRT / VGA monitor
   * Speakers / buzzers
   * Buttons and switches (stylable), with SPDT / DPDT contacts
-* **Plugins**: custom components written in Rust, built in as crates or loaded at runtime as sandboxed WASM modules.
+* **Plugins**: custom components written in Rust, built in as crates ([`examples/plugins`](examples/plugins)) or loaded at runtime as sandboxed WASM modules.
 * **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
 
 ### Future versions

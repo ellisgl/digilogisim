@@ -89,9 +89,13 @@ pub trait Component: Send {
     /// For input parts set from outside (switches, test benches).
     fn external_width(&self) -> Option<u32> { None }
     fn set_external(&mut self, value: &Value) {}
+    /// Compiled mode: two-state code, and the part's type for generated
+    /// code to call it by.
+    fn has_bits(&self) -> bool { false }
+    fn eval_bits(&mut self, io: &mut BitIo) {}
+    fn codegen(&self) -> Option<Codegen> { None }
 
     // Later milestones:
-    // fn codegen(&self) -> Option<CodegenSpec>        (M5: compiled mode)
     // fn state(&self) -> Option<&dyn ComponentState>  (M6: rewind / save states)
 }
 ```
@@ -152,7 +156,7 @@ The compiled program is aimed at running finished machines at full speed. `dls c
 
 The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, ROMs and RAMs itself. Other parts run their own two-state code (`Component::eval_bits`), as the common 7400-series chips do, or else their simulation code, hosted by the kernel.
 
-**Generated code.** `kernel::emit_code` writes out the kernel's work for one circuit as Rust: a function for each gate, chip, ROM and RAM, for each driver and for each net, with every index a constant and the state in fixed-size arrays. A gate calls the functions of the drivers it drives, and a net's function wakes the parts that read it, with nothing looked up. The kernel runs this code, and computes the rest itself: clocks, inputs, and behavioral parts such as a CPU or a text screen. The code carries a fingerprint of the circuit it was generated from, and the program refuses to run if the circuit has changed since.
+**Generated code.** `kernel::emit_code` writes out the kernel's work for one circuit as Rust: a function for each gate, chip, ROM and RAM, for each driver and for each net, with every index a constant and the state in fixed-size arrays. A gate calls the functions of the drivers it drives, and a net's function wakes the parts that read it, with nothing looked up. The kernel runs this code, and computes the rest itself: clocks, inputs, and behavioral parts such as a CPU or a text screen. A part with two-state code of its own that names its type (`Component::codegen`) is computed by the generated code too, which calls the part's code as that type, one copy for the type, with the part's pins and drives written out; it does so for up to 16 parts of a type, since with more, jumping to different code for each costs more than it saves, and the kernel computes them with one copy of its own path. The code carries a fingerprint of the circuit it was generated from, and the program refuses to run if the circuit has changed since.
 
 **The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen and the front panel (drawn as the editor draws it), sends what is typed to the keyboards and clicks to the panel's switches and buttons, and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
 
@@ -166,7 +170,7 @@ The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, R
 
 `dls compile --four-state` writes the earlier program instead: the plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers) are levelized into a **block** of straight-line code that runs inside the event-driven simulator, once per delta cycle when a gate's input has changed, and every other part runs as in the interactive simulator. It keeps `X`, `Z`, contention reports and the other parts' delays, but runs the TTL computer at 0.17x real time, against the kernel's 1.15x.
 
-The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, check that it leaves every net, and the number of parts computed, exactly as the kernel does, and verify it.
+The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, and for the example plugin's circuit, check that it leaves every net, and the number of parts computed, exactly as the kernel does, and verify it.
 
 The same compiled program is also how **front panels** ship. `dls compile` lists the files the circuit reads while it loads it (its own, its subcircuits', its memories' images), and the program builds them in: it runs as one file where they are not, showing only the circuit's screens and front panel.
 
@@ -293,14 +297,16 @@ Delays are written per part as `delay: "10ns"` or rise/fall `delay: "8ns/12ns"`,
 
 ## Plugins
 
-A plugin is an ordinary Rust crate that implements the `Component` trait from `dls-plugin-api`. The same crate can be delivered two ways:
+A plugin is an ordinary Rust crate of chips: parts that implement the `Component` trait from `dls-plugin-api`, listed as `ChipInfo`s with its `plugin!` macro, which declares the crate's `PLUGIN` with the crate's name, version and directory from Cargo. A circuit places a plugin's chip by name, as any other: `Chip(name: "lfsr")`. The same crate can be delivered two ways:
 
-1. **Built in (first).** The crate is a Cargo dependency of the app or of a compiled circuit. It runs at full native speed, works in the WASM build, and is the same mechanism the built-in parts use.
+1. **Built in (first).** A program installs the plugin when it starts, before it loads a circuit (`dls_plugin_api::install(&my_parts::PLUGIN)`), and the plugin's chips join the library after Digilogisim's own; a plugin with a chip whose name is taken is refused. The editor and `dls` are library functions (`dls_gui::run`, `dls_cli::main`), so the editor or `dls` with a plugin is a program of a few lines. [`examples/plugins/lfsr-noise`](../examples/plugins/lfsr-noise) is a plugin with one chip, a linear-feedback shift register, and its examples are those two programs. A program built without a circuit's plugin says that the chip it cannot find may be a plugin's. Built in, a plugin runs at full native speed, and it works in the WASM build.
 2. **Runtime WASM module (later).** The crate is compiled to `.wasm` and loaded by the editor without rebuilding it: via [wasmtime](https://wasmtime.dev/) on desktop and the browser's WASM engine on the web. One file works on every platform, it is sandboxed (a downloaded part cannot touch the host's files), and it does not depend on the Rust compiler version.
 
 **Not used:** native dynamic libraries (`.so` / `.dll` / `.dylib`). Rust has no stable ABI, workarounds such as `abi_stable` add a lot of complexity, loading them is `unsafe`, and they cannot run on the web.
 
-**Performance:** calls into a WASM module have overhead. That is fine for larger parts (a CPU, a UART, a video chip) but too slow for single gates. When a circuit is compiled to Rust, plugins are linked as source crates and run natively, and a plugin can provide `codegen` for inlined fast code.
+**Compiled circuits.** The program `dls compile` writes depends on each plugin whose chips the circuit uses, by the directory the plugin's crate was built from, and installs it before it loads the circuit: the plugin runs there natively, as its own crate. Compiling builds the circuit, so it takes a `dls` with the plugin. A plugin part with two-state code (`Component::eval_bits`) can also name its type (`Component::codegen`, with `as_any_mut` giving the part itself), and the generated code then calls its code directly (see [Compiled simulation](#compiled-simulation)): ten of the example's shift registers, clocked at 1 MHz, run about 13% faster for it.
+
+**Performance:** calls into a WASM module have overhead. That is fine for larger parts (a CPU, a UART, a video chip) but too slow for single gates. Compiled circuits run plugins natively.
 
 ## External I/O
 

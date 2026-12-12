@@ -128,7 +128,8 @@ The foundation. No GUI.
   - `dls-runtime`: the window shows the screens and the front panel, takes typing, works the panel's switches and buttons and plays the speakers, with the kernel on a thread of its own in step with the wall clock. TTL-8 runs in it at 1.00x real time, its screen at 60 frames a second. Joysticks, mice and serial terminals are not in it yet.
 - [x] Verification mode: compare compiled and interactive results at clock edges
   - `--verify` runs the compiled program beside the interactive simulator and compares every known bit of every net just before each rising clock edge, passing over an edge while the simulator is still changing. Every example that compiles verifies; TTL-8 verifies at about 0.1x real time.
-- [ ] Plugin API (`dls-plugin-api`): plugins as Rust crates, with `codegen` support
+- [x] Plugin API (`dls-plugin-api`): plugins as Rust crates, with `codegen` support
+  - A plugin crate declares its chips with `plugin!`, and a program installs it: the editor and `dls` with a plugin are a few lines each (`examples/plugins/lfsr-noise` has both). A compiled circuit builds in the plugins it uses, and its generated code calls a part's own code by its type (`Component::codegen`) for up to 16 parts of a type: ten of the example's shift registers run about 13% faster.
 - [x] Export a front panel as a standalone app
   - The compiled program builds in the files the circuit reads, so it runs as one file where they are not, showing the circuit's screens and front panel.
 
