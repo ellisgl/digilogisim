@@ -1016,8 +1016,12 @@ dependencies = [
  "dls-parts",
  "eframe",
  "egui_kittest",
+ "js-sys",
  "rfd",
  "serde",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
 ]
 

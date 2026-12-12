@@ -1,6 +1,8 @@
 //! The editor window: menus, panels and the schematic canvas.
 
 mod breakpoints;
+#[cfg(target_arch = "wasm32")]
+mod browser_files;
 mod controls;
 mod edit;
 mod midi;
@@ -245,18 +247,31 @@ impl EditorApp {
     /// Loads a circuit file, replacing the current document.
     pub fn open_path(&mut self, path: &Path) {
         match CircuitFile::load(path) {
-            Ok(file) => {
-                self.doc = Document::from_file(file);
-                self.session = session::Session::default();
-                self.edit = edit::EditState::default();
-                self.path = Some(path.to_path_buf());
-                self.fit_pending = true;
-                self.panel = false;
-                self.other_view = None;
-                self.set_status(format!("Opened {}", path.display()));
-            }
+            Ok(file) => self.opened(file, Some(path.to_path_buf()), &path.display().to_string()),
             Err(e) => self.set_error(format!("Could not open {}: {e}", path.display())),
         }
+    }
+
+    /// Opens the circuit `text`, read from a file called `name` that is
+    /// not on disk, as in the browser.
+    pub fn open_text(&mut self, name: &str, text: &str) {
+        match CircuitFile::from_ron(text) {
+            Ok(file) => self.opened(file, None, name),
+            Err(e) => self.set_error(format!("Could not open {name}: {e}")),
+        }
+    }
+
+    /// Replaces the document with `file`, from `path` (`name` for the
+    /// status bar).
+    fn opened(&mut self, file: CircuitFile, path: Option<PathBuf>, name: &str) {
+        self.doc = Document::from_file(file);
+        self.session = session::Session::default();
+        self.edit = edit::EditState::default();
+        self.path = path;
+        self.fit_pending = true;
+        self.panel = false;
+        self.other_view = None;
+        self.set_status(format!("Opened {name}"));
     }
 
     /// File > Examples: the circuits built into the program
@@ -300,15 +315,34 @@ impl EditorApp {
 
     fn save(&mut self) -> bool {
         match self.path.clone() {
-            Some(p) => self.save_to(&p),
-            None => self.save_as(),
+            // A browser has no disk to save to.
+            Some(p) if cfg!(not(target_arch = "wasm32")) => self.save_to(&p),
+            _ => self.save_as(),
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save_as(&mut self) -> bool {
         match pick_save_path(&self.doc.file().name) {
             Some(p) => self.save_to(&p),
             None => false,
+        }
+    }
+
+    /// In the browser, the circuit saves as a download.
+    #[cfg(target_arch = "wasm32")]
+    fn save_as(&mut self) -> bool {
+        let name = format!("{}.ron", self.doc.file().name);
+        match browser_files::save(&name, &self.doc.file().to_ron()) {
+            Ok(()) => {
+                self.doc.mark_saved();
+                self.set_status(format!("Saved {name} as a download"));
+                true
+            }
+            Err(e) => {
+                self.set_error(e);
+                false
+            }
         }
     }
 
@@ -330,6 +364,12 @@ impl EditorApp {
                 self.path = None;
                 self.view = View::default();
                 self.set_status("New circuit");
+            }
+            #[cfg(target_arch = "wasm32")]
+            Pending::Open(None) => {
+                if let Some(ctx) = self.ctx.clone() {
+                    browser_files::open(ctx);
+                }
             }
             Pending::Open(path) => {
                 if let Some(p) = path.or_else(pick_open_path) {
@@ -412,9 +452,13 @@ impl EditorApp {
                 {
                     self.save_as();
                 }
-                ui.separator();
-                if ui.button("Quit").clicked() {
-                    ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                // A browser tab closes itself; the page has no window to close.
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    ui.separator();
+                    if ui.button("Quit").clicked() {
+                        ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+                    }
                 }
             });
             ui.menu_button("Edit", |ui| self.edit_menu(ui));
@@ -630,6 +674,12 @@ impl EditorApp {
         if self.allow_close {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
+        #[cfg(target_arch = "wasm32")]
+        match browser_files::take_opened() {
+            Some(Ok((name, text))) => self.open_text(&name, &text),
+            Some(Err(e)) => self.set_error(e),
+            None => {}
+        }
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
         self.simulation_keys(&ctx);
@@ -767,14 +817,9 @@ fn pick_save_path(name: &str) -> Option<PathBuf> {
     file_dialog().set_file_name(format!("{name}.ron")).save_file()
 }
 
-// Browser file access arrives with the web build (M6).
+/// In the browser a file is picked later ([`browser_files::open`]).
 #[cfg(target_arch = "wasm32")]
 fn pick_open_path() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(target_arch = "wasm32")]
-fn pick_save_path(_name: &str) -> Option<PathBuf> {
     None
 }
 
