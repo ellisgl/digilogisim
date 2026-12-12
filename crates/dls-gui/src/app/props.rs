@@ -6,6 +6,7 @@ use dls_format::{Form, PartKind, PortDir};
 use eframe::egui;
 
 use super::EditorApp;
+use crate::model::PinRef;
 
 /// A text property of a part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -77,6 +78,9 @@ pub(super) struct PropsState {
     text: BTreeMap<Field, String>,
     /// Subcircuit parameter values by name; empty for the default.
     params: BTreeMap<String, String>,
+    /// What each pin is to be connected to, being typed: `part.pin` or a
+    /// net's name.
+    connect: BTreeMap<String, String>,
 }
 
 /// Human-readable part type.
@@ -370,7 +374,7 @@ impl EditorApp {
                     .unwrap_or_default(),
                 _ => BTreeMap::new(),
             };
-            self.props = PropsState { loaded: Some(key), text, params };
+            self.props = PropsState { loaded: Some(key), text, params, connect: BTreeMap::new() };
         }
 
         ui.label(format!("Type: {}", type_label(&entry.kind)));
@@ -798,11 +802,66 @@ impl EditorApp {
         ui.add_space(8.0);
         ui.separator();
         ui.strong("Pins");
-        if let Some(placed) = self.doc.placed(&name) {
+        ui.weak("Type part.pin or a net's name to connect a pin, then Enter.");
+        let Some(placed) = self.doc.placed(&name) else { return };
+        let mut connect = None;
+        let mut disconnect = None;
+        egui::Grid::new("pins").num_columns(2).show(ui, |ui| {
             for pin in &placed.symbol.pins {
-                let net = entry.pins.get(&pin.name).map(String::as_str).unwrap_or("-");
-                ui.label(format!("{} [{}]: {net}", pin.name, pin.width));
+                let net = entry.pins.get(&pin.name);
+                let label =
+                    ui.label(format!("{} [{}]: {}", pin.name, pin.width, net.map_or("-", |n| n.as_str())));
+                ui.horizontal(|ui| {
+                    let text = self.props.connect.entry(pin.name.clone()).or_default();
+                    let field = ui
+                        .add(egui::TextEdit::singleline(text).hint_text("part.pin").desired_width(90.0))
+                        .labelled_by(label.id)
+                        .on_hover_text(format!("Connect {} to a pin or a net", pin.name));
+                    if field.lost_focus()
+                        && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        && !text.trim().is_empty()
+                    {
+                        connect = Some((pin.name.clone(), text.trim().to_string()));
+                    }
+                    if net.is_some()
+                        && ui
+                            .button("Disconnect")
+                            .on_hover_text(format!("Take {} off its net", pin.name))
+                            .clicked()
+                    {
+                        disconnect = Some(pin.name.clone());
+                    }
+                });
+                ui.end_row();
             }
+        });
+        if let Some((pin, target)) = connect {
+            self.connect_by_name(&PinRef::new(&name, &pin), &target);
+        }
+        if let Some(pin) = disconnect {
+            let pin = PinRef::new(&name, pin);
+            self.doc.disconnect(&pin);
+            self.set_status(format!("Disconnected {pin}"));
+        }
+    }
+
+    /// Connects `pin` to `target`: a pin as `part.pin`, or a net by name.
+    fn connect_by_name(&mut self, pin: &PinRef, target: &str) {
+        let other = match PinRef::parse(target) {
+            Some(p) if self.doc.pin_width(&p).is_some() => Some(p),
+            _ => self.doc.pins_on(target).into_iter().find(|p| p != pin),
+        };
+        let Some(other) = other else {
+            self.set_error(format!("No pin or net named {target:?}"));
+            return;
+        };
+        match self.doc.connect(pin, &other) {
+            Ok(()) => {
+                self.props.connect.remove(&pin.pin);
+                let net = self.doc.net_of(pin).unwrap_or("").to_string();
+                self.set_status(format!("Connected {pin} to {target}, on net {net}"));
+            }
+            Err(e) => self.set_error(e),
         }
     }
 

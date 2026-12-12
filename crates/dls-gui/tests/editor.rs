@@ -411,6 +411,47 @@ fn every_control_has_a_name() {
     assert!(missing.is_empty(), "{missing:#?}");
 }
 
+#[test]
+fn a_circuit_is_built_and_wired_from_the_keyboard() {
+    let mut h = harness();
+    // Find a part (/), pick the first match (Enter), place it (Enter).
+    for part in ["Switch", "LED"] {
+        h.key_press(Key::Slash);
+        h.run();
+        h.get_by_label("Find a part (/)").type_text(part);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+        // Out of the way of the next one.
+        for _ in 0..8 {
+            h.key_press(Key::ArrowLeft);
+        }
+        h.run();
+    }
+    assert_eq!(h.state().document().file().parts.len(), 2);
+    // ] goes from part to part by name: led1, then switch1.
+    h.key_press(Key::Escape);
+    h.key_press(Key::CloseBracket);
+    h.key_press(Key::CloseBracket);
+    h.run();
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["switch1"]);
+    set_field(&mut h, "out [1]: -", "led1.in");
+    let doc = h.state().document();
+    let net = doc.net_of(&PinRef::new("switch1", "out")).expect("connected").to_string();
+    assert_eq!(doc.net_of(&PinRef::new("led1", "in")), Some(net.as_str()));
+    assert!(h.query_by_label_contains("Connected switch1.out to led1.in").is_some());
+
+    // And off again.
+    h.get_by_label("Disconnect").click();
+    h.run();
+    assert!(h.state().document().file().nets.is_empty());
+    // A net by name, or nothing by that name.
+    set_field(&mut h, "out [1]: -", "nowhere");
+    assert!(h.query_by_label_contains("No pin or net named").is_some());
+}
+
 /// Types into a labelled property field and presses Enter.
 fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
     h.get_by_label(label).focus();
