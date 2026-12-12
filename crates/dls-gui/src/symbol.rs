@@ -147,7 +147,13 @@ fn body_width(kind: &PartKind) -> i32 {
 fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
     let PartKind::Chip { name, params } = kind else { return None };
     match name.as_str() {
-        "7seg" => Some((7, 16)),
+        "7seg" => match digit_layout(params) {
+            (1, _) => Some((7, 16)),
+            (n, colon) => {
+                let w = DIGITS_LEFT + n as f32 * DIGIT_CELL + if colon { COLON_CELL } else { 0.0 };
+                Some((w.ceil() as i32, 16))
+            }
+        },
         "rgb_led" => Some((6, 8)),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
@@ -180,6 +186,22 @@ pub fn panel_size(
         "oled" => Some((get("width", 128, 1, 128), get("height", 64, 16, 64), 0.125)),
         "nokia_lcd" => Some((84, 48, 0.1875)),
         _ => None,
+    }
+}
+
+/// Where a multi-digit display's first digit starts, right of its pin
+/// names, and the room each digit and the colon take, in grid units.
+pub const DIGITS_LEFT: f32 = 2.5;
+pub const DIGIT_CELL: f32 = 4.5;
+pub const COLON_CELL: f32 = 1.2;
+
+/// Digits of a 7-segment display chip, and whether it has a colon, from
+/// its parameters.
+pub fn digit_layout(params: &std::collections::BTreeMap<String, String>) -> (usize, bool) {
+    match params.get("digits").map(|d| d.trim()) {
+        Some("clock") => (4, true),
+        Some(d) => (d.parse().unwrap_or(1).clamp(1, 8), false),
+        None => (1, false),
     }
 }
 
@@ -248,7 +270,8 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
 
 /// Pins that go on the bottom edge rather than the sides.
 fn is_bottom_pin(name: &str) -> bool {
-    matches!(name, "en" | "cin" | "set" | "reset" | "sel" | "op" | "load" | "clr" | "we" | "oe")
+    matches!(name, "en" | "cin" | "set" | "reset" | "sel" | "op" | "load" | "clr" | "we" | "oe" | "colon")
+        || name.strip_prefix("dig").is_some_and(|d| d.parse::<u8>().is_ok())
 }
 
 /// Rotates `p` within a `w` x `h` box by `quarters` clockwise turns,

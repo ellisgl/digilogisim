@@ -209,6 +209,13 @@ static CHIPS: &[ChipInfo] = &[
                 choices: &["cathode", "anode"],
             },
             ParamInfo {
+                name: "digits",
+                default: "1",
+                description: "1, 2 or 4 digits sharing segment pins (dig1 .. digN select them), or clock: \
+                              4 with a colon between the middle two",
+                choices: &["1", "2", "4", "clock"],
+            },
+            ParamInfo {
                 name: "color",
                 default: "red",
                 description: "red, green, yellow, amber, blue or white",
@@ -222,7 +229,11 @@ static CHIPS: &[ChipInfo] = &[
                 "anode" => true,
                 other => return Err(format!("common: {other:?} is not cathode or anode")),
             };
-            Ok(Box::new(crate::io::SevenSegment::new(anode, color_param(p)?)))
+            let (digits, colon) = match p.get("digits") {
+                "clock" => (4, true),
+                _ => (p.number("digits")? as usize, false),
+            };
+            Ok(Box::new(crate::io::SevenSegment::new(anode, color_param(p)?).with_digits(digits, colon)?))
         },
     },
     ChipInfo {

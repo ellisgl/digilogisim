@@ -171,8 +171,9 @@ pub struct Scene<'a> {
 /// What a display part shows right now.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Face {
-    /// A 7-segment digit: segments a .. g, dp lit in bits 0 .. 7.
-    Segments { lit: u8, color: u32 },
+    /// 7-segment digits, left to right: segments a .. g, dp lit in bits
+    /// 0 .. 7; and the colon, if there is one.
+    Segments { lit: Vec<u8>, colon: Option<bool>, color: u32 },
     /// An RGB LED: red, green and blue lit in bits 0 .. 2.
     Rgb { lit: u8 },
     /// A grid of LEDs, row by row.
@@ -585,12 +586,33 @@ impl Scene<'_> {
                 self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, p.text);
             }
             PartKind::Chip { name: chip, params } if chip == "7seg" => {
-                let face = (self.part_face)(name);
-                let (lit, color) = match face {
-                    Some(Face::Segments { lit, color }) => (lit, color),
-                    _ => (0, crate::symbol::chip_color(params)),
+                let (digits, colon) = crate::symbol::digit_layout(params);
+                let (lit, colon, color) = match (self.part_face)(name) {
+                    Some(Face::Segments { lit, colon, color }) => (lit, colon, color),
+                    _ => (vec![0; digits], colon.then_some(false), crate::symbol::chip_color(params)),
                 };
-                self.draw_digit(painter, local, lit, color);
+                if lit.len() == 1 {
+                    self.draw_digit(painter, local, (local.w * 0.35, local.w - 0.8), lit[0], color);
+                } else {
+                    // A cell of DIGIT_CELL units a digit, the colon between the middle two.
+                    let cell = crate::symbol::DIGIT_CELL;
+                    let mut x = crate::symbol::DIGITS_LEFT;
+                    for (d, &segments) in lit.iter().enumerate() {
+                        if d == lit.len() / 2
+                            && let Some(on) = colon
+                        {
+                            let c =
+                                if on { rgb(color) } else { self.palette.body_stroke.gamma_multiply(0.25) };
+                            let r = self.px(0.25);
+                            for y in [local.h * 0.35, local.h * 0.6] {
+                                painter.circle_filled(local.to_screen(x + 0.6, y), r, c);
+                            }
+                            x += crate::symbol::COLON_CELL;
+                        }
+                        self.draw_digit(painter, local, (x + 0.6, x + cell - 1.2), segments, color);
+                        x += cell;
+                    }
+                }
             }
             PartKind::Chip { name: chip, .. } if chip == "rgb_led" => {
                 let lit = match (self.part_face)(name) {
@@ -675,11 +697,17 @@ impl Scene<'_> {
     }
 
     /// A 7-segment digit filling the right part of the body.
-    fn draw_digit(&self, painter: &egui::Painter, local: &LocalFrame, lit: u8, color: u32) {
+    /// A digit from `x0` to `x1` across, in local units.
+    fn draw_digit(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        (x0, x1): (f32, f32),
+        lit: u8,
+        color: u32,
+    ) {
         let on = rgb(color);
         let off = self.palette.body_stroke.gamma_multiply(0.25);
-        // Digit box in local units, leaving the left side for pin labels.
-        let (x0, x1) = (local.w * 0.35, local.w - 0.8);
         let (y0, y1) = (1.0, local.h - 1.5);
         let ym = (y0 + y1) / 2.0;
         let t = ((x1 - x0) * 0.12).max(0.2);

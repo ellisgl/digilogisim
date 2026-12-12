@@ -53,23 +53,62 @@ pub fn lamp_color(name: &str) -> Option<u32> {
     })
 }
 
-/// A 7-segment digit with a decimal point. Pins `a` .. `g`, `dp`.
+/// A 7-segment display with a decimal point per digit. Pins `a` .. `g`,
+/// `dp`.
+///
+/// With more than one digit, the segment pins are shared and pins `dig1`
+/// .. `digN` (left to right) select the digits, as in a multiplexed
+/// display: a digit's common pin is low to light it (high for common
+/// anode). A clock display adds a `colon` pin, lit as a segment is.
 pub struct SevenSegment {
     /// Common anode: a segment lights when its pin is low.
     common_anode: bool,
     color: u32,
+    digits: usize,
+    colon: bool,
+    /// Eight lamps a digit, then the colon's.
     lamps: Lamps,
 }
 
 impl SevenSegment {
     pub fn new(common_anode: bool, color: u32) -> SevenSegment {
-        SevenSegment { common_anode, color, lamps: Lamps::new(8) }
+        SevenSegment { common_anode, color, digits: 1, colon: false, lamps: Lamps::new(8) }
     }
 
-    /// Segments a .. g and dp (bits 0 .. 7) that look lit at `now`, with
-    /// lamps on during the `window` before counted as lit.
+    /// A display of `digits` digits, with a colon between the middle two
+    /// if `colon`.
+    pub fn with_digits(mut self, digits: usize, colon: bool) -> Result<SevenSegment, String> {
+        if !(1..=8).contains(&digits) {
+            return Err("from 1 to 8 digits".into());
+        }
+        if colon && (digits < 2 || digits % 2 == 1) {
+            return Err("a colon goes between the middle digits of an even number of them".into());
+        }
+        self.digits = digits;
+        self.colon = colon;
+        self.lamps = Lamps::new(8 * digits + colon as usize);
+        Ok(self)
+    }
+
+    /// Segments a .. g and dp (bits 0 .. 7) of the first digit that look
+    /// lit at `now`, with lamps on during the `window` before counted as
+    /// lit.
     pub fn lit(&self, now: Time, window: Time) -> u8 {
-        self.lamps.lit(now, window).iter().enumerate().fold(0, |acc, (i, &l)| acc | (l as u8) << i)
+        self.digits_lit(now, window)[0]
+    }
+
+    /// The lit segments of each digit, left to right; see [`Self::lit`].
+    pub fn digits_lit(&self, now: Time, window: Time) -> Vec<u8> {
+        let lit = self.lamps.lit(now, window);
+        lit.chunks(8)
+            .take(self.digits)
+            .map(|d| d.iter().enumerate().fold(0, |acc, (i, &l)| acc | (l as u8) << i))
+            .collect()
+    }
+
+    /// Whether the colon looks lit, if the display has one.
+    pub fn colon_lit(&self, now: Time, window: Time) -> Option<bool> {
+        self.colon.then(|| self.lamps.lit(now, window)[8 * self.digits])
     }
 
     pub fn color(&self) -> u32 {
@@ -85,14 +124,31 @@ impl Component for SevenSegment {
     }
 
     fn pins(&self) -> Vec<PinSpec> {
-        SEGMENT_PINS.iter().map(|&n| PinSpec::input(n, 1)).collect()
+        let mut pins: Vec<PinSpec> = SEGMENT_PINS.iter().map(|&n| PinSpec::input(n, 1)).collect();
+        if self.digits > 1 {
+            pins.extend((1..=self.digits).map(|d| PinSpec::input(format!("dig{d}"), 1)));
+        }
+        if self.colon {
+            pins.push(PinSpec::input("colon", 1));
+        }
+        pins
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let lit_level = if self.common_anode { Logic::Zero } else { Logic::One };
-        for i in 0..8 {
-            let on = ctx.input(i).get(0) == lit_level;
-            self.lamps.set(i, on, ctx.now());
+        let now = ctx.now();
+        for d in 0..self.digits {
+            // A digit's common pin is the opposite of a lit segment's.
+            let select_level = if self.common_anode { Logic::One } else { Logic::Zero };
+            let selected = self.digits == 1 || ctx.input(8 + d).get(0) == select_level;
+            for i in 0..8 {
+                let on = selected && ctx.input(i).get(0) == lit_level;
+                self.lamps.set(8 * d + i, on, now);
+            }
+        }
+        if self.colon {
+            let on = ctx.input(8 + self.digits).get(0) == lit_level;
+            self.lamps.set(8 * self.digits, on, now);
         }
     }
 
@@ -282,6 +338,30 @@ mod tests {
         b.set(&[("row", "0b10"), ("col", "0b110")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, false, true, false, false]);
+    }
+
+    #[test]
+    fn a_multiplexed_display_lights_the_selected_digit() {
+        let mut b = Bench::new(SevenSegment::new(false, 0).with_digits(4, true).unwrap(), &[]);
+        // Common cathode: digit 2 low selects it; a and b high light them.
+        b.set(&[
+            ("dig1", "1"),
+            ("dig2", "0"),
+            ("dig3", "1"),
+            ("dig4", "1"),
+            ("a", "1"),
+            ("b", "1"),
+            ("colon", "1"),
+        ]);
+        let now = b.sim.now();
+        let d = b.part::<SevenSegment>();
+        assert_eq!(d.digits_lit(now, 0), [0, 0b11, 0, 0]);
+        assert_eq!(d.colon_lit(now, 0), Some(true));
+        // Then digit 4 with segment c; digit 2 still looks lit a moment.
+        b.set(&[("dig2", "1"), ("dig4", "0"), ("a", "0"), ("b", "0"), ("c", "1")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<SevenSegment>().digits_lit(now, PERSISTENCE), [0, 0b11, 0, 0b100]);
+        assert!(SevenSegment::new(false, 0).with_digits(3, true).is_err());
     }
 
     #[test]

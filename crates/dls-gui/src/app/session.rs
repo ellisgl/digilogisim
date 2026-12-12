@@ -380,7 +380,11 @@ impl Session {
         // at the running speed, up to the real-time persistence.
         let window = if self.running { (self.speed / 25).min(dls_parts::io::lamps::PERSISTENCE) } else { 0 };
         if let Some(d) = any.downcast_ref::<SevenSegment>() {
-            return Some(Face::Segments { lit: d.lit(now, window), color: d.color() });
+            return Some(Face::Segments {
+                lit: d.digits_lit(now, window),
+                colon: d.colon_lit(now, window),
+                color: d.color(),
+            });
         }
         if let Some(led) = any.downcast_ref::<dls_parts::io::RgbLed>() {
             return Some(Face::Rgb { lit: led.lit(now, window) });
