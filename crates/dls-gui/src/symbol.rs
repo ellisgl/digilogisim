@@ -207,7 +207,8 @@ pub fn lcd_size(params: &std::collections::BTreeMap<String, String>) -> (usize, 
 /// The dot and glass colors a character LCD chip is set to.
 pub fn lcd_colors(params: &std::collections::BTreeMap<String, String>) -> (u32, u32) {
     let name = params.get("color").map_or("green", |c| c.trim());
-    dls_format::parts_lcd_colors(name).unwrap_or((0x1c2810, 0x9ec23a))
+    let (ink, paper) = dls_format::parts_lcd_colors(name).unwrap_or((0x1c2810, 0x9ec23a));
+    if params.get("inverted").is_some_and(|v| v.trim() == "yes") { (paper, ink) } else { (ink, paper) }
 }
 
 /// The lamp color a display chip is set to.

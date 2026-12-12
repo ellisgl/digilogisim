@@ -297,6 +297,12 @@ static CHIPS: &[ChipInfo] = &[
                 description: "green, blue, amber or white",
                 choices: &["green", "blue", "amber", "white"],
             },
+            ParamInfo {
+                name: "inverted",
+                default: "no",
+                description: "yes for a negative panel: lit characters on a dark background",
+                choices: &["no", "yes"],
+            },
         ],
         dip: None,
         build: |p| {
@@ -306,8 +312,13 @@ static CHIPS: &[ChipInfo] = &[
                 other => return Err(format!("bus: {other:?} is not parallel or i2c")),
             };
             let name = p.get("color");
-            let colors = crate::io::char_lcd::lcd_colors(name)
+            let (ink, paper) = crate::io::char_lcd::lcd_colors(name)
                 .ok_or_else(|| format!("color: {name:?} is not green, blue, amber or white"))?;
+            let colors = match p.get("inverted") {
+                "no" => (ink, paper),
+                "yes" => (paper, ink),
+                other => return Err(format!("inverted: {other:?} is not yes or no")),
+            };
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
             Ok(Box::new(crate::io::CharLcd::new(cols, rows, address, colors)?))
         },
@@ -958,6 +969,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_inverted_lcd_swaps_its_colors() {
+        let lcd = |inverted: &str| {
+            let params = BTreeMap::from([("inverted".to_string(), inverted.to_string())]);
+            let part = chip("char_lcd").unwrap().build(&params).unwrap();
+            part.as_any().unwrap().downcast_ref::<crate::io::CharLcd>().unwrap().colors()
+        };
+        let (ink, paper) = lcd("no");
+        assert_eq!(lcd("yes"), (paper, ink));
     }
 
     #[test]
