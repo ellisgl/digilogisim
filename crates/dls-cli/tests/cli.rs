@@ -143,3 +143,42 @@ fn compile_writes_a_crate() {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// The LFSR example plugin, built as a WASM module.
+fn lfsr_module() -> std::path::PathBuf {
+    let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugin-modules");
+    let status = Command::new(env!("CARGO"))
+        .args(["build", "-q", "-p", "lfsr-noise", "--target", "wasm32-unknown-unknown", "--features", "wasm"])
+        .arg("--target-dir")
+        .arg(&target)
+        .status()
+        .expect("cargo runs");
+    assert!(
+        status.success(),
+        "the LFSR plugin builds as a module (rustup target add wasm32-unknown-unknown)"
+    );
+    target.join("wasm32-unknown-unknown/debug/lfsr_noise.wasm")
+}
+
+#[test]
+fn plugins_are_loaded_from_modules() {
+    let circuit = "examples/plugins/lfsr-noise/noise.ron";
+    let out = dls(&["test", circuit]);
+    assert!(!out.status.success());
+    assert!(text(&out).0.contains("built into the program or loaded as a module"), "{:?}", text(&out));
+
+    let module = lfsr_module();
+    let module = module.to_str().unwrap();
+    let out = dls(&["--plugin", module, "test", circuit]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stdout}{stderr}");
+    assert!(stdout.contains("2 passed"), "{stdout}");
+
+    let out = dls(&["compile", circuit, "--out", "unused", "--plugin", module]);
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("was loaded from a WASM module"), "{:?}", text(&out));
+
+    let out = dls(&["--plugin", "Cargo.toml", "check", circuit]);
+    assert!(!out.status.success());
+    assert!(text(&out).1.contains("Cargo.toml: not a WASM module"), "{:?}", text(&out));
+}

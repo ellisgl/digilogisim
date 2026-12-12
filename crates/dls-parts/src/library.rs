@@ -1074,7 +1074,7 @@ pub fn chip(name: &str) -> Option<&'static ChipInfo> {
 /// [`chip`], or a message that says there is no such chip.
 pub fn find(name: &str) -> Result<&'static ChipInfo, String> {
     chip(name).ok_or_else(|| {
-        format!("there is no chip called {name:?} (a plugin's chip needs a program built with the plugin)")
+        format!("there is no chip called {name:?} (a plugin's chip needs its plugin, built into the program or loaded as a module)")
     })
 }
 

@@ -13,4 +13,5 @@ path = "src/main.rs"
 dls-core.workspace = true
 dls-format.workspace = true
 dls-compile.workspace = true
+dls-plugin-host.workspace = true
 clap.workspace = true

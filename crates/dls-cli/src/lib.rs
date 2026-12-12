@@ -1,6 +1,7 @@
 //! `dls`, the Digilogisim headless runner, as a library: [`main`] is the
 //! whole of it. A program with plugins installs them and calls it, and is
-//! `dls` with those plugins.
+//! `dls` with those plugins; `dls --plugin FILE` loads a plugin compiled
+//! to a WASM module instead.
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -17,6 +18,10 @@ use dls_format::CircuitFile;
 #[derive(Parser)]
 #[command(name = "dls", version, about = "Digilogisim digital logic simulator (headless)")]
 struct Cli {
+    /// Load a plugin compiled to a WASM module first. May be repeated.
+    #[arg(long = "plugin", value_name = "FILE", global = true)]
+    plugins: Vec<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
@@ -107,6 +112,12 @@ struct RunArgs {
 /// Runs `dls` with the program's arguments.
 pub fn main() -> ExitCode {
     let cli = Cli::parse();
+    for plugin in &cli.plugins {
+        if let Err(e) = dls_plugin_host::load_file(plugin) {
+            eprintln!("error: {e}");
+            return ExitCode::FAILURE;
+        }
+    }
     let result = match cli.command {
         Command::Check { file } => check(file),
         Command::Run(args) => run(args),

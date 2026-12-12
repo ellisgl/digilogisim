@@ -700,7 +700,7 @@ fn chips_come_from_the_library() {
 
     let bad = text.replace("\"6502\"", "\"6809\"");
     let err = CircuitFile::from_ron(&bad).unwrap().build().err().unwrap().to_string();
-    assert!(err.contains("no chip called \"6809\" (a plugin's chip needs a program built with"), "{err}");
+    assert!(err.contains("no chip called \"6809\" (a plugin's chip needs its plugin, built into"), "{err}");
     let bad = text.replace("Chip(name: \"6502\")", "Chip(name: \"6502\", params: { \"speed\": \"2\" })");
     let err = CircuitFile::from_ron(&bad).unwrap().build().err().unwrap().to_string();
     assert!(err.contains("no parameters"), "{err}");

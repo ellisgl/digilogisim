@@ -1217,6 +1217,7 @@ dependencies = [
  "dls-compile",
  "dls-core",
  "dls-format",
+ "dls-plugin-host",
 ]
 
 [[package]]
