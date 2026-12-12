@@ -155,6 +155,7 @@ pub mod gates;
 pub mod host;
 use gates::{BlockData, BlockLayout, BlockSlot};
 
+#[derive(Clone)]
 struct NetState {
     value: Value,
     /// Range into `net_drivers`.
@@ -183,6 +184,7 @@ struct NetState {
     changes: u32,
 }
 
+#[derive(Clone)]
 struct Driver {
     net: u32,
     strength: Strength,
@@ -196,6 +198,7 @@ struct Driver {
     pass: bool,
 }
 
+#[derive(Clone)]
 struct PartState {
     /// Range into `pin_nets` / `pin_drivers`.
     pins: (u32, u32),
@@ -216,6 +219,7 @@ struct Piece {
     width: u32,
 }
 
+#[derive(Clone)]
 enum EventKind {
     Drive { driver: u32, generation: u32, value: Value },
     Wake { part: u32 },
@@ -223,6 +227,7 @@ enum EventKind {
 }
 
 /// The queue and driver state a part may touch while being evaluated.
+#[derive(Clone)]
 struct Scheduler {
     now: Time,
     queue: TimeQueue<EventKind>,
@@ -388,6 +393,26 @@ fn group_by_net(net_count: usize, pairs: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec
     }
     let ranges = (0..net_count).map(|i| (starts[i], starts[i + 1])).collect();
     (ranges, items)
+}
+
+/// A simulation's state at one time: see [`Simulator::snapshot`].
+pub struct Snapshot {
+    nets: Vec<NetState>,
+    parts: Vec<PartState>,
+    components: Vec<Box<dyn Component>>,
+    sched: Scheduler,
+    epoch: u64,
+    stamp: u64,
+    contention: Vec<ContentionRecord>,
+    stats: SimStats,
+    block: Option<gates::BlockState>,
+}
+
+impl Snapshot {
+    /// The simulated time it was taken at.
+    pub fn time(&self) -> Time {
+        self.sched.now
+    }
 }
 
 /// A running simulation of a [`Circuit`].
@@ -863,6 +888,58 @@ impl Simulator {
     /// [`Simulator::run_until`].
     pub fn watch(&mut self, net: NetId) {
         self.nets[net.index()].watched = true;
+    }
+
+    // ---- Snapshots -----------------------------------------------------
+
+    /// The simulation's state now, to go back to with
+    /// [`Simulator::restore`]: net values, pending events and every
+    /// part's state. Fails with the type of the first part that cannot be
+    /// copied ([`Component::snapshot`]).
+    pub fn snapshot(&self) -> Result<Snapshot, &'static str> {
+        let components = self
+            .components
+            .iter()
+            .map(|c| c.snapshot().ok_or_else(|| c.type_name()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Snapshot {
+            nets: self.nets.clone(),
+            parts: self.parts.clone(),
+            components,
+            sched: self.sched.clone(),
+            epoch: self.epoch,
+            stamp: self.stamp,
+            contention: self.contention.clone(),
+            stats: self.stats,
+            block: self.block.as_ref().map(|b| b.data.state()),
+        })
+    }
+
+    /// Goes back (or forward) to `snapshot`, which must have been taken
+    /// from this simulator. Nets watched since stay watched. The snapshot
+    /// is kept, to restore again.
+    pub fn restore(&mut self, snapshot: &Snapshot) {
+        assert_eq!(snapshot.nets.len(), self.nets.len(), "a snapshot of another simulator");
+        assert_eq!(snapshot.components.len(), self.components.len(), "a snapshot of another simulator");
+        for (net, saved) in self.nets.iter_mut().zip(&snapshot.nets) {
+            let watched = net.watched;
+            *net = saved.clone();
+            net.watched = watched;
+        }
+        self.parts.clone_from(&snapshot.parts);
+        for (part, saved) in self.components.iter_mut().zip(&snapshot.components) {
+            *part = saved.snapshot().expect("a part that was copied copies again");
+        }
+        self.sched = snapshot.sched.clone();
+        self.epoch = snapshot.epoch;
+        self.stamp = snapshot.stamp;
+        self.contention.clone_from(&snapshot.contention);
+        self.stats = snapshot.stats;
+        if let (Some(block), Some(state)) = (&mut self.block, &snapshot.block) {
+            block.data.set_state(state);
+        }
+        self.dirty.clear();
+        self.eval_queue.clear();
     }
 
     // ---- Stimulus ------------------------------------------------------

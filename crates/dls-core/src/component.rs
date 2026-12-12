@@ -240,6 +240,14 @@ pub trait Component: Send {
         None
     }
 
+    /// A copy of the part with all its state, for
+    /// [`crate::Simulator::snapshot`]; `None` if it cannot be copied,
+    /// and then the simulation cannot be snapshot. A part that is `Clone`
+    /// implements it with [`crate::snapshot_by_clone`].
+    fn snapshot(&self) -> Option<Box<dyn Component>> {
+        None
+    }
+
     /// For parts the user interface shows or drives itself, such as a
     /// screen or a keyboard: the part, to downcast to its own type. See
     /// [`crate::Simulator::component`].
@@ -339,4 +347,15 @@ impl<'a> BitIo<'a> {
     pub fn wake_at(&self) -> Option<Time> {
         self.wake_at
     }
+}
+
+/// Implements [`Component::snapshot`] inside `impl Component for` a part
+/// that is `Clone`: the copy is a clone.
+#[macro_export]
+macro_rules! snapshot_by_clone {
+    () => {
+        fn snapshot(&self) -> Option<Box<dyn $crate::Component>> {
+            Some(Box::new(Clone::clone(self)))
+        }
+    };
 }

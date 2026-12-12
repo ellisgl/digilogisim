@@ -18,6 +18,13 @@ pub(crate) struct TimeQueue<E> {
     spare: Vec<Vec<E>>,
 }
 
+/// A copy of the pending events, without the spare buckets.
+impl<E: Clone> Clone for TimeQueue<E> {
+    fn clone(&self) -> Self {
+        TimeQueue { buckets: self.buckets.clone(), spare: Vec::new() }
+    }
+}
+
 impl<E> Default for TimeQueue<E> {
     fn default() -> Self {
         TimeQueue { buckets: VecDeque::new(), spare: Vec::new() }

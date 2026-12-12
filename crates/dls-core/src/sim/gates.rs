@@ -68,6 +68,35 @@ pub(super) struct BlockData {
     pub(super) changed: Vec<u32>,
 }
 
+/// What changes in [`BlockData`] as the simulation runs, for a
+/// [`Snapshot`].
+#[derive(Clone)]
+pub(super) struct BlockState {
+    dirty: Vec<u64>,
+    pending: bool,
+    cursor: usize,
+    rerun: bool,
+}
+
+impl BlockData {
+    pub(super) fn state(&self) -> BlockState {
+        BlockState {
+            dirty: self.dirty.clone(),
+            pending: self.pending,
+            cursor: self.cursor,
+            rerun: self.rerun,
+        }
+    }
+
+    pub(super) fn set_state(&mut self, state: &BlockState) {
+        self.dirty.clone_from(&state.dirty);
+        self.pending = state.pending;
+        self.cursor = state.cursor;
+        self.rerun = state.rerun;
+        self.changed.clear();
+    }
+}
+
 pub(super) struct BlockSlot {
     pub(super) code: Box<dyn Block>,
     pub(super) data: BlockData,
