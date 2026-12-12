@@ -46,7 +46,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 * **Accurate simulation**: 4-state logic (0, 1, X, Z), tri-state buses, per-part propagation delays, multiple clock domains, and combinational loop / oscillation detection.
 * **No arbitrary width limits**: wires and buses of any width, tested to 2048 bits and beyond, without the fixed width cap of Logisim-evolution.
-* **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); the compiled mode aims for the full 1 MHz.
+* **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); the compiled mode aims for the full 1 MHz, even with a CPU of 7400-series chips ([`examples/ttl8`](examples/ttl8)).
 * **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs.
 * **Parts written in Rust**: any component can be built from gates *or* written directly in Rust (a CPU, a video chip, a UART), and both kinds can be mixed in one circuit.
 * **Cross platform**: Linux, Windows, macOS, and the web (WASM).

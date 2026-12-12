@@ -109,6 +109,11 @@ fn the_6502_computer_runs_as_in_the_simulator() {
 }
 
 #[test]
+fn the_ttl_computer_runs_as_in_the_simulator() {
+    compare("ttl8/computer.ron", 450 * NS, 500 * NS, 4000);
+}
+
+#[test]
 fn gates_are_sorted_inputs_first_and_loops_are_found() {
     let file = example("full_adder.ron");
     let p = plan(file.netlist().unwrap()).unwrap();
@@ -139,7 +144,7 @@ fn gates_are_sorted_inputs_first_and_loops_are_found() {
 #[test]
 #[ignore]
 fn speed_against_the_simulator() {
-    for path in ["micro6502/computer.ron", "sap1/computer.ron", "gate_counter"] {
+    for path in ["micro6502/computer.ron", "sap1/computer.ron", "ttl8/computer.ron", "gate_counter"] {
         let file = if path == "gate_counter" { gate_counter(64) } else { example(path) };
         let mut sim = Simulator::new(file.build().unwrap());
         let t0 = std::time::Instant::now();

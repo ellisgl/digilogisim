@@ -657,3 +657,30 @@ fn the_6502_computer_runs_its_rom() {
     assert!((9..=12).contains(&count), "{count} frames in 190 ms: {status:?}");
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
+
+/// TTL-8: a CPU of 7400-series chips runs its program: the title, then
+/// the keys typed.
+#[test]
+fn the_ttl_computer_runs_its_program() {
+    use dls_parts::io::{Keyboard, TextScreen};
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ttl8/computer.ron");
+    let mut sim = Simulator::new(CircuitFile::load(&path).unwrap().build().unwrap());
+    sim.run_for(20 * dls_core::MS, &mut NullObserver).unwrap();
+    let screen_id = sim.part("screen").unwrap();
+    let text =
+        |sim: &Simulator| sim.component(screen_id).unwrap().downcast_ref::<TextScreen>().unwrap().text();
+    let lines = text(&sim);
+    assert_eq!(lines[0].trim(), "TTL-8: A COMPUTER OF 7400 CHIPS", "{lines:#?}");
+    assert_eq!(lines[1], "-".repeat(40));
+    assert_eq!(lines[2].trim_end(), "_");
+    let kb = sim.part("keyboard").unwrap();
+    for c in b"hello\rworld" {
+        sim.component_mut(kb).unwrap().downcast_mut::<Keyboard>().unwrap().press(*c);
+    }
+    sim.wake(kb);
+    sim.run_for(20 * dls_core::MS, &mut NullObserver).unwrap();
+    let lines = text(&sim);
+    assert_eq!(lines[2].trim_end(), "HELLO", "{lines:#?}");
+    assert_eq!(lines[3].trim_end(), "WORLD_", "{lines:#?}");
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
