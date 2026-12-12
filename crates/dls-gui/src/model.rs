@@ -412,6 +412,34 @@ impl Document {
         self.changed();
     }
 
+    /// Turns a bus splitter around: with `join`, a merger (fields in, the
+    /// bus out), otherwise a splitter (the bus in, fields out). It keeps
+    /// its fields and its connections, the bus to the bus and each field
+    /// to its field, and is mirrored so that its bus stays on its side.
+    /// Wires drawn by hand to its pins are routed again.
+    pub fn set_bus_join(&mut self, name: &str, join: bool) {
+        let fields = match self.file.parts.get(name).map(|e| &e.kind) {
+            Some(PartKind::Split { fields }) if join => fields.clone(),
+            Some(PartKind::Merge { fields }) if !join => fields.clone(),
+            _ => return,
+        };
+        // The pin of the other kind for each pin: the bus is `in` on a
+        // splitter and `out` on a merger; field `k` is `outk` and `ink`.
+        let (bus, field, new_bus, new_field) =
+            if join { ("in", "out", "out", "in") } else { ("out", "in", "in", "out") };
+        let rename = |pin: &str| match pin {
+            p if p == bus => new_bus.to_string(),
+            p => format!("{new_field}{}", p.strip_prefix(field).unwrap_or(p)),
+        };
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.kind = if join { PartKind::Merge { fields } } else { PartKind::Split { fields } };
+        e.pins = std::mem::take(&mut e.pins).into_iter().map(|(pin, net)| (rename(&pin), net)).collect();
+        e.mirror = !e.mirror;
+        self.file.wires.retain(|key, _| PinRef::parse(key).is_none_or(|p| p.part != name));
+        self.changed();
+    }
+
     /// Rotates a part 90 degrees clockwise about its center.
     pub fn rotate(&mut self, name: &str) {
         let Some(e) = self.file.parts.get(name) else { return };
@@ -889,6 +917,51 @@ mod tests {
         assert_eq!(d.file().wires.len(), 3);
         d.delete_parts(&BTreeSet::from([c]));
         assert_eq!(d.file().wires.len(), 2, "gone with the LED");
+    }
+
+    /// A bus splitter turned around keeps its fields and connections,
+    /// bus to bus and field to field, and its bus on its side.
+    #[test]
+    fn a_bus_splitter_turns_around_with_its_connections() {
+        let mut d = Document::new("t");
+        let s = d.add_part(PartKind::Split { fields: vec![1, 3] }, GridPos::new(10, 0));
+        let bus = d.add_part(PartKind::Probe { width: 4 }, GridPos::new(0, 0));
+        let led = d.add_part(PartKind::Led, GridPos::new(20, 0));
+        d.connect(&PinRef::new(&bus, "in"), &PinRef::new(&s, "in")).unwrap();
+        d.connect(&PinRef::new(&s, "out0"), &PinRef::new(&led, "in")).unwrap();
+        d.set_wire_via(&PinRef::new(&s, "in"), Some(vec![GridPos::new(5, 5)]));
+        let nets = |d: &Document| {
+            let e = d.part(&s).unwrap();
+            e.pins.iter().map(|(p, n)| (p.clone(), n.clone())).collect::<Vec<_>>()
+        };
+        let before = nets(&d);
+
+        d.set_bus_join(&s, true);
+        let e = d.part(&s).unwrap();
+        assert_eq!(e.kind, PartKind::Merge { fields: vec![1, 3] });
+        assert!(e.mirror, "mirrored, so its bus stays on the left");
+        let after = nets(&d);
+        assert_eq!(after.len(), 2);
+        assert_eq!(
+            after.iter().find(|(p, _)| p == "out").unwrap().1,
+            before.iter().find(|(p, _)| p == "in").unwrap().1
+        );
+        assert_eq!(
+            after.iter().find(|(p, _)| p == "in0").unwrap().1,
+            before.iter().find(|(p, _)| p == "out0").unwrap().1
+        );
+        assert!(d.file().wires.is_empty(), "its hand-drawn wire is routed again");
+
+        // Already a merger: nothing to do. Back again, as it was.
+        let revision = d.revision();
+        d.set_bus_join(&s, true);
+        assert_eq!(d.revision(), revision);
+        d.set_bus_join(&s, false);
+        assert_eq!(d.part(&s).unwrap().kind, PartKind::Split { fields: vec![1, 3] });
+        assert!(!d.part(&s).unwrap().mirror);
+        assert_eq!(nets(&d), before);
+        assert!(d.undo());
+        assert_eq!(d.part(&s).unwrap().kind, PartKind::Merge { fields: vec![1, 3] });
     }
 
     #[test]

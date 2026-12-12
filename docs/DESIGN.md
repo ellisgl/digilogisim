@@ -66,7 +66,7 @@ Driver strength is two levels for now (strong, weak). Supporting more levels lat
 
 * **Components** have typed pins (direction: in / out / inout, plus width).
 * **Nets** connect pins. Each net has a single width, and the editor rejects width mismatches.
-* **Splitters / mergers** map bit ranges between nets and are resolved during flattening, so they cost nothing at run time.
+* **Splitters / mergers** map bit ranges between nets and are resolved during flattening, so they cost nothing at run time. A splitter takes a bus and drives its fields, a merger the other way: signals go one way through each, which is what lets them cost nothing. The editor offers both as one Bus splitter, whose Direction (Split a bus / Join into a bus) turns it around, keeping its connections; the file says `Split` or `Merge`.
 * **Hierarchy**: a subcircuit is a component whose implementation is another circuit. The editor keeps the hierarchy. The engine flattens it into a single netlist but keeps a path back to each instance so probes and errors can name it, for example `cpu/alu/adder3`.
 * **Parameters**: subcircuits and parts can take parameters (width, delay, memory size, initial contents).
 

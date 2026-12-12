@@ -129,7 +129,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Comparator { .. } => "Comparator",
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",
-        Merge { .. } => "Bus merger",
+        Merge { .. } => "Bus splitter",
         Led => "LED",
         Probe { .. } => "Probe",
     }
@@ -638,6 +638,22 @@ impl EditorApp {
             }
 
             if matches!(entry.kind, PartKind::Split { .. } | PartKind::Merge { .. }) {
+                let label = ui.label("Direction");
+                let was = matches!(entry.kind, PartKind::Merge { .. });
+                let mut join = was;
+                egui::ComboBox::from_id_salt("splitter direction")
+                    .selected_text(if join { "Join into a bus" } else { "Split a bus" })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut join, false, "Split a bus");
+                        ui.selectable_value(&mut join, true, "Join into a bus");
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("Split: the bus comes in and its fields go out. Join: the fields come in and the bus goes out.");
+                ui.end_row();
+                if join != was {
+                    self.doc.set_bus_join(&name, join);
+                }
                 let label = ui.label("Look");
                 let mut fan = entry.fan;
                 egui::ComboBox::from_id_salt("splitter look")
