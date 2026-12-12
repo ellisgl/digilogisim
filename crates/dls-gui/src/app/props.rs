@@ -691,11 +691,12 @@ impl EditorApp {
 
             let label = ui.label("Name label");
             let mut place = entry.label;
+            let default = dls_format::LabelPlace::default_for(&entry.kind);
             egui::ComboBox::from_id_salt("label place")
-                .selected_text(place.map_or("Above", |p| p.name()))
+                .selected_text(place.unwrap_or(default).name())
                 .show_ui(ui, |ui| {
                     for p in dls_format::LabelPlace::ALL {
-                        let value = if p == dls_format::LabelPlace::Above { None } else { Some(p) };
+                        let value = if p == default { None } else { Some(p) };
                         ui.selectable_value(&mut place, value, p.name());
                     }
                 })

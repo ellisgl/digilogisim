@@ -794,3 +794,12 @@ fn the_ttl_computer_runs_its_program() {
     assert_eq!(lines[3].trim_end(), "WORLD_", "{lines:#?}");
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
+
+/// A tunnel shows its label, which joins it to its net, and not its
+/// name, unless its file says where; other parts have their names above.
+#[test]
+fn a_tunnel_hides_its_name_unless_told() {
+    let tunnel = PartKind::Tunnel { label: "clk".into(), width: 1 };
+    assert_eq!(LabelPlace::default_for(&tunnel), LabelPlace::Hidden);
+    assert_eq!(LabelPlace::default_for(&PartKind::Led {}), LabelPlace::Above);
+}

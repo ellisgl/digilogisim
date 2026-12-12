@@ -489,7 +489,10 @@ impl Scene<'_> {
         if !self.panel {
             self.draw_pins(painter, name, placed);
             use dls_format::LabelPlace;
-            let place = self.doc.file().parts.get(name).and_then(|e| e.label).unwrap_or(LabelPlace::Above);
+            let place =
+                self.doc.file().parts.get(name).map_or(LabelPlace::Above, |e| {
+                    e.label.unwrap_or_else(|| LabelPlace::default_for(&e.kind))
+                });
             if self.view.scale >= 7.0 && place != LabelPlace::Hidden {
                 let (x, y) = (placed.pos.x as f32, placed.pos.y as f32);
                 let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);

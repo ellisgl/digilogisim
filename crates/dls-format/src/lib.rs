@@ -260,7 +260,9 @@ pub struct PartEntry {
     /// from the right, as on octal front panels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
-    /// Where the editor writes the part's name. Left out, above it.
+    /// Where the editor writes the part's name. Left out, above it, or
+    /// for a tunnel nowhere: its label already names its net (see
+    /// [`LabelPlace::default_for`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<LabelPlace>,
     /// How a bus splitter or merger looks: a fan of wires from a spine,
@@ -309,6 +311,16 @@ pub enum LabelPlace {
 impl LabelPlace {
     pub const ALL: [LabelPlace; 5] =
         [LabelPlace::Above, LabelPlace::Below, LabelPlace::Left, LabelPlace::Right, LabelPlace::Hidden];
+
+    /// Where a part of kind `kind` has its name when its file does not
+    /// say: above it, or for a tunnel nowhere, as the tunnel shows its
+    /// label, which is what joins it to the others of its net.
+    pub fn default_for(kind: &PartKind) -> LabelPlace {
+        match kind {
+            PartKind::Tunnel { .. } => LabelPlace::Hidden,
+            _ => LabelPlace::Above,
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
