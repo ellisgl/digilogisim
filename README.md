@@ -36,7 +36,8 @@ target/release/digilogisim examples/front_panel.ron
 
 # Compile a circuit to a native program and run it in a window: TTL-8,
 # whose CPU is 7400-series chips, keeps to real time (type on it). With
-# `-- 1s`, it runs a second as fast as it can and reports the speed.
+# `-- 1s`, it runs a second as fast as it can and reports the speed; with
+# `-- --verify`, it compares itself with the interactive simulator.
 target/release/dls compile examples/ttl8/computer.ron --out ttl8 --build
 (cd ttl8 && cargo run --release)
 

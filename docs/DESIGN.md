@@ -156,6 +156,8 @@ The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, R
 
 **The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen and the front panel (drawn as the editor draws it), sends what is typed to the keyboards and clicks to the panel's switches and buttons, and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
 
+**Verification.** Run with `--verify` (and a time, or 100 ms), the program runs its generated code beside the interactive simulator and, just before each rising clock edge, compares every bit of every net that the simulator knows (that is not `X` or `Z`). It passes over an edge before which the simulator's gates are still changing, as when another clock's edge has just come, and at the first edge where a net differs it lists each one and exits with status 1. This checks that a circuit does not depend on what the kernel leaves out (below). The TTL computer verifies at about a tenth of real time.
+
 **Trade-offs, by design:**
 
 * **Two states.** There is no `X`: a value the interactive simulator shows as unknown, such as a register the circuit never resets, is 0 or 1 here. Contention between drivers is not reported: their bits are ORed together.
@@ -164,7 +166,7 @@ The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, R
 
 `dls compile --four-state` writes the earlier program instead: the plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers) are levelized into a **block** of straight-line code that runs inside the event-driven simulator, once per delta cycle when a gate's input has changed, and every other part runs as in the interactive simulator. It keeps `X`, `Z`, contention reports and the other parts' delays, but runs the TTL computer at 0.17x real time, against the kernel's 1.15x.
 
-The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, and check that it leaves every net, and the number of parts computed, exactly as the kernel does. A verification mode will do the same for any test bench.
+The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, check that it leaves every net, and the number of parts computed, exactly as the kernel does, and verify it.
 
 The same compiled program is also how **front panels** ship. `dls compile` lists the files the circuit reads while it loads it (its own, its subcircuits', its memories' images), and the program builds them in: it runs as one file where they are not, showing only the circuit's screens and front panel.
 
