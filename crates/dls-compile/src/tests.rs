@@ -540,3 +540,40 @@ fn keys_typed_into_the_kernel_reach_the_screen() {
     let text = screen.and_then(|s| s.downcast_ref::<dls_parts::io::TextScreen>()).unwrap().text();
     assert_eq!(text[2].trim_end(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
 }
+
+/// Verification finds the kernel and the simulator alike at every rising
+/// clock edge, with one clock and with two.
+#[test]
+fn verification_finds_the_kernel_as_the_simulator() {
+    for (path, until, edges) in
+        [("counter.ron", 100 * dls_core::US, 100), ("two_clocks.ron", 100 * dls_core::US, 430)]
+    {
+        let file = example(path);
+        let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+        let verified = verify(&file, &mut k, until).unwrap();
+        assert_eq!(verified.mismatches, [], "{path}");
+        assert_eq!(verified.compared + verified.skipped, edges, "{path}");
+        assert!(verified.nets >= 4, "{path}");
+    }
+}
+
+/// Verification stops at the first clock edge where a net differs, and
+/// reports every net that does.
+#[test]
+fn verification_reports_the_nets_that_differ() {
+    let path = format!("{}/../../examples/counter.ron", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(path).unwrap();
+    let by_two = CircuitFile::from_ron(&text.replace(r#"value: "1""#, r#"value: "2""#)).unwrap();
+    let mut k = kernel::Kernel::new(by_two.netlist().unwrap()).unwrap();
+    let verified = verify(&example("counter.ron"), &mut k, 100 * dls_core::US).unwrap();
+    assert_eq!((verified.compared, verified.skipped), (1, 0));
+    let mut found: Vec<_> = verified
+        .mismatches
+        .iter()
+        .map(|m| (m.time, m.net.as_str(), m.compiled, m.interactive.as_str()))
+        .collect();
+    found.sort();
+    assert_eq!(found, [(500 * NS - 1, "next", 2, "0b0001"), (500 * NS - 1, "one", 2, "0b0001")]);
+    let text = verified.to_string();
+    assert!(text.ends_with("4 nets compared before 1 clock edge: 2 differ before the last"), "{text}");
+}

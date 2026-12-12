@@ -13,6 +13,7 @@
 
 mod emit;
 pub mod kernel;
+mod verify;
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::gates::ops::{self, Combine};
@@ -380,6 +381,7 @@ pub fn run(item: usize, op: &Op, state: &mut Gates<'_>) {
 }
 
 pub use emit::{emit_crate, emit_gates};
+pub use verify::{Mismatch, Verified, verify};
 
 #[cfg(test)]
 mod tests;

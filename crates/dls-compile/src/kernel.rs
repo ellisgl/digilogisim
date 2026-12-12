@@ -1212,6 +1212,17 @@ impl<C: Code> Kernel<C> {
             .collect()
     }
 
+    /// Each clock's first rising edge, and its period.
+    pub fn clocks(&self) -> Vec<(Time, Time)> {
+        self.parts
+            .iter()
+            .filter_map(|p| match p.body {
+                Body::Clock { high, low, phase, .. } => Some((phase, high + low)),
+                _ => None,
+            })
+            .collect()
+    }
+
     /// The simulation code of part `name`, if the kernel runs it that way
     /// (to read a screen).
     pub fn component(&self, name: &str) -> Option<&dyn Component> {
