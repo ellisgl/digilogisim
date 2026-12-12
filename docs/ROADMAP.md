@@ -145,7 +145,7 @@ The foundation. No GUI.
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
 - [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
-- [ ] MacOS: CI tests and release builds (Apple silicon and Intel)
+- [x] MacOS: CI tests and release builds (Apple silicon and Intel)
 - [ ] Tag and release as 0.6.0  - but we want to say this is the first beta release...
 
 ## Future versions
