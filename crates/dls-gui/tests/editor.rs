@@ -719,3 +719,17 @@ fn a_chip_with_buses_drawn_as_its_package_is_wired_a_pin_per_bit() {
     assert!(!doc.part(&name).unwrap().package);
     assert!(doc.part(&name).unwrap().pins.is_empty(), "the block has no pa0");
 }
+
+#[test]
+fn a_parameter_with_choices_is_a_drop_down() {
+    let mut h = harness();
+    place(&mut h, "7seg", 10, 10);
+    let name = h.state().selection().next().unwrap().to_string();
+    h.get_by_label("common").click();
+    h.run();
+    h.get_by_label("anode").click();
+    h.run();
+    let part = h.state().document().part(&name).unwrap().clone();
+    let dls_format::PartKind::Chip { params, .. } = part.kind else { panic!("{:?}", part.kind) };
+    assert_eq!(params.get("common").map(String::as_str), Some("anode"));
+}

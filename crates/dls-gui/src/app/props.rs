@@ -350,10 +350,43 @@ impl EditorApp {
             }
             for (param, value) in &mut self.props.params {
                 let label = ui.label(param.as_str());
-                let (hint, help) = match chip.and_then(|c| c.params.iter().find(|p| p.name == param)) {
+                let info = chip.and_then(|c| c.params.iter().find(|p| p.name == param));
+                let (hint, help) = match info {
                     Some(p) => (p.default, p.description),
                     None => ("default", "A parameter of the subcircuit; leave empty for its own value"),
                 };
+                if let Some(info) = info.filter(|p| !p.choices.is_empty()) {
+                    // A fixed set of values: a drop-down, with the default
+                    // first.
+                    let shown = |v: &str| {
+                        if v.is_empty() {
+                            if info.default.is_empty() {
+                                "default".to_string()
+                            } else {
+                                format!("{} (default)", info.default)
+                            }
+                        } else {
+                            v.to_string()
+                        }
+                    };
+                    let before = value.clone();
+                    egui::ComboBox::from_id_salt(("param", param.as_str()))
+                        .selected_text(shown(value))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(value, String::new(), shown(""));
+                            for &choice in info.choices.iter().filter(|&&c| c != info.default) {
+                                ui.selectable_value(value, choice.to_string(), choice);
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text(help);
+                    if *value != before {
+                        commit_params = true;
+                    }
+                    ui.end_row();
+                    continue;
+                }
                 let response = ui
                     .add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(120.0))
                     .labelled_by(label.id)

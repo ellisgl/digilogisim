@@ -18,6 +18,9 @@ pub struct ParamInfo {
     /// The value used when the parameter is not given.
     pub default: &'static str,
     pub description: &'static str,
+    /// The values it may take, for a parameter with a fixed set; empty for
+    /// free text.
+    pub choices: &'static [&'static str],
 }
 
 /// A chip in the library.
@@ -112,30 +115,58 @@ static CHIPS: &[ChipInfo] = &[
         category: "Displays",
         description: "CRT / VGA monitor that draws the sync and color signals it is given",
         params: &[
-            ParamInfo { name: "standard", default: "vga", description: "vga, ntsc, pal or secam" },
+            ParamInfo {
+                name: "standard",
+                default: "vga",
+                description: "vga, ntsc, pal or secam",
+                choices: &["vga", "ntsc", "pal", "secam"],
+            },
             ParamInfo {
                 name: "sync",
                 default: "",
                 description: "separate (hsync, vsync) or composite (sync)",
+                choices: &["separate", "composite"],
             },
             ParamInfo {
                 name: "polarity",
                 default: "",
                 description: "negative (sync pulses low) or positive",
+                choices: &["negative", "positive"],
             },
-            ParamInfo { name: "color", default: "", description: "rgb (r, g, b pins) or mono (video pin)" },
-            ParamInfo { name: "bits", default: "", description: "bits per color" },
-            ParamInfo { name: "width", default: "", description: "pixels across" },
-            ParamInfo { name: "line", default: "", description: "time of a whole line, e.g. 64us" },
-            ParamInfo { name: "h_start", default: "", description: "from horizontal sync to the picture" },
-            ParamInfo { name: "h_active", default: "", description: "time of the visible part of a line" },
-            ParamInfo { name: "lines", default: "", description: "lines per frame" },
+            ParamInfo {
+                name: "color",
+                default: "",
+                description: "rgb (r, g, b pins) or mono (video pin)",
+                choices: &["rgb", "mono"],
+            },
+            ParamInfo { name: "bits", default: "", description: "bits per color", choices: &[] },
+            ParamInfo { name: "width", default: "", description: "pixels across", choices: &[] },
+            ParamInfo {
+                name: "line",
+                default: "",
+                description: "time of a whole line, e.g. 64us",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "h_start",
+                default: "",
+                description: "from horizontal sync to the picture",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "h_active",
+                default: "",
+                description: "time of the visible part of a line",
+                choices: &[],
+            },
+            ParamInfo { name: "lines", default: "", description: "lines per frame", choices: &[] },
             ParamInfo {
                 name: "v_start",
                 default: "",
                 description: "lines from vertical sync to the picture",
+                choices: &[],
             },
-            ParamInfo { name: "v_active", default: "", description: "visible lines" },
+            ParamInfo { name: "v_active", default: "", description: "visible lines", choices: &[] },
         ],
         dip: None,
         build: monitor,
@@ -145,9 +176,14 @@ static CHIPS: &[ChipInfo] = &[
         category: "Displays",
         description: "Memory-mapped text display: write characters over a bus; draws 60 frames a second",
         params: &[
-            ParamInfo { name: "cols", default: "40", description: "characters across" },
-            ParamInfo { name: "rows", default: "25", description: "lines of characters" },
-            ParamInfo { name: "color", default: "green", description: "green, amber or white on black" },
+            ParamInfo { name: "cols", default: "40", description: "characters across", choices: &[] },
+            ParamInfo { name: "rows", default: "25", description: "lines of characters", choices: &[] },
+            ParamInfo {
+                name: "color",
+                default: "green",
+                description: "green, amber or white on black",
+                choices: &["green", "amber", "white"],
+            },
         ],
         dip: None,
         build: |p| {
@@ -170,11 +206,13 @@ static CHIPS: &[ChipInfo] = &[
                 name: "common",
                 default: "cathode",
                 description: "cathode (segments light high) or anode (low)",
+                choices: &["cathode", "anode"],
             },
             ParamInfo {
                 name: "color",
                 default: "red",
                 description: "red, green, yellow, amber, blue or white",
+                choices: &["red", "green", "yellow", "amber", "blue", "white"],
             },
         ],
         dip: None,
@@ -192,17 +230,19 @@ static CHIPS: &[ChipInfo] = &[
         category: "Displays",
         description: "Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row and column",
         params: &[
-            ParamInfo { name: "cols", default: "8", description: "LEDs across" },
-            ParamInfo { name: "rows", default: "1", description: "LEDs down" },
+            ParamInfo { name: "cols", default: "8", description: "LEDs across", choices: &[] },
+            ParamInfo { name: "rows", default: "1", description: "LEDs down", choices: &[] },
             ParamInfo {
                 name: "wiring",
                 default: "direct",
                 description: "direct (pin in: one bit per LED) or scanned (row high and col low light an LED)",
+                choices: &["direct", "scanned"],
             },
             ParamInfo {
                 name: "color",
                 default: "red",
                 description: "red, green, yellow, amber, blue or white",
+                choices: &["red", "green", "yellow", "amber", "blue", "white"],
             },
         ],
         dip: None,
@@ -221,15 +261,31 @@ static CHIPS: &[ChipInfo] = &[
         category: "Displays",
         description: "HD44780 character LCD: parallel bus (8 or 4 bits) or a PCF8574 I2C backpack",
         params: &[
-            ParamInfo { name: "cols", default: "16", description: "characters across" },
-            ParamInfo { name: "rows", default: "2", description: "lines of characters, 1 to 4" },
+            ParamInfo { name: "cols", default: "16", description: "characters across", choices: &[] },
+            ParamInfo {
+                name: "rows",
+                default: "2",
+                description: "lines of characters, 1 to 4",
+                choices: &[],
+            },
             ParamInfo {
                 name: "bus",
                 default: "parallel",
                 description: "parallel (rs, rw, e, d) or i2c (scl, sda: needs a pull-up)",
+                choices: &["parallel", "i2c"],
             },
-            ParamInfo { name: "address", default: "0x27", description: "I2C address of the backpack" },
-            ParamInfo { name: "color", default: "green", description: "green, blue, amber or white" },
+            ParamInfo {
+                name: "address",
+                default: "0x27",
+                description: "I2C address of the backpack",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "color",
+                default: "green",
+                description: "green, blue, amber or white",
+                choices: &["green", "blue", "amber", "white"],
+            },
         ],
         dip: None,
         build: |p| {
@@ -250,18 +306,30 @@ static CHIPS: &[ChipInfo] = &[
         category: "Displays",
         description: "SSD1306 graphic OLED, like the 128x64 modules: I2C or 4-wire SPI",
         params: &[
-            ParamInfo { name: "width", default: "128", description: "pixels across, up to 128" },
-            ParamInfo { name: "height", default: "64", description: "pixels down: 64, 32 or 16" },
+            ParamInfo {
+                name: "width",
+                default: "128",
+                description: "pixels across, up to 128",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "height",
+                default: "64",
+                description: "pixels down: 64, 32 or 16",
+                choices: &[],
+            },
             ParamInfo {
                 name: "bus",
                 default: "i2c",
                 description: "i2c (scl, sda: needs a pull-up) or spi (cs, dc, sck, mosi)",
+                choices: &["i2c", "spi"],
             },
-            ParamInfo { name: "address", default: "0x3C", description: "I2C address" },
+            ParamInfo { name: "address", default: "0x3C", description: "I2C address", choices: &[] },
             ParamInfo {
                 name: "color",
                 default: "white",
                 description: "white, blue, yellow, or yellow_blue (top 16 rows yellow)",
+                choices: &["white", "blue", "yellow", "yellow_blue"],
             },
         ],
         dip: None,
@@ -291,16 +359,18 @@ static CHIPS: &[ChipInfo] = &[
         category: "Input devices",
         description: "Serial port to the host: rx from the circuit, tx to it; a terminal window, or telnet to a TCP port",
         params: &[
-            ParamInfo { name: "baud", default: "9600", description: "bits per second" },
+            ParamInfo { name: "baud", default: "9600", description: "bits per second", choices: &[] },
             ParamInfo {
                 name: "format",
                 default: "8N1",
                 description: "data bits (5-8), parity (N, E, O), stop bits (1, 2)",
+                choices: &[],
             },
             ParamInfo {
                 name: "tcp",
                 default: "",
                 description: "a TCP port to listen on (on this computer only) for telnet; empty for none",
+                choices: &[],
             },
         ],
         dip: None,
@@ -379,6 +449,7 @@ static CHIPS: &[ChipInfo] = &[
             name: "clock",
             default: "1.8432MHz",
             description: "the TxC / RxC clock, divided by 1, 16 or 64 for the baud rate",
+            choices: &[],
         }],
         dip: Some(&dip::bus::ACIA6850),
         build: |p| Ok(Box::new(crate::io::Acia6850::new(p.frequency("clock")?))),
@@ -387,7 +458,12 @@ static CHIPS: &[ChipInfo] = &[
         name: "6551",
         category: "Interfaces",
         description: "6551 ACIA: serial interface with its own baud rate generator; txd and rxd to a serial part",
-        params: &[ParamInfo { name: "xtal", default: "1.8432MHz", description: "crystal frequency" }],
+        params: &[ParamInfo {
+            name: "xtal",
+            default: "1.8432MHz",
+            description: "crystal frequency",
+            choices: &[],
+        }],
         dip: Some(&dip::bus::ACIA6551),
         build: |p| Ok(Box::new(crate::io::Acia6551::new(p.frequency("xtal")?, false))),
     },
@@ -395,7 +471,12 @@ static CHIPS: &[ChipInfo] = &[
         name: "W65C51",
         category: "Interfaces",
         description: "WDC W65C51N ACIA: a 6551 whose TDRE always reads 1, so software waits a character time between bytes",
-        params: &[ParamInfo { name: "xtal", default: "1.8432MHz", description: "crystal frequency" }],
+        params: &[ParamInfo {
+            name: "xtal",
+            default: "1.8432MHz",
+            description: "crystal frequency",
+            choices: &[],
+        }],
         dip: Some(&dip::bus::ACIA6551),
         build: |p| Ok(Box::new(crate::io::Acia6551::new(p.frequency("xtal")?, true))),
     },
@@ -403,7 +484,7 @@ static CHIPS: &[ChipInfo] = &[
         name: "midi_out",
         category: "Sound",
         description: "MIDI instrument: plays what the circuit sends on its MIDI out (31250 baud) with a simple synthesizer",
-        params: &[ParamInfo { name: "volume", default: "0.5", description: "0 to 1" }],
+        params: &[ParamInfo { name: "volume", default: "0.5", description: "0 to 1", choices: &[] }],
         dip: None,
         build: |p| {
             let text = p.get("volume");
@@ -418,7 +499,12 @@ static CHIPS: &[ChipInfo] = &[
         name: "midi_in",
         category: "Input devices",
         description: "MIDI keyboard into the circuit's MIDI in (31250 baud): play it in its window",
-        params: &[ParamInfo { name: "channel", default: "1", description: "MIDI channel, 1 to 16" }],
+        params: &[ParamInfo {
+            name: "channel",
+            default: "1",
+            description: "MIDI channel, 1 to 16",
+            choices: &[],
+        }],
         dip: None,
         build: |p| Ok(Box::new(crate::io::MidiIn::new(p.number("channel")?.min(255) as u8)?)),
     },
@@ -430,6 +516,7 @@ static CHIPS: &[ChipInfo] = &[
             name: "protocol",
             default: "quadrature",
             description: "quadrature (xa, xb, ya, yb and buttons) or serial (tx, 1200 baud 7N1)",
+            choices: &["quadrature", "serial"],
         }],
         dip: None,
         build: |p| {
@@ -450,6 +537,7 @@ static CHIPS: &[ChipInfo] = &[
             name: "kind",
             default: "digital",
             description: "digital (switches pull low), digital_high, analog (8-bit x, y), nes or snes",
+            choices: &["digital", "digital_high", "analog", "nes", "snes"],
         }],
         dip: None,
         build: |p| {
@@ -472,8 +560,18 @@ static CHIPS: &[ChipInfo] = &[
         category: "Input devices",
         description: "ASCII keyboard: data and a strobe, taken with ack; type into a monitor window",
         params: &[
-            ParamInfo { name: "upper", default: "0", description: "1: letters as capitals" },
-            ParamInfo { name: "bit7", default: "0", description: "1: bit 7 set on every code" },
+            ParamInfo {
+                name: "upper",
+                default: "0",
+                description: "1: letters as capitals",
+                choices: &["0", "1"],
+            },
+            ParamInfo {
+                name: "bit7",
+                default: "0",
+                description: "1: bit 7 set on every code",
+                choices: &["0", "1"],
+            },
         ],
         dip: None,
         build: |p| Ok(Box::new(crate::io::Keyboard::new(p.flag("upper")?, p.flag("bit7")?))),
@@ -487,8 +585,9 @@ static CHIPS: &[ChipInfo] = &[
                 name: "bits",
                 default: "1",
                 description: "input width: 1 for on / off, more for a DAC",
+                choices: &[],
             },
-            ParamInfo { name: "volume", default: "0.5", description: "0 to 1" },
+            ParamInfo { name: "volume", default: "0.5", description: "0 to 1", choices: &[] },
         ],
         dip: None,
         build: |p| {
@@ -503,50 +602,110 @@ const TIMER_PARAMS: &[ParamInfo] = &[
         name: "mode",
         default: "astable",
         description: "astable (oscillator), monostable (one pulse) or bistable (latch)",
+        choices: &["astable", "monostable", "bistable"],
     },
     ParamInfo {
         name: "r1",
         default: "1k",
         description: "R1 in ohms, e.g. 4k7 (astable: VCC to DIS; monostable: R)",
+        choices: &[],
     },
-    ParamInfo { name: "r2", default: "10k", description: "R2 in ohms (astable: DIS to THRES)" },
-    ParamInfo { name: "c", default: "10n", description: "timing capacitor, e.g. 100n or 1u" },
+    ParamInfo { name: "r2", default: "10k", description: "R2 in ohms (astable: DIS to THRES)", choices: &[] },
+    ParamInfo { name: "c", default: "10n", description: "timing capacitor, e.g. 100n or 1u", choices: &[] },
     ParamInfo {
         name: "frequency",
         default: "",
         description: "astable: set the frequency directly instead of R and C",
+        choices: &[],
     },
     ParamInfo {
         name: "duty",
         default: "50%",
         description: "with frequency: the time high, as a share of the period",
+        choices: &[],
     },
     ParamInfo {
         name: "cv",
         default: "",
         description: "control voltage as a share of the supply (open: 2/3)",
+        choices: &[],
     },
-    ParamInfo { name: "tolerance", default: "0%", description: "random spread of each interval, e.g. 5%" },
-    ParamInfo { name: "seed", default: "1", description: "seed for the tolerance, so runs repeat" },
+    ParamInfo {
+        name: "tolerance",
+        default: "0%",
+        description: "random spread of each interval, e.g. 5%",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "seed",
+        default: "1",
+        description: "seed for the tolerance, so runs repeat",
+        choices: &[],
+    },
 ];
 
 const TIMER2_PARAMS: &[ParamInfo] = &[
-    ParamInfo { name: "mode", default: "astable", description: "timer 1: astable, monostable or bistable" },
-    ParamInfo { name: "r1", default: "1k", description: "timer 1: R1 in ohms" },
-    ParamInfo { name: "r2", default: "10k", description: "timer 1: R2 in ohms" },
-    ParamInfo { name: "c", default: "10n", description: "timer 1: timing capacitor" },
-    ParamInfo { name: "frequency", default: "", description: "timer 1: frequency instead of R and C" },
-    ParamInfo { name: "duty", default: "50%", description: "timer 1: share of the period high" },
-    ParamInfo { name: "cv", default: "", description: "timer 1: control voltage (open: 2/3)" },
-    ParamInfo { name: "mode_2", default: "astable", description: "timer 2: astable, monostable or bistable" },
-    ParamInfo { name: "r1_2", default: "1k", description: "timer 2: R1 in ohms" },
-    ParamInfo { name: "r2_2", default: "10k", description: "timer 2: R2 in ohms" },
-    ParamInfo { name: "c_2", default: "10n", description: "timer 2: timing capacitor" },
-    ParamInfo { name: "frequency_2", default: "", description: "timer 2: frequency instead of R and C" },
-    ParamInfo { name: "duty_2", default: "50%", description: "timer 2: share of the period high" },
-    ParamInfo { name: "cv_2", default: "", description: "timer 2: control voltage (open: 2/3)" },
-    ParamInfo { name: "tolerance", default: "0%", description: "random spread of each interval, e.g. 5%" },
-    ParamInfo { name: "seed", default: "1", description: "seed for the tolerance, so runs repeat" },
+    ParamInfo {
+        name: "mode",
+        default: "astable",
+        description: "timer 1: astable, monostable or bistable",
+        choices: &["astable", "monostable", "bistable"],
+    },
+    ParamInfo { name: "r1", default: "1k", description: "timer 1: R1 in ohms", choices: &[] },
+    ParamInfo { name: "r2", default: "10k", description: "timer 1: R2 in ohms", choices: &[] },
+    ParamInfo { name: "c", default: "10n", description: "timer 1: timing capacitor", choices: &[] },
+    ParamInfo {
+        name: "frequency",
+        default: "",
+        description: "timer 1: frequency instead of R and C",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "duty",
+        default: "50%",
+        description: "timer 1: share of the period high",
+        choices: &[],
+    },
+    ParamInfo { name: "cv", default: "", description: "timer 1: control voltage (open: 2/3)", choices: &[] },
+    ParamInfo {
+        name: "mode_2",
+        default: "astable",
+        description: "timer 2: astable, monostable or bistable",
+        choices: &["astable", "monostable", "bistable"],
+    },
+    ParamInfo { name: "r1_2", default: "1k", description: "timer 2: R1 in ohms", choices: &[] },
+    ParamInfo { name: "r2_2", default: "10k", description: "timer 2: R2 in ohms", choices: &[] },
+    ParamInfo { name: "c_2", default: "10n", description: "timer 2: timing capacitor", choices: &[] },
+    ParamInfo {
+        name: "frequency_2",
+        default: "",
+        description: "timer 2: frequency instead of R and C",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "duty_2",
+        default: "50%",
+        description: "timer 2: share of the period high",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "cv_2",
+        default: "",
+        description: "timer 2: control voltage (open: 2/3)",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "tolerance",
+        default: "0%",
+        description: "random spread of each interval, e.g. 5%",
+        choices: &[],
+    },
+    ParamInfo {
+        name: "seed",
+        default: "1",
+        description: "seed for the tolerance, so runs repeat",
+        choices: &[],
+    },
 ];
 
 static TIMER_555: DipDef = DipDef {
@@ -684,10 +843,15 @@ const TTL_PARAMS: &[ParamInfo] = &[ParamInfo {
     name: "family",
     default: "LS",
     description: "LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high",
+    choices: &["LS", "std", "S", "ALS", "F", "HC", "HCT", "AC", "ACT"],
 }];
 
-const CMOS_PARAMS: &[ParamInfo] =
-    &[ParamInfo { name: "supply", default: "5V", description: "5V, 10V or 15V: higher is faster" }];
+const CMOS_PARAMS: &[ParamInfo] = &[ParamInfo {
+    name: "supply",
+    default: "5V",
+    description: "5V, 10V or 15V: higher is faster",
+    choices: &["5V", "10V", "15V"],
+}];
 
 /// Where package pin `name` goes among a part's `pins`: the index of the
 /// part's pin and the bit of it. A 1-bit pin of that name comes first, so
@@ -767,6 +931,23 @@ pub fn chip(name: &str) -> Option<&'static ChipInfo> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A parameter with a fixed set of values defaults to one of them, and
+    /// the chip builds with each.
+    #[test]
+    fn every_choice_builds() {
+        for chip in chips() {
+            for p in chip.params.iter().filter(|p| !p.choices.is_empty()) {
+                assert!(p.default.is_empty() || p.choices.contains(&p.default), "{}: {}", chip.name, p.name);
+                for choice in p.choices {
+                    let params = BTreeMap::from([(p.name.to_string(), choice.to_string())]);
+                    if let Err(e) = chip.build(&params) {
+                        panic!("{} with {}={choice}: {e}", chip.name, p.name);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn every_chip_builds_with_its_defaults() {
