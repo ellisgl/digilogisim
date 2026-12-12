@@ -340,7 +340,7 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
     println!(
         "{}: {gates} gates, {} other parts, written to {}",
         circuit.display(),
-        plan.parts.len(),
+        plan.circuit.part_count(),
         args.out.display()
     );
     if args.build {

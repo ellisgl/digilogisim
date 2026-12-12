@@ -148,8 +148,8 @@ impl Observer for NullObserver {
 
 const NONE: u32 = u32::MAX;
 
-mod harness;
-pub use harness::{Harness, HarnessEvent};
+pub mod gates;
+use gates::{BlockData, BlockLayout, BlockSlot};
 
 struct NetState {
     value: Value,
@@ -399,6 +399,8 @@ pub struct Simulator {
     /// Nets that have had contention.
     contention: Vec<ContentionRecord>,
     stats: SimStats,
+    /// Compiled gates, if the circuit has them.
+    block: Option<BlockSlot>,
 }
 
 impl Simulator {
@@ -408,6 +410,26 @@ impl Simulator {
     }
 
     pub fn with_config(circuit: Circuit, config: SimConfig) -> Simulator {
+        Simulator::build(circuit, config, None)
+    }
+
+    /// Builds a simulator whose plain gates are compiled into `block`, laid
+    /// out as `layout`; `circuit` holds the other parts. See
+    /// [`gates`].
+    pub fn with_block(
+        circuit: Circuit,
+        config: SimConfig,
+        block: Box<dyn gates::Block>,
+        layout: BlockLayout,
+    ) -> Simulator {
+        Simulator::build(circuit, config, Some((block, layout)))
+    }
+
+    fn build(
+        circuit: Circuit,
+        config: SimConfig,
+        block: Option<(Box<dyn gates::Block>, BlockLayout)>,
+    ) -> Simulator {
         let Circuit { name, nets: net_defs, parts: part_defs, net_index, part_index } = circuit;
 
         let mut net_names: Vec<String> = Vec::with_capacity(net_defs.len());
@@ -498,6 +520,22 @@ impl Simulator {
             part_names.push(def.name);
         }
 
+        // The block's drivers come after the parts'.
+        let first_block_driver = drivers.len() as u32;
+        if let Some((_, layout)) = &block {
+            for net in &layout.drivers {
+                let x = Value::x(net_widths[net.0 as usize]);
+                drivers.push(Driver {
+                    net: net.0,
+                    strength: Strength::Strong,
+                    value: x.clone(),
+                    scheduled: x,
+                    generation: 0,
+                    pass: false,
+                });
+            }
+        }
+
         // Group drivers and readers by net (counting sort, so no
         // per-net allocations).
         let net_count = net_names.len();
@@ -574,6 +612,10 @@ impl Simulator {
             eval_queue: Vec::new(),
             contention: Vec::new(),
             stats: SimStats::default(),
+            block: block.map(|(code, layout)| BlockSlot {
+                code,
+                data: BlockData::new(&layout, first_block_driver, net_count),
+            }),
         };
 
         // Initial net values from the initial driver values.
@@ -590,7 +632,26 @@ impl Simulator {
                 sim.call_part(p as u32, false, true);
             }
         }
+        sim.run_block(0, &mut NullObserver);
         sim
+    }
+
+    /// Runs the compiled gates, if any are waiting.
+    fn run_block<O: Observer + ?Sized>(&mut self, t: Time, obs: &mut O) {
+        if !self.block.as_ref().is_some_and(|b| b.data.pending) {
+            return;
+        }
+        let Some(mut slot) = self.block.take() else { return };
+        {
+            slot.data.pending = false;
+            slot.code.settle(&mut gates::Gates { sim: self, data: &mut slot.data });
+            // Gates the block just ran were marked again by their inputs.
+            slot.data.pending = false;
+            for n in slot.data.changed.drain(..) {
+                obs.net_changed(t, NetId(n), &self.nets[n as usize].value);
+            }
+        }
+        self.block = Some(slot);
     }
 
     // ---- Queries -------------------------------------------------------
@@ -954,9 +1015,13 @@ impl Simulator {
                     dirty.push(d);
                 }
             }
+            if let Some(block) = &mut self.block {
+                block.data.touch(n);
+            }
         }
         dirty.clear();
         self.dirty = dirty;
+        self.run_block(t, obs);
 
         // 3. Evaluate.
         let mut queue = std::mem::take(&mut self.eval_queue);

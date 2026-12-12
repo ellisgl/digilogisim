@@ -1,19 +1,19 @@
-//! The circuit compiler: a flattened circuit becomes a [`Machine`] whose
-//! gates are computed in order, inputs before outputs, with no delay, and
-//! whose other parts run as they do in the interactive simulator.
+//! The circuit compiler: the plain gates of a flattened circuit become a
+//! block computed in order, inputs before outputs, with no delay, inside a
+//! simulator that runs the other parts as usual (see
+//! [`dls_core::gates`]).
 //!
-//! [`plan`] sorts the gates and lays out the nets; [`Interpreter`] runs
-//! the sorted gates directly, and the code generator writes them out as
-//! Rust.
+//! [`plan`] sorts the gates; [`Interpreter`] runs the sorted gates
+//! directly, and [`emit_gates`] writes them out as Rust.
 
 mod emit;
 
 use dls_core::analysis::strongly_connected_components;
-use dls_core::{Harness, PinDir, Strength};
+use dls_core::gates::ops::{self, Combine};
+use dls_core::gates::{Block, BlockLayout, Gates};
+use dls_core::{Circuit, NetId, SimConfig, Simulator};
 use dls_format::{Netlist, PartKind};
 use dls_parts::GateOp;
-use dls_runtime::ops::{self, Combine};
-use dls_runtime::{Block, Layout, Machine, State};
 
 /// What a gate computes.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,7 +55,7 @@ pub struct Group {
 /// A circuit, ready to compile or to run.
 pub struct Plan {
     pub name: String,
-    /// The width of each net; nets for unwired pins come after the
+    /// The width of each net; nets for gates' unwired pins come after the
     /// netlist's own.
     pub nets: Vec<u32>,
     pub net_names: Vec<String>,
@@ -63,8 +63,10 @@ pub struct Plan {
     pub drivers: Vec<u32>,
     /// The gates, in order.
     pub groups: Vec<Group>,
-    /// The library parts, run through harnesses.
-    pub parts: Vec<(String, Harness, Vec<Option<u32>>)>,
+    /// Everything but the gates, for the simulator.
+    pub circuit: Circuit,
+    /// The simulator's id of each net.
+    ids: Vec<NetId>,
     pub warnings: Vec<String>,
 }
 
@@ -81,62 +83,70 @@ fn op_kind(kind: &PartKind) -> Option<OpKind> {
         PartKind::Buffer { .. } => OpKind::Buffer,
         PartKind::TriState { .. } => OpKind::TriState,
         PartKind::Mux { .. } => OpKind::Mux,
-        PartKind::Split { fields } => OpKind::Split(fields.clone()),
-        PartKind::Merge { fields } => OpKind::Merge(fields.clone()),
+        // Splits and merges stay in the simulator, where they are
+        // usually derived nets that cost nothing.
         _ => return None,
     })
 }
 
 /// Sorts a netlist's gates and lays out its nets and parts.
 pub fn plan(netlist: Netlist) -> Result<Plan, String> {
-    let mut nets: Vec<u32> = netlist.nets.iter().map(|n| n.width).collect();
-    let mut net_names: Vec<String> = netlist.nets.iter().map(|n| n.name.clone()).collect();
+    let err = |e: dls_core::BuildError| e.to_string();
+    let mut circuit = Circuit::new(&netlist.name);
+    let mut nets: Vec<u32> = Vec::with_capacity(netlist.nets.len());
+    let mut net_names: Vec<String> = Vec::with_capacity(netlist.nets.len());
+    let mut ids: Vec<NetId> = Vec::with_capacity(netlist.nets.len());
+    for net in &netlist.nets {
+        ids.push(circuit.add_net(&net.name, net.width).map_err(err)?);
+        nets.push(net.width);
+        net_names.push(net.name.clone());
+    }
+    for (i, net) in netlist.nets.iter().enumerate() {
+        for alias in &net.aliases {
+            circuit.add_alias(alias, ids[i]).map_err(err)?;
+        }
+    }
+    for (i, net) in netlist.nets.iter().enumerate() {
+        for label in &net.labels {
+            let _ = circuit.add_alias(label, ids[i]);
+        }
+    }
     let mut drivers: Vec<u32> = Vec::new();
     let mut ops: Vec<Op> = Vec::new();
-    let mut parts = Vec::new();
     for part in netlist.parts {
-        let specs = part.component.pins();
-        if specs.iter().any(|p| p.dir == PinDir::Pass) {
-            return Err(format!(
-                "{}: switch contacts and bus taps (packaged bus chips) cannot be compiled yet",
-                part.name
-            ));
-        }
-        // Every pin gets a net, as in the simulator: an unwired one, its own.
-        let pin_nets: Vec<u32> = specs
-            .iter()
-            .map(|spec| match part.pins.iter().find(|(p, _)| *p == spec.name) {
+        let Some(kind) = part.kind.as_ref().and_then(op_kind) else {
+            let conns: Vec<(&str, NetId)> =
+                part.pins.iter().map(|(pin, net)| (pin.as_str(), ids[*net])).collect();
+            let id = circuit.add_part(&part.name, part.component, &conns).map_err(err)?;
+            if let Some(delay) = part.delay {
+                circuit.set_delay(id, delay);
+            }
+            continue;
+        };
+        let mut op =
+            Op { kind, inputs: Vec::new(), outputs: Vec::new(), widths: Vec::new(), part: part.name.clone() };
+        for spec in part.component.pins() {
+            // An unwired pin gets a net of its own, as in the simulator.
+            let net = match part.pins.iter().find(|(p, _)| *p == spec.name) {
                 Some(&(_, net)) => net as u32,
                 None => {
+                    let name = format!("{}.{}", part.name, spec.name);
+                    let id = circuit.add_net(&name, spec.width).map_err(err)?;
                     nets.push(spec.width);
-                    net_names.push(format!("{}.{}", part.name, spec.name));
-                    nets.len() as u32 - 1
+                    net_names.push(name);
+                    ids.push(id);
+                    ids.len() as u32 - 1
                 }
-            })
-            .collect();
-        match part.kind.as_ref().and_then(op_kind) {
-            Some(kind) => {
-                let mut op =
-                    Op { kind, inputs: Vec::new(), outputs: Vec::new(), widths: Vec::new(), part: part.name };
-                for (spec, &net) in specs.iter().zip(&pin_nets) {
-                    if spec.is_output() {
-                        drivers.push(net);
-                        op.outputs.push(drivers.len() as u32 - 1);
-                        op.widths.push(spec.width);
-                    } else {
-                        op.inputs.push(net);
-                    }
-                }
-                ops.push(op);
-            }
-            None => {
-                let mut harness = Harness::new(part.component);
-                if let Some(delay) = part.delay {
-                    harness = harness.with_delay(delay);
-                }
-                parts.push((part.name, harness, pin_nets.into_iter().map(Some).collect()));
+            };
+            if spec.is_output() {
+                drivers.push(net);
+                op.outputs.push(drivers.len() as u32 - 1);
+                op.widths.push(spec.width);
+            } else {
+                op.inputs.push(net);
             }
         }
+        ops.push(op);
     }
 
     // Order the gates: an edge from each gate to the gates reading its
@@ -175,26 +185,32 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
             Group { ops: scc.iter().map(|&i| ops[i as usize].clone()).collect(), looped }
         })
         .collect();
-    Ok(Plan { name: netlist.name, nets, net_names, drivers, groups, parts, warnings })
+    Ok(Plan { name: netlist.name, nets, net_names, drivers, groups, circuit, ids, warnings })
 }
 
 impl Plan {
-    /// A machine running this plan with `block` as its gates.
-    pub fn machine_with(self, block: Box<dyn Block>) -> Machine {
-        let gate_inputs = self.groups.iter().flat_map(|g| g.ops.iter().map(|o| o.inputs.clone())).collect();
-        let layout = Layout {
-            nets: self.nets,
-            block_drivers: self.drivers.iter().map(|&n| (n, Strength::Strong)).collect(),
-            parts: self.parts,
-            gate_inputs,
-        };
-        Machine::new(layout, block)
+    /// The block's layout: its drivers' nets and each gate's inputs.
+    pub fn layout(&self) -> BlockLayout {
+        BlockLayout {
+            drivers: self.drivers.iter().map(|&n| self.ids[n as usize]).collect(),
+            gate_inputs: self
+                .groups
+                .iter()
+                .flat_map(|g| g.ops.iter().map(|o| o.inputs.iter().map(|&n| self.ids[n as usize]).collect()))
+                .collect(),
+        }
     }
 
-    /// A machine running this plan with its gates interpreted.
-    pub fn machine(self) -> Machine {
+    /// A simulator running this plan with `block` as its gates.
+    pub fn simulator_with(self, block: Box<dyn Block>, config: SimConfig) -> Simulator {
+        let layout = self.layout();
+        Simulator::with_block(self.circuit, config, block, layout)
+    }
+
+    /// A simulator running this plan with its gates interpreted.
+    pub fn simulator(self) -> Simulator {
         let block = Interpreter { groups: self.groups.clone() };
-        self.machine_with(Box::new(block))
+        self.simulator_with(Box::new(block), SimConfig::default())
     }
 }
 
@@ -207,7 +223,7 @@ pub struct Interpreter {
 }
 
 impl Block for Interpreter {
-    fn settle(&mut self, state: &mut State) {
+    fn settle(&mut self, state: &mut Gates<'_>) {
         let mut first = 0;
         for group in &self.groups {
             for _ in 0..LOOP_LIMIT {
@@ -240,7 +256,7 @@ pub(crate) fn combine(g: GateOp) -> (Combine, bool) {
 }
 
 /// Computes one gate.
-pub fn run(op: &Op, state: &mut State) {
+pub fn run(op: &Op, state: &mut Gates<'_>) {
     let out = op.outputs[0] as usize;
     let w = op.widths[0];
     let v = match &op.kind {

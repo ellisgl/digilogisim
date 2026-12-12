@@ -984,7 +984,6 @@ dependencies = [
  "dls-core",
  "dls-format",
  "dls-parts",
- "dls-runtime",
 ]
 
 [[package]]
@@ -1022,13 +1021,6 @@ dependencies = [
 
 [[package]]
 name = "dls-parts"
-version = "0.4.0"
-dependencies = [
- "dls-core",
-]
-
-[[package]]
-name = "dls-runtime"
 version = "0.4.0"
 dependencies = [
  "dls-core",

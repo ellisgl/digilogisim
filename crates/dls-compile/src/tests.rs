@@ -2,6 +2,40 @@ use super::*;
 use dls_core::{NS, NullObserver, Simulator, Time};
 use dls_format::CircuitFile;
 
+/// An `n`-bit counter whose incrementer is gates: a half adder a bit,
+/// rippling the carry, feeding a register on a 1 MHz clock.
+fn gate_counter(n: usize) -> CircuitFile {
+    let mut nets = String::from("\"clk\": 1, \"q\": %N, \"d\": %N, \"one\": 1, ");
+    let mut parts = String::from(
+        "\"clock\": (kind: Clock(frequency: \"1MHz\"), pins: { \"out\": \"clk\" }),
+         \"reg\": (kind: Register(width: %N, initial: \"0\"), pins: { \"d\": \"d\", \"clk\": \"clk\", \"q\": \"q\" }),
+         \"c0\": (kind: Constant(value: \"1\"), pins: { \"out\": \"one\" }),",
+    );
+    let fields = vec!["1"; n].join(", ");
+    let mut split = String::new();
+    let mut merge = String::new();
+    for i in 0..n {
+        nets.push_str(&format!("\"q{i}\": 1, \"s{i}\": 1, \"c{}\": 1, ", i + 1));
+        let carry = if i == 0 { "one".to_string() } else { format!("c{i}") };
+        parts.push_str(&format!(
+            "\"x{i}\": (kind: Xor(), pins: {{ \"in0\": \"q{i}\", \"in1\": \"{carry}\", \"out\": \"s{i}\" }}),
+             \"a{i}\": (kind: And(), pins: {{ \"in0\": \"q{i}\", \"in1\": \"{carry}\", \"out\": \"c{}\" }}),",
+            i + 1
+        ));
+        split.push_str(&format!("\"out{i}\": \"q{i}\", "));
+        merge.push_str(&format!("\"in{i}\": \"s{i}\", "));
+    }
+    parts.push_str(&format!(
+        "\"split\": (kind: Split(fields: [{fields}]), pins: {{ \"in\": \"q\", {split} }}),
+         \"merge\": (kind: Merge(fields: [{fields}]), pins: {{ {merge}\"out\": \"d\" }}),"
+    ));
+    let text = format!(
+        "Circuit(format_version: 2, name: \"gate_counter\", nets: {{ {nets} }}, parts: {{ {parts} }})"
+    )
+    .replace("%N", &n.to_string());
+    CircuitFile::from_ron(&text).unwrap()
+}
+
 fn example(path: &str) -> CircuitFile {
     let full = format!("{}/../../examples/{path}", env!("CARGO_MANIFEST_DIR"));
     CircuitFile::load(std::path::Path::new(&full)).unwrap()
@@ -11,20 +45,24 @@ fn example(path: &str) -> CircuitFile {
 /// `samples` times, `step` apart from `start`: the times should fall
 /// between clock edges, once the gates have settled.
 fn compare(path: &str, start: Time, step: Time, samples: usize) {
-    let file = example(path);
+    compare_file(path, example(path), start, step, samples);
+}
+
+fn compare_file(path: &str, file: CircuitFile, start: Time, step: Time, samples: usize) {
     let mut sim = Simulator::new(file.build().unwrap());
     let plan = plan(file.netlist().unwrap()).unwrap();
     let names: Vec<(usize, String)> =
         plan.net_names.iter().take(file.netlist().unwrap().nets.len()).cloned().enumerate().collect();
-    let mut m = plan.machine();
+    let mut compiled = plan.simulator();
     let mut checked = 0;
     for k in 0..samples {
         let t = start + step * k as Time;
         sim.run_until(t, &mut NullObserver).unwrap();
-        m.run_until(t);
-        for (i, name) in &names {
+        compiled.run_until(t, &mut NullObserver).unwrap();
+        for (_, name) in &names {
             let Some(id) = sim.net(name) else { continue };
-            assert_eq!(m.net(*i), sim.value(id), "{path}: net {name} at {t} ps");
+            let mine = compiled.net(name).unwrap();
+            assert_eq!(compiled.value(mine), sim.value(id), "{path}: net {name} at {t} ps");
             checked += 1;
         }
     }
@@ -34,6 +72,11 @@ fn compare(path: &str, start: Time, step: Time, samples: usize) {
 #[test]
 fn a_counter_counts_as_in_the_simulator() {
     compare("counter.ron", 450 * NS, 500 * NS, 60);
+}
+
+#[test]
+fn a_counter_of_gates_counts_as_in_the_simulator() {
+    compare_file("gate_counter", gate_counter(16), 450 * NS, 500 * NS, 200);
 }
 
 #[test]
@@ -77,20 +120,20 @@ fn gates_are_sorted_inputs_first_and_loops_are_found() {
 #[test]
 #[ignore]
 fn speed_against_the_simulator() {
-    for path in ["micro6502/computer.ron", "sap1/computer.ron"] {
-        let file = example(path);
+    for path in ["micro6502/computer.ron", "sap1/computer.ron", "gate_counter"] {
+        let file = if path == "gate_counter" { gate_counter(64) } else { example(path) };
         let mut sim = Simulator::new(file.build().unwrap());
         let t0 = std::time::Instant::now();
         sim.run_until(100 * dls_core::MS, &mut NullObserver).unwrap();
         let a = t0.elapsed();
-        let mut m = plan(file.netlist().unwrap()).unwrap().machine();
+        let mut c = plan(file.netlist().unwrap()).unwrap().simulator();
         let t0 = std::time::Instant::now();
-        m.run_until(100 * dls_core::MS);
+        c.run_until(100 * dls_core::MS, &mut NullObserver).unwrap();
         let b = t0.elapsed();
         eprintln!(
-            "{path}: interactive {a:?}, machine {b:?} for 100 ms\n  sim {:?}\n  machine {:?}",
+            "{path}: interactive {a:?}, compiled {b:?} for 100 ms\n  sim {:?}\n  compiled {:?}",
             sim.stats(),
-            m.stats
+            c.stats()
         );
     }
 }
@@ -127,9 +170,10 @@ fn generated_code_builds_and_runs_as_the_interpreter() {
 
     let p = plan(file.netlist().unwrap()).unwrap();
     let names = p.net_names.clone();
-    let mut m = p.machine();
-    m.run_until(2 * dls_core::MS);
-    let expected: String = names.iter().enumerate().map(|(i, n)| format!("{n} {}\n", m.net(i))).collect();
+    let mut sim = p.simulator();
+    sim.run_until(2 * dls_core::MS, &mut NullObserver).unwrap();
+    let expected: String =
+        names.iter().map(|n| format!("{n} {}\n", sim.value(sim.net(n).unwrap()))).collect();
     assert_eq!(dumped, expected);
     std::fs::remove_dir_all(&dir).ok();
 }
