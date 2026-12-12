@@ -453,6 +453,35 @@ fn settle_finishes_changes_that_span_a_clock_edge() {
 }
 
 #[test]
+fn settled_means_no_output_is_on_its_way() {
+    // An input, an inverter chain it feeds and a clock.
+    let mut c = Circuit::new("settled");
+    let i = c.add_net("i", 1).unwrap();
+    let a = c.add_net("a", 1).unwrap();
+    let b = c.add_net("b", 1).unwrap();
+    let clk = c.add_net("clk", 1).unwrap();
+    let input = c.add_part("in", Box::new(Input::new(bit(false))), &[("out", i)]).unwrap();
+    c.add_part("n1", Box::new(Not::new(1)), &[("in", i), ("out", a)]).unwrap();
+    c.add_part("n2", Box::new(Not::new(1)), &[("in", a), ("out", b)]).unwrap();
+    c.add_part("clock", Box::new(Clock::new(US, 0.5, US / 2).unwrap()), &[("out", clk)]).unwrap();
+    let mut sim = Simulator::new(c);
+    assert!(!sim.is_settled(), "the parts' first outputs are on their way");
+    sim.run_until(2 * GATE_DELAY, &mut NullObserver).unwrap();
+    assert!(sim.is_settled(), "with the clock's first edge still to come");
+    sim.set_input(input, bit(true)).unwrap();
+    assert!(sim.is_settled(), "an input set is a change still to come");
+    sim.run_until(sim.now() + GATE_DELAY, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(a), &bit(false));
+    assert!(!sim.is_settled(), "half way down the chain");
+    sim.run_until(sim.now() + GATE_DELAY, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(b), &bit(true));
+    assert!(sim.is_settled());
+    sim.run_until(US / 2, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(clk), &bit(true));
+    assert!(sim.is_settled(), "nothing reads the clock");
+}
+
+#[test]
 fn step_clock_stops_after_each_rising_edge() {
     // A 1MHz clock (first rising edge at 500ns) and a counter it drives.
     let mut c = Circuit::new("step");

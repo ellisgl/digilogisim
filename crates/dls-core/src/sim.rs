@@ -728,6 +728,20 @@ impl Simulator {
         self.sched.queue.peek_time()
     }
 
+    /// True when no part's output is on its way to a net, so that every
+    /// net holds what the circuit has settled to. Pending wake-ups, such as
+    /// a clock's next edge, and inputs set for later do not count: they
+    /// are changes still to come, not ones in progress.
+    pub fn is_settled(&self) -> bool {
+        !self.block.as_ref().is_some_and(|b| b.data.pending)
+            && self.sched.queue.iter().all(|e| match *e {
+                EventKind::Drive { driver, generation, .. } => {
+                    self.sched.drivers[driver as usize].generation != generation
+                }
+                _ => true,
+            })
+    }
+
     pub fn net(&self, name: &str) -> Option<NetId> {
         self.net_index.get(name).copied()
     }
