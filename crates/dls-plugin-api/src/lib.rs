@@ -104,6 +104,7 @@ macro_rules! plugin {
             version: ::core::env!("CARGO_PKG_VERSION"),
             path: ::core::env!("CARGO_MANIFEST_DIR"),
             chips: &[$($chip),*],
+            loaded: false,
         };
     };
 }

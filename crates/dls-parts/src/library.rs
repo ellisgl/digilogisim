@@ -81,6 +81,11 @@ pub struct ChipParams<'a> {
 }
 
 impl ChipParams<'_> {
+    /// The chip being built.
+    pub fn chip(&self) -> &ChipInfo {
+        self.info
+    }
+
     /// The value of `name`, or its default.
     pub fn get(&self, name: &str) -> &str {
         match self.values.get(name) {
@@ -989,6 +994,8 @@ fn built_in() -> &'static [ChipInfo] {
 /// A crate of chips written outside Digilogisim, built into a program
 /// with it: see [`install`]. A plugin declares itself with
 /// `dls_plugin_api::plugin!`, which fills in the crate's own details.
+/// A plugin can also be compiled to a WASM module and loaded at run time
+/// (by `dls-plugin-host`), which installs it the same way.
 pub struct Plugin {
     /// The crate's package name, as its `Cargo.toml` gives it.
     pub package: &'static str,
@@ -996,9 +1003,13 @@ pub struct Plugin {
     pub krate: &'static str,
     pub version: &'static str,
     /// The directory of the crate's `Cargo.toml`, for a compiled circuit
-    /// to build the crate from.
+    /// to build the crate from; for a plugin [`Plugin::loaded`], the
+    /// module's file.
     pub path: &'static str,
     pub chips: &'static [ChipInfo],
+    /// True for a plugin loaded at run time from a WASM module rather than
+    /// built in: a compiled circuit cannot build it in.
+    pub loaded: bool,
 }
 
 /// The plugins installed, in order.
@@ -1135,6 +1146,7 @@ mod tests {
             krate: "test_plugin",
             version: "0.1.0",
             path: "",
+            loaded: false,
             chips: &[ChipInfo::new("plugin_register", "Plugins", "A register from a plugin", &[], register)],
         };
         static CLASH: Plugin = Plugin {

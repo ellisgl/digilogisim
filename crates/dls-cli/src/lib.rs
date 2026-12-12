@@ -322,6 +322,16 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
         file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))
     });
     let netlist = netlist?;
+    if let Some(p) = dls_compile::plugins_used(&netlist).into_iter().find(|p| p.loaded) {
+        return Err(format!(
+            "{}: the plugin {} was loaded from a WASM module ({}), and a compiled circuit builds its \
+             plugins in from their crates: use a dls built with {}",
+            circuit.display(),
+            p.package,
+            p.path,
+            p.package
+        ));
+    }
     let crates = match args.crates {
         Some(dir) => dir,
         None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
