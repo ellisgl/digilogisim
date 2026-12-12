@@ -772,3 +772,17 @@ fn cmos_decoders_and_adder() {
     table("4514", &["STROBE=1 A=1 B=1 C=1 D=1 => S15=1 S0=0", "STROBE=0 A=0 => S15=1", "INHIBIT=1 => S15=0"]);
     table("4008", &["A1=1 A4=1 B4=1 CIN=1 => S1=0 S2=1 S4=0 COUT=1"]);
 }
+
+#[test]
+fn edge_triggered_chips_wake_on_their_own_inputs() {
+    for (name, wakes) in super::WAKES {
+        let def = all().find(|d| d.name == *name).unwrap_or_else(|| panic!("{name} is a chip"));
+        let pins = def.pins();
+        for w in wakes.split(' ') {
+            assert!(
+                pins.iter().any(|p| p.name == w && p.kind == DipPinKind::Input),
+                "{name}: {w} is an input"
+            );
+        }
+    }
+}

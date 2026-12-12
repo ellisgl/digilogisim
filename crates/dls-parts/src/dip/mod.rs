@@ -252,6 +252,28 @@ pub const CMOS_SUPPLIES: &[Family] = &[
     Family { name: "15V", speed: 0.32, ttl_inputs: false },
 ];
 
+/// Edge-triggered chips and the input pins that can change their outputs
+/// between clock edges: clocks, asynchronous clears and presets, output
+/// enables and pins feeding outputs directly. Their other inputs (data,
+/// synchronous enables) are only read at a clock edge, so a change on them
+/// alone does not evaluate the chip.
+const WAKES: &[(&str, &str)] = &[
+    ("7474", "1CLK 2CLK ~1PRE ~1CLR ~2PRE ~2CLR"),
+    ("74160", "CLK ~CLR ENT"),
+    ("74161", "CLK ~CLR ENT"),
+    ("74162", "CLK ENT"),
+    ("74163", "CLK ENT"),
+    ("74164", "CLK ~CLR"),
+    ("74173", "CLK CLR ~M ~N"),
+    ("74174", "CLK ~CLR"),
+    ("74175", "CLK ~CLR"),
+    ("74273", "CLK ~CLR"),
+    ("74374", "CLK ~OE"),
+    ("74377", "CLK"),
+    ("74574", "CLK ~OE"),
+    ("74595", "SRCLK RCLK ~SRCLR ~OE"),
+];
+
 /// A chip in a circuit.
 pub struct DipChip {
     def: &'static DipDef,
@@ -259,7 +281,11 @@ pub struct DipChip {
     ttl_inputs: bool,
     /// Simulated pins in [`Component::pins`] order.
     pins: Vec<DipPin>,
+    /// For edge-triggered chips, the pins that wake it (see [`WAKES`]).
+    wakes: Option<&'static str>,
     state: Pins,
+    /// The level last driven on each pin, by pin number.
+    driven: [Option<Logic>; 41],
 }
 
 impl DipChip {
@@ -276,7 +302,16 @@ impl DipChip {
             }
         }
         let delay = (def.delay_ns as f64 * family.speed * NS as f64).round() as Time;
-        DipChip { def, delay: delay.max(1), ttl_inputs: family.ttl_inputs, pins, state }
+        let wakes = WAKES.iter().find(|(n, _)| *n == def.name).map(|(_, w)| *w);
+        DipChip {
+            def,
+            delay: delay.max(1),
+            ttl_inputs: family.ttl_inputs,
+            pins,
+            wakes,
+            state,
+            driven: [None; 41],
+        }
     }
 
     pub fn def(&self) -> &'static DipDef {
@@ -297,6 +332,9 @@ impl Component for DipChip {
         self.pins
             .iter()
             .map(|p| match p.kind {
+                DipPinKind::Input if self.wakes.is_some_and(|w| !w.split(' ').any(|n| n == p.name)) => {
+                    PinSpec::sampled(p.name, 1)
+                }
                 DipPinKind::Input => PinSpec::input(p.name, 1),
                 DipPinKind::Bidir => PinSpec::inout(p.name, 1),
                 _ => PinSpec::output(p.name, 1),
@@ -329,7 +367,11 @@ impl Component for DipChip {
                 DipPinKind::Output | DipPinKind::OpenCollector if level == Logic::Z => level = Logic::X,
                 _ => {}
             }
-            ctx.drive(i, Value::bit(level));
+            let driven = &mut self.driven[p.number as usize];
+            if *driven != Some(level) {
+                *driven = Some(level);
+                ctx.drive(i, Value::bit(level));
+            }
         }
     }
 
