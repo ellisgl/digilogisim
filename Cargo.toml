@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime", "crates/dls-plugin-api", "examples/plugins/lfsr-noise"]
+members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime", "crates/dls-plugin-api", "crates/dls-web", "examples/plugins/lfsr-noise"]
 
 [workspace.package]
 version = "0.5.0"

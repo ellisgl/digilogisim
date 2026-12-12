@@ -1050,6 +1050,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "dls-web"
+version = "0.5.0"
+dependencies = [
+ "dls-gui",
+ "eframe",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
