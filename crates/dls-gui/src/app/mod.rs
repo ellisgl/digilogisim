@@ -8,6 +8,7 @@ mod describe;
 mod edit;
 mod midi;
 mod picture;
+mod plugins;
 mod props;
 mod rewind;
 mod screens;
@@ -83,6 +84,9 @@ pub struct EditorApp {
     picture: picture::PictureDialog,
     /// Lines and labels on the canvas, heavier than usual by this much.
     weight: f32,
+    /// The modules of the plugins loaded, to load when the editor next
+    /// starts (desktop only: see [`plugins`]).
+    plugins: Vec<PathBuf>,
 }
 
 /// Preferences kept between sessions.
@@ -96,6 +100,8 @@ pub struct Settings {
     pub speed: u64,
     /// Lines and labels on the canvas, heavier than usual by this much.
     pub canvas_weight: f32,
+    /// Plugins' modules to load at start.
+    pub plugins: Vec<PathBuf>,
 }
 
 impl Default for Settings {
@@ -105,6 +111,7 @@ impl Default for Settings {
             ui_scale: 1.0,
             speed: 10 * dls_core::US,
             canvas_weight: 1.0,
+            plugins: Vec::new(),
         }
     }
 }
@@ -147,6 +154,7 @@ impl EditorApp {
             other_view: None,
             picture: Default::default(),
             weight: 1.0,
+            plugins: Vec::new(),
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
@@ -155,6 +163,9 @@ impl EditorApp {
         app.weight = settings.canvas_weight.clamp(1.0, 3.0);
         app.theme.apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale.clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end()));
+        // Before the circuit, which may use the plugins' chips.
+        #[cfg(not(target_arch = "wasm32"))]
+        app.load_remembered_plugins(settings.plugins);
         if let Some(path) = open {
             app.open_path(&path);
         }
@@ -193,6 +204,7 @@ impl EditorApp {
             other_view: None,
             picture: Default::default(),
             weight: 1.0,
+            plugins: Vec::new(),
         }
     }
 
@@ -482,6 +494,7 @@ impl EditorApp {
                 {
                     self.picture.open = true;
                 }
+                ui.menu_button("Plugins", |ui| self.plugins_menu(ui));
                 // A browser tab closes itself; the page has no window to close.
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -730,6 +743,8 @@ impl EditorApp {
             Some(Err(e)) => self.set_error(e),
             None => {}
         }
+        #[cfg(target_arch = "wasm32")]
+        self.take_loaded_plugin();
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
         self.simulation_keys(&ctx);
@@ -843,6 +858,7 @@ impl EditorApp {
             ui_scale: ctx.zoom_factor(),
             speed: self.session.speed,
             canvas_weight: self.weight,
+            plugins: self.plugins.clone(),
         }
     }
 }

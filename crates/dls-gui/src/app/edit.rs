@@ -239,33 +239,44 @@ pub(super) struct PaletteEntry {
     pub kind: PartKind,
 }
 
-/// The palette: built-in parts, then the library's chips by category.
-pub(super) fn palette() -> &'static [(String, Vec<PaletteEntry>)] {
-    static PALETTE: std::sync::OnceLock<Vec<(String, Vec<PaletteEntry>)>> = std::sync::OnceLock::new();
-    PALETTE.get_or_init(|| {
-        let mut groups: Vec<(String, Vec<PaletteEntry>)> = BUILT_IN
-            .iter()
-            .map(|(group, items)| {
-                let entries = items
-                    .iter()
-                    .map(|i| PaletteEntry { label: i.label.into(), help: i.help.into(), kind: (i.kind)() })
-                    .collect();
-                (group.to_string(), entries)
-            })
-            .collect();
-        for chip in dls_format::library::chips() {
-            let entry = PaletteEntry {
-                label: chip.name.into(),
-                help: chip.description.into(),
-                kind: PartKind::Chip { name: chip.name.into(), params: Default::default() },
-            };
-            match groups.iter_mut().find(|(g, _)| g == chip.category) {
-                Some((_, entries)) => entries.push(entry),
-                None => groups.push((chip.category.into(), vec![entry])),
-            }
+type Palette = [(String, Vec<PaletteEntry>)];
+
+/// The palette: built-in parts, then the library's chips by category. It
+/// is made again when a plugin is installed, so its chips join it.
+pub(super) fn palette() -> &'static Palette {
+    static PALETTE: std::sync::Mutex<(usize, &'static Palette)> = std::sync::Mutex::new((usize::MAX, &[]));
+    let plugins = dls_format::library::installed().len();
+    let mut palette = PALETTE.lock().unwrap_or_else(|e| e.into_inner());
+    if palette.0 != plugins {
+        // Kept for the life of the program: once, and once a plugin.
+        *palette = (plugins, Vec::leak(make_palette()));
+    }
+    palette.1
+}
+
+fn make_palette() -> Vec<(String, Vec<PaletteEntry>)> {
+    let mut groups: Vec<(String, Vec<PaletteEntry>)> = BUILT_IN
+        .iter()
+        .map(|(group, items)| {
+            let entries = items
+                .iter()
+                .map(|i| PaletteEntry { label: i.label.into(), help: i.help.into(), kind: (i.kind)() })
+                .collect();
+            (group.to_string(), entries)
+        })
+        .collect();
+    for chip in dls_format::library::chips() {
+        let entry = PaletteEntry {
+            label: chip.name.into(),
+            help: chip.description.into(),
+            kind: PartKind::Chip { name: chip.name.into(), params: Default::default() },
+        };
+        match groups.iter_mut().find(|(g, _)| g == chip.category) {
+            Some((_, entries)) => entries.push(entry),
+            None => groups.push((chip.category.into(), vec![entry])),
         }
-        groups
-    })
+    }
+    groups
 }
 
 /// What a primary-button drag on the canvas is doing.

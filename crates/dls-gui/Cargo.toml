@@ -9,6 +9,7 @@ license.workspace = true
 dls-core.workspace = true
 dls-format.workspace = true
 dls-parts.workspace = true
+dls-plugin-host.workspace = true
 eframe = { version = "0.38", features = ["persistence"] }
 serde.workspace = true
 web-time = "1"

@@ -1257,6 +1257,7 @@ dependencies = [
  "dls-core",
  "dls-format",
  "dls-parts",
+ "dls-plugin-host",
  "eframe",
  "egui_kittest",
  "js-sys",
