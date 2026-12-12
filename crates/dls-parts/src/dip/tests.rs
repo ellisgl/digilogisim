@@ -846,3 +846,40 @@ fn two_state_code_matches_the_simulation() {
         }
     }
 }
+
+/// A fall on a chip's rising-edge clock changes nothing it drives.
+#[test]
+fn a_falling_clock_changes_nothing() {
+    use dls_core::BitIo;
+    for def in all() {
+        let chip = DipChip::new(def, &TTL_FAMILIES[0]);
+        let clocks = chip.rising_clocks();
+        if clocks == 0 {
+            continue;
+        }
+        let pins = chip.pins();
+        for seed in 0..64u64 {
+            let mut c = DipChip::new(def, &TTL_FAMILIES[0]);
+            let n = pins.len();
+            let mut values: Vec<u64> =
+                (0..n).map(|i| (seed.wrapping_mul(0x9e37_79b9) >> (i % 32)) & 1).collect();
+            for (i, p) in c.package_pins().iter().enumerate() {
+                if clocks >> p.number & 1 == 1 {
+                    values[i] = 1;
+                }
+            }
+            let floating = vec![0u64; n];
+            let mut out = vec![(0u64, 0u64); n];
+            c.init_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
+            let before = out.clone();
+            let numbers: Vec<u8> = c.package_pins().iter().map(|p| p.number).collect();
+            for (i, &num) in numbers.iter().enumerate() {
+                if clocks >> num & 1 == 1 {
+                    values[i] = 0;
+                }
+            }
+            c.eval_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
+            assert_eq!(out, before, "{}", def.name);
+        }
+    }
+}

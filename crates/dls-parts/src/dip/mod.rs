@@ -5,6 +5,7 @@
 //! pins, addressed by pin number. Every pin is one bit wide and named as
 //! on the datasheet, with active-low names starting with `~`.
 
+pub mod bits;
 pub mod bus;
 mod cmos;
 mod ttl;
@@ -289,6 +290,9 @@ pub struct DipChip {
     /// Pins read and driven, as (index in [`Component::pins`], number).
     inputs: Vec<(u8, u8)>,
     outputs: Vec<(u8, u8, DipPinKind)>,
+    /// Two-state code, for the chips that have it, and its pins.
+    bits: Option<bits::BitEval>,
+    bit_pins: bits::BitPins,
 }
 
 impl DipChip {
@@ -326,11 +330,56 @@ impl DipChip {
                 .map(|(i, p)| (i as u8, p.number, p.kind))
                 .collect(),
             pins,
+            bits: bits::code(def.name),
+            bit_pins: bits::BitPins::default(),
         }
     }
 
     pub fn def(&self) -> &'static DipDef {
         self.def
+    }
+
+    /// The chip's two-state code, if it has some (see [`bits`]).
+    pub fn bit_code(&self) -> Option<bits::BitEval> {
+        self.bits
+    }
+
+    /// Clock pins whose falling edge changes nothing (see
+    /// [`bits::rising_clocks`]).
+    pub fn rising_clocks(&self) -> u64 {
+        bits::rising_clocks(self.def.name)
+    }
+
+    /// The simulated pins in [`Component::pins`] order.
+    pub fn package_pins(&self) -> &[DipPin] {
+        &self.pins
+    }
+
+    /// True if a floating input reads high (bipolar TTL).
+    pub fn ttl_inputs(&self) -> bool {
+        self.ttl_inputs
+    }
+
+    /// [`Component::eval_bits`] through the chip's two-state code.
+    fn eval_code(&mut self, code: bits::BitEval, io: &mut BitIo<'_>, init: bool) {
+        let p = &mut self.bit_pins;
+        let mut now = 0;
+        for &(i, n) in &self.inputs {
+            let i = i as usize;
+            let high = io.input(i) | if self.ttl_inputs { io.floating(i) } else { 0 };
+            now |= (high & 1) << n;
+        }
+        p.before = if init { now } else { p.now };
+        p.now = now;
+        code(p);
+        for &(i, n, kind) in &self.outputs {
+            let (high, on) = (p.out >> n & 1 == 1, p.enabled >> n & 1 == 1);
+            if !on || (high && kind == DipPinKind::OpenCollector) {
+                io.drive_enabled(i as usize, 0, 0);
+            } else {
+                io.drive(i as usize, high as u64);
+            }
+        }
     }
 }
 
@@ -391,7 +440,17 @@ impl Component for DipChip {
         true
     }
 
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        match self.bits {
+            Some(code) => self.eval_code(code, io, true),
+            None => self.eval_bits(io),
+        }
+    }
+
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        if let Some(code) = self.bits {
+            return self.eval_code(code, io, false);
+        }
         let s = &mut self.state;
         s.before = s.now;
         let open = if self.ttl_inputs { Logic::One } else { Logic::X };
@@ -414,6 +473,10 @@ impl Component for DipChip {
                 _ => io.drive(i, 0),
             }
         }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     /// Flip-flops, latches, registers, counters and memories: their
