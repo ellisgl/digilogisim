@@ -140,7 +140,8 @@ The foundation. No GUI.
 - [x] Allow for manual wire routing, which will allow for 45 degree and curved corners, instead of just 90 degree ones
 - [x] WASM build of the simulator and editor
 - [x] Rewind / time travel (snapshots plus input replay)
-- [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
+- [x] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
+  - A plugin crate built for WASM with its `wasm` feature is a module that the editor (File > Plugins) and `dls --plugin` load (`dls-plugin-host`); the LFSR example is a 99 KB module. Not yet: pass pins and editor-driven devices in a module.
 - [x] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
