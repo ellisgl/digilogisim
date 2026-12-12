@@ -124,11 +124,12 @@ The foundation. No GUI.
   - The kernel runs every net two-state; `dls compile --four-state` keeps `X` and `Z`.
 - [x] Repeat-until-settled code for unbroken combinational loops
 - [x] Multiple clock domains in compiled code
-- [ ] Runtime crate: window, video, audio, input, front panel
-  - `dls-runtime`: the window shows the screens, takes typing and plays the speakers, with the kernel on a thread of its own in step with the wall clock. TTL-8 runs in it at 1.00x real time, its screen at 60 frames a second. The front panel is next.
+- [x] Runtime crate: window, video, audio, input, front panel
+  - `dls-runtime`: the window shows the screens and the front panel, takes typing, works the panel's switches and buttons and plays the speakers, with the kernel on a thread of its own in step with the wall clock. TTL-8 runs in it at 1.00x real time, its screen at 60 frames a second. Joysticks, mice and serial terminals are not in it yet.
 - [ ] Verification mode: compare compiled and interactive results at clock edges
 - [ ] Plugin API (`dls-plugin-api`): plugins as Rust crates, with `codegen` support
-- [ ] Export a front panel as a standalone app
+- [x] Export a front panel as a standalone app
+  - The compiled program builds in the files the circuit reads, so it runs as one file where they are not, showing the circuit's screens and front panel.
 
 **Done when:** the M3 system runs at 1 MHz / 60 FPS as a compiled program **with the CPU built from TTL parts**.
 

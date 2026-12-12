@@ -154,7 +154,7 @@ The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, R
 
 **Generated code.** `kernel::emit_code` writes out the kernel's work for one circuit as Rust: a function for each gate, chip, ROM and RAM, for each driver and for each net, with every index a constant and the state in fixed-size arrays. A gate calls the functions of the drivers it drives, and a net's function wakes the parts that read it, with nothing looked up. The kernel runs this code, and computes the rest itself: clocks, inputs, and behavioral parts such as a CPU or a text screen. The code carries a fingerprint of the circuit it was generated from, and the program refuses to run if the circuit has changed since.
 
-**The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen, sends what is typed to the keyboards and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
+**The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen and the front panel (drawn as the editor draws it), sends what is typed to the keyboards and clicks to the panel's switches and buttons, and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
 
 **Trade-offs, by design:**
 
@@ -166,7 +166,7 @@ The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, R
 
 The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, and check that it leaves every net, and the number of parts computed, exactly as the kernel does. A verification mode will do the same for any test bench.
 
-The same compiled program is also how **front panels** ship: a standalone app that shows only the user-facing display, keyboard and switches.
+The same compiled program is also how **front panels** ship. `dls compile` lists the files the circuit reads while it loads it (its own, its subcircuits', its memories' images), and the program builds them in: it runs as one file where they are not, showing only the circuit's screens and front panel.
 
 ## Performance target
 
@@ -240,7 +240,7 @@ panel: (
 ),
 ```
 
-In the editor, P (or the toolbar) switches between the schematic and the panel, each with its own view. A part's properties put it on the panel and set its label. On the panel, the Edit tool drags parts to arrange them, and Delete takes them off the panel without removing them from the circuit; the Interact tool plays it. See `examples/front_panel.ron`. Exporting a panel as a standalone app comes with compiled simulation (M5).
+In the editor, P (or the toolbar) switches between the schematic and the panel, each with its own view. A part's properties put it on the panel and set its label. On the panel, the Edit tool drags parts to arrange them, and Delete takes them off the panel without removing them from the circuit; the Interact tool plays it. See `examples/front_panel.ron`. `dls compile` exports a panel as a standalone app: see [Compiled simulation](#compiled-simulation).
 
 ### Subcircuits and parameters
 

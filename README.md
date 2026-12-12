@@ -68,7 +68,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, splitters / mergers, tunnels.
 * **Debugging**: probes, waveform viewer, VCD export, clock and single-step control, breakpoints on signal conditions.
 * **Testing**: test vectors / truth-table tests, and a headless CLI to run them in CI.
-* **Front panels**: build a user-facing interface (displays, lights, switches) that hides the logic behind it, and later export it as a standalone app.
+* **Front panels**: build a user-facing interface (displays, lights, switches) that hides the logic behind it, and export it, compiled, as a standalone app.
 * **External interfaces**: keyboard, mouse, audio output, serial, MIDI, Telnet-to-UART networking, file I/O.
 * **Accessibility**: scalable UI and large icons / text, high-contrast themes, wire states shown by line style as well as color, keyboard-only editing, screen-reader support, large-print output.
 * **Parts library**:
