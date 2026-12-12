@@ -136,12 +136,13 @@ pub fn emit_crate(plan: &Plan, circuit: &Path, workspace: &Path) -> Vec<(String,
     };
     let cargo = format!(
         "[package]\nname = {:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         [dependencies]\n{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
          [profile.release]\ncodegen-units = 1\n",
         crate_name(&plan.name),
         dep("dls-core"),
         dep("dls-format"),
         dep("dls-compile"),
+        crate::plugin_dependencies(&plan.plugins),
     );
     let main = format!(
         r#"//! {name:?}, compiled by dls-compile. Usage: [TIME] [--dump]
@@ -165,7 +166,7 @@ fn main() {{
             until = dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms");
         }}
     }}
-    let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
+{installs}    let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
     let plan = dls_compile::plan(file.netlist().expect("the circuit builds")).expect("the circuit compiles");
     if plan.fingerprint() != gates::FINGERPRINT {{
         eprintln!("{{CIRCUIT}} changed since it was compiled: compile it again");
@@ -190,6 +191,7 @@ fn main() {{
 "#,
         name = plan.name,
         circuit = circuit.display().to_string(),
+        installs = crate::plugin_installs(&plan.plugins),
     );
     vec![
         ("Cargo.toml".into(), cargo),

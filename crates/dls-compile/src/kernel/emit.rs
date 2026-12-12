@@ -58,6 +58,7 @@ pub fn emit_program(
 ) -> Result<Vec<(String, String)>, KernelError> {
     let name = crate_name(&netlist.name);
     let title = netlist.name.clone();
+    let plugins = crate::plugins_used(&netlist);
     let code = emit_code(netlist)?;
     let text = |p: &Path| format!("{:?}", p.display().to_string());
     let files: String =
@@ -70,13 +71,14 @@ pub fn emit_program(
     };
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{}{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         [dependencies]\n{}{}{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
          [profile.release]\ncodegen-units = 1\n",
         dep("dls-core"),
         dep("dls-parts"),
         dep("dls-format"),
         dep("dls-compile"),
         dep("dls-runtime"),
+        crate::plugin_dependencies(&plugins),
     );
     let main = format!(
         r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify]
@@ -105,7 +107,7 @@ static CANONICAL: &[(&str, &str)] = &[
 
 fn main() {{
     dls_format::files::build_in(FILES, CANONICAL);
-    let mut until = None;
+{installs}    let mut until = None;
     let (mut dump, mut verify) = (false, false);
     for arg in std::env::args().skip(1) {{
         match arg.as_str() {{
@@ -163,6 +165,7 @@ fn main() {{
 }}
 "#,
         circuit = circuit.display().to_string(),
+        installs = crate::plugin_installs(&plugins),
     );
     Ok(vec![("Cargo.toml".into(), cargo), ("src/main.rs".into(), main), ("src/code.rs".into(), code)])
 }

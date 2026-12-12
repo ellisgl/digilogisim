@@ -36,7 +36,10 @@ fn gate_counter(n: usize) -> CircuitFile {
     CircuitFile::from_ron(&text).unwrap()
 }
 
+/// A circuit from `examples/`, with the example plugin installed for the
+/// circuits that use it.
 fn example(path: &str) -> CircuitFile {
+    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let full = format!("{}/../../examples/{path}", env!("CARGO_MANIFEST_DIR"));
     CircuitFile::load(std::path::Path::new(&full)).unwrap()
 }
@@ -335,16 +338,23 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
 #[test]
 fn generated_kernel_code_runs_as_the_kernel() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let examples =
-        ["ttl8/computer.ron", "sap1/computer.ron", "micro6502/computer.ron", "two_clocks.ron", "counter.ron"];
+    let examples = [
+        "ttl8/computer.ron",
+        "sap1/computer.ron",
+        "micro6502/computer.ron",
+        "two_clocks.ron",
+        "counter.ron",
+        "plugins/lfsr-noise/noise.ron",
+    ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
     let dep = |name: &str| {
         format!("{name} = {{ path = {:?} }}\n", workspace.join("crates").join(name).display().to_string())
     };
+    let plugin = workspace.join("examples/plugins/lfsr-noise").display().to_string();
     let cargo_toml = format!(
         "[package]\nname = \"kernel-code-test\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{}{}{}{}\n[workspace]\n",
+         [dependencies]\n{}{}{}{}lfsr-noise = {{ path = {plugin:?} }}\n\n[workspace]\n",
         dep("dls-core"),
         dep("dls-parts"),
         dep("dls-format"),
@@ -374,6 +384,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
+    main += "    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();\n";
     main += "    let file = dls_format::CircuitFile::load(std::path::Path::new(&args[2])).unwrap();\n";
     main += "    let (until, verify) = (dls_core::parse_time(&args[3]).unwrap(), args.len() > 4);\n";
     main += "    match args[1].as_str() {\n";
@@ -416,6 +427,38 @@ fn generated_kernel_code_runs_as_the_kernel() {
         assert!(verified.trim_end().ends_with(": alike"), "{path}: {verified}");
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A compiled program builds in the plugins its circuit uses, from their
+/// source, and installs them before it loads the circuit.
+#[test]
+fn a_program_builds_in_the_plugins_its_circuit_uses() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let noise = example("plugins/lfsr-noise/noise.ron");
+    let circuit = workspace.join("examples/plugins/lfsr-noise/noise.ron");
+    let plugin = std::path::Path::new(lfsr_noise::PLUGIN.path);
+    assert!(plugin.join("Cargo.toml").is_file());
+    let dependency = format!("lfsr-noise = {{ path = {:?} }}\n", plugin.display().to_string());
+    let install = "dls_format::library::install(&lfsr_noise::PLUGIN)";
+    let used = crate::plugins_used(&noise.netlist().unwrap());
+    assert_eq!(used.len(), 1);
+    assert!(std::ptr::eq(used[0], &lfsr_noise::PLUGIN));
+    let recorded = dls_format::files::Recorded::default();
+    let kernel = kernel::emit_program(noise.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap();
+    let four_state = emit_crate(&plan(noise.netlist().unwrap()).unwrap(), &circuit, &workspace);
+    for files in [kernel, four_state] {
+        let file = |name: &str| &files.iter().find(|(path, _)| path == name).unwrap().1;
+        assert!(file("Cargo.toml").contains(&dependency), "{}", file("Cargo.toml"));
+        let main = file("src/main.rs");
+        let (installed, loaded) = (main.find(install).unwrap(), main.find("CircuitFile::load").unwrap());
+        assert!(installed < loaded, "{main}");
+    }
+    // A circuit with no plugin's chips builds none in.
+    let counter = example("counter.ron");
+    assert!(crate::plugins_used(&counter.netlist().unwrap()).is_empty());
+    let circuit = workspace.join("examples/counter.ron");
+    let files = kernel::emit_program(counter.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap();
+    assert!(!files.iter().any(|(_, text)| text.contains("lfsr") || text.contains("library::install")));
 }
 
 /// Kernel code generated for another circuit is refused.

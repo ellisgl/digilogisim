@@ -10,3 +10,7 @@ dls-core.workspace = true
 dls-parts.workspace = true
 dls-format.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+# An example plugin, for compiling circuits that use one.
+lfsr-noise = { path = "../../examples/plugins/lfsr-noise" }

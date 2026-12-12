@@ -21,6 +21,7 @@ use dls_core::gates::{Block, BlockItem, BlockLayout, Gates};
 use dls_core::{Circuit, NetId, PartId, SimConfig, Simulator};
 use dls_format::{Netlist, PartKind};
 use dls_parts::GateOp;
+use dls_parts::library::{self, Plugin};
 
 /// What a gate computes.
 #[derive(Clone, Debug, PartialEq)]
@@ -78,6 +79,42 @@ pub struct Plan {
     /// The simulator's id of each net.
     ids: Vec<NetId>,
     pub warnings: Vec<String>,
+    /// The plugins whose chips the circuit uses ([`plugins_used`]).
+    pub plugins: Vec<&'static Plugin>,
+}
+
+/// The plugins whose chips `netlist` uses, in the order first used. A
+/// program that runs the circuit builds them in and installs them.
+pub fn plugins_used(netlist: &Netlist) -> Vec<&'static Plugin> {
+    let mut used: Vec<&'static Plugin> = Vec::new();
+    for part in &netlist.parts {
+        if let Some(PartKind::Chip { name, .. }) = &part.kind
+            && let Some(plugin) = library::chip(name).and_then(library::plugin_of)
+            && !used.iter().any(|p| std::ptr::eq(*p, plugin))
+        {
+            used.push(plugin);
+        }
+    }
+    used
+}
+
+/// For a program's `Cargo.toml`: a dependency on each of `plugins`, built
+/// from its source.
+fn plugin_dependencies(plugins: &[&Plugin]) -> String {
+    plugins.iter().map(|p| format!("{} = {{ path = {:?} }}\n", p.package, p.path)).collect()
+}
+
+/// For a program's `main`: installs each of `plugins`.
+fn plugin_installs(plugins: &[&Plugin]) -> String {
+    plugins
+        .iter()
+        .map(|p| {
+            format!(
+                "    dls_format::library::install(&{}::PLUGIN).expect(\"the plugin {} installs\");\n",
+                p.krate, p.package
+            )
+        })
+        .collect()
 }
 
 /// The gate a part kind compiles to, if it is one.
@@ -102,6 +139,7 @@ fn op_kind(kind: &PartKind) -> Option<OpKind> {
 /// Sorts a netlist's gates and lays out its nets and parts.
 pub fn plan(netlist: Netlist) -> Result<Plan, String> {
     let err = |e: dls_core::BuildError| e.to_string();
+    let plugins = plugins_used(&netlist);
     let mut circuit = Circuit::new(&netlist.name);
     let mut nets: Vec<u32> = Vec::with_capacity(netlist.nets.len());
     let mut net_names: Vec<String> = Vec::with_capacity(netlist.nets.len());
@@ -244,7 +282,7 @@ pub fn plan(netlist: Netlist) -> Result<Plan, String> {
             Group { ops: scc.iter().map(|&i| ops[i as usize].clone()).collect(), looped }
         })
         .collect();
-    Ok(Plan { name: netlist.name, nets, net_names, drivers, groups, circuit, ids, warnings })
+    Ok(Plan { name: netlist.name, nets, net_names, drivers, groups, circuit, ids, warnings, plugins })
 }
 
 impl Plan {

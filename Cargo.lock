@@ -984,6 +984,7 @@ dependencies = [
  "dls-core",
  "dls-format",
  "dls-parts",
+ "lfsr-noise",
  "thiserror 2.0.21",
 ]
 
