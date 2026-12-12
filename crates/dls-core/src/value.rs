@@ -213,6 +213,20 @@ impl Value {
         }
     }
 
+    /// A value of `width` bits from its two planes as little-endian
+    /// words (see the type's description). Missing words are zero; bits
+    /// beyond `width` are dropped.
+    pub fn from_plane_words(width: u32, val: &[u64], mask: &[u64]) -> Value {
+        let mut out = Value::raw(width);
+        let (vals, masks) = out.planes_mut();
+        let n = vals.len().min(val.len());
+        vals[..n].copy_from_slice(&val[..n]);
+        let n = masks.len().min(mask.len());
+        masks[..n].copy_from_slice(&mask[..n]);
+        out.normalize();
+        out
+    }
+
     /// A single-bit value.
     #[inline]
     pub fn bit(bit: Logic) -> Value {
@@ -654,6 +668,18 @@ mod tests {
                 assert_eq!(v.get(i), ALL[i as usize % 4], "width {width} bit {i}");
             }
         }
+    }
+
+    #[test]
+    fn values_come_back_from_their_plane_words() {
+        for width in [1, 7, 64, 65, 130] {
+            let mut v = Value::zero(width);
+            for i in 0..width {
+                v.set(i, ALL[(i as usize * 7) % 4]);
+            }
+            assert_eq!(Value::from_plane_words(width, v.val_words(), v.mask_words()), v, "width {width}");
+        }
+        assert_eq!(Value::from_plane_words(3, &[!0], &[0b100]), Value::parse("0bx11", 3).unwrap());
     }
 
     #[test]

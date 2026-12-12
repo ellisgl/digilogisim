@@ -24,6 +24,8 @@ pub struct PartHost {
     captured: Vec<(u32, Value)>,
     /// Drives of the last evaluation, as (pin, value).
     drives: Vec<(u32, Value)>,
+    /// The delay each of `drives` asked for, `None` for the part's own.
+    delays: Vec<Option<Time>>,
     wake: bool,
 }
 
@@ -87,6 +89,7 @@ impl PartHost {
             driver_pins,
             captured: Vec::new(),
             drives: Vec::new(),
+            delays: Vec::new(),
             wake: false,
         }
     }
@@ -112,6 +115,7 @@ impl PartHost {
         self.sched.now = now;
         let mut out = std::mem::take(&mut self.captured);
         out.clear();
+        self.delays.clear();
         {
             let mut ctx = EvalContext {
                 sched: &mut self.sched,
@@ -123,6 +127,7 @@ impl PartHost {
                 part: 0,
                 wake: std::mem::take(&mut self.wake),
                 capture: Some(&mut out),
+                capture_delays: Some(&mut self.delays),
                 hosted: true,
             };
             if init {
@@ -138,6 +143,23 @@ impl PartHost {
         }
         self.captured = out;
         &self.drives
+    }
+
+    /// The delay each drive of the last evaluation asked for, in the
+    /// order [`PartHost::evaluate`] gave them: `None` for the part's own
+    /// delay ([`crate::EvalContext::drive`]).
+    pub fn delays(&self) -> &[Option<Time>] {
+        &self.delays
+    }
+
+    /// Takes every wake-up the part has asked for, earliest first.
+    pub fn wakes(&mut self) -> Vec<Time> {
+        let mut all = Vec::new();
+        while let Some((time, bucket)) = self.sched.queue.pop_bucket() {
+            all.extend(bucket.iter().filter(|e| matches!(e, EventKind::Wake { .. })).map(|_| time));
+            self.sched.queue.recycle(bucket);
+        }
+        all
     }
 
     /// Takes the earliest wake-up the part has asked for, if any.
@@ -181,7 +203,37 @@ mod tests {
         let mut host = PartHost::new(&part.pins());
         host.set_input(0, Value::bit(Logic::One));
         assert_eq!(host.evaluate(&mut part, 10, false), [(1, Value::bit(Logic::Zero))]);
+        assert_eq!(host.delays(), [None]);
         assert_eq!(host.next_wake(), Some(15));
         assert_eq!(host.next_wake(), None);
+    }
+
+    /// Drives its input to its output after 7, and asks to be woken in
+    /// 3 and in 9.
+    struct Echo;
+
+    impl Component for Echo {
+        fn type_name(&self) -> &'static str {
+            "echo"
+        }
+        fn pins(&self) -> Vec<PinSpec> {
+            vec![PinSpec::input("a", 4), PinSpec::output("y", 4)]
+        }
+        fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+            ctx.drive_after(1, ctx.input(0).clone(), 7);
+            ctx.wake_after(9);
+            ctx.wake_after(3);
+        }
+    }
+
+    #[test]
+    fn a_hosted_part_gives_the_delays_it_asked_for_and_every_wake_up() {
+        let mut part = Echo;
+        let mut host = PartHost::new(&part.pins());
+        host.set_input(0, Value::from_u64(4, 5));
+        assert_eq!(host.evaluate(&mut part, 100, false), [(1, Value::from_u64(4, 5))]);
+        assert_eq!(host.delays(), [Some(7)]);
+        assert_eq!(host.wakes(), [103, 109]);
+        assert_eq!(host.wakes(), []);
     }
 }

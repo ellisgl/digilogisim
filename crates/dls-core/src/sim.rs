@@ -274,6 +274,9 @@ pub struct EvalContext<'a> {
     /// In a compiled block: the part's drives, as (driver, value), instead
     /// of events.
     capture: Option<&'a mut Vec<(u32, Value)>>,
+    /// With `capture`: the delay each captured drive asked for, `None`
+    /// for the part's own.
+    capture_delays: Option<&'a mut Vec<Option<Time>>>,
     /// Run by a [`host::PartHost`], which takes wake-up requests.
     hosted: bool,
 }
@@ -296,19 +299,28 @@ impl EvalContext<'_> {
 
     /// Changes output `pin` to `value` after the part's propagation delay.
     pub fn drive(&mut self, pin: usize, value: Value) {
-        let delay = self.delay.for_value(&value);
-        self.drive_after(pin, value, delay);
+        self.drive_with(pin, value, None);
     }
 
     /// Changes output `pin` to `value` after `delay`. A delay of 0 takes
     /// effect in the next delta cycle.
     pub fn drive_after(&mut self, pin: usize, value: Value, delay: Time) {
+        self.drive_with(pin, value, Some(delay));
+    }
+
+    /// Changes output `pin` to `value` after `delay`, or after the part's
+    /// own delay.
+    fn drive_with(&mut self, pin: usize, value: Value, delay: Option<Time>) {
         let driver = self.pin_drivers[pin];
         assert_ne!(driver, NONE, "pin {pin} is not an output");
         if let Some(out) = &mut self.capture {
             out.push((driver, value));
+            if let Some(delays) = &mut self.capture_delays {
+                delays.push(delay);
+            }
             return;
         }
+        let delay = delay.unwrap_or_else(|| self.delay.for_value(&value));
         self.sched.drive(driver, value, delay, self.delay.mode);
     }
 
@@ -360,6 +372,9 @@ impl EvalContext<'_> {
         if let Some(out) = &mut self.capture {
             out.push((driver, strong));
             out.push((driver + 1, weak));
+            if let Some(delays) = &mut self.capture_delays {
+                delays.extend([Some(delay), Some(delay)]);
+            }
             return;
         }
         self.sched.drive(driver, strong, delay, self.delay.mode);
@@ -1220,6 +1235,7 @@ impl Simulator {
             part,
             wake,
             capture: None,
+            capture_delays: None,
             hosted: false,
         };
         let component = &mut self.components[part as usize];
@@ -1247,6 +1263,7 @@ impl Simulator {
             part,
             wake,
             capture: Some(out),
+            capture_delays: None,
             hosted: false,
         };
         let component = &mut self.components[part as usize];
