@@ -286,6 +286,9 @@ pub struct DipChip {
     state: Pins,
     /// The level last driven on each pin, by pin number.
     driven: [Option<Logic>; 41],
+    /// Pins read and driven, as (index in [`Component::pins`], number).
+    inputs: Vec<(u8, u8)>,
+    outputs: Vec<(u8, u8, DipPinKind)>,
 }
 
 impl DipChip {
@@ -307,10 +310,22 @@ impl DipChip {
             def,
             delay: delay.max(1),
             ttl_inputs: family.ttl_inputs,
-            pins,
             wakes,
             state,
             driven: [None; 41],
+            inputs: pins
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| matches!(p.kind, DipPinKind::Input | DipPinKind::Bidir))
+                .map(|(i, p)| (i as u8, p.number))
+                .collect(),
+            outputs: pins
+                .iter()
+                .enumerate()
+                .filter(|(_, p)| p.kind != DipPinKind::Input)
+                .map(|(i, p)| (i as u8, p.number, p.kind))
+                .collect(),
+            pins,
         }
     }
 
@@ -349,28 +364,25 @@ impl Component for DipChip {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let s = &mut self.state;
         s.before = s.now;
-        for (i, p) in self.pins.iter().enumerate() {
-            if matches!(p.kind, DipPinKind::Input | DipPinKind::Bidir) {
-                let mut level = ctx.input(i).get(0);
-                if level == Logic::Z && self.ttl_inputs {
-                    level = Logic::One;
-                }
-                s.now[p.number as usize] = level;
+        for &(i, n) in &self.inputs {
+            let mut level = ctx.input(i as usize).get(0);
+            if level == Logic::Z && self.ttl_inputs {
+                level = Logic::One;
             }
+            s.now[n as usize] = level;
         }
         (self.def.eval)(s);
-        for (i, p) in self.pins.iter().enumerate() {
-            let mut level = s.out[p.number as usize];
-            match p.kind {
-                DipPinKind::Input => continue,
+        for &(i, n, kind) in &self.outputs {
+            let mut level = s.out[n as usize];
+            match kind {
                 DipPinKind::OpenCollector if level == Logic::One => level = Logic::Z,
                 DipPinKind::Output | DipPinKind::OpenCollector if level == Logic::Z => level = Logic::X,
                 _ => {}
             }
-            let driven = &mut self.driven[p.number as usize];
+            let driven = &mut self.driven[n as usize];
             if *driven != Some(level) {
                 *driven = Some(level);
-                ctx.drive(i, Value::bit(level));
+                ctx.drive(i as usize, Value::bit(level));
             }
         }
     }
