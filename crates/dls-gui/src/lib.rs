@@ -14,3 +14,19 @@ pub mod route;
 pub mod symbol;
 pub mod theme;
 pub mod waves;
+
+/// Runs the editor in a window of its own, opening the circuit `open` if
+/// it is given. A program with plugins installs them first: this is the
+/// whole editor otherwise.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run(open: Option<std::path::PathBuf>) -> Result<(), String> {
+    let options = eframe::NativeOptions {
+        viewport: eframe::egui::ViewportBuilder::default()
+            .with_title("Digilogisim")
+            .with_inner_size([1200.0, 800.0])
+            .with_min_inner_size([480.0, 320.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Digilogisim", options, Box::new(|cc| Ok(Box::new(app::EditorApp::new(cc, open)))))
+        .map_err(|e| e.to_string())
+}
