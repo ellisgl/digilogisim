@@ -194,6 +194,15 @@ impl Value {
         Value::filled(width, Logic::Z)
     }
 
+    /// A value of `width` bits, at most 64, from its two planes (see the
+    /// type's description); bits above `width` are ignored.
+    #[inline]
+    pub(crate) fn from_planes_u64(width: u32, val: u64, mask: u64) -> Value {
+        debug_assert!(width <= 64);
+        let lm = last_word_mask(width);
+        Value { width, storage: Storage::Inline { val: val & lm, mask: mask & lm } }
+    }
+
     /// A single-bit value.
     #[inline]
     pub fn bit(bit: Logic) -> Value {

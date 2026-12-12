@@ -1169,7 +1169,27 @@ impl Simulator {
         if let [p] = pieces {
             return self.nets[p.net as usize].value.slice(p.lo, p.width);
         }
-        let mut out = Value::zero(self.nets[n].value.width());
+        let width = self.nets[n].value.width();
+        if width <= 64 {
+            // Narrow: gather the planes word by word.
+            let (mut val, mut mask, mut pos) = (0u64, 0u64, 0);
+            for p in pieces {
+                let src = &self.nets[p.net as usize].value;
+                if src.width() > 64 {
+                    return self.derive_wide(pieces, width);
+                }
+                let field = if p.width == 64 { !0 } else { (1u64 << p.width) - 1 };
+                val |= (src.val_words()[0] >> p.lo & field) << pos;
+                mask |= (src.mask_words()[0] >> p.lo & field) << pos;
+                pos += p.width;
+            }
+            return Value::from_planes_u64(width, val, mask);
+        }
+        self.derive_wide(pieces, width)
+    }
+
+    fn derive_wide(&self, pieces: &[Piece], width: u32) -> Value {
+        let mut out = Value::zero(width);
         let mut pos = 0;
         for p in pieces {
             out.splice(pos, &self.nets[p.net as usize].value.slice(p.lo, p.width));
