@@ -122,3 +122,4 @@ I want something that feels more modern and offers a lot more upfront. There are
 * [Cornell CS 3410 (Spring 2015)](http://www.cs.cornell.edu/courses/cs3410/2015sp/)
 * [Ben Eater's 8-bit breadboard computer](https://eater.net/8bit), a good benchmark circuit
 * [Ben Eater's 65C02 computers](https://eater.net/6502)
+* [Logic Circuit Simulator](https://cs.khanin.info/)
