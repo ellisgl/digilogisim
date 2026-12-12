@@ -454,13 +454,19 @@ impl Scene<'_> {
         // puts its label below).
         if !self.panel {
             self.draw_pins(painter, name, placed);
-            if self.view.scale >= 7.0 {
-                let top = self.view.to_screen(
-                    self.canvas,
-                    placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
-                    placed.pos.y as f32 - 0.2,
-                );
-                self.label(painter, top, name, Align2::CENTER_BOTTOM, 0.7, p.text.gamma_multiply(0.7));
+            use dls_format::LabelPlace;
+            let place = self.doc.file().parts.get(name).and_then(|e| e.label).unwrap_or(LabelPlace::Above);
+            if self.view.scale >= 7.0 && place != LabelPlace::Hidden {
+                let (x, y) = (placed.pos.x as f32, placed.pos.y as f32);
+                let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
+                let (gx, gy, align) = match place {
+                    LabelPlace::Below => (x + w / 2.0, y + h + 0.2, Align2::CENTER_TOP),
+                    LabelPlace::Left => (x - 0.6, y + h / 2.0, Align2::RIGHT_CENTER),
+                    LabelPlace::Right => (x + w + 0.6, y + h / 2.0, Align2::LEFT_CENTER),
+                    _ => (x + w / 2.0, y - 0.2, Align2::CENTER_BOTTOM),
+                };
+                let at = self.view.to_screen(self.canvas, gx, gy);
+                self.label(painter, at, name, align, 0.7, p.text.gamma_multiply(0.7));
             }
         }
     }

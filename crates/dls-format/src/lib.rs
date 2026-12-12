@@ -217,6 +217,35 @@ pub struct PartEntry {
     /// from the right, as on octal front panels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Where the editor writes the part's name. Left out, above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<LabelPlace>,
+}
+
+/// Where the editor writes a part's name on the schematic.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LabelPlace {
+    Above,
+    Below,
+    Left,
+    Right,
+    /// Not shown.
+    Hidden,
+}
+
+impl LabelPlace {
+    pub const ALL: [LabelPlace; 5] =
+        [LabelPlace::Above, LabelPlace::Below, LabelPlace::Left, LabelPlace::Right, LabelPlace::Hidden];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            LabelPlace::Above => "Above",
+            LabelPlace::Below => "Below",
+            LabelPlace::Left => "Left",
+            LabelPlace::Right => "Right",
+            LabelPlace::Hidden => "Hidden",
+        }
+    }
 }
 
 /// The look of a switch or button.
@@ -271,6 +300,7 @@ impl PartEntry {
             package: false,
             style: None,
             color: None,
+            label: None,
         }
     }
 }

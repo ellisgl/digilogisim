@@ -807,3 +807,16 @@ fn palette_groups_fold_away() {
     h.run();
     assert!(h.query_by_label("AND").is_some());
 }
+
+#[test]
+fn a_part_name_moves_below_it() {
+    let mut h = harness();
+    place(&mut h, "AND", 10, 10);
+    let name = h.state().selection().next().unwrap().to_string();
+    h.get_by_label("Name label").click();
+    h.run();
+    h.get_by_label("Below").click();
+    h.run();
+    let part = h.state().document().part(&name).unwrap();
+    assert_eq!(part.label, Some(dls_format::LabelPlace::Below));
+}

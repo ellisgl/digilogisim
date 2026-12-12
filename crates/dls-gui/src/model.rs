@@ -355,6 +355,17 @@ impl Document {
         self.changed();
     }
 
+    /// Writes the part's name at `place` (above it when `None`).
+    pub fn set_label(&mut self, name: &str, place: Option<dls_format::LabelPlace>) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.label == place {
+            return;
+        }
+        self.checkpoint();
+        self.file.parts.get_mut(name).unwrap().label = place;
+        self.changed();
+    }
+
     /// Draws a chip as its package, or as a block, keeping its center.
     pub fn set_package(&mut self, name: &str, package: bool) {
         let Some(e) = self.file.parts.get(name) else { return };

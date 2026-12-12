@@ -557,6 +557,24 @@ impl EditorApp {
                 }
             }
 
+            let label = ui.label("Name label");
+            let mut place = entry.label;
+            egui::ComboBox::from_id_salt("label place")
+                .selected_text(place.map_or("Above", |p| p.name()))
+                .show_ui(ui, |ui| {
+                    for p in dls_format::LabelPlace::ALL {
+                        let value = if p == dls_format::LabelPlace::Above { None } else { Some(p) };
+                        ui.selectable_value(&mut place, value, p.name());
+                    }
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text("Where the part's name is written on the schematic");
+            ui.end_row();
+            if place != entry.label {
+                self.doc.set_label(&name, place);
+            }
+
             ui.label("Rotation");
             ui.horizontal(|ui| {
                 ui.label(format!("{} deg", entry.rotation));
