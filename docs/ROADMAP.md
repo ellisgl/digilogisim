@@ -118,8 +118,10 @@ The foundation. No GUI.
 ## M5: Compile to Rust
 
 - [x] Flatten and levelize the netlist
-- [ ] Rust code generator: registers as state, combinational logic as straight-line code
-- [ ] 2-state fast path for nets that can never be `X` / `Z`
+- [x] Rust code generator: registers as state, combinational logic as straight-line code
+  - Generated for the two-state kernel: a function for each gate, chip, ROM, RAM, driver and net, each run only when woken, rather than one straight-line block. TTL-8 runs at about 1.15x real time, the 6502 computer at about 1.3x (Intel i3-1125G4).
+- [x] 2-state fast path for nets that can never be `X` / `Z`
+  - The kernel runs every net two-state; `dls compile --four-state` keeps `X` and `Z`.
 - [x] Repeat-until-settled code for unbroken combinational loops
 - [x] Multiple clock domains in compiled code
 - [ ] Runtime crate: window, video, audio, input, front panel

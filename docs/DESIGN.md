@@ -143,22 +143,25 @@ A part may have both forms. A 74LS181 can be simulated at gate level for teachin
 
 ## Compiled simulation
 
-The generated program is aimed at running finished machines at full speed:
+The compiled program is aimed at running finished machines at full speed. `dls compile circuit.ron --out dir --build` writes it as a Rust crate and builds it with `cargo`. The program reads the circuit at start and runs it in the **kernel** (`dls_compile::kernel`), a two-state engine:
 
-1. Flatten the circuit (`CircuitFile::netlist`) and **levelize** its plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers), that is, sort them so each gate comes after the gates feeding it (`dls-compile`).
-2. Generate Rust: the sorted gates become straight-line code, a **block** that recomputes the gates whose inputs changed. Everything else (registers, memories, behavioral parts, splits and merges) stays a simulator part and runs exactly as in the interactive simulator.
-3. Build with `cargo` (`dls compile circuit.ron --out dir --build`). The program reads the circuit at start, checks that it still matches the compiled block, and runs it.
+1. The circuit is flattened (`CircuitFile::netlist`). Every net is a word of up to 64 bits, each 0 or 1, with no `X` or `Z` (a circuit with a wider net is refused). A net with several drivers, or with one that can let go (a tri-state or open-collector output), is resolved from each driver's value and the bits it enables: bits nobody drives take a pull-up's or pull-down's level, or float. Floating bits read as 0, except that a part with code of its own reads them as `Z`, so a TTL input reads them high.
+2. The combinational parts are **ranked**: sorted so that each comes after the parts feeding it. Parts in a loop (a latch built of gates, say) cannot be ranked, and are **held**: their outputs change only at the end of each step.
+3. Time moves from clock edge to clock edge, and to the wake-ups that parts ask for. At each, the parts woken are settled in **steps of one gate delay** until nothing changes. In a step, the sequential parts woken (registers, counters, memories) sample their inputs first. Then the combinational parts woken are computed from the last rank to the first, each changing its outputs at once: a part reads its inputs before the parts of lower rank that drive them change them, so each computes from the values of the step before. The sequential parts change their outputs once the gates are quiet, as a register is slower than a gate.
 
-The block runs **inside the event-driven simulator**, once per delta cycle when a gate's input has changed, after the nets are resolved and before the parts they wake are evaluated. Its outputs are ordinary drivers, so tri-state buses resolve, contention is reported and parts wake as usual. So the compiled program is never slower than the interactive one, and each gate costs a few instructions instead of an event.
+The kernel computes gates, buffers, splits, merges, constants, clocks, inputs, ROMs and RAMs itself. Other parts run their own two-state code (`Component::eval_bits`), as the common 7400-series chips do, or else their simulation code, hosted by the kernel.
+
+**Generated code.** `kernel::emit_code` writes out the kernel's work for one circuit as Rust: a function for each gate, chip, ROM and RAM, for each driver and for each net, with every index a constant and the state in fixed-size arrays. A gate calls the functions of the drivers it drives, and a net's function wakes the parts that read it, with nothing looked up. The kernel runs this code, and computes the rest itself: clocks, inputs, and behavioral parts such as a CPU or a text screen. The code carries a fingerprint of the circuit it was generated from, and the program refuses to run if the circuit has changed since.
 
 **Trade-offs, by design:**
 
-* **Gates take no time** in compiled mode. Glitches and races between gates are therefore not simulated, and a circuit that depends on gate delays (a ring oscillator, a pulse made from a delayed copy of a signal) behaves differently. Parts other than gates keep their delays and timers. The interactive simulator is the reference.
-* Combinational loops of gates that are not broken by a register cannot be levelized. They are compiled as small loops that repeat until the values settle (at most 1000 times), and a warning is shown.
-* Clocks are ordinary parts, so **any number of clock domains** works: their edges are events, taken in time order.
-* Planned: a **2-state fast path** for nets that can never carry `X` or `Z`, and registers and 7400-series chips computed in the block too.
+* **Two states.** There is no `X`: a value the interactive simulator shows as unknown, such as a register the circuit never resets, is 0 or 1 here. Contention between drivers is not reported: their bits are ORed together.
+* **Gates take one step each, and no time.** A clock edge reaches parts through inverters and gates a step at a time, as through real gates, so what happens first at an edge still happens first, but delays in nanoseconds are not kept. A ring oscillator never settles (the kernel stops with an error after 1000 steps), and a pulse made from a delayed copy of a signal may behave differently. The interactive simulator is the reference.
+* Clocks are ordinary parts, so **any number of clock domains** works: their edges are taken in time order.
 
-A verification mode runs a test bench in both modes and compares the results at clock edges. The compiler's tests already compare the counter, the SAP-1 and the 6502 computer, net by net, between clock edges.
+`dls compile --four-state` writes the earlier program instead: the plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers) are levelized into a **block** of straight-line code that runs inside the event-driven simulator, once per delta cycle when a gate's input has changed, and every other part runs as in the interactive simulator. It keeps `X`, `Z`, contention reports and the other parts' delays, but runs the TTL computer at 0.17x real time, against the kernel's 1.15x.
+
+The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, and check that it leaves every net, and the number of parts computed, exactly as the kernel does. A verification mode will do the same for any test bench.
 
 The same compiled program is also how **front panels** ship: a standalone app that shows only the user-facing display, keyboard and switches.
 
@@ -167,7 +170,7 @@ The same compiled program is also how **front panels** ship: a standalone app th
 **First target:** a TTL 6502-class system with **60 FPS** video output, in real time.
 
 * In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 500 kHz in the editor on a low-power laptop CPU (Intel i3-1125G4), with the 1 MHz design run at 0.5x.
-* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts.
+* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 1.15x real time compiled on the same CPU, and the 6502 computer at about 1.3x.
 * The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
 
 Benchmarks (tracked in CI from the first engine milestone):
