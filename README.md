@@ -89,6 +89,10 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first. See [the roadmap](docs/ROADMAP.md#future-versions).
 
+### Why?
+
+I want something that feels more modern and offers a lot more upfront. There are many simulators out there, some are forks that offer some neat features, but having 10 different simulators seems kind of annoying. There are other simulators that have a lot of potential, but development has seem to gone to the wayside.
+ 
 ## License
 
 [BSD-3-Clause](LICENSE)
