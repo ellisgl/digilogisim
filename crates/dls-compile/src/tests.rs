@@ -154,8 +154,13 @@ fn speed_against_the_simulator() {
         let t0 = std::time::Instant::now();
         c.run_until(100 * dls_core::MS, &mut NullObserver).unwrap();
         let b = t0.elapsed();
+        let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+        let t0 = std::time::Instant::now();
+        k.run_until(100 * dls_core::MS).unwrap();
+        let kt = t0.elapsed();
         eprintln!(
-            "{path}: interactive {a:?}, compiled {b:?} for 100 ms\n  sim {:?}\n  compiled {:?}",
+            "{path}: interactive {a:?}, compiled {b:?}, kernel {kt:?} ({} evaluations) for 100 ms\n  sim {:?}\n  compiled {:?}",
+            k.evaluations,
             sim.stats(),
             c.stats()
         );
@@ -220,4 +225,73 @@ fn combinational_parts_join_the_block() {
     for name in ["pc", "a_reg", "ram", "osc"] {
         assert!(!parts.contains(&name), "{name} in {parts:?}");
     }
+}
+
+/// Runs `file` interactively and in the kernel, and compares the known
+/// bits of the nets `pick` chooses at each of `times`, which should fall
+/// where the simulator's parts have settled.
+fn compare_kernel_at(path: &str, file: CircuitFile, times: &[Time], pick: impl Fn(&str) -> bool) {
+    let mut sim = Simulator::new(file.build().unwrap());
+    let netlist = file.netlist().unwrap();
+    let names: Vec<String> = netlist.nets.iter().map(|n| n.name.clone()).filter(|n| pick(n)).collect();
+    let mut k = kernel::Kernel::new(netlist).unwrap();
+    let mut checked = 0;
+    for &t in times {
+        sim.run_until(t, &mut NullObserver).unwrap();
+        k.run_until(t).unwrap();
+        for name in &names {
+            let Some(id) = sim.net(name) else { continue };
+            let Some((val, unknown)) = sim.value(id).to_planes_u64() else { continue };
+            let mine = k.value(k.net(name).unwrap());
+            assert_eq!(
+                (mine ^ val) & !unknown,
+                0,
+                "{path}: net {name} at {t} ps: {mine:#x}, simulator {}",
+                sim.value(id)
+            );
+            checked += 1;
+        }
+    }
+    assert!(checked > 0);
+}
+
+/// [`compare_kernel_at`] every net, at `samples` times `step` apart from
+/// `start`.
+fn compare_kernel(path: &str, file: CircuitFile, start: Time, step: Time, samples: usize) {
+    let times: Vec<Time> = (0..samples).map(|s| start + step * s as Time).collect();
+    compare_kernel_at(path, file, &times, |_| true);
+}
+
+#[test]
+fn the_kernel_counts_as_the_simulator() {
+    compare_kernel("counter.ron", example("counter.ron"), 450 * NS, 500 * NS, 60);
+    compare_kernel("gate_counter", gate_counter(16), 450 * NS, 500 * NS, 200);
+}
+
+/// Each clock's count, just before each of its own rising edges.
+#[test]
+fn the_kernel_runs_two_clocks_as_the_simulator() {
+    let file = || example("two_clocks.ron");
+    let slow: Vec<Time> = (1..400).map(|k| 1000 * NS * k - 500 * NS - 5 * NS).collect();
+    compare_kernel_at("two_clocks.ron", file(), &slow, |n| n == "slow_count");
+    // 3.3 MHz, a quarter of it high: the first rise after the low part.
+    let period = dls_core::parse_frequency("3.3MHz").unwrap();
+    let low = period - (period as f64 * 0.25).round() as Time;
+    let fast: Vec<Time> = (0..1000).map(|k| low + period * k - 5 * NS).collect();
+    compare_kernel_at("two_clocks.ron", file(), &fast, |n| n == "fast_count");
+}
+
+#[test]
+fn the_kernel_runs_the_sap1_as_the_simulator() {
+    compare_kernel("sap1", example("sap1/computer.ron"), 450 * NS, 500 * NS, 400);
+}
+
+#[test]
+fn the_kernel_runs_the_6502_computer_as_the_simulator() {
+    compare_kernel("micro6502", example("micro6502/computer.ron"), 450 * NS, 500 * NS, 4000);
+}
+
+#[test]
+fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
+    compare_kernel("ttl8", example("ttl8/computer.ron"), 450 * NS, 500 * NS, 4000);
 }

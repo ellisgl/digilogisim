@@ -7,6 +7,7 @@
 //! [`emit_gates`] writes it out as Rust.
 
 mod emit;
+pub mod kernel;
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::gates::ops::{self, Combine};
