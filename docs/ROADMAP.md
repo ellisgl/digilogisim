@@ -135,7 +135,6 @@ The foundation. No GUI.
 
 ## M6: Web build and polish
 
-- [ ] macOS: CI tests and release builds (Apple silicon and Intel)
 - [ ] Manual wire routing, which will add 45 degree and curved corners.
 - [ ] WASM build of the simulator and editor
 - [ ] Rewind / time travel (snapshots plus input replay)
@@ -144,7 +143,8 @@ The foundation. No GUI.
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
 - [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
-- [ ] Tag and release as V1.0.0
+- [ ] macOS: CI tests and release builds (Apple silicon and Intel)
+- [ ] Tag and release as Beta 1.0.0
 
 ## Future versions
 
