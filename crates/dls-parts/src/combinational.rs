@@ -21,6 +21,7 @@ fn z_high(l: Logic) -> Logic {
 ///
 /// Pins: `in0` .. `in{n-1}` (`width`), `sel` (`select` bits), `out`. An
 /// unknown select gives `X`.
+#[derive(Clone)]
 pub struct Mux {
     width: u32,
     select: u32,
@@ -36,6 +37,8 @@ impl Mux {
 }
 
 impl Component for Mux {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -75,6 +78,7 @@ impl Component for Mux {
 /// Pins: `in` (`select` bits), `en` (1 bit; unconnected means enabled),
 /// `out0` .. `out{n-1}` (1 bit each). Disabled: all outputs 0. Unknown
 /// input: all outputs `X`.
+#[derive(Clone)]
 pub struct Decoder {
     select: u32,
 }
@@ -89,6 +93,8 @@ impl Decoder {
 }
 
 impl Component for Decoder {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -127,6 +133,7 @@ impl Component for Decoder {
 /// Pins: `in0` .. `in{n-1}` (1 bit each, `Z` reads as `0`), `out`
 /// (`select` bits), `valid` (`1` when any input is `1`). An unknown input
 /// above the highest `1` makes the outputs `X`.
+#[derive(Clone)]
 pub struct Encoder {
     select: u32,
 }
@@ -141,6 +148,8 @@ impl Encoder {
 }
 
 impl Component for Encoder {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -191,6 +200,7 @@ impl Component for Encoder {
 ///
 /// Pins: `a`, `b`, `lt`, `eq`, `gt` (1 bit each). Unknown inputs give `X`
 /// outputs.
+#[derive(Clone)]
 pub struct Comparator {
     width: u32,
 }
@@ -202,6 +212,8 @@ impl Comparator {
 }
 
 impl Component for Comparator {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -250,6 +262,7 @@ impl Component for Comparator {
 /// | 7 | a shifted right one bit | the bit shifted out |
 ///
 /// `zero` is 1 when `out` is all zeros. An unknown `op` gives `X`.
+#[derive(Clone)]
 pub struct Alu {
     width: u32,
 }
@@ -261,6 +274,8 @@ impl Alu {
 }
 
 impl Component for Alu {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -351,6 +366,7 @@ fn check_fields(fields: &[u32]) -> Result<u32, String> {
 ///
 /// Pins: `in` (sum of the field widths), `out0` .. `out{n-1}`. Signals
 /// flow one way, from the bus to the fields.
+#[derive(Clone)]
 pub struct Split {
     fields: Vec<u32>,
     width: u32,
@@ -364,6 +380,8 @@ impl Split {
 }
 
 impl Component for Split {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "split"
     }
@@ -402,6 +420,7 @@ impl Component for Split {
 ///
 /// Pins: `in0` .. `in{n-1}`, `out` (sum of the field widths). Signals flow
 /// one way, from the fields to the bus.
+#[derive(Clone)]
 pub struct Merge {
     fields: Vec<u32>,
     width: u32,
@@ -415,6 +434,8 @@ impl Merge {
 }
 
 impl Component for Merge {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "merge"
     }

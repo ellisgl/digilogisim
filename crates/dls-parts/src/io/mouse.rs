@@ -26,6 +26,7 @@ pub enum Protocol {
 /// Quadrature states in order: (a, b).
 const PHASES: [(bool, bool); 4] = [(false, false), (false, true), (true, true), (true, false)];
 
+#[derive(Clone)]
 pub struct Mouse {
     protocol: Protocol,
     /// Movement not yet sent, in steps (right and down are positive).
@@ -141,6 +142,8 @@ impl Mouse {
 }
 
 impl Component for Mouse {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "mouse"
     }

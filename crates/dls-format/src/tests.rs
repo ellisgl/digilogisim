@@ -37,6 +37,41 @@ fn all_examples_load_and_build() {
     assert!(files.iter().any(|f| f.ends_with("sap1/computer.ron")));
 }
 
+/// Every change on every net, as (time, net, value).
+#[derive(Default)]
+struct Log(Vec<(dls_core::Time, dls_core::NetId, dls_core::Value)>);
+
+impl dls_core::Observer for Log {
+    fn net_changed(&mut self, time: dls_core::Time, net: dls_core::NetId, value: &dls_core::Value) {
+        self.0.push((time, net, value.clone()));
+    }
+}
+
+#[test]
+fn every_example_runs_again_the_same_from_a_snapshot() {
+    for path in example_files() {
+        let name = path.display();
+        let file = CircuitFile::load(&path).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        let nets: Vec<_> = sim.nets().collect();
+        for &net in &nets {
+            sim.watch(net);
+        }
+        sim.run_until(100 * US, &mut NullObserver).unwrap();
+        let snapshot = sim.snapshot().unwrap_or_else(|part| panic!("{name}: {part} cannot be copied"));
+        let mut first = Log::default();
+        sim.run_until(300 * US, &mut first).unwrap();
+        let values: Vec<_> = nets.iter().map(|&n| sim.value(n).clone()).collect();
+
+        sim.restore(&snapshot);
+        assert_eq!(sim.now(), 100 * US, "{name}");
+        let mut again = Log::default();
+        sim.run_until(300 * US, &mut again).unwrap();
+        assert!(first.0 == again.0, "{name}: the run from the snapshot differs");
+        assert!(nets.iter().zip(&values).all(|(&n, v)| sim.value(n) == v), "{name}");
+    }
+}
+
 #[test]
 fn round_trip_is_stable() {
     for name in ["half_adder.ron", "counter.ron", "two_clocks.ron", "tristate_bus.ron"] {

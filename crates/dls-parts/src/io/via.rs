@@ -51,6 +51,7 @@ const IF_T1: u8 = 0x40;
 /// PB7; T2 is one-shot, or counts falling edges on PB6. The shift register
 /// shifts 8 bits, most significant first, in or out on CB2 with CB1 as the
 /// clock, at the T2 rate, the bus rate, or an external CB1 clock.
+#[derive(Clone)]
 pub struct Via6522 {
     push_pull_irq: bool,
     ora: u8,
@@ -483,6 +484,8 @@ impl Via6522 {
 }
 
 impl Component for Via6522 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "6522"
     }

@@ -13,6 +13,7 @@ use dls_core::{Component, EvalContext, Logic, PinSpec, Value};
 /// strength it has, in both directions: a switch can pick one of two
 /// signals for `c`, or send `c` to one of two places. The open throw is
 /// left undriven. Its external value is the throw: 0 for `a`, 1 for `b`.
+#[derive(Clone)]
 pub struct Throw {
     poles: u32,
     width: u32,
@@ -41,6 +42,8 @@ impl Throw {
 }
 
 impl Component for Throw {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "switch"
     }
@@ -79,6 +82,7 @@ impl Component for Throw {
 ///
 /// Pins: `bus` (`width` bits), then `b0` .. `b{width-1}`. Used to draw
 /// a chip with buses as its package, a pin per bit.
+#[derive(Clone)]
 pub struct BusTap {
     width: u32,
 }
@@ -90,6 +94,8 @@ impl BusTap {
 }
 
 impl Component for BusTap {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "bus tap"
     }

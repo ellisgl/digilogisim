@@ -142,6 +142,7 @@ const X_COLOR: u32 = 0x80_00_00;
 /// A monitor. Pins: `hsync` and `vsync`, or `sync` (see [`Sync`]); `r`,
 /// `g` and `b`, or `video` (see [`Color`]). Unknown color bits show dark
 /// red.
+#[derive(Clone)]
 pub struct Monitor {
     config: MonitorConfig,
     /// The picture being drawn.
@@ -300,6 +301,8 @@ impl Monitor {
 }
 
 impl Component for Monitor {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "monitor"
     }
@@ -386,6 +389,7 @@ mod tests {
 
     /// A test-pattern generator: per line, `bars` color bars, as a part
     /// that wakes itself at each change.
+    #[derive(Clone)]
     struct Pattern {
         timing: Timing,
         bars: u32,
@@ -394,6 +398,8 @@ mod tests {
     }
 
     impl Component for Pattern {
+        dls_core::snapshot_by_clone!();
+
         fn type_name(&self) -> &'static str {
             "pattern"
         }

@@ -29,6 +29,7 @@ const VBLANK_PIN: usize = 5;
 /// On a rising edge of `clk` with `we` and `cs` high, the character at
 /// `addr` becomes `d`. Codes 32 to 126 are ASCII; bit 7 shows the
 /// character in inverse video (for a cursor).
+#[derive(Clone)]
 pub struct TextScreen {
     cols: usize,
     rows: usize,
@@ -99,6 +100,8 @@ impl TextScreen {
 }
 
 impl Component for TextScreen {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "text_screen"
     }

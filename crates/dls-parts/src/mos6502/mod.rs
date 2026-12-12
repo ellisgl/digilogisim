@@ -59,6 +59,7 @@ const RDY: usize = 8;
 /// edge-triggered and `IRQ` level-triggered, both checked between
 /// instructions. The processor runs its reset sequence at power-on and
 /// after `reset_n` returns high.
+#[derive(Clone)]
 pub struct Mos6502 {
     /// The state at the start of the current instruction.
     core: Core,
@@ -140,6 +141,8 @@ fn active_low(l: Logic) -> bool {
 }
 
 impl Component for Mos6502 {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

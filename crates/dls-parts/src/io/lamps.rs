@@ -60,6 +60,7 @@ pub fn lamp_color(name: &str) -> Option<u32> {
 /// .. `digN` (left to right) select the digits, as in a multiplexed
 /// display: a digit's common pin is low to light it (high for common
 /// anode). A clock display adds a `colon` pin, lit as a segment is.
+#[derive(Clone)]
 pub struct SevenSegment {
     /// Common anode: a segment lights when its pin is low.
     common_anode: bool,
@@ -119,6 +120,8 @@ impl SevenSegment {
 const SEGMENT_PINS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "dp"];
 
 impl Component for SevenSegment {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "7seg"
     }
@@ -162,6 +165,7 @@ impl Component for SevenSegment {
 }
 
 /// An RGB LED: pins `r`, `g` and `b` light its three dies, which mix.
+#[derive(Clone)]
 pub struct RgbLed {
     /// Common anode: a die lights when its pin is low.
     common_anode: bool,
@@ -181,6 +185,8 @@ impl RgbLed {
 }
 
 impl Component for RgbLed {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "rgb_led"
     }
@@ -213,6 +219,7 @@ impl Component for RgbLed {
 /// row bit is high and its column bit is low, as in a common-row matrix.
 /// Bit 0 is the top left LED, or with [`LedMatrix::msb_first`] the
 /// bottom right, so the top bit is first.
+#[derive(Clone)]
 pub struct LedMatrix {
     cols: usize,
     rows: usize,
@@ -251,6 +258,8 @@ impl LedMatrix {
 }
 
 impl Component for LedMatrix {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "led_matrix"
     }

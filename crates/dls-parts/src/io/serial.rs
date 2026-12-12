@@ -230,6 +230,7 @@ const HOST_BUFFER: usize = 1 << 16;
 
 /// The host end of a serial line: what the circuit sends on `rx` is kept
 /// for the host, and what the host sends goes out on `tx`.
+#[derive(Clone)]
 pub struct SerialPort {
     config: UartConfig,
     rx: Receiver,
@@ -283,6 +284,8 @@ impl SerialPort {
 }
 
 impl Component for SerialPort {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "serial"
     }

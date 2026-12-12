@@ -17,6 +17,7 @@ const MAX_BACKLOG: Time = SEC / 4;
 
 /// A speaker or buzzer. Pin: `in` (`bits` wide: 1 for a speaker driven on
 /// and off, more for a DAC). `Z` and `X` keep the last level.
+#[derive(Clone)]
 pub struct Speaker {
     bits: u32,
     /// Level changes not yet rendered: (time, level 0..1).
@@ -100,6 +101,8 @@ impl Speaker {
 }
 
 impl Component for Speaker {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "speaker"
     }

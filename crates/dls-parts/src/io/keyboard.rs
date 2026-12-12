@@ -17,6 +17,7 @@ const STROBE_DELAY: dls_core::Time = 20 * NS;
 /// rising edge, the end of a read, takes the key: `strobe` falls, and the
 /// next key, if any, follows). A key typed during a read shows once the
 /// read is over, so that a read sees a key for all of it or not at all.
+#[derive(Clone)]
 pub struct Keyboard {
     keys: VecDeque<u8>,
     /// Letters as capitals (for machines without lower case).
@@ -62,6 +63,8 @@ impl Keyboard {
 }
 
 impl Component for Keyboard {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "keyboard"
     }

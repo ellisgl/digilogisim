@@ -273,6 +273,7 @@ impl Synth {
 }
 
 /// A MIDI instrument on the circuit's MIDI out: pin `in`.
+#[derive(Clone)]
 pub struct MidiOut {
     /// Notes held, as channel and note, as of the latest message.
     held: std::collections::BTreeSet<(u8, u8)>,
@@ -310,6 +311,8 @@ impl MidiOut {
 }
 
 impl Component for MidiOut {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "midi_out"
     }
@@ -369,6 +372,7 @@ impl Component for MidiOut {
 }
 
 /// A MIDI source into the circuit: pin `out`, played from the host.
+#[derive(Clone)]
 pub struct MidiIn {
     tx: Transmitter,
     channel: u8,
@@ -407,6 +411,8 @@ impl MidiIn {
 }
 
 impl Component for MidiIn {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "midi_in"
     }

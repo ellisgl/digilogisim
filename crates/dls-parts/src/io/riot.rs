@@ -45,6 +45,7 @@ const FLAG_PA7: u8 = 0x40;
 /// Loaded with N, the timer flags N × interval + 1 cycles later and then
 /// counts down once a cycle, so the program can see how late it is, until
 /// it is read or loaded again.
+#[derive(Clone)]
 pub struct Riot6532 {
     ram: [u8; 128],
     ora: u8,
@@ -206,6 +207,8 @@ impl Default for Riot6532 {
 }
 
 impl Component for Riot6532 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "6532"
     }

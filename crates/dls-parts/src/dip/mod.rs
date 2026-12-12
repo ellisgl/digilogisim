@@ -43,6 +43,7 @@ pub struct DipPin {
 }
 
 /// The pins a chip's function reads and writes, by pin number.
+#[derive(Clone)]
 pub struct Pins {
     /// Input levels now. A TTL input left floating reads high.
     now: [Logic; 41],
@@ -276,6 +277,7 @@ const WAKES: &[(&str, &str)] = &[
 ];
 
 /// A chip in a circuit.
+#[derive(Clone)]
 pub struct DipChip {
     def: &'static DipDef,
     delay: Time,
@@ -384,6 +386,8 @@ impl DipChip {
 }
 
 impl Component for DipChip {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

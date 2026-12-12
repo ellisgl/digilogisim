@@ -88,6 +88,7 @@ struct UnitPins {
     dis: usize,
 }
 
+#[derive(Clone)]
 struct Unit {
     cfg: TimerConfig,
     pins: UnitPins,
@@ -100,6 +101,7 @@ struct Unit {
 }
 
 /// A 555 (one timer) or 556 (two).
+#[derive(Clone)]
 pub struct Timer555 {
     units: Vec<Unit>,
     tolerance: f64,
@@ -163,6 +165,8 @@ fn level(ctx: &EvalContext<'_>, pin: usize) -> Logic {
 }
 
 impl Component for Timer555 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         if self.units.len() == 1 { "555" } else { "556" }
     }

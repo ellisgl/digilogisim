@@ -13,6 +13,10 @@
 //! the part's pins, rather than through `dyn Component`. A compiled
 //! program builds in the plugins its circuit uses, from their source.
 //!
+//! A part that is `Clone` should say so with [`snapshot_by_clone!`]: the
+//! editor copies the parts to rewind a simulation, and cannot rewind a
+//! circuit with a part it cannot copy.
+//!
 //! # Programs with plugins
 //!
 //! Plugins are built in, not loaded: a program has the plugins it was
@@ -26,11 +30,14 @@
 //! use dls_plugin_api::{BitIo, ChipInfo, ChipParams, Component, EvalContext, ParamInfo, PinSpec, Value};
 //!
 //! /// The even parity of `d`, on `p`.
+//! #[derive(Clone)]
 //! pub struct Parity {
 //!     width: u32,
 //! }
 //!
 //! impl Component for Parity {
+//!     dls_plugin_api::snapshot_by_clone!();
+//!
 //!     fn type_name(&self) -> &'static str {
 //!         "parity"
 //!     }
@@ -77,7 +84,7 @@
 
 pub use dls_core::{
     BitIo, Codegen, Component, Delay, DelayMode, EvalContext, Logic, MS, NS, PS, PinDir, PinSpec, SEC,
-    Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time,
+    Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time, snapshot_by_clone,
 };
 pub use dls_parts::dip::DipDef;
 pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chips, install, installed};

@@ -101,6 +101,7 @@ fn read_bits(cells: &Cells, io: &mut BitIo<'_>, addr: usize, oe: usize, out: usi
 ///
 /// Pins: `addr`, `oe` (output enable, 1 bit; unconnected means enabled),
 /// `data` (`Z` while not enabled).
+#[derive(Clone)]
 pub struct Rom {
     addr_width: u32,
     cells: Cells,
@@ -121,6 +122,8 @@ impl Rom {
 }
 
 impl Component for Rom {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -166,6 +169,7 @@ impl Component for Rom {
 /// Pins: `addr`, `d` (data in), `we` (write enable), `clk`, `oe` (output
 /// enable; unconnected means enabled), `q` (data out, `Z` while not
 /// enabled).
+#[derive(Clone)]
 pub struct Ram {
     addr_width: u32,
     cells: Cells,
@@ -187,6 +191,8 @@ impl Ram {
 }
 
 impl Component for Ram {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

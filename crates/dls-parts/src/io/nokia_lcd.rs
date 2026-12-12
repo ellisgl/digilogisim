@@ -126,6 +126,7 @@ impl Pcd8544 {
 }
 
 /// The LCD module.
+#[derive(Clone)]
 pub struct NokiaLcd {
     lcd: Pcd8544,
     byte: u8,
@@ -157,6 +158,8 @@ impl NokiaLcd {
 }
 
 impl Component for NokiaLcd {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "nokia_lcd"
     }

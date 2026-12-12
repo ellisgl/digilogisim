@@ -52,6 +52,7 @@ pub enum Kind {
     Snes,
 }
 
+#[derive(Clone)]
 pub struct Joystick {
     kind: Kind,
     state: PadState,
@@ -99,6 +100,8 @@ const CLK: usize = 1;
 const DATA: usize = 2;
 
 impl Component for Joystick {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "joystick"
     }

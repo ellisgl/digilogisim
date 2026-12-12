@@ -663,3 +663,23 @@ fn verification_reports_the_nets_that_differ() {
     let text = verified.to_string();
     assert!(text.ends_with("4 nets compared before 1 clock edge: 2 differ before the last"), "{text}");
 }
+
+#[test]
+fn a_simulator_with_a_block_runs_again_the_same_from_a_snapshot() {
+    let file = example("ttl8/computer.ron");
+    let mut sim = plan(file.netlist().unwrap()).unwrap().simulator();
+    let nets: Vec<_> = sim.nets().collect();
+    sim.run_until(200 * dls_core::US, &mut NullObserver).unwrap();
+    let snapshot = sim.snapshot().unwrap();
+    let mut values = Vec::new();
+    for k in 1..=20 {
+        sim.run_until((200 + 10 * k) * dls_core::US, &mut NullObserver).unwrap();
+        values.push(nets.iter().map(|&n| sim.value(n).clone()).collect::<Vec<_>>());
+    }
+    sim.restore(&snapshot);
+    for (k, before) in (1..=20).zip(&values) {
+        sim.run_until((200 + 10 * k) * dls_core::US, &mut NullObserver).unwrap();
+        let now: Vec<_> = nets.iter().map(|&n| sim.value(n).clone()).collect();
+        assert!(&now == before, "differs {k} steps after the snapshot");
+    }
+}

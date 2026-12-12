@@ -21,6 +21,7 @@ use super::bus::{BusCycle, bus_cycle, drive_bit, drive_irq, high};
 use super::serial::{Parity, Receiver, RxError, Transmitter, UartConfig};
 
 /// A UART's two halves and the wake-ups they asked for.
+#[derive(Clone)]
 struct Line {
     config: UartConfig,
     rx: Receiver,
@@ -118,6 +119,7 @@ const CTS: usize = 7;
 /// CTS, FE, OVRN, PE, IRQ in bits 0 to 7. Reading the data register clears
 /// RDRF and the errors; writing it starts a byte when the transmitter is
 /// free.
+#[derive(Clone)]
 pub struct Acia6850 {
     clock: Time,
     line: Line,
@@ -222,6 +224,8 @@ impl Acia6850 {
 }
 
 impl Component for Acia6850 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "6850"
     }
@@ -317,6 +321,7 @@ impl Component for Acia6850 {
 /// reset. On the W65C51N, TDRE always reads 1, the transmitter makes no
 /// interrupts, and a byte written while one is going out replaces it, so
 /// software must wait a character time between bytes.
+#[derive(Clone)]
 pub struct Acia6551 {
     xtal: Time,
     w65c51: bool,
@@ -444,6 +449,8 @@ impl Acia6551 {
 }
 
 impl Component for Acia6551 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         if self.w65c51 { "w65c51" } else { "6551" }
     }

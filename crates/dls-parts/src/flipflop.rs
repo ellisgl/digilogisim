@@ -41,6 +41,7 @@ pub enum FlipFlopKind {
 ///
 /// Pins: data input(s) (see [`FlipFlopKind`]), `clk`, `set`, `reset`, `q`,
 /// `nq`.
+#[derive(Clone)]
 pub struct FlipFlop {
     kind: FlipFlopKind,
     initial: Logic,
@@ -77,6 +78,8 @@ impl FlipFlop {
 }
 
 impl Component for FlipFlop {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -195,6 +198,7 @@ pub enum LatchKind {
 }
 
 /// A latch. Pins: inputs (see [`LatchKind`]), `q`, `nq`. Starts unknown.
+#[derive(Clone)]
 pub struct Latch {
     kind: LatchKind,
     state: Logic,
@@ -207,6 +211,8 @@ impl Latch {
 }
 
 impl Component for Latch {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

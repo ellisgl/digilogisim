@@ -27,7 +27,7 @@ const CB2: usize = 14;
 const RES: usize = 15;
 
 /// One side of the PIA: a port and its two control lines.
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Side {
     or: u8,
     ddr: u8,
@@ -146,6 +146,7 @@ impl Side {
 /// reading the port. A handshake on CA2 starts when port A is read, on
 /// CB2 when port B is written, and ends at C1's active edge; a pulse is
 /// low for one cycle.
+#[derive(Clone)]
 pub struct Pia6821 {
     a: Side,
     b: Side,
@@ -218,6 +219,8 @@ impl Default for Pia6821 {
 }
 
 impl Component for Pia6821 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "6821"
     }

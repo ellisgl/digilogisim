@@ -11,6 +11,7 @@ use crate::GATE_DELAY;
 ///
 /// Pins: `d`, `clk` (1 bit), `q`, `en` (1 bit; unconnected means enabled),
 /// `clr` (1 bit; unconnected means inactive).
+#[derive(Clone)]
 pub struct Register {
     width: u32,
     initial: Option<Value>,
@@ -28,6 +29,8 @@ impl Register {
 }
 
 impl Component for Register {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -101,6 +104,7 @@ impl Component for Register {
 ///
 /// Pins: `d`, `clk`, `q`, `carry`, `load`, `en`, `clr` (control pins 1 bit;
 /// unconnected `load` and `clr` are inactive, unconnected `en` enables).
+#[derive(Clone)]
 pub struct Counter {
     width: u32,
     initial: Option<Value>,
@@ -139,6 +143,8 @@ impl Counter {
 }
 
 impl Component for Counter {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

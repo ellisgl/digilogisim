@@ -61,6 +61,7 @@ pub enum GateOp {
 ///
 /// Pins: `in0` ... `in{n-1}` (inputs), `out`. All pins are `width` bits.
 /// XOR / XNOR with more than two inputs compute parity.
+#[derive(Clone)]
 pub struct Gate {
     op: GateOp,
     inputs: usize,
@@ -75,6 +76,8 @@ impl Gate {
 }
 
 impl Component for Gate {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -122,6 +125,7 @@ impl Component for Gate {
 }
 
 /// Inverter. Pins: `in`, `out`.
+#[derive(Clone)]
 pub struct Not {
     width: u32,
 }
@@ -133,6 +137,8 @@ impl Not {
 }
 
 impl Component for Not {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -156,6 +162,7 @@ impl Component for Not {
 }
 
 /// Non-inverting buffer. `Z` and `X` inputs give `X`. Pins: `in`, `out`.
+#[derive(Clone)]
 pub struct Buffer {
     width: u32,
 }
@@ -167,6 +174,8 @@ impl Buffer {
 }
 
 impl Component for Buffer {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -194,6 +203,7 @@ impl Component for Buffer {
 /// while `en` is `0`. An unknown `en` gives `X`.
 ///
 /// Pins: `in`, `en` (1 bit), `out`.
+#[derive(Clone)]
 pub struct TriState {
     width: u32,
 }
@@ -205,6 +215,8 @@ impl TriState {
 }
 
 impl Component for TriState {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -238,6 +250,7 @@ impl Component for TriState {
 // ---- Sources -------------------------------------------------------------
 
 /// A fixed value. Pin: `out`.
+#[derive(Clone)]
 pub struct Constant {
     value: Value,
 }
@@ -249,6 +262,8 @@ impl Constant {
 }
 
 impl Component for Constant {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }
@@ -272,6 +287,7 @@ impl Component for Constant {
 
 /// A value set from outside the circuit: an input switch, or a test bench.
 /// Pin: `out`.
+#[derive(Clone)]
 pub struct Input {
     value: Value,
 }
@@ -284,6 +300,8 @@ impl Input {
 }
 
 impl Component for Input {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "input"
     }
@@ -311,6 +329,7 @@ impl Component for Input {
 
 /// A free-running clock. It starts low and its first rising edge is at
 /// `phase`. Pin: `out` (1 bit).
+#[derive(Clone)]
 pub struct Clock {
     high: Time,
     low: Time,
@@ -355,6 +374,8 @@ impl Clock {
 }
 
 impl Component for Clock {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "clock"
     }
@@ -393,6 +414,7 @@ impl Component for Clock {
 
 /// A pull-up or pull-down resistor: a weak driver that only sets bits no
 /// other part is driving. Pin: `out`.
+#[derive(Clone)]
 pub struct Pull {
     value: Value,
 }
@@ -408,6 +430,8 @@ impl Pull {
 }
 
 impl Component for Pull {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         if self.value.get(0) == Logic::One { "pull_up" } else { "pull_down" }
     }
@@ -430,6 +454,7 @@ impl Component for Pull {
 /// Shows the value of a net: an LED (1 bit) or a value probe (any width).
 /// It only reads its input; front ends display the net's value.
 /// Pin: `in`.
+#[derive(Clone)]
 pub struct Indicator {
     width: u32,
     led: bool,
@@ -448,6 +473,8 @@ impl Indicator {
 }
 
 impl Component for Indicator {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         if self.led { "led" } else { "probe" }
     }
@@ -467,6 +494,7 @@ impl Component for Indicator {
 /// input bit makes both outputs `X`. An unconnected `cin` reads as `0`.
 ///
 /// Pins: `a`, `b`, `cin` (1 bit), `sum`, `cout` (1 bit).
+#[derive(Clone)]
 pub struct Adder {
     width: u32,
 }
@@ -478,6 +506,8 @@ impl Adder {
 }
 
 impl Component for Adder {
+    dls_core::snapshot_by_clone!();
+
     fn is_timeless(&self) -> bool {
         true
     }

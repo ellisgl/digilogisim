@@ -216,6 +216,7 @@ impl I2cDevice for (&mut Ssd1306, &mut I2cState) {
     }
 }
 
+#[derive(Clone)]
 enum Bus {
     I2c {
         slave: I2cSlave,
@@ -231,6 +232,7 @@ enum Bus {
 }
 
 /// An OLED module.
+#[derive(Clone)]
 pub struct Oled {
     width: usize,
     height: usize,
@@ -308,6 +310,8 @@ impl Oled {
 }
 
 impl Component for Oled {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "oled"
     }

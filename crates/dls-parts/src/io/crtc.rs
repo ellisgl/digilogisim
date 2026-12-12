@@ -47,6 +47,7 @@ const MASKS: [u8; 18] = [
 /// (R16 / R17, the light pen, read 0), and the 6545 reads a status byte at
 /// `rs` 0, with bit 5 set during vertical blanking. Interlace (R8) is not
 /// modelled.
+#[derive(Clone)]
 pub struct Crtc6845 {
     rockwell: bool,
     regs: [u8; 18],
@@ -189,6 +190,8 @@ impl Crtc6845 {
 }
 
 impl Component for Crtc6845 {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         if self.rockwell { "6545" } else { "6845" }
     }

@@ -17,6 +17,7 @@ use dls_plugin_api::{
 /// A Fibonacci LFSR: at each rising edge of `clk` the register shifts
 /// right, and the parity of its tap bits enters at the top. `q` is the
 /// register and `out` its bit 0, the noise.
+#[derive(Clone)]
 pub struct Lfsr {
     width: u32,
     /// The tap bits.
@@ -64,6 +65,8 @@ impl Lfsr {
 }
 
 impl Component for Lfsr {
+    dls_plugin_api::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "lfsr"
     }

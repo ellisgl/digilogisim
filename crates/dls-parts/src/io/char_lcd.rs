@@ -353,6 +353,7 @@ impl Hd44780 {
 }
 
 /// How the LCD is wired.
+#[derive(Clone)]
 enum Bus {
     /// Pins `rs`, `rw`, `e` and `d` (8 bits; a 4-bit bus uses `d[7:4]`).
     Parallel,
@@ -362,6 +363,7 @@ enum Bus {
 
 /// A PCF8574 wired as the common LCD backpack: P0 RS, P1 RW, P2 E,
 /// P3 backlight, P4 to P7 to D4 to D7.
+#[derive(Clone)]
 struct Backpack {
     slave: I2cSlave,
     port: u8,
@@ -404,6 +406,7 @@ impl I2cDevice for Expander<'_> {
 }
 
 /// A character LCD module.
+#[derive(Clone)]
 pub struct CharLcd {
     cols: usize,
     rows: usize,
@@ -486,6 +489,8 @@ fn high(v: &Value, bit: u32) -> bool {
 }
 
 impl Component for CharLcd {
+    dls_core::snapshot_by_clone!();
+
     fn type_name(&self) -> &'static str {
         "char_lcd"
     }
