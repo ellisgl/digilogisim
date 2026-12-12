@@ -510,13 +510,32 @@ impl Scene<'_> {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
             }
-            PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Button => {
+            PartKind::Button => {
+                // A round cap in a square housing, lit while the output is
+                // 1. Pressed, it sits lower: smaller, in shadow.
+                let on = lit(&value) == Some(Logic::One);
+                let pressed = on;
+                let outline = Stroke::new(stroke.width, p.text);
+                let housing = Rect::from_center_size(center, Vec2::splat(self.px(1.7)));
+                painter.rect(housing, self.px(0.25), p.body_fill, outline, egui::StrokeKind::Middle);
+                let cap = if on { p.one } else { p.body_fill.lerp_to_gamma(p.text, 0.3) };
+                if pressed {
+                    painter.circle_filled(center, self.px(0.62), Color32::from_black_alpha(80));
+                    painter.circle(center, self.px(0.48), cap, outline);
+                } else {
+                    painter.circle(center, self.px(0.62), cap, outline);
+                    // A raised cap catches the light.
+                    let shine = center - Vec2::splat(self.px(0.2));
+                    painter.circle_filled(shine, self.px(0.16), Color32::from_white_alpha(120));
+                }
+            }
+            PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } => {
                 let on = lit(&value) == Some(Logic::One);
                 let knob = Rect::from_center_size(center, Vec2::splat(self.px(1.2)));
                 let fill = if on { p.one } else { p.body_fill };
                 painter.rect(
                     knob,
-                    self.px(if matches!(kind, PartKind::Button) { 0.6 } else { 0.15 }),
+                    self.px(0.15),
                     fill,
                     Stroke::new(stroke.width, p.text),
                     egui::StrokeKind::Middle,
