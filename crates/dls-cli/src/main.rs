@@ -313,8 +313,12 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
 
 fn compile(args: CompileArgs) -> Result<ExitCode, String> {
     let circuit = args.file.canonicalize().map_err(|e| format!("{}: {e}", args.file.display()))?;
-    let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
-    let netlist = file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))?;
+    // The files the circuit reads, for the program to build in.
+    let (netlist, read) = dls_format::files::record(|| {
+        let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
+        file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))
+    });
+    let netlist = netlist?;
     let crates = match args.crates {
         Some(dir) => dir,
         None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
@@ -333,7 +337,7 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
         }
         dls_compile::emit_crate(&plan, &circuit, &crates)
     } else {
-        dls_compile::kernel::emit_program(netlist, &circuit, &crates)
+        dls_compile::kernel::emit_program(netlist, &circuit, &read, &crates)
             .map_err(|e| format!("{}: {e}", circuit.display()))?
     };
     for (path, text) in files {

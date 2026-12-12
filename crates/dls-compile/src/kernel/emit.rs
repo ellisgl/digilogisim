@@ -45,17 +45,25 @@ fn crate_name(name: &str) -> String {
 }
 
 /// The files of a crate whose program runs circuit `netlist` with its
-/// generated code: `(path, contents)`. The program reads the circuit from
-/// `circuit` when it starts, and uses the Digilogisim crates in
-/// `workspace` (the directory with `crates/`).
+/// generated code: `(path, contents)`. The program loads the circuit from
+/// `circuit` when it starts, with the files it reads (`read`, as
+/// [`dls_format::files::record`] listed them while the circuit was loaded
+/// and flattened) built in, so that it runs where they are not. It uses
+/// the Digilogisim crates in `workspace` (the directory with `crates/`).
 pub fn emit_program(
     netlist: Netlist,
     circuit: &Path,
+    read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
     let name = crate_name(&netlist.name);
     let title = netlist.name.clone();
     let code = emit_code(netlist)?;
+    let text = |p: &Path| format!("{:?}", p.display().to_string());
+    let files: String =
+        read.files.iter().map(|p| format!("    ({}, include_bytes!({})),\n", text(p), text(p))).collect();
+    let canonical: String =
+        read.canonical.iter().map(|(from, to)| format!("    ({}, {}),\n", text(from), text(to))).collect();
     let dep = |name: &str| {
         let path = workspace.join("crates").join(name);
         format!("{name} = {{ path = {:?} }}\n", path.display().to_string())
@@ -86,7 +94,15 @@ use dls_compile::kernel::Kernel;
 
 const CIRCUIT: &str = {circuit:?};
 
+/// The files the circuit reads, built in, so that it runs where they are
+/// not: (path, contents), and (path, canonical path).
+static FILES: &[(&str, &[u8])] = &[
+{files}];
+static CANONICAL: &[(&str, &str)] = &[
+{canonical}];
+
 fn main() {{
+    dls_format::files::build_in(FILES, CANONICAL);
     let mut until = None;
     let mut dump = false;
     for arg in std::env::args().skip(1) {{

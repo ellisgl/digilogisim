@@ -135,6 +135,11 @@ fn compile_writes_a_crate() {
         for file in ["Cargo.toml", "Cargo.lock", "src/main.rs", code] {
             assert!(dir.join(file).is_file(), "{mode:?}: {file} written");
         }
+        if mode.is_none() {
+            // The circuit file, built in.
+            let main = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+            assert!(main.contains("include_bytes!(") && main.contains("counter.ron"), "{main}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 }
