@@ -1028,6 +1028,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "dls-runtime"
+version = "0.4.0"
+dependencies = [
+ "dls-compile",
+ "dls-core",
+ "dls-format",
+ "dls-gui",
+ "dls-parts",
+ "eframe",
+ "parking_lot",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"

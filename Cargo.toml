@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile"]
+members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime"]
 
 [workspace.package]
 version = "0.4.0"
@@ -12,6 +12,8 @@ dls-core = { path = "crates/dls-core" }
 dls-parts = { path = "crates/dls-parts" }
 dls-format = { path = "crates/dls-format" }
 dls-compile = { path = "crates/dls-compile" }
+dls-gui = { path = "crates/dls-gui" }
+dls-runtime = { path = "crates/dls-runtime" }
 serde = { version = "1", features = ["derive"] }
 ron = "0.12"
 clap = { version = "4", features = ["derive"] }

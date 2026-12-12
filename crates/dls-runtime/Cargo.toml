@@ -1,0 +1,17 @@
+[package]
+name = "dls-runtime"
+description = "Digilogisim runtime: the window a compiled circuit runs in"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-parts.workspace = true
+dls-compile.workspace = true
+dls-gui.workspace = true
+eframe = "0.38"
+parking_lot = "0.12"
+
+[dev-dependencies]
+dls-format.workspace = true
