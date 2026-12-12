@@ -49,6 +49,18 @@ fn compare(path: &str, start: Time, step: Time, samples: usize) {
 }
 
 fn compare_file(path: &str, file: CircuitFile, start: Time, step: Time, samples: usize) {
+    compare_nets(path, file, start, step, samples, |_| true);
+}
+
+/// As [`compare`], for the nets `pick` chooses.
+fn compare_nets(
+    path: &str,
+    file: CircuitFile,
+    start: Time,
+    step: Time,
+    samples: usize,
+    pick: impl Fn(&str) -> bool,
+) {
     let mut sim = Simulator::new(file.build().unwrap());
     let plan = plan(file.netlist().unwrap()).unwrap();
     let names: Vec<(usize, String)> =
@@ -59,7 +71,7 @@ fn compare_file(path: &str, file: CircuitFile, start: Time, step: Time, samples:
         let t = start + step * k as Time;
         sim.run_until(t, &mut NullObserver).unwrap();
         compiled.run_until(t, &mut NullObserver).unwrap();
-        for (_, name) in &names {
+        for (_, name) in names.iter().filter(|(_, n)| pick(n)) {
             let Some(id) = sim.net(name) else { continue };
             let mine = compiled.net(name).unwrap();
             assert_eq!(compiled.value(mine), sim.value(id), "{path}: net {name} at {t} ps");
@@ -77,6 +89,13 @@ fn a_counter_counts_as_in_the_simulator() {
 #[test]
 fn a_counter_of_gates_counts_as_in_the_simulator() {
     compare_file("gate_counter", gate_counter(16), 450 * NS, 500 * NS, 200);
+}
+
+/// Each clock's edges come in time order, whatever the other does.
+#[test]
+fn two_clock_domains_count_as_in_the_simulator() {
+    let file = example("two_clocks.ron");
+    compare_nets("two_clocks.ron", file, 0, 37 * NS, 2000, |n| n.ends_with("_count"));
 }
 
 #[test]
