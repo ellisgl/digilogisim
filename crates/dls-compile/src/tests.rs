@@ -304,3 +304,135 @@ fn the_kernel_keeps_rom_and_ram_words() {
     assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
     assert!(k.memory_mut("clock").is_none());
 }
+
+/// Every net of a kernel, and how many parts it has computed.
+fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
+    let mut out: String = k
+        .net_names()
+        .iter()
+        .enumerate()
+        .map(|(n, name)| format!("{name} {:#x}\n", k.value(n as u32)))
+        .collect();
+    out += &format!("evaluations {}\n", k.evaluations);
+    out
+}
+
+/// Writes kernel code for the examples into a crate, builds it with
+/// cargo, runs each and compares every net, and how many parts were
+/// computed, with the kernel's own run.
+#[test]
+fn generated_kernel_code_runs_as_the_kernel() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let examples =
+        ["ttl8/computer.ron", "sap1/computer.ron", "micro6502/computer.ron", "two_clocks.ron", "counter.ron"];
+    let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    let dep = |name: &str| {
+        format!("{name} = {{ path = {:?} }}\n", workspace.join("crates").join(name).display().to_string())
+    };
+    let cargo_toml = format!(
+        "[package]\nname = \"kernel-code-test\"\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\n{}{}{}{}\n[workspace]\n",
+        dep("dls-core"),
+        dep("dls-parts"),
+        dep("dls-format"),
+        dep("dls-compile")
+    );
+    std::fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
+    let mut main = String::from(
+        "use dls_compile::kernel::{Code, Kernel};\n\n\
+         fn run<C: Code>(netlist: dls_format::Netlist, code: C, until: dls_core::Time) {\n\
+         \x20   let mut k = Kernel::with_code(netlist, code).unwrap();\n\
+         \x20   k.run_until(until).unwrap();\n\
+         \x20   for (n, name) in k.net_names().iter().enumerate() {\n\
+         \x20       println!(\"{name} {:#x}\", k.value(n as u32));\n\
+         \x20   }\n\
+         \x20   println!(\"evaluations {}\", k.evaluations);\n\
+         }\n\n",
+    );
+    for (i, path) in examples.iter().enumerate() {
+        main += &format!("mod c{i};\n");
+        let code = kernel::emit_code(example(path).netlist().unwrap()).unwrap();
+        std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
+    }
+    main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
+    main += "    let file = dls_format::CircuitFile::load(std::path::Path::new(&args[2])).unwrap();\n";
+    main +=
+        "    let (netlist, until) = (file.netlist().unwrap(), dls_core::parse_time(&args[3]).unwrap());\n";
+    main += "    match args[1].as_str() {\n";
+    for i in 0..examples.len() {
+        main += &format!("        \"{i}\" => run(netlist, c{i}::Code::default(), until),\n");
+    }
+    main += "        _ => unreachable!(),\n    }\n}\n";
+    std::fs::write(dir.join("src/main.rs"), main).unwrap();
+    // The workspace's lock and target directory, so nothing is fetched and
+    // the Digilogisim crates are not built again.
+    std::fs::copy(workspace.join("Cargo.lock"), dir.join("Cargo.lock")).unwrap();
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(&cargo)
+        .args(["build", "--quiet", "--offline"])
+        .current_dir(&dir)
+        .env("CARGO_TARGET_DIR", workspace.join("target/compiled"))
+        .status()
+        .unwrap();
+    assert!(status.success(), "the generated code builds");
+    let exe = workspace
+        .join("target/compiled/debug")
+        .join(format!("kernel-code-test{}", std::env::consts::EXE_SUFFIX));
+    for (i, path) in examples.iter().enumerate() {
+        let circuit = workspace.join("examples").join(path);
+        let out = std::process::Command::new(&exe)
+            .args([&i.to_string(), circuit.to_str().unwrap(), "2ms"])
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
+        let mut k = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
+        k.run_until(2 * dls_core::MS).unwrap();
+        assert_eq!(String::from_utf8(out.stdout).unwrap(), kernel_dump(&k), "{path}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Kernel code generated for another circuit is refused.
+#[test]
+fn kernel_code_for_another_circuit_is_refused() {
+    #[derive(Default)]
+    struct Stale {
+        none: Vec<u64>,
+        no_parts: Vec<bool>,
+        queued: Vec<u32>,
+        pending: Vec<(u32, u64, u64)>,
+        memories: Vec<Vec<u64>>,
+    }
+    impl kernel::Code for Stale {
+        const FINGERPRINT: u64 = 0x1234;
+        fn core(&mut self) -> kernel::Core<'_> {
+            let (a, rest) = self.none.split_at_mut(0);
+            let (b, rest) = rest.split_at_mut(0);
+            let (c, rest) = rest.split_at_mut(0);
+            let (d, e) = rest.split_at_mut(0);
+            kernel::Core {
+                values: a,
+                floating: b,
+                driver_value: c,
+                driver_enable: d,
+                dirty: e,
+                queued: &mut self.queued,
+                in_queue: &mut self.no_parts,
+                pending: &mut self.pending,
+                memories: &mut self.memories,
+            }
+        }
+        fn values(&self) -> &[u64] {
+            &[]
+        }
+        fn start(&mut self) {}
+        fn compute(&mut self, _: u32, _: bool, _: bool) -> bool {
+            false
+        }
+        fn drive(&mut self, _: u32, _: u64, _: u64) {}
+    }
+    let err =
+        kernel::Kernel::with_code(example("counter.ron").netlist().unwrap(), Stale::default()).err().unwrap();
+    assert!(err.to_string().contains("generate it again"), "{err}");
+}

@@ -1,0 +1,605 @@
+//! A kernel's computations for one circuit, written out as Rust: each
+//! gate and DIP chip as its own code, and each drive as the code for its
+//! net, with every net, driver and reader a constant.
+//!
+//! The code does exactly what the kernel would, step for step, so a
+//! kernel running it computes the same parts at the same steps and reaches
+//! the same values.
+
+use std::fmt::Write;
+use std::path::Path;
+
+use super::*;
+
+/// FNV-1a: stable across Rust versions.
+fn hash(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x0100_0000_01b3);
+    }
+    h
+}
+
+/// A name as one line of a comment.
+fn comment(name: &str) -> String {
+    name.replace(['\n', '\r'], " ")
+}
+
+/// Code for circuit `netlist`: a module with a `Code` for
+/// [`Kernel::with_code`].
+pub fn emit_code(netlist: Netlist) -> Result<String, KernelError> {
+    let k = Kernel::build(netlist, |sizes| Ok(Interpreted::new(sizes)))?;
+    let body = k.code_text();
+    Ok(format!("{body}\npub const FINGERPRINT: u64 = {:#018x};\n", hash(&body)))
+}
+
+/// A crate name from a circuit name: lower case letters, digits and `-`.
+fn crate_name(name: &str) -> String {
+    let mut s: String =
+        name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    s = s.trim_matches('-').to_string();
+    if s.is_empty() || s.starts_with(|c: char| c.is_ascii_digit()) {
+        s.insert_str(0, "circuit-");
+    }
+    s
+}
+
+/// The files of a crate whose program runs circuit `netlist` with its
+/// generated code: `(path, contents)`. The program reads the circuit from
+/// `circuit` when it starts, and uses the Digilogisim crates in
+/// `workspace` (the directory with `crates/`).
+pub fn emit_program(
+    netlist: Netlist,
+    circuit: &Path,
+    workspace: &Path,
+) -> Result<Vec<(String, String)>, KernelError> {
+    let name = crate_name(&netlist.name);
+    let title = netlist.name.clone();
+    let code = emit_code(netlist)?;
+    let dep = |name: &str| {
+        let path = workspace.join("crates").join(name);
+        format!("{name} = {{ path = {:?} }}\n", path.display().to_string())
+    };
+    let cargo = format!(
+        "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [dependencies]\n{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         [profile.release]\ncodegen-units = 1\n",
+        dep("dls-core"),
+        dep("dls-parts"),
+        dep("dls-format"),
+        dep("dls-compile"),
+    );
+    let main = format!(
+        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump]
+//! runs the circuit for TIME (default 1s) and reports the speed; with
+//! --dump, prints every net at the end, and how many parts were computed.
+
+mod code;
+
+use std::path::Path;
+use std::time::Instant;
+
+use dls_compile::kernel::Kernel;
+
+const CIRCUIT: &str = {circuit:?};
+
+fn main() {{
+    let mut until = dls_core::SEC;
+    let mut dump = false;
+    for arg in std::env::args().skip(1) {{
+        if arg == "--dump" {{
+            dump = true;
+        }} else {{
+            until = dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms");
+        }}
+    }}
+    let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
+    let netlist = file.netlist().expect("the circuit builds");
+    let mut k = match Kernel::with_code(netlist, code::Code::default()) {{
+        Ok(k) => k,
+        Err(e) => {{
+            eprintln!("{{CIRCUIT}}: {{e}}");
+            std::process::exit(2);
+        }}
+    }};
+    let start = Instant::now();
+    if let Err(e) = k.run_until(until) {{
+        eprintln!("{{e}}");
+        std::process::exit(1);
+    }}
+    let took = start.elapsed().as_secs_f64();
+    if dump {{
+        for (n, name) in k.net_names().iter().enumerate() {{
+            println!("{{name}} {{:#x}}", k.value(n as u32));
+        }}
+        println!("evaluations {{}}", k.evaluations);
+    }}
+    let simulated = until as f64 / dls_core::SEC as f64;
+    eprintln!("ran {{}} in {{took:.3}} s: {{:.2}}x real time", dls_core::format_time(until), simulated / took);
+}}
+"#,
+        circuit = circuit.display().to_string(),
+    );
+    Ok(vec![("Cargo.toml".into(), cargo), ("src/main.rs".into(), main), ("src/code.rs".into(), code)])
+}
+
+impl<C: Code> Kernel<C> {
+    /// The hash of the code generated for this kernel's circuit.
+    pub(super) fn fingerprint(&self) -> u64 {
+        hash(&self.code_text())
+    }
+
+    /// The generated code, but for its fingerprint.
+    fn code_text(&self) -> String {
+        let mut o = String::new();
+        self.write_code(&mut o).expect("writing to a string");
+        o
+    }
+
+    /// True for a part the generated code computes.
+    fn generated(body: &Body) -> bool {
+        matches!(
+            body,
+            Body::Gate { .. }
+                | Body::Not
+                | Body::Buffer
+                | Body::TriState
+                | Body::Split(_)
+                | Body::Merge(_)
+                | Body::Dip { .. }
+                | Body::Rom { .. }
+                | Body::Ram { .. }
+        )
+    }
+
+    fn write_code(&self, o: &mut String) -> std::fmt::Result {
+        // DIP chips' and RAMs' own state, and how DIP chips' inputs start.
+        let (mut fields, mut inits, mut start) = (String::new(), String::new(), String::new());
+        for (i, p) in self.parts.iter().enumerate() {
+            match &p.body {
+                Body::Dip { chip, inputs, ttl, .. } => {
+                    writeln!(fields, "    /// {chip} {}", comment(&p.name))?;
+                    writeln!(fields, "    p{i}: DipState,")?;
+                    writeln!(inits, "            p{i}: DipState::default(),")?;
+                    let pins: Vec<String> = inputs
+                        .iter()
+                        .map(|&(net, pin)| {
+                            let level = if *ttl {
+                                format!("(self.values[{net}] | self.floating[{net}])")
+                            } else {
+                                format!("self.values[{net}]")
+                            };
+                            format!("(({level} & 1) << {pin})")
+                        })
+                        .collect();
+                    let now = if pins.is_empty() { "0".to_string() } else { pins.join(" | ") };
+                    writeln!(start, "        self.p{i}.now = {now};")?;
+                }
+                Body::Ram { .. } => {
+                    writeln!(fields, "    /// RAM {}: its clock as last computed", comment(&p.name))?;
+                    writeln!(fields, "    p{i}: bool,")?;
+                    writeln!(inits, "            p{i}: false,")?;
+                }
+                _ => {}
+            }
+        }
+        let mut computes = String::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            if Self::generated(&p.body) {
+                writeln!(computes, "            {i} => self.p{i}(init, hold),")?;
+            }
+        }
+        let mut drives = String::new();
+        for d in 0..self.driver_net.len() {
+            writeln!(drives, "            {d} => self.d{d}(v, en),")?;
+        }
+        write!(
+            o,
+            r#"// Generated by dls-compile: the kernel's state and computations for one
+// circuit. Do not edit; generate it again when the circuit changes.
+#![allow(clippy::all, dead_code, non_snake_case, unreachable_code, unused_imports, unused_mut, unused_parens, unused_variables)]
+
+use dls_compile::kernel::{{Core, DipState, zeroed}};
+use dls_parts::dip::bits;
+
+const NETS: usize = {nets};
+const DRIVERS: usize = {drivers};
+const WORDS: usize = {words};
+const PARTS: usize = {parts};
+
+/// The circuit's state, in arrays of its own sizes: indexing them with
+/// constants needs no checks.
+pub struct Code {{
+    values: Box<[u64; NETS]>,
+    floating: Box<[u64; NETS]>,
+    driver_value: Box<[u64; DRIVERS]>,
+    driver_enable: Box<[u64; DRIVERS]>,
+    dirty: [u64; WORDS],
+    queued: Vec<u32>,
+    in_queue: Box<[bool; PARTS]>,
+    pending: Vec<(u32, u64, u64)>,
+    memories: Vec<Vec<u64>>,
+{fields}}}
+
+impl Default for Code {{
+    fn default() -> Code {{
+        Code {{
+            values: zeroed(),
+            floating: zeroed(),
+            driver_value: zeroed(),
+            driver_enable: zeroed(),
+            dirty: [0; WORDS],
+            queued: Vec::new(),
+            in_queue: zeroed(),
+            pending: Vec::new(),
+            memories: Vec::new(),
+{inits}        }}
+    }}
+}}
+
+impl dls_compile::kernel::Code for Code {{
+    const FINGERPRINT: u64 = FINGERPRINT;
+
+    #[inline(always)]
+    fn core(&mut self) -> Core<'_> {{
+        Core {{
+            values: &mut self.values[..],
+            floating: &mut self.floating[..],
+            driver_value: &mut self.driver_value[..],
+            driver_enable: &mut self.driver_enable[..],
+            dirty: &mut self.dirty[..],
+            queued: &mut self.queued,
+            in_queue: &mut self.in_queue[..],
+            pending: &mut self.pending,
+            memories: &mut self.memories,
+        }}
+    }}
+
+    fn values(&self) -> &[u64] {{
+        &self.values[..]
+    }}
+
+    fn start(&mut self) {{
+{start}    }}
+
+    #[inline]
+    fn compute(&mut self, p: u32, init: bool, hold: bool) -> bool {{
+        match p {{
+{computes}            _ => return false,
+        }}
+        true
+    }}
+
+    #[inline]
+    fn drive(&mut self, d: u32, v: u64, en: u64) {{
+        self.drive_any(d, v, en);
+    }}
+}}
+
+impl Code {{
+    #[inline(always)]
+    fn drive_any(&mut self, d: u32, v: u64, en: u64) {{
+        match d {{
+{drives}            _ => {{}}
+        }}
+    }}
+
+    /// As the kernel: makes the drives in `pending` from `from` on, in
+    /// order.
+    #[inline(never)]
+    fn drain(&mut self, from: usize) {{
+        let mut i = from;
+        while i < self.pending.len() {{
+            let (d, v, en) = self.pending[i];
+            self.drive_any(d, v, en);
+            i += 1;
+        }}
+        self.pending.truncate(from);
+    }}
+
+    /// A combinational part's drive, made at the end of the step if
+    /// `hold`, or now; nothing if the driver already drives it.
+    #[inline(always)]
+    fn put(&mut self, d: usize, v: u64, en: u64, hold: bool) {{
+        if self.driver_value[d] != v || self.driver_enable[d] != en {{
+            self.pending.push((d as u32, v, en));
+            if !hold {{
+                self.drain(self.pending.len() - 1);
+            }}
+        }}
+    }}
+
+    #[inline(always)]
+    fn wake_sequential(&mut self, p: usize) {{
+        if !self.in_queue[p] {{
+            self.in_queue[p] = true;
+            self.queued.push(p as u32);
+        }}
+    }}
+
+"#,
+            nets = self.net_names.len(),
+            drivers = self.driver_net.len(),
+            words = self.order.len().div_ceil(64),
+            parts = self.parts.len(),
+        )?;
+        for (i, p) in self.parts.iter().enumerate() {
+            if Self::generated(&p.body) {
+                self.write_part(o, i)?;
+            }
+        }
+        for d in 0..self.driver_net.len() {
+            self.write_driver(o, d)?;
+        }
+        for n in 0..self.net_names.len() {
+            self.write_net(o, n)?;
+        }
+        writeln!(o, "}}")
+    }
+
+    /// Part `i`'s computation.
+    fn write_part(&self, o: &mut String, i: usize) -> std::fmt::Result {
+        let p = &self.parts[i];
+        let net = |pin: usize| p.nets[pin];
+        let kind = match &p.body {
+            Body::Gate { op, .. } => format!("{op:?}"),
+            Body::Dip { chip, .. } => chip.to_string(),
+            Body::Not => "Not".into(),
+            Body::Buffer => "Buffer".into(),
+            Body::TriState => "TriState".into(),
+            Body::Split(_) => "Split".into(),
+            Body::Merge(_) => "Merge".into(),
+            Body::Rom { .. } => "ROM".into(),
+            Body::Ram { .. } => "RAM".into(),
+            _ => unreachable!("only generated parts"),
+        };
+        // A combinational part not in a loop drives at once; the kernel
+        // never holds its drives.
+        let direct = !p.sequential && !p.held;
+        let put = |d: u32, v: &str, en: &str| {
+            if direct { format!("self.d{d}({v}, {en});") } else { format!("self.put({d}, {v}, {en}, hold);") }
+        };
+        writeln!(o, "    /// {kind} {}", comment(&p.name))?;
+        writeln!(o, "    #[inline(always)]")?;
+        writeln!(o, "    fn p{i}(&mut self, init: bool, hold: bool) {{")?;
+        match &p.body {
+            Body::Gate { op, inputs } => {
+                let sep = match op {
+                    GateOp::And | GateOp::Nand => " & ",
+                    GateOp::Or | GateOp::Nor => " | ",
+                    GateOp::Xor | GateOp::Xnor => " ^ ",
+                };
+                let terms: Vec<String> = (0..*inputs).map(|k| format!("self.values[{}]", net(k))).collect();
+                let v = terms.join(sep);
+                let v = if matches!(op, GateOp::Nand | GateOp::Nor | GateOp::Xnor) {
+                    format!("!({v})")
+                } else {
+                    v
+                };
+                writeln!(o, "        let v = {v};")?;
+                writeln!(o, "        {}", put(p.drivers[*inputs], "v", "!0"))?;
+            }
+            Body::Not => {
+                writeln!(o, "        let v = !self.values[{}];", net(0))?;
+                writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
+            }
+            Body::Buffer => {
+                writeln!(o, "        let v = self.values[{}];", net(0))?;
+                writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
+            }
+            Body::TriState => {
+                writeln!(o, "        let v = self.values[{}];", net(0))?;
+                writeln!(o, "        let en = if self.values[{}] & 1 == 1 {{ !0 }} else {{ 0 }};", net(1))?;
+                writeln!(o, "        {}", put(p.drivers[2], "v", "en"))?;
+            }
+            Body::Split(fields) => {
+                writeln!(o, "        let v = self.values[{}];", net(0))?;
+                if !direct {
+                    writeln!(o, "        let from = self.pending.len();")?;
+                }
+                let mut lo = 0;
+                for (k, &w) in fields.iter().enumerate() {
+                    let d = p.drivers[k + 1];
+                    let field =
+                        if lo >= 64 { "0".to_string() } else { format!("(v >> {lo}) & {:#x}", mask(w)) };
+                    lo += w;
+                    writeln!(o, "        let x = {field};")?;
+                    if direct {
+                        writeln!(o, "        self.d{d}(x, !0);")?;
+                    } else {
+                        writeln!(
+                            o,
+                            "        if self.driver_value[{d}] != x || self.driver_enable[{d}] != !0 {{ self.pending.push(({d}, x, !0)); }}"
+                        )?;
+                    }
+                }
+                if !direct {
+                    writeln!(o, "        if !hold {{ self.drain(from); }}")?;
+                }
+            }
+            Body::Merge(fields) => {
+                let mut lo = 0;
+                let mut terms = Vec::new();
+                for (k, &w) in fields.iter().enumerate() {
+                    if lo < 64 {
+                        terms.push(format!("((self.values[{}] & {:#x}) << {lo})", net(k), mask(w)));
+                    }
+                    lo += w;
+                }
+                let v = if terms.is_empty() { "0".to_string() } else { terms.join(" | ") };
+                writeln!(o, "        let v = {v};")?;
+                writeln!(o, "        {}", put(p.drivers[fields.len()], "v", "!0"))?;
+            }
+            Body::Dip { chip, outputs, open_collector, .. } => {
+                let f = dls_parts::dip::bits::code_fn(chip).expect("a DIP chip with code names its function");
+                writeln!(o, "        let s = &mut self.p{i};")?;
+                writeln!(o, "        let now = s.now;")?;
+                writeln!(o, "        s.pins.before = if init {{ now }} else {{ s.seen }};")?;
+                writeln!(o, "        s.seen = now;")?;
+                writeln!(o, "        s.pins.now = now;")?;
+                writeln!(o, "        bits::{f}(&mut s.pins);")?;
+                if *open_collector == 0 {
+                    writeln!(o, "        let en = s.pins.enabled;")?;
+                } else {
+                    writeln!(o, "        let en = s.pins.enabled & !(s.pins.out & {open_collector:#x});")?;
+                }
+                writeln!(o, "        let changed = (s.pins.out ^ s.out) | (en ^ s.enabled);")?;
+                writeln!(o, "        if changed == 0 && !init {{ return; }}")?;
+                writeln!(o, "        s.out = s.pins.out;")?;
+                writeln!(o, "        s.enabled = en;")?;
+                writeln!(o, "        let (o, e) = (s.out, en);")?;
+                if direct {
+                    for &(d, n) in outputs {
+                        writeln!(
+                            o,
+                            "        if init || (changed >> {n}) & 1 == 1 {{ self.d{d}((o >> {n}) & 1, (e >> {n}) & 1); }}"
+                        )?;
+                    }
+                } else {
+                    writeln!(o, "        let from = self.pending.len();")?;
+                    for &(d, n) in outputs {
+                        writeln!(
+                            o,
+                            "        if init || (changed >> {n}) & 1 == 1 {{ self.pending.push(({d}, (o >> {n}) & 1, (e >> {n}) & 1)); }}"
+                        )?;
+                    }
+                    writeln!(o, "        if !hold {{ self.drain(from); }}")?;
+                }
+            }
+            Body::Rom { mem } => {
+                let len = self.memory_lens[*mem as usize];
+                writeln!(
+                    o,
+                    "        let (v, en) = if (self.values[{oe}] | self.floating[{oe}]) & 1 == 1 {{",
+                    oe = net(1)
+                )?;
+                writeln!(
+                    o,
+                    "            (self.memories[{mem}][self.values[{}] as usize & {:#x}], {:#x})",
+                    net(0),
+                    len - 1,
+                    mask(p.widths[2])
+                )?;
+                writeln!(o, "        }} else {{ (0, 0) }};")?;
+                writeln!(o, "        {}", put(p.drivers[2], "v", "en"))?;
+            }
+            Body::Ram { mem, .. } => {
+                let len = self.memory_lens[*mem as usize];
+                writeln!(o, "        let now = self.values[{}] & 1 == 1;", net(3))?;
+                writeln!(o, "        let addr = self.values[{}] as usize & {:#x};", net(0), len - 1)?;
+                writeln!(o, "        if !init && !self.p{i} && now && self.values[{}] & 1 == 1 {{", net(2))?;
+                writeln!(o, "            self.memories[{mem}][addr] = self.values[{}];", net(1))?;
+                writeln!(o, "        }}")?;
+                writeln!(o, "        self.p{i} = now;")?;
+                writeln!(
+                    o,
+                    "        let (v, en) = if (self.values[{oe}] | self.floating[{oe}]) & 1 == 1 {{",
+                    oe = net(4)
+                )?;
+                writeln!(o, "            (self.memories[{mem}][addr], {:#x})", mask(p.widths[5]))?;
+                writeln!(o, "        }} else {{ (0, 0) }};")?;
+                // A sequential part's drives always wait, as in the kernel.
+                let d = p.drivers[5];
+                writeln!(
+                    o,
+                    "        if hold {{ self.pending.push(({d}, v, en)); }} else {{ self.d{d}(v, en); }}"
+                )?;
+            }
+            _ => unreachable!("only generated parts"),
+        }
+        writeln!(o, "    }}\n")
+    }
+
+    /// Driver `d`: its value, then its net.
+    fn write_driver(&self, o: &mut String, d: usize) -> std::fmt::Result {
+        let n = self.driver_net[d] as usize;
+        writeln!(o, "    #[inline(always)]")?;
+        writeln!(o, "    fn d{d}(&mut self, v: u64, en: u64) {{")?;
+        writeln!(o, "        if self.driver_value[{d}] == v && self.driver_enable[{d}] == en {{ return; }}")?;
+        writeln!(o, "        self.driver_value[{d}] = v;")?;
+        writeln!(o, "        self.driver_enable[{d}] = en;")?;
+        match self.resolve[n] {
+            Resolve::Direct => writeln!(o, "        self.n{n}(v & {:#x}, 0);", self.masks[n])?,
+            _ => writeln!(o, "        self.r{n}();")?,
+        }
+        writeln!(o, "    }}\n")
+    }
+
+    /// Net `n`: resolved from its drivers, if it has several or ones that
+    /// let go, and what a change of it updates and wakes.
+    fn write_net(&self, o: &mut String, n: usize) -> std::fmt::Result {
+        let (s, e) = self.driver_ranges[n];
+        if s == e {
+            return Ok(());
+        }
+        let m = self.masks[n];
+        if !matches!(self.resolve[n], Resolve::Direct) {
+            let (mut strong, mut weak) = (Vec::new(), Vec::new());
+            for &d in &self.net_drivers[s as usize..e as usize] {
+                if self.driver_weak[d as usize] { &mut weak } else { &mut strong }.push(d);
+            }
+            let or = |ds: &[u32], f: &dyn Fn(u32) -> String| -> String {
+                if ds.is_empty() {
+                    "0".to_string()
+                } else {
+                    ds.iter().map(|&d| f(d)).collect::<Vec<_>>().join(" | ")
+                }
+            };
+            writeln!(o, "    #[inline(always)]")?;
+            writeln!(o, "    fn r{n}(&mut self) {{")?;
+            writeln!(o, "        let (dv, de) = (&*self.driver_value, &*self.driver_enable);")?;
+            writeln!(o, "        let strong: u64 = {};", or(&strong, &|d| format!("(dv[{d}] & de[{d}])")))?;
+            writeln!(o, "        let strong_en: u64 = {};", or(&strong, &|d| format!("de[{d}]")))?;
+            writeln!(o, "        let weak: u64 = {};", or(&weak, &|d| format!("(dv[{d}] & de[{d}])")))?;
+            writeln!(o, "        let weak_en: u64 = {};", or(&weak, &|d| format!("de[{d}]")))?;
+            writeln!(o, "        let v = ((strong & strong_en) | (weak & weak_en & !strong_en)) & {m:#x};")?;
+            writeln!(o, "        let f = !strong_en & !weak_en & {m:#x};")?;
+            writeln!(o, "        self.n{n}(v, f);")?;
+            writeln!(o, "    }}\n")?;
+        }
+        writeln!(o, "    /// {}", comment(&self.net_names[n]))?;
+        writeln!(o, "    #[inline(always)]")?;
+        writeln!(o, "    fn n{n}(&mut self, v: u64, f: u64) {{")?;
+        writeln!(o, "        if v == self.values[{n}] && f == self.floating[{n}] {{ return; }}")?;
+        writeln!(o, "        self.values[{n}] = v;")?;
+        writeln!(o, "        self.floating[{n}] = f;")?;
+        // DIP chips' input pins on the net.
+        let (ds, de) = self.dip_ranges[n];
+        for &entry in &self.dip_pins[ds as usize..de as usize] {
+            let (part, pin, ttl) = (entry >> 8, entry >> 1 & 0x7f, entry & 1 == 1);
+            let level = if ttl { "(v | f)" } else { "v" };
+            writeln!(
+                o,
+                "        self.p{part}.now = (self.p{part}.now & !(1 << {pin})) | (({level} & 1) << {pin});"
+            )?;
+        }
+        // Readers: combinational ones by word of `dirty`, then sequential
+        // ones in the kernel's order.
+        let (rs, re) = self.reader_ranges[n];
+        let readers = &self.net_readers[rs as usize..re as usize];
+        let mut words: Vec<(usize, u64)> = Vec::new();
+        for &code in readers.iter().filter(|&&c| c & SEQUENTIAL == 0) {
+            let r = (code & INDEX) as usize;
+            match words.iter_mut().find(|(w, _)| *w == r / 64) {
+                Some((_, bits)) => *bits |= 1 << (r % 64),
+                None => words.push((r / 64, 1 << (r % 64))),
+            }
+        }
+        for (w, bits) in words {
+            writeln!(o, "        self.dirty[{w}] |= {bits:#x};")?;
+        }
+        for &code in readers.iter().filter(|&&c| c & SEQUENTIAL != 0) {
+            let p = code & INDEX;
+            let clock = (code >> CLOCK_SHIFT) & 0x7f;
+            if clock != 0 {
+                writeln!(
+                    o,
+                    "        if v & 1 == 0 {{ self.p{p}.seen &= !(1 << {clock}); }} else {{ self.wake_sequential({p}); }}"
+                )?;
+            } else {
+                writeln!(o, "        self.wake_sequential({p});")?;
+            }
+        }
+        writeln!(o, "    }}\n")
+    }
+}
