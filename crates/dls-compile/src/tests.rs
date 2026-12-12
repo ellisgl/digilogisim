@@ -436,3 +436,76 @@ fn kernel_code_for_another_circuit_is_refused() {
         kernel::Kernel::with_code(example("counter.ron").netlist().unwrap(), Stale::default()).err().unwrap();
     assert!(err.to_string().contains("generate it again"), "{err}");
 }
+
+/// A toggle flip-flop with two-state code of its own: `q` flips at each
+/// rising edge of `clk`.
+#[derive(Default)]
+struct Toggle {
+    clk: u64,
+    q: u64,
+}
+
+impl dls_core::Component for Toggle {
+    fn type_name(&self) -> &'static str {
+        "toggle"
+    }
+
+    fn pins(&self) -> Vec<dls_core::PinSpec> {
+        vec![dls_core::PinSpec::input("clk", 1), dls_core::PinSpec::output("q", 1)]
+    }
+
+    fn evaluate(&mut self, _: &mut dls_core::EvalContext<'_>) {
+        unreachable!("the kernel runs it two-state")
+    }
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn eval_bits(&mut self, io: &mut dls_core::BitIo<'_>) {
+        let clk = io.input(0);
+        self.q ^= clk & !self.clk;
+        self.clk = clk;
+        io.drive(1, self.q);
+    }
+}
+
+/// A clock that rises twice in one round (two pulses that gates make from
+/// one edge) toggles a part with code of its own twice, back to where it
+/// started, though its drives wait for the end of the round.
+#[test]
+fn the_kernel_keeps_every_drive_of_a_register_computed_twice_in_a_round() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "pulses",
+            nets: { "a": 1, "n1": 1, "p1": 1, "d1": 1, "d2": 1, "d3": 1, "n4": 1, "p2": 1, "clk": 1 },
+            parts: {
+                "in": (kind: Input(), pins: { "out": "a" }),
+                "not1": (kind: Not(), pins: { "in": "a", "out": "n1" }),
+                "and1": (kind: And(), pins: { "in0": "a", "in1": "n1", "out": "p1" }),
+                "buf1": (kind: Buffer(), pins: { "in": "a", "out": "d1" }),
+                "buf2": (kind: Buffer(), pins: { "in": "d1", "out": "d2" }),
+                "buf3": (kind: Buffer(), pins: { "in": "d2", "out": "d3" }),
+                "not4": (kind: Not(), pins: { "in": "d3", "out": "n4" }),
+                "and2": (kind: And(), pins: { "in0": "d3", "in1": "n4", "out": "p2" }),
+                "or": (kind: Or(), pins: { "in0": "p1", "in1": "p2", "out": "clk" }),
+            })"#,
+    )
+    .unwrap();
+    let mut netlist = file.netlist().unwrap();
+    let clk = netlist.nets.iter().position(|n| n.name == "clk").unwrap();
+    netlist.nets.push(dls_format::NetlistNet { name: "q".into(), width: 1, aliases: vec![], labels: vec![] });
+    netlist.parts.push(dls_format::NetlistPart {
+        name: "toggle".into(),
+        kind: None,
+        pins: vec![("clk".into(), clk), ("q".into(), netlist.nets.len() - 1)],
+        component: Box::new(Toggle::default()),
+        delay: None,
+    });
+    let mut k = kernel::Kernel::new(netlist).unwrap();
+    k.set_input("in", 1).unwrap();
+    assert_eq!(k.value(k.net("q").unwrap()), 0, "toggled twice");
+}

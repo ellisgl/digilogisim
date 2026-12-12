@@ -992,7 +992,10 @@ impl<C: Code> Kernel<C> {
                 if let Some(t) = io.wake_at() {
                     self.timers.push(Reverse((t.max(self.now), p)));
                 }
-                // Changed drives wait in `pending`, or are made now.
+                // Changed drives wait in `pending`, or are made now. A held
+                // drive waits even if its driver has it already: the drives
+                // ahead of it may change that (a register computed twice in
+                // a round).
                 let from = core.pending.len();
                 for ((&d, &w), &(v, en)) in part.drivers.iter().zip(&part.widths).zip(po.iter()) {
                     if d == NONE {
@@ -1001,7 +1004,7 @@ impl<C: Code> Kernel<C> {
                     let m = mask(w);
                     let (v, en) = (v & m, en & m);
                     let di = d as usize;
-                    if core.driver_value[di] != v || core.driver_enable[di] != en {
+                    if hold || core.driver_value[di] != v || core.driver_enable[di] != en {
                         core.pending.push((d, v, en));
                     }
                 }
