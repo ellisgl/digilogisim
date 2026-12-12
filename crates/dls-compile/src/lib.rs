@@ -1,10 +1,15 @@
-//! The circuit compiler: the plain gates of a flattened circuit, and its
-//! parts that need no timers, become a block computed in order, inputs
-//! before outputs, with no delay, inside a simulator that runs the other
-//! parts as usual (see [`dls_core::gates`]).
+//! The circuit compiler, in two forms:
 //!
-//! [`plan`] sorts the block; [`Interpreter`] runs it directly, and
-//! [`emit_gates`] writes it out as Rust.
+//! * The [`kernel`]: a two-state engine that runs a whole circuit, cycle by
+//!   cycle, as fast as it can, and the Rust code that [`kernel::emit_code`]
+//!   writes for it to run one circuit. `dls compile` builds programs this
+//!   way.
+//! * A four-state block: the plain gates of a flattened circuit, and its
+//!   parts that need no timers, computed in order, inputs before outputs,
+//!   with no delay, inside a simulator that runs the other parts as usual
+//!   (see [`dls_core::gates`]). [`plan`] sorts the block; [`Interpreter`]
+//!   runs it directly, and [`emit_gates`] writes it out as Rust (`dls
+//!   compile --four-state`).
 
 mod emit;
 pub mod kernel;
