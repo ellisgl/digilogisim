@@ -787,6 +787,20 @@ fn edge_triggered_chips_wake_on_their_own_inputs() {
     }
 }
 
+/// Generated code calls a chip's two-state code by its function's name.
+#[test]
+fn chips_with_two_state_code_name_its_function() {
+    let mut with_code = 0;
+    for def in all() {
+        assert_eq!(bits::code(def.name).is_some(), bits::code_fn(def.name).is_some(), "{}", def.name);
+        if let Some(f) = bits::code_fn(def.name) {
+            assert_eq!(f, format!("chip_{}", def.name));
+            with_code += 1;
+        }
+    }
+    assert!(with_code >= 26);
+}
+
 /// Every chip's two-state code drives what its simulation code does, for
 /// random inputs, wherever the simulation drives a known level or lets go.
 #[test]

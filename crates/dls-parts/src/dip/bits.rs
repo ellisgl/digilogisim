@@ -78,7 +78,14 @@ impl BitPins {
 
 /// The two-state code of chip `name`, if it has some.
 pub fn code(name: &str) -> Option<BitEval> {
-    CODE.iter().find(|(n, _)| *n == name).map(|&(_, f)| f)
+    CODE.iter().find(|(n, ..)| *n == name).map(|&(_, f, _)| f)
+}
+
+/// The name of the function in this module with chip `name`'s two-state
+/// code, if it has some: generated code calls it as
+/// `dls_parts::dip::bits::<name>`.
+pub fn code_fn(name: &str) -> Option<&'static str> {
+    CODE.iter().find(|(n, ..)| *n == name).map(|&(.., f)| f)
 }
 
 /// Chips' clock inputs whose falling edge does nothing, as pin numbers: a
@@ -113,6 +120,7 @@ const OCTAL_Q: [u8; 8] = [2, 5, 6, 9, 12, 15, 16, 19];
 const FLOW_D: [u8; 8] = [2, 3, 4, 5, 6, 7, 8, 9];
 const FLOW_Q: [u8; 8] = [19, 18, 17, 16, 15, 14, 13, 12];
 
+#[inline]
 fn quad(p: &mut BitPins, gates: &[(u8, u8, u8)], f: fn(bool, bool) -> bool) {
     for &(a, b, y) in gates {
         let v = f(p.high(a), p.high(b));
@@ -121,6 +129,7 @@ fn quad(p: &mut BitPins, gates: &[(u8, u8, u8)], f: fn(bool, bool) -> bool) {
 }
 
 /// Decoder outputs `outs`: the selected one low when enabled, the rest high.
+#[inline]
 fn decode(p: &mut BitPins, select: u64, enabled: bool, outs: &[u8]) {
     for (i, &y) in outs.iter().enumerate() {
         p.set(y, !(enabled && select == i as u64));
@@ -128,6 +137,7 @@ fn decode(p: &mut BitPins, select: u64, enabled: bool, outs: &[u8]) {
 }
 
 /// 74160 .. 74163: the Logic version is `ttl::sync_counter`.
+#[inline]
 fn sync_counter(p: &mut BitPins, decade: bool, sync_clear: bool) {
     const D: [u8; 4] = [3, 4, 5, 6];
     const Q: [u8; 4] = [14, 13, 12, 11];
@@ -148,6 +158,7 @@ fn sync_counter(p: &mut BitPins, decade: bool, sync_clear: bool) {
     p.set(15, p.high(10) && q == max);
 }
 
+#[inline]
 fn alu_74181(p: &mut BitPins) {
     let a = p.bus(&[2, 23, 21, 19]);
     let b = p.bus(&[1, 22, 20, 18]);
@@ -173,6 +184,7 @@ fn alu_74181(p: &mut BitPins) {
     p.set(17, !g);
 }
 
+#[inline]
 fn d_ff(p: &mut BitPins, slot: usize, [clr, d, clk, pre, q, nq]: [u8; 6]) {
     match (p.low(pre), p.low(clr)) {
         (true, true) => {
@@ -193,118 +205,223 @@ fn d_ff(p: &mut BitPins, slot: usize, [clr, d, clk, pre, q, nq]: [u8; 6]) {
     p.set(nq, !v);
 }
 
-const CODE: &[(&str, BitEval)] = &[
-    ("7400", |p| quad(p, &QUAD2, |a, b| !(a && b))),
-    ("7402", |p| quad(p, &QUAD2_NOR, |a, b| !(a || b))),
-    ("7404", |p| {
-        for (a, y) in HEX {
-            p.set(y, p.low(a));
+/// Each chip's code, and the name of its function (for generated code,
+/// which calls it directly).
+macro_rules! chips {
+    ($($name:literal => $f:ident),* $(,)?) => {
+        const CODE: &[(&str, BitEval, &str)] = &[$(($name, $f, stringify!($f))),*];
+    };
+}
+
+chips! {
+    "7400" => chip_7400,
+    "7402" => chip_7402,
+    "7404" => chip_7404,
+    "7408" => chip_7408,
+    "7432" => chip_7432,
+    "7486" => chip_7486,
+    "7474" => chip_7474,
+    "74138" => chip_74138,
+    "74139" => chip_74139,
+    "74154" => chip_74154,
+    "74157" => chip_74157,
+    "74160" => chip_74160,
+    "74161" => chip_74161,
+    "74162" => chip_74162,
+    "74163" => chip_74163,
+    "74173" => chip_74173,
+    "74181" => chip_74181,
+    "74244" => chip_74244,
+    "74245" => chip_74245,
+    "74273" => chip_74273,
+    "74283" => chip_74283,
+    "74374" => chip_74374,
+    "74377" => chip_74377,
+    "74541" => chip_74541,
+    "74574" => chip_74574,
+    "74688" => chip_74688,
+}
+
+#[inline]
+pub fn chip_7400(p: &mut BitPins) {
+    quad(p, &QUAD2, |a, b| !(a && b));
+}
+
+#[inline]
+pub fn chip_7402(p: &mut BitPins) {
+    quad(p, &QUAD2_NOR, |a, b| !(a || b));
+}
+
+#[inline]
+pub fn chip_7404(p: &mut BitPins) {
+    for (a, y) in HEX {
+        p.set(y, p.low(a));
+    }
+}
+
+#[inline]
+pub fn chip_7408(p: &mut BitPins) {
+    quad(p, &QUAD2, |a, b| a && b);
+}
+
+#[inline]
+pub fn chip_7432(p: &mut BitPins) {
+    quad(p, &QUAD2, |a, b| a || b);
+}
+
+#[inline]
+pub fn chip_7486(p: &mut BitPins) {
+    quad(p, &QUAD2, |a, b| a != b);
+}
+
+#[inline]
+pub fn chip_7474(p: &mut BitPins) {
+    d_ff(p, 0, [1, 2, 3, 4, 5, 6]);
+    d_ff(p, 1, [13, 12, 11, 10, 9, 8]);
+}
+
+#[inline]
+pub fn chip_74138(p: &mut BitPins) {
+    let enabled = p.high(6) && p.low(4) && p.low(5);
+    let select = p.bus(&[1, 2, 3]);
+    decode(p, select, enabled, &[15, 14, 13, 12, 11, 10, 9, 7]);
+}
+
+#[inline]
+pub fn chip_74139(p: &mut BitPins) {
+    let (s1, e1) = (p.bus(&[2, 3]), p.low(1));
+    decode(p, s1, e1, &[4, 5, 6, 7]);
+    let (s2, e2) = (p.bus(&[14, 13]), p.low(15));
+    decode(p, s2, e2, &[12, 11, 10, 9]);
+}
+
+#[inline]
+pub fn chip_74154(p: &mut BitPins) {
+    let (s, e) = (p.bus(&[23, 22, 21, 20]), p.low(18) && p.low(19));
+    decode(p, s, e, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]);
+}
+
+#[inline]
+pub fn chip_74157(p: &mut BitPins) {
+    let (sel, enabled) = (p.high(1), p.low(15));
+    for (a, b, y) in [(2, 3, 4), (5, 6, 7), (11, 10, 9), (14, 13, 12)] {
+        p.set(y, enabled && p.high(if sel { b } else { a }));
+    }
+}
+
+#[inline]
+pub fn chip_74160(p: &mut BitPins) {
+    sync_counter(p, true, false);
+}
+
+#[inline]
+pub fn chip_74161(p: &mut BitPins) {
+    sync_counter(p, false, false);
+}
+
+#[inline]
+pub fn chip_74162(p: &mut BitPins) {
+    sync_counter(p, true, true);
+}
+
+#[inline]
+pub fn chip_74163(p: &mut BitPins) {
+    sync_counter(p, false, true);
+}
+
+#[inline]
+pub fn chip_74173(p: &mut BitPins) {
+    const D: [u8; 4] = [14, 13, 12, 11];
+    if p.high(15) {
+        p.state[0] = 0;
+    } else if p.rose(7) && p.low(9) && p.low(10) {
+        p.state[0] = p.bus(&D);
+    }
+    let on = p.low(1) && p.low(2);
+    p.set_bus_if(&[3, 4, 5, 6], p.state[0], on);
+}
+
+#[inline]
+pub fn chip_74181(p: &mut BitPins) {
+    alu_74181(p);
+}
+
+#[inline]
+pub fn chip_74244(p: &mut BitPins) {
+    for (g, pairs) in [(1, [(2, 18), (4, 16), (6, 14), (8, 12)]), (19, [(11, 9), (13, 7), (15, 5), (17, 3)])]
+    {
+        let on = p.low(g);
+        for (a, y) in pairs {
+            p.set_bus_if(&[y], p.high(a) as u64, on);
         }
-    }),
-    ("7408", |p| quad(p, &QUAD2, |a, b| a && b)),
-    ("7432", |p| quad(p, &QUAD2, |a, b| a || b)),
-    ("7486", |p| quad(p, &QUAD2, |a, b| a != b)),
-    ("7474", |p| {
-        d_ff(p, 0, [1, 2, 3, 4, 5, 6]);
-        d_ff(p, 1, [13, 12, 11, 10, 9, 8]);
-    }),
-    ("74138", |p| {
-        let enabled = p.high(6) && p.low(4) && p.low(5);
-        let select = p.bus(&[1, 2, 3]);
-        decode(p, select, enabled, &[15, 14, 13, 12, 11, 10, 9, 7]);
-    }),
-    ("74139", |p| {
-        let (s1, e1) = (p.bus(&[2, 3]), p.low(1));
-        decode(p, s1, e1, &[4, 5, 6, 7]);
-        let (s2, e2) = (p.bus(&[14, 13]), p.low(15));
-        decode(p, s2, e2, &[12, 11, 10, 9]);
-    }),
-    ("74154", |p| {
-        let (s, e) = (p.bus(&[23, 22, 21, 20]), p.low(18) && p.low(19));
-        decode(p, s, e, &[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17]);
-    }),
-    ("74157", |p| {
-        let (sel, enabled) = (p.high(1), p.low(15));
-        for (a, b, y) in [(2, 3, 4), (5, 6, 7), (11, 10, 9), (14, 13, 12)] {
-            p.set(y, enabled && p.high(if sel { b } else { a }));
-        }
-    }),
-    ("74160", |p| sync_counter(p, true, false)),
-    ("74161", |p| sync_counter(p, false, false)),
-    ("74162", |p| sync_counter(p, true, true)),
-    ("74163", |p| sync_counter(p, false, true)),
-    ("74173", |p| {
-        const D: [u8; 4] = [14, 13, 12, 11];
-        if p.high(15) {
-            p.state[0] = 0;
-        } else if p.rose(7) && p.low(9) && p.low(10) {
-            p.state[0] = p.bus(&D);
-        }
-        let on = p.low(1) && p.low(2);
-        p.set_bus_if(&[3, 4, 5, 6], p.state[0], on);
-    }),
-    ("74181", alu_74181),
-    ("74244", |p| {
-        for (g, pairs) in
-            [(1, [(2, 18), (4, 16), (6, 14), (8, 12)]), (19, [(11, 9), (13, 7), (15, 5), (17, 3)])]
-        {
-            let on = p.low(g);
-            for (a, y) in pairs {
-                p.set_bus_if(&[y], p.high(a) as u64, on);
-            }
-        }
-    }),
-    ("74245", |p| {
-        const A: [u8; 8] = [2, 3, 4, 5, 6, 7, 8, 9];
-        const B: [u8; 8] = [18, 17, 16, 15, 14, 13, 12, 11];
-        if p.high(19) {
-            p.release(&A);
-            p.release(&B);
-        } else {
-            let (from, to) = if p.high(1) { (A, B) } else { (B, A) };
-            p.release(&from);
-            let v = p.bus(&from);
-            p.set_bus(&to, v);
-        }
-    }),
-    ("74273", |p| {
-        if p.low(1) {
-            p.state[0] = 0;
-        } else if p.rose(11) {
-            p.state[0] = p.bus(&OCTAL_D);
-        }
-        p.set_bus(&OCTAL_Q, p.state[0]);
-    }),
-    ("74283", |p| {
-        let a = p.bus(&[5, 3, 14, 12]);
-        let b = p.bus(&[6, 2, 15, 11]);
-        p.set_bus(&[4, 1, 13, 10, 9], a + b + p.high(7) as u64);
-    }),
-    ("74374", |p| {
-        if p.rose(11) {
-            p.state[0] = p.bus(&OCTAL_D);
-        }
-        p.set_bus_if(&OCTAL_Q, p.state[0], p.low(1));
-    }),
-    ("74377", |p| {
-        if p.rose(11) && p.low(1) {
-            p.state[0] = p.bus(&OCTAL_D);
-        }
-        p.set_bus(&OCTAL_Q, p.state[0]);
-    }),
-    ("74541", |p| {
-        let v = p.bus(&[2, 3, 4, 5, 6, 7, 8, 9]);
-        p.set_bus_if(&[18, 17, 16, 15, 14, 13, 12, 11], v, p.low(1) && p.low(19));
-    }),
-    ("74574", |p| {
-        if p.rose(11) {
-            p.state[0] = p.bus(&FLOW_D);
-        }
-        p.set_bus_if(&FLOW_Q, p.state[0], p.low(1));
-    }),
-    ("74688", |p| {
-        let pv = p.bus(&[2, 4, 6, 8, 11, 13, 15, 17]);
-        let qv = p.bus(&[3, 5, 7, 9, 12, 14, 16, 18]);
-        p.set(19, p.high(1) || pv != qv);
-    }),
-];
+    }
+}
+
+#[inline]
+pub fn chip_74245(p: &mut BitPins) {
+    const A: [u8; 8] = [2, 3, 4, 5, 6, 7, 8, 9];
+    const B: [u8; 8] = [18, 17, 16, 15, 14, 13, 12, 11];
+    if p.high(19) {
+        p.release(&A);
+        p.release(&B);
+    } else {
+        let (from, to) = if p.high(1) { (A, B) } else { (B, A) };
+        p.release(&from);
+        let v = p.bus(&from);
+        p.set_bus(&to, v);
+    }
+}
+
+#[inline]
+pub fn chip_74273(p: &mut BitPins) {
+    if p.low(1) {
+        p.state[0] = 0;
+    } else if p.rose(11) {
+        p.state[0] = p.bus(&OCTAL_D);
+    }
+    p.set_bus(&OCTAL_Q, p.state[0]);
+}
+
+#[inline]
+pub fn chip_74283(p: &mut BitPins) {
+    let a = p.bus(&[5, 3, 14, 12]);
+    let b = p.bus(&[6, 2, 15, 11]);
+    p.set_bus(&[4, 1, 13, 10, 9], a + b + p.high(7) as u64);
+}
+
+#[inline]
+pub fn chip_74374(p: &mut BitPins) {
+    if p.rose(11) {
+        p.state[0] = p.bus(&OCTAL_D);
+    }
+    p.set_bus_if(&OCTAL_Q, p.state[0], p.low(1));
+}
+
+#[inline]
+pub fn chip_74377(p: &mut BitPins) {
+    if p.rose(11) && p.low(1) {
+        p.state[0] = p.bus(&OCTAL_D);
+    }
+    p.set_bus(&OCTAL_Q, p.state[0]);
+}
+
+#[inline]
+pub fn chip_74541(p: &mut BitPins) {
+    let v = p.bus(&[2, 3, 4, 5, 6, 7, 8, 9]);
+    p.set_bus_if(&[18, 17, 16, 15, 14, 13, 12, 11], v, p.low(1) && p.low(19));
+}
+
+#[inline]
+pub fn chip_74574(p: &mut BitPins) {
+    if p.rose(11) {
+        p.state[0] = p.bus(&FLOW_D);
+    }
+    p.set_bus_if(&FLOW_Q, p.state[0], p.low(1));
+}
+
+#[inline]
+pub fn chip_74688(p: &mut BitPins) {
+    let pv = p.bus(&[2, 4, 6, 8, 11, 13, 15, 17]);
+    let qv = p.bus(&[3, 5, 7, 9, 12, 14, 16, 18]);
+    p.set(19, p.high(1) || pv != qv);
+}
