@@ -96,6 +96,28 @@ fn switch_styles_round_trip() {
 }
 
 #[test]
+fn hand_drawn_wires_round_trip() {
+    let text = r#"Circuit(format_version: 3, name: "w", nets: { "a": 1 }, parts: {
+        "sw": (kind: Input(width: 1), pins: { "out": "a" }, pos: (0, 0)),
+        "led": (kind: Led, pins: { "in": "a" }, pos: (10, 4)),
+    }, wires: {
+        "led.in": (via: [(4, 1), (6, 5)], corners: Round),
+    })"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let wire = &file.wires["led.in"];
+    assert_eq!(wire.via, Some(vec![(4, 1), (6, 5)]));
+    assert_eq!(wire.corners, Corners::Round);
+    let saved = file.to_ron();
+    assert_eq!(CircuitFile::from_ron(&saved).unwrap(), file);
+    // Only a style: routed automatically, with beveled corners.
+    let file =
+        CircuitFile::from_ron(&text.replace("via: [(4, 1), (6, 5)], corners: Round", "corners: Bevel"))
+            .unwrap();
+    assert_eq!(file.wires["led.in"], Wire { via: None, corners: Corners::Bevel });
+    assert!(!CircuitFile::new("x").to_ron().contains("wires"), "no wires, no field");
+}
+
+#[test]
 fn front_panels_round_trip_and_name_real_parts() {
     let file = CircuitFile::from_ron(&example("front_panel.ron")).unwrap();
     let panel = file.panel.as_ref().unwrap();

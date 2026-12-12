@@ -87,6 +87,12 @@ pub struct CircuitFile {
     /// with the logic hidden.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub panel: Option<Panel>,
+    /// Wires drawn by hand, or with other corners, by the pin they end at
+    /// (`"part.pin"`). Each runs from its net's driver to that pin. Wires
+    /// not listed are routed automatically. Layout only: connections come
+    /// from `pins`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wires: BTreeMap<String, Wire>,
     /// The directory the file was loaded from or saved to. Memory image
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
@@ -106,6 +112,35 @@ pub struct Panel {
     pub parts: BTreeMap<String, PanelPart>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<PanelLabel>,
+}
+
+/// How one wire is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wire {
+    /// The points it passes through, in grid units, in order from the
+    /// driver; straight lines join them, at any angle. `None`: routed
+    /// automatically.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<Vec<(i32, i32)>>,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub corners: Corners,
+}
+
+/// How a wire turns its corners.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Corners {
+    /// Sharp.
+    #[default]
+    Square,
+    /// Cut off at 45 degrees.
+    Bevel,
+    /// Rounded.
+    Round,
+}
+
+fn is_default<T: Default + PartialEq>(v: &T) -> bool {
+    *v == T::default()
 }
 
 /// A part's place on a front panel.
@@ -708,6 +743,7 @@ impl CircuitFile {
             behavioral: None,
             tests: Vec::new(),
             panel: None,
+            wires: BTreeMap::new(),
             base_dir: None,
         }
     }
