@@ -299,6 +299,49 @@ fn exports_pictures_of_the_schematic_and_the_front_panel() {
     assert_eq!(&png[1..4], b"PNG");
 }
 
+#[test]
+fn the_canvas_describes_the_selection_for_screen_readers() {
+    use egui_kittest::kittest::NodeT;
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("drawn_wires.ron"));
+    h.run();
+    let words = |h: &Harness<'_, EditorApp>| {
+        h.get_by_role(eframe::egui::accesskit::Role::Canvas)
+            .accesskit_node()
+            .description()
+            .unwrap_or_default()
+            .to_string()
+    };
+    assert!(words(&h).starts_with("drawn_wires with 6 parts and 4 nets."), "{}", words(&h));
+
+    // ] steps to the first part by name, and says what it is.
+    h.key_press(Key::CloseBracket);
+    h.run();
+    let and = words(&h);
+    assert!(and.starts_with("and, AND"), "{and}");
+    assert!(and.contains("Pin in0 on net a"), "{and}");
+    assert!(and.contains("to in_a.out, xor.in0"), "{and}");
+    assert!(and.contains("Pin out on net carry"), "{and}");
+    assert!(h.query_by_label_contains("Selected and, AND").is_some(), "the status says so too");
+
+    // While it runs, the values.
+    h.key_press(Key::Space);
+    h.step();
+    h.key_press(Key::Space);
+    h.run();
+    assert!(words(&h).contains("Pin in0 on net a, now 0"), "{}", words(&h));
+
+    // A wire: where it comes from and goes, and how it is drawn.
+    h.key_press(Key::Escape);
+    let at = screen(&h, 7, 7) + eframe::egui::vec2(5.0, 5.0);
+    click(&mut h, at);
+    assert_eq!(
+        words(&h),
+        "Wire of net a, now 0, from in_a.out to and.in0, drawn by hand, with 45 degree corners."
+    );
+}
+
 /// Types into a labelled property field and presses Enter.
 fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
     h.get_by_label(label).focus();

@@ -832,7 +832,7 @@ impl EditorApp {
             (Some(i), false) => (i + names.len() - 1) % names.len(),
         };
         let name = names[next].clone();
-        self.set_status(format!("Selected {name}"));
+        self.set_status(format!("Selected {}", self.part_summary(&name)));
         self.edit.selection = BTreeSet::from([name]);
         self.edit.selected_wire = None;
     }

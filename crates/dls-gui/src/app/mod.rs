@@ -4,6 +4,7 @@ mod breakpoints;
 #[cfg(target_arch = "wasm32")]
 mod browser_files;
 mod controls;
+mod describe;
 mod edit;
 mod midi;
 mod picture;
@@ -551,17 +552,13 @@ impl EditorApp {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            match &self.status {
-                Some((text, true)) => {
-                    ui.colored_label(self.theme.palette().error, text);
-                }
-                Some((text, false)) => {
-                    ui.label(text);
-                }
-                None => {
-                    ui.label("Ready");
-                }
-            }
+            let status = match &self.status {
+                Some((text, true)) => ui.colored_label(self.theme.palette().error, text),
+                Some((text, false)) => ui.label(text),
+                None => ui.label("Ready"),
+            };
+            // Read out when it changes.
+            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!("{:.0}%", self.view.scale / View::default().scale * 100.0));
                 ui.separator();
@@ -575,6 +572,17 @@ impl EditorApp {
         let (response, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
         let canvas = response.rect;
         self.canvas_rect = canvas;
+        // For screen readers: what it is, and the selection in words.
+        let label = if self.panel { "Front panel" } else { "Schematic" };
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Canvas, true, label));
+        let description = self.describe();
+        ui.ctx().accesskit_node_builder(response.id, |node| node.set_description(description));
+        if response.has_focus() {
+            // The arrow keys move the selection, not the focus.
+            let filter =
+                egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
+            ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
+        }
 
         if self.fit_pending {
             let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(&self.doc) };
