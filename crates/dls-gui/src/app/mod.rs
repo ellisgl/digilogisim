@@ -6,6 +6,7 @@ mod browser_files;
 mod controls;
 mod edit;
 mod midi;
+mod picture;
 mod props;
 mod rewind;
 mod screens;
@@ -77,6 +78,8 @@ pub struct EditorApp {
     panel: bool,
     /// The view of the other one, kept while this one shows.
     other_view: Option<View>,
+    /// File > Export picture.
+    picture: picture::PictureDialog,
 }
 
 /// Preferences kept between sessions.
@@ -129,6 +132,7 @@ impl EditorApp {
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
+            picture: Default::default(),
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
@@ -172,6 +176,7 @@ impl EditorApp {
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
+            picture: Default::default(),
         }
     }
 
@@ -334,7 +339,7 @@ impl EditorApp {
     #[cfg(target_arch = "wasm32")]
     fn save_as(&mut self) -> bool {
         let name = format!("{}.ron", self.doc.file().name);
-        match browser_files::save(&name, &self.doc.file().to_ron()) {
+        match browser_files::save(&name, self.doc.file().to_ron().as_bytes(), "text/plain") {
             Ok(()) => {
                 self.doc.mark_saved();
                 self.set_status(format!("Saved {name} as a download"));
@@ -452,6 +457,14 @@ impl EditorApp {
                     .clicked()
                 {
                     self.save_as();
+                }
+                ui.separator();
+                if ui
+                    .button("Export picture...")
+                    .on_hover_text("As SVG, PNG or PDF, large print too")
+                    .clicked()
+                {
+                    self.picture.open = true;
                 }
                 // A browser tab closes itself; the page has no window to close.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -609,6 +622,7 @@ impl EditorApp {
             part_value: &|name| self.session.part_value(self.doc.file(), name),
             part_face: &|name| self.session.part_face(name),
             panel: self.panel,
+            grid: true,
         };
         scene.draw(&painter);
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
@@ -716,6 +730,7 @@ impl EditorApp {
         self.serial_windows(&ctx);
         self.midi_windows(&ctx);
         self.control_windows(&ctx);
+        self.picture_window(&ctx);
         self.confirm_dialog(&ctx);
         self.update_title(&ctx);
     }

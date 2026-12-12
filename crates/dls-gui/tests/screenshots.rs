@@ -67,6 +67,19 @@ fn screenshots() {
             h.step();
         }
     });
+    // Exported pictures, in print colors: large print PNG and PDF.
+    let dir = std::env::var_os("DLS_SCREENSHOT_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    for ex in ["drawn_wires.ron", "sap1/computer.ron"] {
+        let mut app = EditorApp::for_tests();
+        app.open_path(&example(ex));
+        let (name, svg) = app.picture().expect("picture");
+        let base = ex.trim_end_matches(".ron").replace('/', "_");
+        let svg = String::from_utf8(svg).unwrap();
+        std::fs::write(dir.join(format!("{base}_export.svg")), &svg).unwrap();
+        std::fs::write(dir.join(format!("{base}_export.png")), dls_gui::export::png(&svg).unwrap()).unwrap();
+        std::fs::write(dir.join(format!("{base}_export.pdf")), dls_gui::export::pdf(&svg).unwrap()).unwrap();
+        eprintln!("exported {name} as SVG, PNG and PDF");
+    }
     // The Tests window with a failing test open.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("ripple_counter.ron"));

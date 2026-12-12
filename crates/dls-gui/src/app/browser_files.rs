@@ -32,18 +32,18 @@ pub fn take_opened() -> Option<Opened> {
     OPENED.with(|o| o.borrow_mut().take())
 }
 
-/// Downloads `text` as the file `file_name`, as a link with `download`
-/// set does when clicked. The browser saves it or asks where, as the
-/// user has set it to.
-pub fn save(file_name: &str, text: &str) -> Result<(), String> {
+/// Downloads `data` (of MIME type `mime`) as the file `file_name`, as a
+/// link with `download` set does when clicked. The browser saves it or
+/// asks where, as the user has set it to.
+pub fn save(file_name: &str, data: &[u8], mime: &str) -> Result<(), String> {
     use wasm_bindgen::JsCast;
     let why = |e: wasm_bindgen::JsValue| format!("Could not download {file_name}: {e:?}");
     let window = web_sys::window().ok_or("no window")?;
     let document = window.document().ok_or("no document")?;
-    let parts = js_sys::Array::of1(&text.into());
+    let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(data));
     let options = web_sys::BlobPropertyBag::new();
-    options.set_type("text/plain");
-    let blob = web_sys::Blob::new_with_str_sequence_and_options(&parts, &options).map_err(why)?;
+    options.set_type(mime);
+    let blob = web_sys::Blob::new_with_u8_array_sequence_and_options(&parts, &options).map_err(why)?;
     let url = web_sys::Url::create_object_url_with_blob(&blob).map_err(why)?;
     let link: web_sys::HtmlAnchorElement =
         document.create_element("a").map_err(why)?.dyn_into().map_err(|_| "no link")?;

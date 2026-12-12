@@ -257,6 +257,48 @@ fn wires_are_drawn_by_hand_with_their_own_corners() {
     assert!(h.state().document().file().wires.is_empty());
 }
 
+#[test]
+fn exports_pictures_of_the_schematic_and_the_front_panel() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("front_panel.ron"));
+    h.run();
+    let (name, svg) = h.state_mut().picture().unwrap();
+    assert_eq!(name, "front_panel.svg");
+    let svg = String::from_utf8(svg).unwrap();
+    assert!(svg.starts_with("<svg"));
+    assert!(svg.contains(r##"fill="#ffffff""##), "print colors: a white page");
+    assert!(svg.contains(">lights</text>"), "part names are text");
+
+    // PDF, in large print, from the export window.
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Export picture...").click();
+    h.run();
+    h.get_by_label("Format").click();
+    h.run();
+    h.get_by_label("PDF (to print)").click();
+    h.run();
+    h.get_by_label("Size").click();
+    h.run();
+    h.get_by_label("Large print").click();
+    h.run();
+    let (name, pdf) = h.state_mut().picture().unwrap();
+    assert_eq!(name, "front_panel.pdf");
+    assert!(pdf.starts_with(b"%PDF"));
+
+    // The front panel, as a PNG.
+    h.key_press(Key::P);
+    h.run();
+    h.get_by_label("Format").click();
+    h.run();
+    h.get_by_label("PNG (an image)").click();
+    h.run();
+    let (name, png) = h.state_mut().picture().unwrap();
+    assert_eq!(name, "front_panel panel.png");
+    assert_eq!(&png[1..4], b"PNG");
+}
+
 /// Types into a labelled property field and presses Enter.
 fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
     h.get_by_label(label).focus();

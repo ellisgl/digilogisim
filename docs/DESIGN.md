@@ -373,7 +373,7 @@ Accessibility is a requirement from M1 onward, not a later polish task:
 * **Keyboard-only editing**: place, wire, select, and run without a mouse; every action reachable from the keyboard and rebindable.
 * **Screen-reader support** through egui's [AccessKit](https://github.com/AccessKit/accesskit) integration for menus, panels, and dialogs, plus a text description of the selected part and its connections.
 * **Reduced motion**: option to turn off animated signal flow.
-* **Large print output**: printing / exporting circuits (SVG, PDF, PNG) at a chosen scale and in high contrast.
+* **Large print output**: File > Export picture saves the schematic or the front panel as SVG, PNG or PDF, at sizes up to extra large print (45 pixels or points per grid unit), in print colors (black on white, thick lines) or as on screen, with or without the simulation's values. The picture is drawn by the same code as the screen, into egui shapes with no window, which become SVG; `resvg` and `svg2pdf` make the PNG and the PDF from it, with the editor's own fonts embedded. In the browser, the picture downloads. *(M6)*
 
 ## License
 

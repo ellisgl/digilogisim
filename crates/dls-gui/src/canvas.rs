@@ -166,6 +166,8 @@ pub struct Scene<'a> {
     /// Draw the front panel: only its parts, at their panel places,
     /// without pins or wires.
     pub panel: bool,
+    /// Draw the grid's dots (not on a printed picture).
+    pub grid: bool,
 }
 
 /// What a display part shows right now.
@@ -242,7 +244,9 @@ impl Scene<'_> {
             return;
         }
         painter.rect_filled(self.canvas, 0.0, self.palette.background);
-        self.draw_grid(painter);
+        if self.grid {
+            self.draw_grid(painter);
+        }
         for route in self.routes {
             self.draw_net(painter, route);
         }
