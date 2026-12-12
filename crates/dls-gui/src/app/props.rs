@@ -95,9 +95,12 @@ fn type_label(kind: &PartKind) -> &'static str {
         Constant { .. } => "Constant",
         Input { .. } => "Switch",
         Button { .. } => "Button",
-        Throw { poles: 1, .. } => "SPDT switch",
-        Throw { poles: 2, .. } => "DPDT switch",
-        Throw { .. } => "Double-throw switch",
+        Throw { poles: 1, momentary: false, .. } => "SPDT switch",
+        Throw { poles: 2, momentary: false, .. } => "DPDT switch",
+        Throw { momentary: false, .. } => "Double-throw switch",
+        Throw { poles: 1, .. } => "SPDT button",
+        Throw { poles: 2, .. } => "DPDT button",
+        Throw { .. } => "Double-throw button",
         Clock { .. } => "Clock",
         PullUp { .. } => "Pull-up",
         PullDown { .. } => "Pull-down",
@@ -470,6 +473,30 @@ impl EditorApp {
                 ui.end_row();
                 if low != active_low {
                     self.apply_kind(&name, PartKind::Button { active_low: low });
+                }
+            }
+
+            if let PartKind::Throw { to_b, momentary, .. } = entry.kind {
+                let label = ui.label("Default value");
+                let mut b = to_b;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(&mut b, false, "0: a");
+                    ui.selectable_value(&mut b, true, "1: b");
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text(if momentary {
+                    "Where the common pin rests; pressed, it is thrown to the other"
+                } else {
+                    "Where the common pin is thrown at the start"
+                });
+                ui.end_row();
+                if b != to_b {
+                    let mut kind = entry.kind.clone();
+                    if let PartKind::Throw { to_b, .. } = &mut kind {
+                        *to_b = b;
+                    }
+                    self.apply_kind(&name, kind);
                 }
             }
 

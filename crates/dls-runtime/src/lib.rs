@@ -19,7 +19,7 @@ use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::devices::{face, image, keys_typed, picture};
 use dls_gui::model::Document;
-use dls_gui::panel::{flipped, initial_input, part_at, poked, switch_bit_at};
+use dls_gui::panel::{flipped, held_input, initial_input, momentary, part_at, poked, switch_bit_at};
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keyboard, MidiOut, Speaker};
 use eframe::egui::{self, Rect};
@@ -230,8 +230,8 @@ impl Panel {
     fn press<C: Code>(&mut self, s: &mut Shared<C>, rect: Rect, at: egui::Pos2) {
         let Some(name) = part_at(&self.doc, &self.view, rect, at) else { return };
         let Some(kind) = self.doc.part(&name).map(|e| e.kind.clone()) else { return };
-        if let PartKind::Button { active_low } = kind {
-            self.set(s, &name, Value::from_u64(1, !active_low as u64));
+        if momentary(&kind) {
+            self.set(s, &name, held_input(&kind));
             self.held = Some(name);
             return;
         }

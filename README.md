@@ -80,7 +80,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * 555 / 556 timers
   * Displays: LEDs, 7-segment, character and graphic LCDs, CRT / VGA monitor
   * Speakers / buzzers
-  * Buttons and switches (stylable)
+  * Buttons and switches (stylable), with SPDT / DPDT contacts
 * **Plugins**: custom components written in Rust, built in as crates or loaded at runtime as sandboxed WASM modules.
 * **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
 

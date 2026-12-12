@@ -278,6 +278,38 @@ fn a_button_with_a_default_of_one() {
     assert_eq!(led(&h), Some(1), "let go");
 }
 
+/// An SPDT button is thrown to its other contact only while it is held
+/// down, and its default value says which it rests on.
+#[test]
+fn an_spdt_button_is_thrown_while_held() {
+    let mut h = harness();
+    place(&mut h, "SPDT button", 10, 10);
+    let thrown = |h: &Harness<'_, EditorApp>| h.state().part_value("spdt_button1").and_then(|v| v.to_u64());
+    assert_eq!(thrown(&h), Some(0), "resting on a");
+    h.key_press(Key::I);
+    h.run();
+    let button = screen(&h, 10, 10);
+    press(&mut h, button, true);
+    h.run();
+    assert_eq!(thrown(&h), Some(1), "held down: thrown to b");
+    press(&mut h, button, false);
+    h.run();
+    assert_eq!(thrown(&h), Some(0), "let go");
+    h.key_press(Key::E);
+    h.run();
+    h.get_by_label("1: b").click();
+    h.run();
+    assert_eq!(thrown(&h), Some(1), "resting on b");
+    h.key_press(Key::I);
+    h.run();
+    press(&mut h, button, true);
+    h.run();
+    assert_eq!(thrown(&h), Some(0), "held down: thrown to a");
+    press(&mut h, button, false);
+    h.run();
+    assert_eq!(thrown(&h), Some(1));
+}
+
 /// While the simulation runs, the circuit cannot be edited: the canvas
 /// works its switches, and edits wait until it is paused.
 #[test]

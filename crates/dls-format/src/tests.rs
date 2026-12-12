@@ -556,6 +556,25 @@ fn recorded_table_matches_the_hand_written_one() {
     assert!(err.contains("at most 10 can be recorded"), "{err}");
 }
 
+/// A push button with contacts reads and writes back, and a truth table
+/// leaves it out, as it does a plain button.
+#[test]
+fn a_double_throw_button() {
+    let text = r#"Circuit(format_version: 3, name: "t", nets: { "c": 1, "a": 1, "b": 1, "s": 1, "led": 1 },
+        parts: {
+            "push": (kind: Throw(momentary: true, to_b: true), pins: { "c": "c", "a": "a", "b": "b" }),
+            "switch": (kind: Throw(), pins: { "c": "s", "a": "a", "b": "b" }),
+            "led": (kind: Led, pins: { "in": "c" }),
+        })"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let kind = PartKind::Throw { poles: 1, width: 1, to_b: true, momentary: true };
+    assert_eq!(file.parts["push"].kind, kind);
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    file.build().unwrap();
+    let TestCase::Table { inputs, .. } = file.record_truth_table("t").unwrap() else { panic!() };
+    assert_eq!(inputs, ["switch"]);
+}
+
 #[test]
 fn tunnel_labels_name_their_nets() {
     let file =

@@ -30,6 +30,18 @@ pub fn initial_input(kind: &PartKind) -> Value {
     }
 }
 
+/// True for a part that is held down rather than flipped: a push button,
+/// with contacts or without.
+pub fn momentary(kind: &PartKind) -> bool {
+    matches!(kind, PartKind::Button { .. } | PartKind::Throw { momentary: true, .. })
+}
+
+/// What a push button gives while it is held down: the other of the two
+/// values it gives.
+pub fn held_input(kind: &PartKind) -> Value {
+    Value::from_u64(1, (initial_input(kind).get(0) != Logic::One) as u64)
+}
+
 /// The front panel's part under `at` (the topmost, if parts overlap).
 pub fn part_at(doc: &Document, view: &View, canvas: Rect, at: Pos2) -> Option<String> {
     let (x, y) = view.to_grid(canvas, at);
@@ -61,7 +73,7 @@ pub fn switch_bit_at(
 pub fn poked(kind: &PartKind, current: &Value) -> Option<Value> {
     let width = match kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => *width,
-        PartKind::Throw { .. } => 1,
+        PartKind::Throw { momentary: false, .. } => 1,
         _ => return None,
     };
     Some(if width == 1 {

@@ -41,8 +41,13 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
             },
             PaletteItem {
                 label: "SPDT switch",
-                kind: || PartKind::Throw { poles: 1, width: 1, to_b: false },
+                kind: || PartKind::Throw { poles: 1, width: 1, to_b: false, momentary: false },
                 help: "Switch with real contacts: common pin c thrown to a or b, passing signals both ways",
+            },
+            PaletteItem {
+                label: "SPDT button",
+                kind: || PartKind::Throw { poles: 1, width: 1, to_b: false, momentary: true },
+                help: "Push button with real contacts: common pin c meets a, or b while it is pressed",
             },
             PaletteItem {
                 label: "Clock",

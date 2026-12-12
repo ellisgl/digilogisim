@@ -28,7 +28,8 @@
 //! * 1: netlist only.
 //! * 2: adds `pos` and `rotation`. Version 1 files load unchanged.
 //! * 3: `Button` takes fields (`Button(active_low: true)`). A bare `Button`,
-//!   as earlier versions wrote it, still reads as `Button()`.
+//!   as earlier versions wrote it, still reads as `Button()`. `Throw` takes
+//!   `momentary`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -454,6 +455,10 @@ pub enum PartKind {
         /// Starts thrown to `b`.
         #[serde(default, skip_serializing_if = "is_false")]
         to_b: bool,
+        /// A push button: the editor throws it the other way only while it
+        /// is held down.
+        #[serde(default, skip_serializing_if = "is_false")]
+        momentary: bool,
     },
     /// Give exactly one of `frequency` (`"1MHz"`) or `period` (`"1us"`).
     Clock {
@@ -1121,7 +1126,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             })
         }
         PartKind::Button { active_low } => Box::new(parts::Input::new(Value::from_u64(1, active_low as u64))),
-        PartKind::Throw { poles, width, to_b } => {
+        PartKind::Throw { poles, width, to_b, .. } => {
             if !(1..=8).contains(&poles) {
                 return Err(format!("poles: {poles} is not 1 to 8"));
             }

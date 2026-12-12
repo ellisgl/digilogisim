@@ -151,14 +151,18 @@ impl Default for Session {
 
 impl Session {
     /// Rebuilds the simulator if the document changed since it was built.
-    /// Edits restart the simulation at time 0, keeping switch settings.
+    /// Edits restart the simulation at time 0, keeping switch settings;
+    /// push buttons start at rest.
     pub fn sync(&mut self, file: &CircuitFile, revision: u64) {
         if self.built == Some(revision) {
             return;
         }
         self.built = Some(revision);
-        self.inputs
-            .retain(|name, v| file.parts.get(name).is_some_and(|e| input_width(&e.kind) == Some(v.width())));
+        self.inputs.retain(|name, v| {
+            file.parts
+                .get(name)
+                .is_some_and(|e| input_width(&e.kind) == Some(v.width()) && !crate::panel::momentary(&e.kind))
+        });
         match file.build() {
             Ok(circuit) => {
                 let mut sim = Simulator::new(circuit);
@@ -544,10 +548,15 @@ impl EditorApp {
         }
     }
 
+    /// Holds a push button down, or lets it go.
     pub(super) fn press_button(&mut self, name: &str, down: bool) {
-        let Some(&PartKind::Button { active_low }) = self.doc.part(name).map(|e| &e.kind) else { return };
+        let Some(kind) = self.doc.part(name).map(|e| e.kind.clone()) else { return };
+        if !crate::panel::momentary(&kind) {
+            return;
+        }
         self.session.held = down.then(|| name.to_string());
-        if let Err(e) = self.session.set_input(name, Value::from_u64(1, (down != active_low) as u64)) {
+        let value = if down { crate::panel::held_input(&kind) } else { initial_input(&kind) };
+        if let Err(e) = self.session.set_input(name, value) {
             self.set_error(format!("Simulation stopped: {e}"));
         }
     }
@@ -562,7 +571,7 @@ impl EditorApp {
             && let super::edit::Hit::Part(name) = self.hit_test(canvas, p)
         {
             match self.doc.part(&name).map(|e| &e.kind) {
-                Some(PartKind::Button { .. }) => self.press_button(&name, true),
+                Some(kind) if crate::panel::momentary(kind) => self.press_button(&name, true),
                 Some(
                     PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
                 ) => match self.switch_clicked(canvas, p, &name) {

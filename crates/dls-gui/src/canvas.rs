@@ -490,7 +490,10 @@ impl Scene<'_> {
             && let Some((style, bits)) = crate::symbol::styled_switch(entry)
         {
             // A button shows its press, whatever it gives.
-            let low = matches!(entry.kind, PartKind::Button { active_low: true });
+            let low = matches!(
+                entry.kind,
+                PartKind::Button { active_low: true } | PartKind::Throw { momentary: true, to_b: true, .. }
+            );
             let on: Vec<bool> =
                 (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One) != low).collect();
             self.draw_switches(painter, local, style, entry.color.as_deref(), &on);
@@ -550,7 +553,7 @@ impl Scene<'_> {
                     if on { p.background } else { p.text },
                 );
             }
-            PartKind::Throw { poles, .. } => {
+            PartKind::Throw { poles, to_b: rest, momentary, .. } => {
                 // Contacts, and a lever from each common pin to its throw.
                 let to_b = lit(&value) == Some(Logic::One);
                 let s = Stroke::new(stroke.width, p.text);
@@ -572,6 +575,15 @@ impl Scene<'_> {
                 // Poles thrown together: a dashed link between the levers.
                 if levers.len() > 1 {
                     painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
+                }
+                // A push button's plunger on the first lever, pushed down
+                // while the button is pressed.
+                if *momentary && let Some(&lever) = levers.first() {
+                    let (x, y) = (local.w / 2.0, if to_b != *rest { 0.75 } else { 0.35 });
+                    let top = local.to_screen(x, y);
+                    painter.extend(Shape::dashed_line(&[lever, top], s, self.px(0.2), self.px(0.2)));
+                    let cap = Stroke::new(stroke.width * 1.6, p.text);
+                    painter.line_segment([local.to_screen(x - 0.6, y), local.to_screen(x + 0.6, y)], cap);
                 }
             }
             PartKind::Led => {

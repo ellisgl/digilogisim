@@ -183,6 +183,12 @@ impl EditorApp {
         self.session.net_value(net).cloned()
     }
 
+    /// The value shown on a part: a switch's or button's setting, a
+    /// light's input.
+    pub fn part_value(&self, name: &str) -> Option<dls_core::Value> {
+        self.session.part_value(self.doc.file(), name)
+    }
+
     /// Names of the selected parts.
     pub fn selection(&self) -> impl Iterator<Item = &str> {
         self.edit.selection.iter().map(String::as_str)
