@@ -1,6 +1,10 @@
 //! Digilogisim in the browser: the editor, built for WebAssembly. Build it
 //! with `scripts/build-web.sh`, which writes `web/pkg`; `web/index.html`
-//! loads it and runs the editor on its canvas.
+//! loads it and runs the editor on its canvas. The example circuits are
+//! built in, under File > Examples.
+
+#[cfg(target_arch = "wasm32")]
+include!(concat!(env!("OUT_DIR"), "/examples.rs"));
 
 #[cfg(target_arch = "wasm32")]
 mod web {
@@ -13,6 +17,7 @@ mod web {
     /// Runs the editor on the page's canvas, once the module loads.
     #[wasm_bindgen(start)]
     pub async fn start() -> Result<(), JsValue> {
+        dls_format::files::build_in(super::EXAMPLES, &[]);
         let document = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
         let canvas = document
             .get_element_by_id(CANVAS)

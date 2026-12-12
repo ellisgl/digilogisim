@@ -259,6 +259,27 @@ impl EditorApp {
         }
     }
 
+    /// File > Examples: the circuits built into the program
+    /// ([`dls_format::files::build_in`]), as in the browser, which has no
+    /// files of its own. Nothing if there are none.
+    fn examples_menu(&mut self, ui: &mut egui::Ui) {
+        let circuits: Vec<PathBuf> = dls_format::files::built_in()
+            .into_iter()
+            .filter(|p| p.extension().is_some_and(|e| e == "ron"))
+            .collect();
+        if circuits.is_empty() {
+            return;
+        }
+        ui.menu_button("Examples", |ui| {
+            for path in circuits {
+                let label = path.strip_prefix("/examples").unwrap_or(&path).display().to_string();
+                if ui.button(label.trim_start_matches(['/', '\\'])).clicked() {
+                    self.request(Pending::Open(Some(path)));
+                }
+            }
+        });
+    }
+
     /// Saves the document to `path`. Returns false (and reports why) on
     /// failure.
     pub fn save_to(&mut self, path: &Path) -> bool {
@@ -375,6 +396,7 @@ impl EditorApp {
                 {
                     self.request(Pending::Open(None));
                 }
+                self.examples_menu(ui);
                 if ui
                     .add(egui::Button::new("Save").shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE)))
                     .clicked()

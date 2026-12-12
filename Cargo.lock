@@ -1053,6 +1053,7 @@ dependencies = [
 name = "dls-web"
 version = "0.5.0"
 dependencies = [
+ "dls-format",
  "dls-gui",
  "eframe",
  "wasm-bindgen",

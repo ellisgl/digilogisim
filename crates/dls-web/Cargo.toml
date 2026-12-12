@@ -10,6 +10,7 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+dls-format.workspace = true
 dls-gui.workspace = true
 eframe = "0.38"
 wasm-bindgen = "0.2"

@@ -45,6 +45,29 @@ pub fn build_in(
     });
 }
 
+/// The paths of the files built in ([`build_in`]), in order.
+pub fn built_in() -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> =
+        BUILTIN.get().map(|b| b.files.keys().cloned().collect()).unwrap_or_default();
+    paths.sort();
+    paths
+}
+
+/// `path` with its `.` and `..` taken out, by its text alone.
+fn tidy(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
 /// Runs `f`, and lists the files it read on this thread.
 pub fn record<T>(f: impl FnOnce() -> T) -> (T, Recorded) {
     let outer = RECORDING.with(|r| r.borrow_mut().replace(Recorded::default()));
@@ -78,7 +101,15 @@ pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
 pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
     let canonical = match BUILTIN.get().and_then(|b| b.canonical.get(path)) {
         Some(canonical) => canonical.clone(),
-        None => path.canonicalize()?,
+        // A built-in file that is not on disk, as in a browser, where
+        // there is no disk.
+        None => match path.canonicalize() {
+            Ok(canonical) => canonical,
+            Err(e) => match BUILTIN.get().map(|b| (b, tidy(path))) {
+                Some((b, tidy)) if b.files.contains_key(&tidy) => tidy,
+                _ => return Err(e),
+            },
+        },
     };
     RECORDING.with(|r| {
         if let Some(r) = r.borrow_mut().as_mut()
@@ -114,5 +145,9 @@ mod tests {
         build_in(&[("/nowhere/b.txt", b"built in")], &[("/nowhere/./b.txt", "/nowhere/b.txt")]);
         let canonical = canonicalize(Path::new("/nowhere/./b.txt")).unwrap();
         assert_eq!(read_to_string(&canonical).unwrap(), "built in");
+        // One that was never canonicalized is found by its text.
+        assert_eq!(canonicalize(Path::new("/nowhere/c/../b.txt")).unwrap(), Path::new("/nowhere/b.txt"));
+        assert!(canonicalize(Path::new("/nowhere/c.txt")).is_err());
+        assert_eq!(built_in(), [Path::new("/nowhere/b.txt")]);
     }
 }
