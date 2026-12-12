@@ -23,6 +23,9 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          # dls-plugin-host's tests build a plugin as a WASM module.
+          targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
       - name: Circuit tests
@@ -55,7 +58,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       # The CLI is desktop-only; everything else (including the editor) must
       # build for the web.
-      - run: cargo check -p dls-core -p dls-parts -p dls-format -p dls-plugin-api -p dls-gui -p dls-web --target wasm32-unknown-unknown
+      - run: cargo check -p dls-core -p dls-parts -p dls-format -p dls-plugin-api -p dls-plugin-host -p dls-gui -p dls-web --target wasm32-unknown-unknown
 
   bench:
     name: Benchmarks (small scale)

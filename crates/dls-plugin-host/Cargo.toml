@@ -1,0 +1,23 @@
+[package]
+name = "dls-plugin-host"
+description = "Loads Digilogisim plugins compiled to WASM modules at run time: with wasmtime on desktop, and the browser's engine on the web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-parts.workspace = true
+dls-plugin-api.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+js-sys = "0.3"
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+
+[dev-dependencies]
+dls-format.workspace = true
+lfsr-noise = { path = "../../examples/plugins/lfsr-noise" }
