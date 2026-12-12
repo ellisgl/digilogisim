@@ -145,18 +145,20 @@ A part may have both forms. A 74LS181 can be simulated at gate level for teachin
 
 The generated program is aimed at running finished machines at full speed:
 
-1. Flatten the circuit and **levelize** the combinational logic, that is, sort it so each part runs after its inputs are ready.
-2. Generate Rust: registered state becomes struct fields, combinational logic becomes straight-line code evaluated each clock edge, and behavioral parts call their Rust implementation directly.
-3. Build with `cargo` and link a small runtime (window, video, audio, input, front panel).
+1. Flatten the circuit (`CircuitFile::netlist`) and **levelize** its plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers), that is, sort them so each gate comes after the gates feeding it (`dls-compile`).
+2. Generate Rust: the sorted gates become straight-line code, a **block** that recomputes the gates whose inputs changed. Everything else (registers, memories, behavioral parts, splits and merges) stays a simulator part and runs exactly as in the interactive simulator.
+3. Build with `cargo` (`dls compile circuit.ron --out dir --build`). The program reads the circuit at start, checks that it still matches the compiled block, and runs it.
+
+The block runs **inside the event-driven simulator**, once per delta cycle when a gate's input has changed, after the nets are resolved and before the parts they wake are evaluated. Its outputs are ordinary drivers, so tri-state buses resolve, contention is reported and parts wake as usual. So the compiled program is never slower than the interactive one, and each gate costs a few instructions instead of an event.
 
 **Trade-offs, by design:**
 
-* By default the compiled program is **cycle-based**: it evaluates on clock edges and does not model propagation delays. Glitches and races are therefore not simulated. If a circuit depends on its timing, the interactive simulator is the reference.
-* The compiler emits a **2-state fast path** when it can show a net never carries `X` or `Z`, for example nets without tri-state drivers. Other nets keep 4-state.
-* Combinational loops that are not broken by a register cannot be levelized. They are compiled as small loops that repeat until the values settle, and a warning is shown.
-* Multiple clock domains are supported by scheduling each domain's edges in time order. Asynchronous logic between domains is approximated.
+* **Gates take no time** in compiled mode. Glitches and races between gates are therefore not simulated, and a circuit that depends on gate delays (a ring oscillator, a pulse made from a delayed copy of a signal) behaves differently. Parts other than gates keep their delays and timers. The interactive simulator is the reference.
+* Combinational loops of gates that are not broken by a register cannot be levelized. They are compiled as small loops that repeat until the values settle (at most 1000 times), and a warning is shown.
+* Clocks are ordinary parts, so **any number of clock domains** works: their edges are events, taken in time order.
+* Planned: a **2-state fast path** for nets that can never carry `X` or `Z`, and registers and 7400-series chips computed in the block too.
 
-A verification mode runs a test bench in both modes and compares the results at clock edges.
+A verification mode runs a test bench in both modes and compares the results at clock edges. The compiler's tests already compare the counter, the SAP-1 and the 6502 computer, net by net, between clock edges.
 
 The same compiled program is also how **front panels** ship: a standalone app that shows only the user-facing display, keyboard and switches.
 

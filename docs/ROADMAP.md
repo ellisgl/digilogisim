@@ -117,11 +117,11 @@ The foundation. No GUI.
 
 ## M5: Compile to Rust
 
-- [ ] Flatten and levelize the netlist
+- [x] Flatten and levelize the netlist
 - [ ] Rust code generator: registers as state, combinational logic as straight-line code
 - [ ] 2-state fast path for nets that can never be `X` / `Z`
-- [ ] Repeat-until-settled code for unbroken combinational loops
-- [ ] Multiple clock domains in compiled code
+- [x] Repeat-until-settled code for unbroken combinational loops
+- [x] Multiple clock domains in compiled code
 - [ ] Runtime crate: window, video, audio, input, front panel
 - [ ] Verification mode: compare compiled and interactive results at clock edges
 - [ ] Plugin API (`dls-plugin-api`): plugins as Rust crates, with `codegen` support
