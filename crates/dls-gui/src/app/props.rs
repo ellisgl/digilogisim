@@ -398,7 +398,10 @@ impl EditorApp {
             }
 
             let mut kind = entry.kind.clone();
-            if let Some(width) = kind.width_mut() {
+            // A double-throw switch switches one bit a pole, as a real one;
+            // files may still give a width.
+            let width = if matches!(kind, PartKind::Throw { .. }) { None } else { kind.width_mut() };
+            if let Some(width) = width {
                 let label = ui.label("Width");
                 let r = ui.add(egui::DragValue::new(width).range(1..=4096).speed(0.1)).labelled_by(label.id);
                 ui.end_row();
@@ -497,15 +500,30 @@ impl EditorApp {
                 if style != entry.style {
                     self.doc.set_style(&name, style, entry.color.clone());
                 }
-                if style.is_some() {
+                if let Some(s) = style {
                     let label = ui.label("Color");
-                    let mut text = entry.color.clone().unwrap_or_default();
-                    let response = ui.text_edit_singleline(&mut text).labelled_by(label.id).on_hover_text(
-                        "A name or #rrggbb; several, comma-separated, color groups of three bits",
-                    );
+                    let mut color = entry.color.clone();
+                    egui::ComboBox::from_id_salt("switch color")
+                        .selected_text(color.as_deref().unwrap_or("Default"))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut color, None, "Default");
+                            for &c in SWITCH_COLORS {
+                                ui.selectable_value(&mut color, Some(c.to_string()), c);
+                            }
+                            if s == dls_format::SwitchStyle::Paddle {
+                                for &c in PANEL_GROUPS {
+                                    ui.selectable_value(&mut color, Some(c.to_string()), c);
+                                }
+                            }
+                        })
+                        .response
+                        .labelled_by(label.id)
+                        .on_hover_text(
+                            "The switch color. In the file, any name or #rrggbb; several, comma-separated, \
+                             color groups of three bits",
+                        );
                     ui.end_row();
-                    if response.lost_focus() {
-                        let color = (!text.trim().is_empty()).then(|| text.trim().to_string());
+                    if color != entry.color {
                         self.doc.set_style(&name, style, color);
                     }
                 }
@@ -634,6 +652,13 @@ impl EditorApp {
         }
     }
 }
+
+/// Colors offered for a styled switch.
+const SWITCH_COLORS: &[&str] =
+    &["red", "orange", "amber", "yellow", "green", "blue", "navy", "purple", "white", "grey", "black"];
+
+/// Two-color sets for a row of paddles, alternating in groups of three bits.
+const PANEL_GROUPS: &[&str] = &["orange,yellow", "red,white", "blue,white", "brown,beige"];
 
 #[cfg(test)]
 mod tests {

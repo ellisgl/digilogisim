@@ -739,14 +739,17 @@ impl Scene<'_> {
                     painter.circle(nut, self.px(0.6), Color32::from_rgb(0x9a, 0xa0, 0xa8), outline);
                     painter.circle_filled(nut, self.px(0.35), Color32::from_rgb(0x50, 0x55, 0x5c));
                     let tip = local.to_screen(cx, if up { cy - 1.5 } else { cy + 1.5 });
-                    let bat = Color32::from_rgb(0xdc, 0xe0, 0xe4);
+                    let bat = color;
                     painter.line_segment([nut, tip], Stroke::new(self.px(0.3), bat));
                     painter.circle(tip, self.px(0.24), bat, outline);
                 }
                 SwitchStyle::Paddle => {
                     // The end flipped toward the viewer catches the light.
-                    let (near, far) =
-                        (color.lerp_to_gamma(Color32::WHITE, 0.3), color.lerp_to_gamma(Color32::BLACK, 0.4));
+                    // Shaded lightly, so each paddle still reads as one color.
+                    let (near, far) = (
+                        color.lerp_to_gamma(Color32::WHITE, 0.15),
+                        color.lerp_to_gamma(Color32::BLACK, 0.15),
+                    );
                     let (top, bottom) = if up { (near, far) } else { (far, near) };
                     painter.rect_filled(rect(cx - 0.6, cy - 1.7, cx + 0.6, cy), 0.0, top);
                     painter.rect_filled(rect(cx - 0.6, cy, cx + 0.6, cy + 1.7), 0.0, bottom);

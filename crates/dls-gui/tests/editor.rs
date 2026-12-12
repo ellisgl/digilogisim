@@ -733,3 +733,29 @@ fn a_parameter_with_choices_is_a_drop_down() {
     let dls_format::PartKind::Chip { params, .. } = part.kind else { panic!("{:?}", part.kind) };
     assert_eq!(params.get("common").map(String::as_str), Some("anode"));
 }
+
+#[test]
+fn a_styled_switch_takes_its_color_from_a_drop_down() {
+    let mut h = harness();
+    place(&mut h, "Switch", 10, 10);
+    let name = h.state().selection().next().unwrap().to_string();
+    h.get_by_label("Style").click();
+    h.run();
+    h.get_by_label("Toggle").click();
+    h.run();
+    h.get_by_label("Color").click();
+    h.run();
+    h.get_by_label("red").click();
+    h.run();
+    let part = h.state().document().part(&name).unwrap().clone();
+    assert_eq!(part.style, Some(dls_format::SwitchStyle::Toggle));
+    assert_eq!(part.color.as_deref(), Some("red"));
+}
+
+#[test]
+fn a_double_throw_switch_offers_poles_but_no_width() {
+    let mut h = harness();
+    place(&mut h, "SPDT switch", 10, 10);
+    h.get_by_label("Poles");
+    assert!(h.query_by_label("Width").is_none());
+}
