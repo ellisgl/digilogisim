@@ -1,10 +1,11 @@
-//! Behavioral parts by name: processors, and later the 7400 / 4000 series
-//! and peripheral chips. A circuit file places one as
-//! `Chip(name: "6502")`, with optional parameters.
+//! Behavioral parts by name: processors, the 7400 / 4000 series and
+//! peripheral chips. A circuit file places one as `Chip(name: "6502")`,
+//! with optional parameters. Plugins add chips of their own: see
+//! [`install`].
 
 use std::collections::BTreeMap;
 
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use dls_core::{Component, PinSpec, Time, parse_frequency, parse_time};
 
@@ -37,6 +38,25 @@ pub struct ChipInfo {
 }
 
 impl ChipInfo {
+    /// A chip drawn as a box with its pins, for a plugin: `build` creates
+    /// it from its parameters.
+    pub const fn new(
+        name: &'static str,
+        category: &'static str,
+        description: &'static str,
+        params: &'static [ParamInfo],
+        build: fn(&ChipParams) -> Result<Box<dyn Component>, String>,
+    ) -> ChipInfo {
+        ChipInfo { name, category, description, params, dip: None, build }
+    }
+
+    /// The chip, drawn as the package `dip` when the user picks the
+    /// package view: each package pin is a pin of the part, or one bit of
+    /// a bus pin, by name (`D0` is bit 0 of pin `d`).
+    pub const fn with_package(self, dip: &'static DipDef) -> ChipInfo {
+        ChipInfo { dip: Some(dip), ..self }
+    }
+
     /// Creates the part. Unknown parameter names are errors; parameters
     /// left out take their defaults.
     pub fn build(&self, params: &BTreeMap<String, String>) -> Result<Box<dyn Component>, String> {
@@ -930,8 +950,8 @@ fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     Ok(Box::new(DipChip::new(def, family)))
 }
 
-/// Every chip in the library.
-pub fn chips() -> &'static [ChipInfo] {
+/// The library's own chips.
+fn built_in() -> &'static [ChipInfo] {
     static ALL: OnceLock<Vec<ChipInfo>> = OnceLock::new();
     ALL.get_or_init(|| {
         let mut all: Vec<ChipInfo> = CHIPS.iter().map(|c| ChipInfo { ..*c }).collect();
@@ -966,11 +986,89 @@ pub fn chips() -> &'static [ChipInfo] {
     })
 }
 
+/// A crate of chips written outside Digilogisim, built into a program
+/// with it: see [`install`]. A plugin declares itself with
+/// `dls_plugin_api::plugin!`, which fills in the crate's own details.
+pub struct Plugin {
+    /// The crate's package name, as its `Cargo.toml` gives it.
+    pub package: &'static str,
+    /// The crate's name in Rust code: the package name, with `_` for `-`.
+    pub krate: &'static str,
+    pub version: &'static str,
+    /// The directory of the crate's `Cargo.toml`, for a compiled circuit
+    /// to build the crate from.
+    pub path: &'static str,
+    pub chips: &'static [ChipInfo],
+}
+
+/// The plugins installed, in order.
+static PLUGINS: Mutex<Vec<&'static Plugin>> = Mutex::new(Vec::new());
+
+fn plugins() -> std::sync::MutexGuard<'static, Vec<&'static Plugin>> {
+    PLUGINS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Adds `plugin`'s chips to the library, after its own and those of the
+/// plugins installed before. A program installs its plugins when it
+/// starts, before it loads a circuit. Installing a plugin again does
+/// nothing; a chip with the name of one already there is refused, and
+/// then none of the plugin's chips are added.
+pub fn install(plugin: &'static Plugin) -> Result<(), String> {
+    let mut installed = plugins();
+    if installed.iter().any(|p| std::ptr::eq(*p, plugin)) {
+        return Ok(());
+    }
+    for (i, c) in plugin.chips.iter().enumerate() {
+        let taken = lookup(c.name, &installed).map(|t| t.name).or_else(|| {
+            plugin.chips[..i].iter().find(|t| t.name.eq_ignore_ascii_case(c.name)).map(|t| t.name)
+        });
+        if let Some(taken) = taken {
+            let from = match installed.iter().find(|p| p.chips.iter().any(|t| t.name == taken)) {
+                Some(p) => format!("the plugin {}", p.package),
+                None if plugin.chips[..i].iter().any(|t| t.name == taken) => "this plugin".to_string(),
+                None => "Digilogisim".to_string(),
+            };
+            return Err(format!(
+                "the plugin {} has a chip called {:?}, but {from} has {taken:?} already",
+                plugin.package, c.name
+            ));
+        }
+    }
+    installed.push(plugin);
+    Ok(())
+}
+
+/// The plugins installed, in the order they were.
+pub fn installed() -> Vec<&'static Plugin> {
+    plugins().clone()
+}
+
+/// The plugin `chip` comes from, if it is not one of the library's own.
+pub fn plugin_of(chip: &ChipInfo) -> Option<&'static Plugin> {
+    plugins().iter().copied().find(|p| p.chips.iter().any(|c| std::ptr::eq(c, chip)))
+}
+
+/// Every chip in the library: its own, then the plugins'.
+pub fn chips() -> Vec<&'static ChipInfo> {
+    let installed = plugins();
+    built_in().iter().chain(installed.iter().flat_map(|p| p.chips)).collect()
+}
+
 /// The chip called `name`, if there is one. Case is ignored, and a 7400
 /// series name may include a family: `74HC00` finds the `7400`.
 pub fn chip(name: &str) -> Option<&'static ChipInfo> {
+    lookup(name, &plugins())
+}
+
+/// [`chip`], with the plugins `installed`.
+fn lookup(name: &str, installed: &[&'static Plugin]) -> Option<&'static ChipInfo> {
     let name = name.trim();
-    let find = |n: &str| chips().iter().find(|c| c.name.eq_ignore_ascii_case(n));
+    let find = |n: &str| {
+        built_in()
+            .iter()
+            .chain(installed.iter().flat_map(|p| p.chips))
+            .find(|c| c.name.eq_ignore_ascii_case(n))
+    };
     find(name).or_else(|| {
         let rest = name.get(..2).filter(|p| *p == "74").map(|_| &name[2..])?;
         let number = rest.trim_start_matches(|c: char| c.is_ascii_alphabetic());
@@ -1016,6 +1114,54 @@ mod tests {
             let part = c.build(&BTreeMap::new()).unwrap_or_else(|e| panic!("{}: {e}", c.name));
             assert!(!part.pins().is_empty(), "{}", c.name);
         }
+    }
+
+    /// A plugin's chips join the library after its own. A plugin with a
+    /// chip whose name is taken is refused whole.
+    #[test]
+    fn plugins_add_chips_of_their_own() {
+        fn register(_: &ChipParams) -> Result<Box<dyn Component>, String> {
+            Ok(Box::new(crate::Register::new(4, None)))
+        }
+        static PLUGIN: Plugin = Plugin {
+            package: "test-plugin",
+            krate: "test_plugin",
+            version: "0.1.0",
+            path: "",
+            chips: &[ChipInfo::new("plugin_register", "Plugins", "A register from a plugin", &[], register)],
+        };
+        static CLASH: Plugin = Plugin {
+            package: "clash",
+            chips: &[
+                ChipInfo::new("clash_first", "Plugins", "", &[], register),
+                ChipInfo::new("74ls00", "Plugins", "", &[], register),
+            ],
+            ..PLUGIN
+        };
+        static TWICE: Plugin = Plugin {
+            package: "twice",
+            chips: &[
+                ChipInfo::new("twice", "Plugins", "", &[], register),
+                ChipInfo::new("Twice", "Plugins", "", &[], register),
+            ],
+            ..PLUGIN
+        };
+        install(&PLUGIN).unwrap();
+        install(&PLUGIN).unwrap();
+        assert_eq!(installed().iter().filter(|p| std::ptr::eq(**p, &PLUGIN)).count(), 1);
+        let found = chip("Plugin_Register").unwrap();
+        assert!(std::ptr::eq(plugin_of(found).unwrap(), &PLUGIN));
+        assert!(plugin_of(chip("6502").unwrap()).is_none());
+        let at = chips().iter().position(|c| std::ptr::eq(*c, found)).unwrap();
+        assert!(at >= built_in().len());
+        assert_eq!(found.build(&BTreeMap::new()).unwrap().type_name(), "register");
+
+        let err = install(&CLASH).err().unwrap();
+        assert!(err.contains(r#"a chip called "74ls00", but Digilogisim has "7400""#), "{err}");
+        assert!(chip("clash_first").is_none());
+        let err = install(&TWICE).err().unwrap();
+        assert!(err.contains(r#"a chip called "Twice", but this plugin has "twice""#), "{err}");
+        assert!(chip("twice").is_none());
     }
 
     #[test]
