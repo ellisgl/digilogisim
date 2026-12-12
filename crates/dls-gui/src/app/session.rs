@@ -681,6 +681,8 @@ impl EditorApp {
             let current = SPEEDS.iter().find(|s| s.0 == self.session.speed).map_or("custom", |s| s.1);
             egui::ComboBox::from_id_salt("speed")
                 .selected_text(current)
+                // Tall enough for every speed, real time (the last) too.
+                .height(f32::INFINITY)
                 .show_ui(ui, |ui| {
                     for &(speed, label) in SPEEDS {
                         ui.selectable_value(&mut self.session.speed, speed, label);
