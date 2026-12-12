@@ -520,3 +520,22 @@ fn the_kernel_keeps_every_drive_of_a_register_computed_twice_in_a_round() {
     k.set_input("in", 1).unwrap();
     assert_eq!(k.value(k.net("q").unwrap()), 0, "toggled twice");
 }
+
+/// Keys typed on a keyboard the kernel runs reach the program, wherever
+/// in its reads of the keyboard they come.
+#[test]
+fn keys_typed_into_the_kernel_reach_the_screen() {
+    let mut k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    k.run_until(20 * dls_core::MS).unwrap();
+    for (i, &key) in b"abcdefghijklmnopqrstuvwxyz".iter().enumerate() {
+        let keyboard = k.component_mut("keyboard").and_then(|c| c.as_any_mut());
+        assert!(keyboard.and_then(|k| k.downcast_mut::<dls_parts::io::Keyboard>()).unwrap().press(key));
+        k.wake_part("keyboard").unwrap();
+        // Each key at another point of the 1 us clock.
+        let until = k.now() + 200 * dls_core::US + (i as Time * 10 + 3) * NS;
+        k.run_until(until).unwrap();
+    }
+    let screen = k.component("screen").and_then(|c| c.as_any());
+    let text = screen.and_then(|s| s.downcast_ref::<dls_parts::io::TextScreen>()).unwrap().text();
+    assert_eq!(text[2].trim_end(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ_");
+}

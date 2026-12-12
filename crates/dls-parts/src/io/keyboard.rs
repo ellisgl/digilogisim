@@ -13,8 +13,10 @@ const BUFFER: usize = 64;
 const STROBE_DELAY: dls_core::Time = 20 * NS;
 
 /// An ASCII keyboard. Pins: `data` (8 bits, the key's code), `strobe` (1
-/// while a key is waiting), `ack` (a rising edge takes the key: `strobe`
-/// falls, and the next key, if any, follows).
+/// while a key is waiting), `ack` (low while the keyboard is read; its
+/// rising edge, the end of a read, takes the key: `strobe` falls, and the
+/// next key, if any, follows). A key typed during a read shows once the
+/// read is over, so that a read sees a key for all of it or not at all.
 pub struct Keyboard {
     keys: VecDeque<u8>,
     /// Letters as capitals (for machines without lower case).
@@ -48,6 +50,7 @@ impl Keyboard {
 
     fn show(&mut self, ctx: &mut EvalContext<'_>) {
         if !self.showing
+            && ctx.input(2).get(0) != Logic::Zero
             && let Some(&code) = self.keys.front()
         {
             self.showing = true;
@@ -119,7 +122,7 @@ mod tests {
             &[("data", data), ("strobe", strobe), ("ack", ack)],
         )
         .unwrap();
-        c.add_part("ack_in", Box::new(Input::new(Value::zero(1))), &[("out", ack)]).unwrap();
+        c.add_part("ack_in", Box::new(Input::new(Value::from_u64(1, 1))), &[("out", ack)]).unwrap();
         let mut sim = Simulator::new(c);
         let (kb, ack_in) = (sim.part("kb").unwrap(), sim.part("ack_in").unwrap());
         sim.run_for(US, &mut NullObserver).unwrap();
@@ -134,12 +137,49 @@ mod tests {
         for _ in 0..2 {
             assert_eq!(sim.value(strobe).to_u64(), Some(1));
             typed.push(sim.value(data).to_u64().unwrap() as u8);
-            sim.set_input(ack_in, Value::from_u64(1, 1)).unwrap();
-            sim.run_for(US, &mut NullObserver).unwrap();
             sim.set_input(ack_in, Value::from_u64(1, 0)).unwrap();
+            sim.run_for(US, &mut NullObserver).unwrap();
+            sim.set_input(ack_in, Value::from_u64(1, 1)).unwrap();
             sim.run_for(US, &mut NullObserver).unwrap();
         }
         assert_eq!(typed, b"HI", "upper case");
         assert_eq!(sim.value(strobe).to_u64(), Some(0), "all taken");
+    }
+
+    /// A key typed while the keyboard is read waits for the read to end: a
+    /// read that began without it does not take it.
+    #[test]
+    fn a_key_typed_during_a_read_waits_for_the_next() {
+        let mut c = Circuit::new("kb");
+        let (data, strobe, ack) =
+            (c.add_net("data", 8).unwrap(), c.add_net("strobe", 1).unwrap(), c.add_net("ack", 1).unwrap());
+        c.add_part(
+            "kb",
+            Box::new(Keyboard::new(false, false)),
+            &[("data", data), ("strobe", strobe), ("ack", ack)],
+        )
+        .unwrap();
+        c.add_part("ack_in", Box::new(Input::new(Value::from_u64(1, 1))), &[("out", ack)]).unwrap();
+        let mut sim = Simulator::new(c);
+        let (kb, ack_in) = (sim.part("kb").unwrap(), sim.part("ack_in").unwrap());
+        sim.run_for(US, &mut NullObserver).unwrap();
+        // A read begins; a key is typed in the middle of it.
+        sim.set_input(ack_in, Value::from_u64(1, 0)).unwrap();
+        sim.run_for(US, &mut NullObserver).unwrap();
+        sim.component_mut(kb).unwrap().downcast_mut::<Keyboard>().unwrap().press(b'k');
+        sim.wake(kb);
+        sim.run_for(US, &mut NullObserver).unwrap();
+        assert_eq!(sim.value(strobe).to_u64(), Some(0), "not during the read");
+        // The read ends: the key shows, still waiting.
+        sim.set_input(ack_in, Value::from_u64(1, 1)).unwrap();
+        sim.run_for(US, &mut NullObserver).unwrap();
+        assert_eq!(sim.value(strobe).to_u64(), Some(1));
+        assert_eq!(sim.value(data).to_u64(), Some(u64::from(b'k')));
+        // The next read takes it.
+        sim.set_input(ack_in, Value::from_u64(1, 0)).unwrap();
+        sim.run_for(US, &mut NullObserver).unwrap();
+        sim.set_input(ack_in, Value::from_u64(1, 1)).unwrap();
+        sim.run_for(US, &mut NullObserver).unwrap();
+        assert_eq!(sim.value(strobe).to_u64(), Some(0), "taken");
     }
 }
