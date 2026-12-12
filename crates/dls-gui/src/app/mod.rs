@@ -16,6 +16,8 @@ mod serial;
 mod session;
 mod testing;
 mod waves_panel;
+#[cfg(target_arch = "wasm32")]
+mod web_save;
 
 pub use session::Tool;
 
@@ -87,6 +89,13 @@ pub struct EditorApp {
     /// The modules of the plugins loaded, to load when the editor next
     /// starts (desktop only: see [`plugins`]).
     plugins: Vec<PathBuf>,
+    /// File > Save in the browser.
+    #[cfg(target_arch = "wasm32")]
+    save_dialog: web_save::SaveDialog,
+    /// The name the circuit was opened or last saved under, in the
+    /// browser, to save it under again.
+    #[cfg(target_arch = "wasm32")]
+    download_name: Option<String>,
 }
 
 /// Preferences kept between sessions.
@@ -155,6 +164,10 @@ impl EditorApp {
             picture: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            save_dialog: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            download_name: None,
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
@@ -205,6 +218,10 @@ impl EditorApp {
             picture: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
+            #[cfg(target_arch = "wasm32")]
+            save_dialog: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            download_name: None,
         }
     }
 
@@ -290,7 +307,13 @@ impl EditorApp {
     /// not on disk, as in the browser.
     pub fn open_text(&mut self, name: &str, text: &str) {
         match CircuitFile::from_ron(text) {
-            Ok(file) => self.opened(file, None, name),
+            Ok(file) => {
+                self.opened(file, None, name);
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.download_name = Some(name.to_string());
+                }
+            }
             Err(e) => self.set_error(format!("Could not open {name}: {e}")),
         }
     }
@@ -302,6 +325,10 @@ impl EditorApp {
         self.session = session::Session::default();
         self.edit = edit::EditState::default();
         self.path = path;
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.download_name = None;
+        }
         self.fit_pending = true;
         self.panel = false;
         self.other_view = None;
@@ -347,11 +374,11 @@ impl EditorApp {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn save(&mut self) -> bool {
         match self.path.clone() {
-            // A browser has no disk to save to.
-            Some(p) if cfg!(not(target_arch = "wasm32")) => self.save_to(&p),
-            _ => self.save_as(),
+            Some(p) => self.save_to(&p),
+            None => self.save_as(),
         }
     }
 
@@ -360,23 +387,6 @@ impl EditorApp {
         match pick_save_path(&self.doc.file().name) {
             Some(p) => self.save_to(&p),
             None => false,
-        }
-    }
-
-    /// In the browser, the circuit saves as a download.
-    #[cfg(target_arch = "wasm32")]
-    fn save_as(&mut self) -> bool {
-        let name = format!("{}.ron", self.doc.file().name);
-        match browser_files::save(&name, self.doc.file().to_ron().as_bytes(), "text/plain") {
-            Ok(()) => {
-                self.doc.mark_saved();
-                self.set_status(format!("Saved {name} as a download"));
-                true
-            }
-            Err(e) => {
-                self.set_error(e);
-                false
-            }
         }
     }
 
@@ -396,6 +406,10 @@ impl EditorApp {
                 self.session = session::Session::default();
                 self.edit = edit::EditState::default();
                 self.path = None;
+                #[cfg(target_arch = "wasm32")]
+                {
+                    self.download_name = None;
+                }
                 self.view = View::default();
                 self.set_status("New circuit");
             }
@@ -448,10 +462,16 @@ impl EditorApp {
         if open {
             self.request(Pending::Open(None));
         }
+        #[cfg(not(target_arch = "wasm32"))]
         if save_as {
             self.save_as();
         } else if save {
             self.save();
+        }
+        // In the browser both ask for a name (see [`web_save`]).
+        #[cfg(target_arch = "wasm32")]
+        if save || save_as {
+            self.ask_save(None);
         }
     }
 
@@ -471,20 +491,33 @@ impl EditorApp {
                     self.request(Pending::Open(None));
                 }
                 self.examples_menu(ui);
-                if ui
-                    .add(egui::Button::new("Save").shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE)))
-                    .clicked()
+                #[cfg(not(target_arch = "wasm32"))]
                 {
-                    self.save();
+                    if ui
+                        .add(
+                            egui::Button::new("Save").shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE)),
+                        )
+                        .clicked()
+                    {
+                        self.save();
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new("Save As...")
+                                .shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE_AS)),
+                        )
+                        .clicked()
+                    {
+                        self.save_as();
+                    }
                 }
+                #[cfg(target_arch = "wasm32")]
                 if ui
-                    .add(
-                        egui::Button::new("Save As...")
-                            .shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE_AS)),
-                    )
+                    .add(egui::Button::new("Save...").shortcut_text(ui.ctx().format_shortcut(&SHORTCUT_SAVE)))
+                    .on_hover_text("As a download, under a name you give")
                     .clicked()
                 {
-                    self.save_as();
+                    self.ask_save(None);
                 }
                 ui.separator();
                 if ui
@@ -699,9 +732,12 @@ impl EditorApp {
         match choice {
             Some(1) => {
                 self.pending = None;
+                #[cfg(not(target_arch = "wasm32"))]
                 if self.save() {
                     self.perform(action);
                 }
+                #[cfg(target_arch = "wasm32")]
+                self.ask_save(Some(action));
             }
             Some(2) => {
                 self.pending = None;
@@ -782,6 +818,8 @@ impl EditorApp {
         self.control_windows(&ctx);
         self.picture_window(&ctx);
         self.confirm_dialog(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        self.save_dialog(&ctx);
         self.update_title(&ctx);
     }
 }
