@@ -51,6 +51,17 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
     }
+    // Heaviest lines and labels.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("half_adder.ron"));
+    shoot("heaviest", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("View").click();
+        h.run();
+        h.get_by_label("Heaviest").click();
+        h.run();
+        h.key_press(eframe::egui::Key::Escape);
+    });
     // A wire drawn by hand, selected: its corners to drag, its properties.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("drawn_wires.ron"));

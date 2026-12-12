@@ -75,6 +75,7 @@ impl EditorApp {
             part_face: &|name| if values { session.part_face(name) } else { None },
             panel: self.panel,
             grid: false,
+            weight: self.weight,
         };
         let shapes = export::shapes(size, |painter| scene.draw(painter));
         let svg = export::svg(&shapes, size);

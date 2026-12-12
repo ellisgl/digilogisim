@@ -81,6 +81,8 @@ pub struct EditorApp {
     other_view: Option<View>,
     /// File > Export picture.
     picture: picture::PictureDialog,
+    /// Lines and labels on the canvas, heavier than usual by this much.
+    weight: f32,
 }
 
 /// Preferences kept between sessions.
@@ -92,15 +94,25 @@ pub struct Settings {
     pub ui_scale: f32,
     /// Simulated picoseconds per real second.
     pub speed: u64,
+    /// Lines and labels on the canvas, heavier than usual by this much.
+    pub canvas_weight: f32,
 }
 
 impl Default for Settings {
     fn default() -> Settings {
-        Settings { theme: ThemeChoice::default(), ui_scale: 1.0, speed: 10 * dls_core::US }
+        Settings {
+            theme: ThemeChoice::default(),
+            ui_scale: 1.0,
+            speed: 10 * dls_core::US,
+            canvas_weight: 1.0,
+        }
     }
 }
 
 const SETTINGS_KEY: &str = "settings";
+
+/// Weights offered for the canvas's lines and labels.
+const WEIGHTS: [(f32, &str); 3] = [(1.0, "Normal"), (1.5, "Heavier"), (2.0, "Heaviest")];
 pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.75..=3.0;
 
 impl EditorApp {
@@ -134,11 +146,13 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            weight: 1.0,
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
         app.theme = settings.theme;
         app.session.speed = settings.speed;
+        app.weight = settings.canvas_weight.clamp(1.0, 3.0);
         app.theme.apply(&cc.egui_ctx);
         cc.egui_ctx.set_zoom_factor(settings.ui_scale.clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end()));
         if let Some(path) = open {
@@ -178,6 +192,7 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            weight: 1.0,
         }
     }
 
@@ -523,6 +538,17 @@ impl EditorApp {
                     }
                 }
                 ui.separator();
+                ui.label("Schematic lines and labels");
+                for (weight, name) in WEIGHTS {
+                    if ui
+                        .radio(self.weight == weight, name)
+                        .on_hover_text("Thicker lines and larger labels on the schematic, at any zoom")
+                        .clicked()
+                    {
+                        self.weight = weight;
+                    }
+                }
+                ui.separator();
                 ui.label("Text and icon size");
                 let ctx = ui.ctx().clone();
                 let mut scale = ctx.zoom_factor();
@@ -631,6 +657,7 @@ impl EditorApp {
             part_face: &|name| self.session.part_face(name),
             panel: self.panel,
             grid: true,
+            weight: self.weight,
         };
         scene.draw(&painter);
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
@@ -811,7 +838,12 @@ impl EditorApp {
 
     /// The current preferences, for saving.
     pub fn settings(&self, ctx: &egui::Context) -> Settings {
-        Settings { theme: self.theme, ui_scale: ctx.zoom_factor(), speed: self.session.speed }
+        Settings {
+            theme: self.theme,
+            ui_scale: ctx.zoom_factor(),
+            speed: self.session.speed,
+            canvas_weight: self.weight,
+        }
     }
 }
 

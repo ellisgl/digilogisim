@@ -168,6 +168,9 @@ pub struct Scene<'a> {
     pub panel: bool,
     /// Draw the grid's dots (not on a printed picture).
     pub grid: bool,
+    /// How much heavier than usual lines and labels are, at any zoom:
+    /// 1 as usual.
+    pub weight: f32,
 }
 
 /// What a display part shows right now.
@@ -235,7 +238,7 @@ impl Scene<'_> {
     }
 
     fn line_width(&self, base: f32) -> f32 {
-        (base * self.palette.line_scale * (self.view.scale / 12.0).clamp(0.6, 2.5)).max(1.0)
+        (base * self.weight * self.palette.line_scale * (self.view.scale / 12.0).clamp(0.6, 2.5)).max(1.0)
     }
 
     pub fn draw(&self, painter: &egui::Painter) {
@@ -316,7 +319,7 @@ impl Scene<'_> {
                     placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
                     (placed.pos.y + placed.symbol.size.y) as f32 + 0.3,
                 );
-                self.label(painter, at, caption, Align2::CENTER_TOP, 0.75, text);
+                self.caption(painter, at, caption, Align2::CENTER_TOP, 0.75, text);
             }
         }
     }
@@ -399,7 +402,7 @@ impl Scene<'_> {
             let a = self.view.grid_to_screen(self.canvas, branch.points[0]);
             let b = self.view.grid_to_screen(self.canvas, branch.points[1]);
             let at = a + (b - a) * 0.5 + vec2(0.0, -self.px(0.6));
-            self.label(painter, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
+            self.caption(painter, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
         }
     }
 
@@ -413,6 +416,21 @@ impl Scene<'_> {
         color: Color32,
     ) {
         let size = self.px(size_units).clamp(7.0, 40.0);
+        painter.text(at, align, text, FontId::proportional(size), color);
+    }
+
+    /// Text outside the parts (their names, bus values), as heavy as
+    /// [`Scene::weight`] asks; text inside a part keeps to its size.
+    fn caption(
+        &self,
+        painter: &egui::Painter,
+        at: Pos2,
+        text: &str,
+        align: Align2,
+        size_units: f32,
+        color: Color32,
+    ) {
+        let size = (self.px(size_units) * self.weight).clamp(7.0 * self.weight, 40.0 * self.weight);
         painter.text(at, align, text, FontId::proportional(size), color);
     }
 
@@ -482,7 +500,7 @@ impl Scene<'_> {
                     _ => (x + w / 2.0, y - 0.2, Align2::CENTER_BOTTOM),
                 };
                 let at = self.view.to_screen(self.canvas, gx, gy);
-                self.label(painter, at, name, align, 0.7, p.text.gamma_multiply(0.7));
+                self.caption(painter, at, name, align, 0.7, p.text.gamma_multiply(0.7));
             }
         }
     }

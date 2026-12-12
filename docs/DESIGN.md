@@ -367,7 +367,7 @@ The 555 only schedules events at its output edges, so it costs very little to si
 Accessibility is a requirement from M1 onward, not a later polish task:
 
 * **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor, Ctrl + / Ctrl -), remembered between sessions. *(M1)*
-* **Separate canvas scaling**: part symbols, pin labels, and wire thickness can be made larger independently of canvas zoom.
+* **Separate canvas scaling**: View > Schematic lines and labels makes wires, outlines and the names around parts heavier (1.5 or 2 times) at any zoom, remembered between sessions; text inside a part keeps to the part. Exported pictures use it too. *(M6)*
 * **High-contrast themes** for both light and dark modes, beside the standard themes. A test checks every theme's colors against WCAG contrast ratios. *(M1)*
 * **Color is never the only signal**: wire states also differ by line style, for example solid for 0 / 1, dashed for `Z`, and hatched or marked for `X`, with optional value labels on buses. The default palette is colorblind-safe.
 * **Keyboard-only editing**: place, wire, select, and run without a mouse. / finds a part and Enter places it; ] and [ select part by part, arrow keys move it; in Properties, each pin has a field that connects it to `part.pin` or to a net by name, and a Disconnect button. Keys cannot be rebound yet.

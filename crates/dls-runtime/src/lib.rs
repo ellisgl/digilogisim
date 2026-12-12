@@ -302,6 +302,7 @@ impl Panel {
             part_face: &|name| self.faces.get(name).cloned(),
             panel: true,
             grid: false,
+            weight: 1.0,
         };
         scene.draw(painter);
     }

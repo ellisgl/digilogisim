@@ -452,6 +452,17 @@ fn a_circuit_is_built_and_wired_from_the_keyboard() {
     assert!(h.query_by_label_contains("No pin or net named").is_some());
 }
 
+#[test]
+fn schematic_lines_and_labels_can_be_heavier() {
+    let mut h = harness();
+    assert_eq!(h.state().settings(&h.ctx).canvas_weight, 1.0);
+    h.get_by_label("View").click();
+    h.run();
+    h.get_by_label("Heaviest").click();
+    h.run();
+    assert_eq!(h.state().settings(&h.ctx).canvas_weight, 2.0, "kept between sessions");
+}
+
 /// Types into a labelled property field and presses Enter.
 fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
     h.get_by_label(label).focus();
