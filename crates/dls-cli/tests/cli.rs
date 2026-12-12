@@ -122,13 +122,19 @@ fn test_fails_on_a_wrong_value() {
 
 #[test]
 fn compile_writes_a_crate() {
-    let dir = std::env::temp_dir().join(format!("dls-cli-compile-{}", std::process::id()));
-    let out = dls(&["compile", "examples/counter.ron", "--out", dir.to_str().unwrap()]);
-    let (stdout, stderr) = text(&out);
-    assert!(out.status.success(), "{stderr}");
-    assert!(stdout.contains("written to"), "{stdout}");
-    for file in ["Cargo.toml", "Cargo.lock", "src/main.rs", "src/gates.rs"] {
-        assert!(dir.join(file).is_file(), "{file} written");
+    for (i, (mode, code)) in
+        [(None, "src/code.rs"), (Some("--four-state"), "src/gates.rs")].into_iter().enumerate()
+    {
+        let dir = std::env::temp_dir().join(format!("dls-cli-compile-{}-{i}", std::process::id()));
+        let mut args = vec!["compile", "examples/counter.ron", "--out", dir.to_str().unwrap()];
+        args.extend(mode);
+        let out = dls(&args);
+        let (stdout, stderr) = text(&out);
+        assert!(out.status.success(), "{stderr}");
+        assert!(stdout.contains("written to"), "{stdout}");
+        for file in ["Cargo.toml", "Cargo.lock", "src/main.rs", code] {
+            assert!(dir.join(file).is_file(), "{mode:?}: {file} written");
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
-    std::fs::remove_dir_all(&dir).ok();
 }
