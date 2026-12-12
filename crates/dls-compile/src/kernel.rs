@@ -1171,6 +1171,11 @@ impl<C: Code> Kernel<C> {
         self.net_index.get(name).copied()
     }
 
+    /// How many bits net `n` has.
+    pub fn net_width(&self, n: u32) -> u32 {
+        self.masks[n as usize].count_ones()
+    }
+
     /// The value of net `n`.
     pub fn value(&self, n: u32) -> u64 {
         self.code.values()[n as usize]

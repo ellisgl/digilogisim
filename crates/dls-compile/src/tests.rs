@@ -314,6 +314,7 @@ fn the_kernel_finds_parts_by_type() {
     let screen = k.component("screen").and_then(|c| c.as_any());
     assert!(screen.is_some_and(|s| s.is::<dls_parts::io::TextScreen>()));
     assert!(k.component("clock").is_none());
+    assert_eq!(k.net("data").map(|n| k.net_width(n)), Some(8));
 }
 
 /// Every net of a kernel, and how many parts it has computed.
