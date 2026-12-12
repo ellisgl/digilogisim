@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{NetId, Observer, Simulator, Time, Value};
+use dls_core::{NetId, Observer, PartId, Simulator, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
@@ -27,7 +27,7 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
 ];
 
 /// How far settling may run ahead (for circuits that never go quiet).
-const SETTLE_LIMIT: Time = dls_core::US;
+pub(super) const SETTLE_LIMIT: Time = dls_core::US;
 
 /// How far Step clock may run looking for an edge.
 const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
@@ -257,6 +257,7 @@ impl Session {
 
     fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
         let Some(sim) = &mut self.sim else { return Ok(()) };
+        self.history.branch(sim.now());
         let span = (self.speed as f64 * (dt as f64).clamp(0.0, MAX_BEHIND)).round() as Time;
         // Catch up on time owed by slow frames, but never by more than
         // MAX_BEHIND seconds' worth: past that, the run falls behind the
@@ -319,24 +320,33 @@ impl Session {
         }
     }
 
-    /// Goes back (or forward) to snapshot `i` of the history, paused.
-    /// Returns its time.
-    pub fn go_to(&mut self, i: usize) -> Option<Time> {
-        let sim = self.sim.as_mut()?;
-        let point = self.history.points().get(i)?;
-        sim.restore(point.snapshot());
-        self.inputs.clone_from(&point.inputs);
+    /// Goes back (or forward) to `time`, paused. Returns the time reached:
+    /// no later than the latest reached before going back.
+    pub fn go_to(&mut self, time: Time) -> Result<Time, String> {
+        let Some(sim) = self.sim.as_mut() else { return Ok(0) };
         self.held = None;
         self.running = false;
-        self.waves.rewind(point.time());
-        Some(point.time())
+        if let Some(restored) = self.history.start(sim, time, &mut self.inputs) {
+            self.waves.rewind(restored);
+        }
+        let mut rec = Recorder { waves: &mut self.waves, breaks: None };
+        self.history.replay(sim, time, &mut self.inputs, &mut rec).map_err(|e| e.to_string())?;
+        Ok(sim.now())
     }
 
-    /// The snapshot of the history the simulation is at, or the newest
-    /// before it.
-    pub fn history_position(&self) -> Option<usize> {
-        let now = self.now()?;
-        self.history.points().iter().rposition(|p| p.time() <= now)
+    /// Changes a device part (a keyboard, the mouse, a serial port) as the
+    /// user did, then wakes it; kept to do again when going back.
+    pub fn operate<T: 'static>(&mut self, part: PartId, change: impl Fn(&mut T) + 'static) {
+        let Some(sim) = &mut self.sim else { return };
+        let change = move |c: &mut dyn std::any::Any| {
+            if let Some(c) = c.downcast_mut::<T>() {
+                change(c);
+            }
+        };
+        let action = super::rewind::Action::Device { part, change: Box::new(change) };
+        // Done here exactly as it will be when replayed.
+        let _ = action.apply(sim, &mut dls_core::NullObserver);
+        self.history.push(sim.now(), action);
     }
 
     /// Runs for `time` of simulated time, however long that takes.
@@ -368,18 +378,18 @@ impl Session {
     pub fn set_input(&mut self, name: &str, value: Value) -> Result<(), String> {
         self.inputs.insert(name.to_string(), value.clone());
         let Some(sim) = &mut self.sim else { return Ok(()) };
-        let Some(id) = sim.part(name) else { return Ok(()) };
-        sim.set_input(id, value).map_err(|e| e.to_string())?;
+        let Some(part) = sim.part(name) else { return Ok(()) };
+        // While running, the next frame carries the change through.
+        let settled = !self.running;
+        let action = super::rewind::Action::Input { part, name: name.to_string(), value, settled };
+        let time = sim.now();
         let mut rec = Recorder { waves: &mut self.waves, breaks: None };
-        if self.running {
-            // The next frame carries the change through.
-            let now = sim.now();
-            sim.run_until(now, &mut rec).map_err(|e| e.to_string())
-        } else {
-            sim.settle(SETTLE_LIMIT, &mut rec).map_err(|e| e.to_string())?;
+        action.apply(sim, &mut rec).map_err(|e| e.to_string())?;
+        self.history.push(time, action);
+        if settled {
             self.remember();
-            Ok(())
         }
+        Ok(())
     }
 
     /// Starts showing a net in the waveform panel.
@@ -573,8 +583,16 @@ impl EditorApp {
             self.set_status("Nothing earlier to go back to");
             return;
         };
-        if let Some(t) = self.session.go_to(i) {
-            self.set_status(format!("Back at {}", dls_core::format_time(t)));
+        let time = self.session.history.points()[i].time();
+        self.go_to(time, "Back at");
+    }
+
+    /// Goes back or forward to `time`, saying where it got to after
+    /// `label`.
+    fn go_to(&mut self, time: Time, label: &str) {
+        match self.session.go_to(time) {
+            Ok(t) => self.set_status(format!("{label} {}", dls_core::format_time(t))),
+            Err(e) => self.set_error(format!("Simulation stopped: {e}")),
         }
     }
 
@@ -713,14 +731,20 @@ impl EditorApp {
         if back.clicked() {
             self.back_simulation();
         }
-        let times: Vec<Time> = self.session.history.points().iter().map(|p| p.time()).collect();
-        if times.len() < 2 {
+        let Some(now) = self.session.now() else { return };
+        let (start, end) =
+            (self.session.history.points().first().map_or(now, |p| p.time()), self.session.history.end(now));
+        if start >= end {
             return;
         }
-        let Some(mut i) = self.session.history_position() else { return };
-        let slider = egui::Slider::new(&mut i, 0..=times.len() - 1)
+        // In hundredths of the run, for the arrow keys and the pointer.
+        let span = (end - start) as f64;
+        let at = |step: u32| start + (span * f64::from(step) / 100.0).round() as Time;
+        let mut step = ((now - start) as f64 / span * 100.0).round() as u32;
+        let shown = step;
+        let slider = egui::Slider::new(&mut step, 0..=100)
             .show_value(false)
-            .custom_formatter(|v, _| dls_core::format_time(times[v as usize]));
+            .custom_formatter(|v, _| dls_core::format_time(at(v as u32)));
         let changed = ui
             .scope(|ui| {
                 ui.spacing_mut().slider_width = 90.0;
@@ -728,14 +752,13 @@ impl EditorApp {
             })
             .inner
             .on_hover_text(format!(
-                "Go back or forward through the run: {} moments, {} to {}",
-                times.len(),
-                dls_core::format_time(times[0]),
-                dls_core::format_time(times[times.len() - 1])
+                "Go back or forward through the run, {} to {}",
+                dls_core::format_time(start),
+                dls_core::format_time(end)
             ))
             .changed();
-        if changed && let Some(t) = self.session.go_to(i) {
-            self.set_status(format!("At {}", dls_core::format_time(t)));
+        if changed && step != shown {
+            self.go_to(at(step), "At");
         }
     }
 
@@ -874,6 +897,70 @@ mod tests {
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron"))
                 .unwrap();
         CircuitFile::from_ron(&text).unwrap()
+    }
+
+    /// Each frame's view of the circuit: the time, the sum of the switch
+    /// settings and the last key typed.
+    fn look(s: &Session) -> (Time, Option<Value>, Option<Value>) {
+        (s.now().unwrap(), s.net_value("acc").cloned(), s.net_value("key").cloned())
+    }
+
+    #[test]
+    fn going_back_lands_between_snapshots_doing_again_what_was_done() {
+        use dls_parts::io::Keyboard;
+        // Adds the switch to `acc` each clock; latches each key typed.
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 1, name: "c", nets: { "clk": 1, "acc": 8, "next": 8, "sw": 8,
+                "data": 8, "strobe": 1, "key": 8 }, parts: {
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "sw": (kind: Input(width: 8), pins: { "out": "sw" }),
+                "add": (kind: Adder(width: 8), pins: { "a": "acc", "b": "sw", "sum": "next" }),
+                "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "acc" }),
+                "keyboard": (kind: Chip(name: "keyboard", params: {}),
+                    pins: { "data": "data", "strobe": "strobe", "ack": "clk" }),
+                "latch": (kind: Register(width: 8, initial: "0"), pins: { "d": "data", "clk": "strobe", "q": "key" }),
+            })"#,
+        )
+        .unwrap();
+        let mut s = Session::default();
+        s.sync(&file, 1);
+        let kb = s.sim().unwrap().part("keyboard").unwrap();
+        s.speed = dls_core::MS;
+        s.running = true;
+        let mut seen = Vec::new();
+        for frame in 0..40u8 {
+            if frame % 7 == 3 {
+                s.set_input("sw", Value::from_u64(8, frame.into())).unwrap();
+            }
+            if frame % 5 == 1 {
+                s.operate(kb, move |k: &mut Keyboard| {
+                    k.press(b'a' + frame);
+                });
+            }
+            // 1.3 us a frame: inputs between clock edges.
+            s.advance(0.0013).unwrap();
+            seen.push(look(&s));
+        }
+        assert_eq!(s.history.points().len(), 1, "no snapshot but the start: replay does it all");
+        assert_ne!(seen[12].1, seen[30].1);
+        assert_ne!(seen[12].2, seen[30].2);
+        for i in [20, 5, 33, 0, 39, 12, 13] {
+            assert_eq!(s.go_to(seen[i].0), Ok(seen[i].0));
+            assert_eq!(look(&s), seen[i], "frame {i}");
+        }
+        assert_ne!(s.history.end(1), 1, "in the past");
+        s.go_to(seen[39].0).unwrap();
+        assert_eq!(s.history.end(1), 1, "back at the present");
+
+        // Something new from the past starts a new history.
+        s.go_to(seen[10].0).unwrap();
+        s.set_input("sw", Value::from_u64(8, 99)).unwrap();
+        let now = s.now().unwrap();
+        assert_eq!(s.go_to(seen[30].0), Ok(now), "the old future is gone");
+        s.go_to(seen[9].0).unwrap();
+        assert_eq!(look(&s), seen[9]);
+        s.go_to(now).unwrap();
+        assert_eq!(s.part_value(&file, "sw"), Some(Value::from_u64(8, 99)));
     }
 
     #[test]

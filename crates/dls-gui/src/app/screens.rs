@@ -136,14 +136,14 @@ impl EditorApp {
 
     /// Sends typed keys to every keyboard in the circuit.
     fn type_keys(&mut self, typed: &[u8]) {
-        let Some(sim) = self.session.sim_mut() else { return };
+        let Some(sim) = self.session.sim() else { return };
         for id in sim.parts_of_type("keyboard") {
-            if let Some(kb) = sim.component_mut(id).and_then(|c| c.downcast_mut::<Keyboard>()) {
-                for &code in typed {
+            let typed = typed.to_vec();
+            self.session.operate(id, move |kb: &mut Keyboard| {
+                for &code in &typed {
                     kb.press(code);
                 }
-                sim.wake(id);
-            }
+            });
         }
     }
 

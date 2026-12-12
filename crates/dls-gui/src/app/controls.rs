@@ -149,14 +149,12 @@ impl EditorApp {
             }
             let changed = self.controls.buttons.get(&name) != Some(&buttons);
             let steps = (moved.0.round() as i32, moved.1.round() as i32);
-            if (steps != (0, 0) || changed)
-                && let Some(sim) = self.session.sim_mut()
-                && let Some(mouse) = sim.component_mut(id).and_then(|c| c.downcast_mut::<Mouse>())
-            {
-                mouse.moved(steps.0, steps.1);
-                mouse.buttons(buttons);
+            if steps != (0, 0) || changed {
+                self.session.operate(id, move |mouse: &mut Mouse| {
+                    mouse.moved(steps.0, steps.1);
+                    mouse.buttons(buttons);
+                });
                 self.controls.buttons.insert(name.clone(), buttons);
-                sim.wake(id);
             }
         }
         for (name, id) in sticks {
@@ -247,13 +245,9 @@ impl EditorApp {
             if !open {
                 self.controls.closed.insert(name.clone());
             }
-            if self.controls.pads.get(&name) != Some(&state)
-                && let Some(sim) = self.session.sim_mut()
-                && let Some(stick) = sim.component_mut(id).and_then(|c| c.downcast_mut::<Joystick>())
-            {
-                stick.set(state);
+            if self.controls.pads.get(&name) != Some(&state) {
+                self.session.operate(id, move |stick: &mut Joystick| stick.set(state));
                 self.controls.pads.insert(name.clone(), state);
-                sim.wake(id);
             }
         }
     }

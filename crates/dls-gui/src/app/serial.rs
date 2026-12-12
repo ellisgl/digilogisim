@@ -315,8 +315,7 @@ impl EditorApp {
                 term.open = open;
             }
             if !to_circuit.is_empty() {
-                port.send(&to_circuit);
-                sim.wake(id);
+                self.session.operate(id, move |port: &mut SerialPort| port.send(&to_circuit));
             }
         }
     }

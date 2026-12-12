@@ -187,17 +187,17 @@ impl EditorApp {
                 piano.held.clear();
             }
             let after = piano.held.clone();
-            if before != after
-                && let Some(sim) = self.session.sim_mut()
-                && let Some(source) = sim.component_mut(id).and_then(|c| c.downcast_mut::<MidiIn>())
-            {
-                for &n in before.difference(&after) {
-                    source.note_off(n);
-                }
-                for &n in after.difference(&before) {
-                    source.note_on(n, 100);
-                }
-                sim.wake(id);
+            if before != after {
+                let off: Vec<_> = before.difference(&after).copied().collect();
+                let on: Vec<_> = after.difference(&before).copied().collect();
+                self.session.operate(id, move |source: &mut MidiIn| {
+                    for &n in &off {
+                        source.note_off(n);
+                    }
+                    for &n in &on {
+                        source.note_on(n, 100);
+                    }
+                });
             }
         }
         let Some(sim) = self.session.sim() else { return };

@@ -580,12 +580,18 @@ fn back_goes_to_earlier_moments_and_the_slider_forward_again() {
     h.run();
     assert_eq!(count(&h), Some(3));
 
-    // Forward again along the history, with the slider's arrow keys.
+    // Forward again along the run, a hundredth at a time with the
+    // slider's arrow keys, landing between the snapshots on the way.
     h.get_by_role(eframe::egui::accesskit::Role::Slider).focus();
     h.run();
-    h.key_press(Key::ArrowRight);
-    h.run();
+    let mut presses = 0;
+    while count(&h) == Some(3) && presses < 100 {
+        h.key_press(Key::ArrowRight);
+        h.run();
+        presses += 1;
+    }
     assert_eq!(count(&h), Some(4), "forward to a later moment");
+    assert!(presses > 1, "moments between the snapshots, {presses} presses");
 
     // Stepping from there starts a new history: the later moment is gone.
     h.key_press(Key::Escape);

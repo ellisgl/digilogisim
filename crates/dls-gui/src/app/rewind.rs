@@ -6,13 +6,20 @@
 //! one is dropped, oldest first, and the spacing doubles, so the history
 //! always reaches back to the start, finer near the present.
 //!
-//! Going back restores a snapshot; the later ones stay, to go forward to
-//! again, until the circuit runs or steps from there and starts a new
-//! history.
+//! Everything done to the circuit from outside (switches flipped, keys
+//! typed, the mouse moved) is kept too, with its time, so any moment can
+//! be reached, not only the snapshots: the newest snapshot before it is
+//! restored and the circuit run on from there, doing the same things at
+//! the same times again.
+//!
+//! Going back leaves the later moments in place, to go forward to again,
+//! until the circuit runs, steps or is changed from there, which starts a
+//! new history.
 
+use std::any::Any;
 use std::collections::BTreeMap;
 
-use dls_core::{Simulator, Snapshot, Time, Value};
+use dls_core::{Observer, PartId, SimError, Simulator, Snapshot, Time, Value};
 use web_time::{Duration, Instant};
 
 /// Snapshots kept.
@@ -26,6 +33,8 @@ pub(super) struct Point {
     snapshot: Snapshot,
     /// The switch and button settings then.
     pub inputs: BTreeMap<String, Value>,
+    /// How many [`Event`]s came before it.
+    pub done: usize,
 }
 
 impl Point {
@@ -38,8 +47,60 @@ impl Point {
     }
 }
 
+/// Something done to the circuit from outside, to do again on the way to
+/// a moment between snapshots.
+pub(super) struct Event {
+    pub time: Time,
+    pub action: Action,
+}
+
+pub(super) enum Action {
+    /// A switch or button set. `settled`: it was set while paused, and the
+    /// circuit settled after it; while running it only took effect.
+    Input { part: PartId, name: String, value: Value, settled: bool },
+    /// A device part changed (a key typed, the mouse moved, ...), then woken.
+    Device { part: PartId, change: Change },
+}
+
+/// A change made to a device part, given as `dyn Any` to downcast.
+pub(super) type Change = Box<dyn Fn(&mut dyn Any)>;
+
+impl Action {
+    /// Does it to `sim`, now.
+    pub fn apply<O: Observer + ?Sized>(&self, sim: &mut Simulator, obs: &mut O) -> Result<(), SimError> {
+        match self {
+            Action::Input { part, value, settled, .. } => {
+                sim.set_input(*part, value.clone())?;
+                if *settled {
+                    sim.settle(super::session::SETTLE_LIMIT, obs).map(|_| ())
+                } else {
+                    sim.run_until(sim.now(), obs)
+                }
+            }
+            Action::Device { part, change } => {
+                if let Some(c) = sim.component_mut(*part) {
+                    change(c);
+                }
+                sim.wake(*part);
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Where the simulation is, after going back.
+struct Past {
+    /// How many events it has had.
+    done: usize,
+    /// The latest time reached before going back.
+    end: Time,
+}
+
 pub(super) struct History {
     points: Vec<Point>,
+    events: Vec<Event>,
+    /// Set after going back.
+    past: Option<Past>,
     spacing: Duration,
     /// When the last snapshot was taken while running.
     last: Option<Instant>,
@@ -49,7 +110,14 @@ pub(super) struct History {
 
 impl Default for History {
     fn default() -> History {
-        History { points: Vec::new(), spacing: FIRST_SPACING, last: None, unavailable: None }
+        History {
+            points: Vec::new(),
+            events: Vec::new(),
+            past: None,
+            spacing: FIRST_SPACING,
+            last: None,
+            unavailable: None,
+        }
     }
 }
 
@@ -63,12 +131,12 @@ impl History {
         &self.points
     }
 
-    /// Takes a snapshot of `sim` now. Snapshots from later times (left by
-    /// going back) are dropped: the simulation has moved on from there.
+    /// Takes a snapshot of `sim` now.
     pub fn record(&mut self, sim: &Simulator, inputs: &BTreeMap<String, Value>) {
         if self.unavailable.is_some() {
             return;
         }
+        self.branch(sim.now());
         let snapshot = match sim.snapshot() {
             Ok(s) => s,
             Err(part) => {
@@ -81,7 +149,7 @@ impl History {
         while self.points.last().is_some_and(|p| p.time() >= now) {
             self.points.pop();
         }
-        self.points.push(Point { snapshot, inputs: inputs.clone() });
+        self.points.push(Point { snapshot, inputs: inputs.clone(), done: self.events.len() });
         if self.points.len() > MAX_POINTS {
             // Keep the first and the newest; drop every other between.
             let newest = self.points.len() - 1;
@@ -106,6 +174,81 @@ impl History {
     /// The newest snapshot from before `time`.
     pub fn before(&self, time: Time) -> Option<usize> {
         self.points.iter().rposition(|p| p.time() < time)
+    }
+
+    /// Keeps `action`, done to the circuit at `time`, to do again.
+    pub fn push(&mut self, time: Time, action: Action) {
+        if self.unavailable.is_some() {
+            return;
+        }
+        self.branch(time);
+        self.events.push(Event { time, action });
+    }
+
+    /// Before the simulation moves on from `now` after going back: drops
+    /// the snapshots and events from later on, which will not happen now.
+    pub fn branch(&mut self, now: Time) {
+        let Some(past) = self.past.take() else { return };
+        self.events.truncate(past.done);
+        while self.points.last().is_some_and(|p| p.time() > now || p.done > past.done) {
+            self.points.pop();
+        }
+    }
+
+    /// The latest time that can be gone to, the simulation being at `now`.
+    pub fn end(&self, now: Time) -> Time {
+        self.past.as_ref().map_or(now, |p| p.end)
+    }
+
+    /// Starts going from `now` to `target`, earlier or later, within the
+    /// history: if it is earlier, goes back to the newest snapshot at or
+    /// before it and sets `inputs` to the switch settings then. Returns the
+    /// snapshot's time. [`History::replay`] goes the rest of the way.
+    pub fn start(
+        &mut self,
+        sim: &mut Simulator,
+        target: Time,
+        inputs: &mut BTreeMap<String, Value>,
+    ) -> Option<Time> {
+        let now = sim.now();
+        let past = self.past.get_or_insert(Past { done: self.events.len(), end: now });
+        if target.min(past.end) >= now {
+            return None;
+        }
+        let point = self.points.iter().rev().find(|p| p.time() <= target)?;
+        sim.restore(point.snapshot());
+        inputs.clone_from(&point.inputs);
+        past.done = point.done;
+        Some(point.time())
+    }
+
+    /// Runs on to `target` (no later than the latest time reached before
+    /// going back), doing again what was done on the way.
+    pub fn replay<O: Observer + ?Sized>(
+        &mut self,
+        sim: &mut Simulator,
+        target: Time,
+        inputs: &mut BTreeMap<String, Value>,
+        obs: &mut O,
+    ) -> Result<(), SimError> {
+        let Some(past) = &mut self.past else { return Ok(()) };
+        let target = target.min(past.end);
+        for event in self.events[past.done..].iter().take_while(|e| e.time <= target) {
+            if sim.now() < event.time {
+                sim.run_until(event.time, obs)?;
+            }
+            event.action.apply(sim, obs)?;
+            if let Action::Input { name, value, .. } = &event.action {
+                inputs.insert(name.clone(), value.clone());
+            }
+            past.done += 1;
+        }
+        sim.run_until(target, obs)?;
+        if past.done == self.events.len() && sim.now() == past.end {
+            // Back at the present.
+            self.past = None;
+        }
+        Ok(())
     }
 }
 
