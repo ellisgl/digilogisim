@@ -137,16 +137,22 @@ The foundation. No GUI.
 
 ## M6: Web build and polish
 
-- [ ] Manual wire routing, which will add 45 degree and curved corners.
+- [ ] Allow for manual wire routing, which will allow for 45 degree and curved corners, instead of just 90 degree ones
 - [x] WASM build of the simulator and editor
 - [x] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
 - [ ] WebSocket bridge for Telnet-to-UART in the browser
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
-- [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
-- [ ] Tag and release as 0.6.0  - but we want to say this is the first beta release...
+- [ ] Tag and release as 0.6.0 - but we want to say this is the first beta release...
+
+## M7: Optimization, suggestions and bug fixes:
+
+- [ ] Fix bugs found from GH issues.
+- [ ] Add suggestions from GH issues.
+- [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
+- [ ] Tag and release as 0.7.0 - "Beta 2"
 
 ## Future versions
 
