@@ -359,7 +359,15 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
         if !status.success() {
             return Err("cargo build failed".into());
         }
-        println!("built: run it with `cargo run --release -- 1s` in {}", args.out.display());
+        if args.four_state {
+            println!("built: run it with `cargo run --release -- 1s` in {}", args.out.display());
+        } else {
+            println!(
+                "built: in {}, `cargo run --release` runs it in a window, `cargo run --release -- 1s` \
+                 times a second of it",
+                args.out.display()
+            );
+        }
     }
     Ok(ExitCode::SUCCESS)
 }

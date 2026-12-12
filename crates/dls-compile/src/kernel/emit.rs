@@ -62,17 +62,20 @@ pub fn emit_program(
     };
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         [dependencies]\n{}{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
          [profile.release]\ncodegen-units = 1\n",
         dep("dls-core"),
         dep("dls-parts"),
         dep("dls-format"),
         dep("dls-compile"),
+        dep("dls-runtime"),
     );
     let main = format!(
         r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump]
-//! runs the circuit for TIME (default 1s) and reports the speed; with
-//! --dump, prints every net at the end, and how many parts were computed.
+//! With no TIME, runs the circuit in a window, in real time. With one, runs
+//! it that long as fast as it can and reports the speed; with --dump (and
+//! a TIME, or 1s), prints every net at the end, and how many parts were
+//! computed.
 
 mod code;
 
@@ -82,15 +85,16 @@ use std::time::Instant;
 use dls_compile::kernel::Kernel;
 
 const CIRCUIT: &str = {circuit:?};
+const TITLE: &str = {title:?};
 
 fn main() {{
-    let mut until = dls_core::SEC;
+    let mut until = None;
     let mut dump = false;
     for arg in std::env::args().skip(1) {{
         if arg == "--dump" {{
             dump = true;
         }} else {{
-            until = dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms");
+            until = Some(dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms"));
         }}
     }}
     let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
@@ -101,6 +105,13 @@ fn main() {{
             eprintln!("{{CIRCUIT}}: {{e}}");
             std::process::exit(2);
         }}
+    }};
+    let Some(until) = until.or(dump.then_some(dls_core::SEC)) else {{
+        if let Err(e) = dls_runtime::run(k, TITLE) {{
+            eprintln!("{{e}}");
+            std::process::exit(1);
+        }}
+        return;
     }};
     let start = Instant::now();
     if let Err(e) = k.run_until(until) {{
