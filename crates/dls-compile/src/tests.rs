@@ -461,6 +461,36 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
     assert!(!files.iter().any(|(_, text)| text.contains("lfsr") || text.contains("library::install")));
 }
 
+/// Generated code calls a part's own code by its type, with code written
+/// for its pins, for a few parts of the type; more, the kernel computes as
+/// it does any part with two-state code.
+#[test]
+fn generated_code_calls_a_few_parts_by_their_type() {
+    let code = |n: usize| {
+        let nets: String = (0..n).map(|i| format!("\"q{i}\": 15, ")).collect();
+        let parts: String = (0..n)
+            .map(|i| {
+                format!(
+                    "\"l{i}\": (kind: Chip(name: \"lfsr\"), pins: {{ \"clk\": \"clk\", \"q\": \"q{i}\" }}), "
+                )
+            })
+            .collect();
+        let text = format!(
+            "Circuit(format_version: 3, name: \"lfsrs\", nets: {{ \"clk\": 1, {nets} }}, parts: {{ \
+             \"clock\": (kind: Clock(frequency: \"1MHz\"), pins: {{ \"out\": \"clk\" }}), {parts} }})"
+        );
+        dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
+        kernel::emit_code(CircuitFile::from_ron(&text).unwrap().netlist().unwrap()).unwrap()
+    };
+    let called = |code: &str| code.matches("run_bits::<lfsr_noise::Lfsr>").count();
+    assert_eq!(called(&code(kernel::CODEGEN_PARTS)), kernel::CODEGEN_PARTS);
+    assert_eq!(called(&code(kernel::CODEGEN_PARTS + 1)), 0);
+    assert_eq!(
+        called(&kernel::emit_code(example("plugins/lfsr-noise/noise.ron").netlist().unwrap()).unwrap()),
+        1
+    );
+}
+
 /// Kernel code generated for another circuit is refused.
 #[test]
 fn kernel_code_for_another_circuit_is_refused() {

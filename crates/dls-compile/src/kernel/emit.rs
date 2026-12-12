@@ -236,6 +236,12 @@ impl<C: Code> Kernel<C> {
                 writeln!(computes, "            {i} => self.p{i}(init, hold),")?;
             }
         }
+        let mut bits = String::new();
+        for (i, p) in self.parts.iter().enumerate() {
+            if let Body::Bits { codegen: Some(_), .. } = p.body {
+                writeln!(bits, "            {i} => self.b{i}(part, out, call),")?;
+            }
+        }
         let mut drives = String::new();
         for d in 0..self.driver_net.len() {
             writeln!(drives, "            {d} => self.d{d}(v, en),")?;
@@ -246,7 +252,8 @@ impl<C: Code> Kernel<C> {
 // circuit. Do not edit; generate it again when the circuit changes.
 #![allow(clippy::all, dead_code, non_snake_case, unreachable_code, unused_imports, unused_mut, unused_parens, unused_variables)]
 
-use dls_compile::kernel::{{Core, DipState, zeroed}};
+use dls_compile::kernel::{{Call, Core, DipState, run_bits, zeroed}};
+use dls_core::{{Component, Time}};
 use dls_parts::dip::bits;
 
 const NETS: usize = {nets};
@@ -321,6 +328,13 @@ impl dls_compile::kernel::Code for Code {{
     fn drive(&mut self, d: u32, v: u64, en: u64) {{
         self.drive_any(d, v, en);
     }}
+
+    #[inline]
+    fn compute_bits(&mut self, p: u32, part: &mut dyn Component, out: &mut [(u64, u64)], call: Call) -> Option<Time> {{
+        match p {{
+{bits}            _ => unreachable!("part {{p}} has no code of its own here"),
+        }}
+    }}
 }}
 
 impl Code {{
@@ -373,6 +387,9 @@ impl Code {{
         for (i, p) in self.parts.iter().enumerate() {
             if Self::generated(&p.body) {
                 self.write_part(o, i)?;
+            }
+            if let Body::Bits { codegen: Some(path), .. } = &p.body {
+                self.write_bits(o, i, path)?;
             }
         }
         for d in 0..self.driver_net.len() {
@@ -554,6 +571,57 @@ impl Code {{
             }
             _ => unreachable!("only generated parts"),
         }
+        writeln!(o, "    }}\n")
+    }
+
+    /// Part `i`'s computation by its own two-state code, as the type
+    /// `path`: the kernel's, with the part's nets and drivers written out.
+    fn write_bits(&self, o: &mut String, i: usize, path: &str) -> std::fmt::Result {
+        let p = &self.parts[i];
+        let pins = p.nets.len();
+        let values: Vec<String> = p.nets.iter().map(|n| format!("self.values[{n}]")).collect();
+        let floating: Vec<String> = p.nets.iter().map(|n| format!("self.floating[{n}]")).collect();
+        writeln!(o, "    /// {path} {}", comment(&p.name))?;
+        writeln!(o, "    #[inline(always)]")?;
+        writeln!(
+            o,
+            "    fn b{i}(&mut self, part: &mut dyn Component, out: &mut [(u64, u64)], call: Call) -> Option<Time> {{"
+        )?;
+        writeln!(o, "        let values: [u64; {pins}] = [{}];", values.join(", "))?;
+        writeln!(o, "        let floating: [u64; {pins}] = [{}];", floating.join(", "))?;
+        writeln!(
+            o,
+            "        let wake = run_bits::<{path}>(part, &values, &floating, out, call, {:?});",
+            p.name
+        )?;
+        // As the kernel: a changed drive is made at once, or at the end of
+        // the step if held; a held drive waits even if unchanged.
+        let direct = !p.sequential && !p.held;
+        if !direct {
+            writeln!(o, "        let from = self.pending.len();")?;
+        }
+        for (k, (&d, &w)) in p.drivers.iter().zip(&p.widths).enumerate() {
+            if d == NONE {
+                continue;
+            }
+            let m = mask(w);
+            writeln!(o, "        let (v, en) = (out[{k}].0 & {m:#x}, out[{k}].1 & {m:#x});")?;
+            if direct {
+                writeln!(
+                    o,
+                    "        if self.driver_value[{d}] != v || self.driver_enable[{d}] != en {{ self.d{d}(v, en); }}"
+                )?;
+            } else {
+                writeln!(
+                    o,
+                    "        if call.hold || self.driver_value[{d}] != v || self.driver_enable[{d}] != en {{ self.pending.push(({d}, v, en)); }}"
+                )?;
+            }
+        }
+        if !direct {
+            writeln!(o, "        if !call.hold {{ self.drain(from); }}")?;
+        }
+        writeln!(o, "        wake")?;
         writeln!(o, "    }}\n")
     }
 

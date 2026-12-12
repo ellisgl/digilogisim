@@ -64,6 +64,13 @@ const CHANGED: &str = "the circuit has changed since its code was generated: gen
 /// settling (an oscillating loop).
 pub const SETTLE_LIMIT: u32 = 1000;
 
+/// The most parts of one type whose own code ([`Component::codegen`])
+/// generated code calls, each with code written for its pins. That is
+/// faster for a few parts (about 10% for ten small clocked parts); with
+/// many, a jump to different code for each costs more than it saves, and
+/// the kernel computes them all with one copy of its own.
+pub const CODEGEN_PARTS: usize = 16;
+
 /// What computes a part.
 enum Body {
     /// AND / OR / XOR of the inputs, inverted if `invert`.
@@ -117,13 +124,16 @@ enum Body {
         clk: bool,
     },
     /// The part's own two-state code ([`Component::eval_bits`]), with
-    /// its pins' words, and what it last drove on each.
+    /// its pins' words, and what it last drove on each. Generated code
+    /// calls it itself if it names the part's type
+    /// ([`Component::codegen`]).
     Bits {
         component: Box<dyn Component>,
         values: Vec<u64>,
         floating: Vec<u64>,
         out: Vec<(u64, u64)>,
         wakeup: bool,
+        codegen: Option<String>,
     },
     /// The part's own simulation code.
     Hosted {
@@ -246,6 +256,58 @@ pub trait Code {
     /// Sets driver `d` and the net it drives, waking the net's readers if
     /// it changed.
     fn drive(&mut self, d: u32, value: u64, enable: u64);
+
+    /// Computes part `p`, whose two-state code the generated code calls
+    /// itself ([`Component::codegen`]), as [`Kernel`] would: `part` is the
+    /// part, and `out` its pins' drives as last made. Returns the wake-up
+    /// the part asks for.
+    fn compute_bits(
+        &mut self,
+        p: u32,
+        part: &mut dyn Component,
+        out: &mut [(u64, u64)],
+        call: Call,
+    ) -> Option<Time> {
+        let _ = (part, out, call);
+        unreachable!("part {p} has no generated code")
+    }
+}
+
+/// For generated code: runs `part`, of type `T`, by its own two-state
+/// code ([`Component::codegen`]), with its pins reading `values` and
+/// `floating` and driving `out`, and returns the wake-up it asks for. One
+/// copy serves every part of the type. `name` is the part's, for the
+/// message if `part` is not a `T`.
+#[inline(never)]
+pub fn run_bits<T: Component + 'static>(
+    part: &mut dyn Component,
+    values: &[u64],
+    floating: &[u64],
+    out: &mut [(u64, u64)],
+    call: Call,
+    name: &str,
+) -> Option<Time> {
+    let Some(part) = part.as_any_mut().and_then(|a| a.downcast_mut::<T>()) else {
+        panic!("{name}: as_any_mut does not give the {} itself", std::any::type_name::<T>())
+    };
+    let mut io = BitIo::new(call.now, call.wakeup, values, floating, out);
+    if call.init {
+        part.init_bits(&mut io);
+    } else {
+        part.eval_bits(&mut io);
+    }
+    io.wake_at()
+}
+
+/// How a part is computed: at time `now`, for a wake-up it asked for or
+/// not, for the first time (`init`), and with its drives held to the end
+/// of the step (`hold`).
+#[derive(Clone, Copy, Debug)]
+pub struct Call {
+    pub now: Time,
+    pub wakeup: bool,
+    pub init: bool,
+    pub hold: bool,
 }
 
 /// No generated code: the kernel keeps its state in vectors and computes
@@ -583,6 +645,7 @@ impl<C: Code> Kernel<C> {
                     }
                 }
                 None if p.component.has_bits() => Body::Bits {
+                    codegen: p.component.codegen().map(|c| c.path.into_owned()),
                     component: p.component,
                     values: vec![0; pins.len()],
                     floating: vec![0; pins.len()],
@@ -601,6 +664,21 @@ impl<C: Code> Kernel<C> {
                 rank: NONE,
                 held: false,
             });
+        }
+        // Generated code calls a part's own code by its type only for a
+        // few parts of the type.
+        let mut of_type: HashMap<String, usize> = HashMap::new();
+        for p in &parts {
+            if let Body::Bits { codegen: Some(path), .. } = &p.body {
+                *of_type.entry(path.clone()).or_default() += 1;
+            }
+        }
+        for p in &mut parts {
+            if let Body::Bits { codegen, .. } = &mut p.body
+                && codegen.as_ref().is_some_and(|path| of_type[path] > CODEGEN_PARTS)
+            {
+                *codegen = None;
+            }
         }
 
         let n_nets = net_names.len();
@@ -855,6 +933,15 @@ impl<C: Code> Kernel<C> {
     #[inline(never)]
     fn compute_here(&mut self, p: u32, init: bool, hold: bool) {
         let pi = p as usize;
+        if C::GENERATED
+            && let Body::Bits { component, out, wakeup, codegen: Some(_), .. } = &mut self.parts[pi].body
+        {
+            let call = Call { now: self.now, wakeup: std::mem::take(wakeup), init, hold };
+            if let Some(t) = self.code.compute_bits(p, component.as_mut(), out, call) {
+                self.timers.push(Reverse((t.max(self.now), p)));
+            }
+            return;
+        }
         let mut out: [(u32, u64, u64); 4] = [(NONE, 0, 0); 4];
         let mut n_out = 0;
         let mut put = |d: u32, v: u64, en: u64| {
@@ -978,7 +1065,7 @@ impl<C: Code> Kernel<C> {
                 };
                 put(part.drivers[5], v, en);
             }
-            Body::Bits { component, values: pv, floating: pf, out: po, wakeup } => {
+            Body::Bits { component, values: pv, floating: pf, out: po, wakeup, .. } => {
                 for (pin, &net) in part.nets.iter().enumerate() {
                     pv[pin] = values[net as usize];
                     pf[pin] = floating[net as usize];

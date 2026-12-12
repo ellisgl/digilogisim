@@ -204,6 +204,18 @@ pub trait Component: Send {
         self.eval_bits(io);
     }
 
+    /// For compiled simulation of a part with two-state code
+    /// ([`Component::has_bits`]): its type, as the compiled program can
+    /// name it, so the program calls [`Component::eval_bits`] directly,
+    /// written out for the part's pins, rather than through
+    /// `dyn Component`. [`Component::as_any_mut`] must give the part
+    /// itself, and the type's crate must be one the program depends on:
+    /// Digilogisim's own, or a plugin whose chips the circuit uses. Mark
+    /// `eval_bits` `#[inline]` so the program can inline it.
+    fn codegen(&self) -> Option<Codegen> {
+        None
+    }
+
     /// True for clock sources. Each clock edge starts a new window for
     /// oscillation detection.
     fn is_clock_source(&self) -> bool {
@@ -239,6 +251,20 @@ pub trait Component: Send {
     /// way, call [`crate::Simulator::wake`] so it can update its outputs.
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
+    }
+}
+
+/// How a compiled program names a part's type: see
+/// [`Component::codegen`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Codegen {
+    /// The type's path, such as `"my_parts::Lfsr"`.
+    pub path: Cow<'static, str>,
+}
+
+impl Codegen {
+    pub fn new(path: impl Into<Cow<'static, str>>) -> Codegen {
+        Codegen { path: path.into() }
     }
 }
 

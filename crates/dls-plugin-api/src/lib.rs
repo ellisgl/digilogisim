@@ -8,7 +8,10 @@
 //!
 //! A part simulates in [`Component::evaluate`], with `X` and `Z` and its
 //! delays. For compiled circuits it can also have two-state code,
-//! [`Component::eval_bits`], which a compiled program runs instead.
+//! [`Component::eval_bits`], which a compiled program runs instead; with
+//! [`Component::codegen`], the program calls it directly, written out for
+//! the part's pins, rather than through `dyn Component`. A compiled
+//! program builds in the plugins its circuit uses, from their source.
 //!
 //! # Programs with plugins
 //!
@@ -73,8 +76,8 @@
 //! ```
 
 pub use dls_core::{
-    BitIo, Component, Delay, DelayMode, EvalContext, Logic, MS, NS, PS, PinDir, PinSpec, SEC, Strength, Time,
-    US, Value, Wire, format_time, parse_frequency, parse_time,
+    BitIo, Codegen, Component, Delay, DelayMode, EvalContext, Logic, MS, NS, PS, PinDir, PinSpec, SEC,
+    Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time,
 };
 pub use dls_parts::dip::DipDef;
 pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chips, install, installed};

@@ -8,8 +8,10 @@
 //! cargo run --release -p lfsr-noise --example dls -- test examples/plugins/lfsr-noise/noise.ron
 //! ```
 
+use std::any::Any;
+
 use dls_plugin_api::{
-    BitIo, ChipInfo, ChipParams, Component, Delay, EvalContext, Logic, NS, ParamInfo, PinSpec, Value,
+    BitIo, ChipInfo, ChipParams, Codegen, Component, Delay, EvalContext, Logic, NS, ParamInfo, PinSpec, Value,
 };
 
 /// A Fibonacci LFSR: at each rising edge of `clk` the register shifts
@@ -105,10 +107,24 @@ impl Component for Lfsr {
         io.drive(2, self.state & 1);
     }
 
+    #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         self.clock(if io.input(0) & 1 == 1 { Logic::One } else { Logic::Zero });
         io.drive(1, self.state);
         io.drive(2, self.state & 1);
+    }
+
+    /// A compiled circuit calls `eval_bits` as `Lfsr`'s, inlined.
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new(concat!(env!("CARGO_CRATE_NAME"), "::Lfsr")))
+    }
+
+    fn as_any(&self) -> Option<&dyn Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn Any> {
+        Some(self)
     }
 }
 

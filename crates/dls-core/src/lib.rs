@@ -14,7 +14,7 @@ pub mod value;
 pub mod vcd;
 
 pub use circuit::{BuildError, Circuit, NetId, PartId};
-pub use component::{BitIo, Component, Delay, DelayMode, PinDir, PinSpec, Strength, Wire};
+pub use component::{BitIo, Codegen, Component, Delay, DelayMode, PinDir, PinSpec, Strength, Wire};
 pub use sim::gates;
 pub use sim::{Diagnostic, EvalContext, NullObserver, Observer, SimConfig, SimError, SimStats, Simulator};
 pub use time::{MS, NS, PS, SEC, Time, US, format_time, parse_frequency, parse_time};
