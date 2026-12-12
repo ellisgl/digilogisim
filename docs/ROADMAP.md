@@ -141,7 +141,6 @@ The foundation. No GUI.
 - [x] WASM build of the simulator and editor
 - [x] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
-- [ ] WebSocket bridge for Telnet-to-UART in the browser
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
 - [ ] Documentation, tutorials, example circuits
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
