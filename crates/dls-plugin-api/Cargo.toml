@@ -1,0 +1,10 @@
+[package]
+name = "dls-plugin-api"
+description = "Digilogisim plugin interface: chips written in Rust, built into Digilogisim and compiled circuits"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dls-core.workspace = true
+dls-parts.workspace = true
