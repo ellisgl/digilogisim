@@ -6,12 +6,14 @@ fn example(name: &str) -> String {
     std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"))
 }
 
-/// Every circuit file under `examples/`, including subdirectories.
+/// Every circuit file under `examples/`, including subdirectories, but
+/// for those of `examples/plugins`: they need their plugins, whose crates
+/// test them.
 fn example_files() -> Vec<PathBuf> {
     fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
         for entry in std::fs::read_dir(dir).unwrap() {
             let path = entry.unwrap().path();
-            if path.is_dir() {
+            if path.is_dir() && !path.ends_with("examples/plugins") {
                 walk(&path, out);
             } else if path.extension().is_some_and(|e| e == "ron") {
                 out.push(path);

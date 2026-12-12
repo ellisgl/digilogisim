@@ -1,0 +1,17 @@
+[package]
+name = "lfsr-noise"
+description = "An example Digilogisim plugin: a linear-feedback shift register, the noise of many sound chips"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+dls-plugin-api.workspace = true
+
+[dev-dependencies]
+dls-format.workspace = true
+# For the editor and dls with this plugin: examples/digilogisim.rs and
+# examples/dls.rs.
+dls-gui.workspace = true
+dls-cli.workspace = true

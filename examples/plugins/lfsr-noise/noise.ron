@@ -1,0 +1,35 @@
+// Noise from the lfsr chip of the lfsr-noise plugin: a 15-bit linear-
+// feedback shift register stepped at 1 MHz, fed back as the NES's noise
+// channel is. Its bit 0 plays on the speaker and lights the LED. It needs
+// a build of Digilogisim with the plugin, such as this crate's examples:
+//   cargo run --release -p lfsr-noise --example dls -- test examples/plugins/lfsr-noise/noise.ron
+//   cargo run --release -p lfsr-noise --example digilogisim -- examples/plugins/lfsr-noise/noise.ron
+Circuit(
+    format_version: 3,
+    name: "noise",
+    nets: { "clk": 1, "q": 15, "out": 1 },
+    parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "noise": (kind: Chip(name: "lfsr"), pins: { "clk": "clk", "q": "q", "out": "out" }),
+        "led": (kind: Led, pins: { "in": "out" }),
+        "speaker": (kind: Chip(name: "speaker"), pins: { "in": "out" }),
+    },
+    tests: [
+        Script(
+            name: "shifts the parity of bits 0 and 1 in at the top",
+            steps: [
+                Expect({ "q": "1" }),
+                Run("1us"),
+                Expect({ "q": "0x4000", "out": "0" }),
+                Run("13us"),
+                Expect({ "q": "0x2" }),
+                Run("1us"),
+                Expect({ "q": "0x4001", "out": "1" }),
+            ],
+        ),
+        Script(
+            name: "comes back to its seed after 32767 clocks",
+            steps: [Run("32766us"), Expect({ "q": "3" }), Run("1us"), Expect({ "q": "1" })],
+        ),
+    ],
+)
