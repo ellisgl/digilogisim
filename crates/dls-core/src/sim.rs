@@ -152,6 +152,7 @@ impl Observer for NullObserver {
 const NONE: u32 = u32::MAX;
 
 pub mod gates;
+pub mod host;
 use gates::{BlockData, BlockLayout, BlockSlot};
 
 struct NetState {
@@ -268,6 +269,8 @@ pub struct EvalContext<'a> {
     /// In a compiled block: the part's drives, as (driver, value), instead
     /// of events.
     capture: Option<&'a mut Vec<(u32, Value)>>,
+    /// Run by a [`host::PartHost`], which takes wake-up requests.
+    hosted: bool,
 }
 
 impl EvalContext<'_> {
@@ -361,7 +364,7 @@ impl EvalContext<'_> {
     /// Asks to be evaluated again after `delay`, with
     /// [`EvalContext::is_wakeup`] true.
     pub fn wake_after(&mut self, delay: Time) {
-        debug_assert!(self.capture.is_none(), "a part in a compiled block asked to be woken");
+        debug_assert!(self.capture.is_none() || self.hosted, "a part in a compiled block asked to be woken");
         let time = self.sched.now + delay;
         self.sched.push(time, EventKind::Wake { part: self.part });
     }
@@ -1126,6 +1129,7 @@ impl Simulator {
             part,
             wake,
             capture: None,
+            hosted: false,
         };
         let component = &mut self.components[part as usize];
         if init {
@@ -1152,6 +1156,7 @@ impl Simulator {
             part,
             wake,
             capture: Some(out),
+            hosted: false,
         };
         let component = &mut self.components[part as usize];
         if init {

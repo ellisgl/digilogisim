@@ -197,10 +197,20 @@ impl Value {
     /// A value of `width` bits, at most 64, from its two planes (see the
     /// type's description); bits above `width` are ignored.
     #[inline]
-    pub(crate) fn from_planes_u64(width: u32, val: u64, mask: u64) -> Value {
+    pub fn from_planes_u64(width: u32, val: u64, mask: u64) -> Value {
         debug_assert!(width <= 64);
         let lm = last_word_mask(width);
         Value { width, storage: Storage::Inline { val: val & lm, mask: mask & lm } }
+    }
+
+    /// The two planes of a value of at most 64 bits, `(val, mask)` (see
+    /// the type's description); `None` for a wider one.
+    #[inline]
+    pub fn to_planes_u64(&self) -> Option<(u64, u64)> {
+        match self.storage {
+            Storage::Inline { val, mask } => Some((val, mask)),
+            Storage::Heap(_) => None,
+        }
     }
 
     /// A single-bit value.
