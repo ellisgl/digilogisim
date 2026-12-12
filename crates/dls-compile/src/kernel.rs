@@ -34,8 +34,18 @@ use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Component, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, PartKind};
 use dls_parts::GateOp;
+use dls_parts::dip::bits::{BitEval, BitPins};
+use dls_parts::dip::{DipChip, DipPinKind};
 
 const NONE: u32 = u32::MAX;
+
+/// In a wake code: a sequential part (the low bits are its index; a
+/// combinational part's are its rank).
+const SEQUENTIAL: u32 = 1 << 31;
+/// In a wake code: the reader's pin number, for a DIP chip's clock pin
+/// whose fall changes nothing.
+const CLOCK_SHIFT: u32 = 24;
+const INDEX: u32 = (1 << CLOCK_SHIFT) - 1;
 
 /// Times the parts are settled at one instant before giving up on them
 /// settling (an oscillating loop).
@@ -67,6 +77,20 @@ enum Body {
         low: Time,
         phase: Time,
         level: bool,
+    },
+    /// A DIP chip's two-state code, its pins as bits by pin number: input
+    /// pins' (net, number) and output pins' (driver, number), the
+    /// open-collector pins, and whether floating inputs read high.
+    Dip {
+        code: BitEval,
+        pins: BitPins,
+        inputs: Vec<(u32, u8)>,
+        outputs: Vec<(u32, u8)>,
+        open_collector: u64,
+        ttl: bool,
+        /// Outputs as last driven, and their enabled bits.
+        out: u64,
+        enabled: u64,
     },
     /// The part's own two-state code ([`Component::eval_bits`]), with
     /// its pins' words, and what it last drove on each.
@@ -122,9 +146,20 @@ pub struct Kernel {
     /// Range into `net_drivers` of each net.
     driver_ranges: Vec<(u32, u32)>,
     net_drivers: Vec<u32>,
-    /// Range into `net_readers`: the parts a change of each net wakes.
+    /// Range into `net_readers`: the parts a change of each net wakes, as
+    /// wake codes (see [`Kernel::wake_code`]).
     reader_ranges: Vec<(u32, u32)>,
     net_readers: Vec<u32>,
+    /// Each part's wake code.
+    codes: Vec<u32>,
+    /// Range into `dip_pins`: the DIP input pins on each net, as
+    /// `part << 8 | pin << 1 | ttl`.
+    dip_ranges: Vec<(u32, u32)>,
+    dip_pins: Vec<u32>,
+    /// Each DIP part's input pins as they are, kept up to date as nets
+    /// change, and as they were when it was last computed.
+    dip_now: Vec<u64>,
+    dip_seen: Vec<u64>,
     /// Each driver's net, value and enabled bits; true for a weak one.
     driver_net: Vec<u32>,
     driver_value: Vec<u64>,
@@ -247,7 +282,14 @@ impl Kernel {
                 Some(_) => false,
                 None => true,
             };
-            for spec in &pins {
+            // A DIP chip's clocks that act on their rising edge only.
+            let clocks: Option<(u64, Vec<u8>)> = p
+                .component
+                .as_any()
+                .and_then(|a| a.downcast_ref::<DipChip>())
+                .filter(|c| c.bit_code().is_some() && c.is_sequential())
+                .map(|c| (c.rising_clocks(), c.package_pins().iter().map(|p| p.number).collect()));
+            for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
                 }
@@ -269,7 +311,11 @@ impl Kernel {
                     drivers.push(NONE);
                 }
                 if spec.is_input() && !spec.sampled {
-                    wakes.push((net, parts.len() as u32));
+                    let clock = match &clocks {
+                        Some((mask, numbers)) if mask >> numbers[pin] & 1 == 1 => numbers[pin] as u32,
+                        _ => 0,
+                    };
+                    wakes.push((net, parts.len() as u32 | clock << CLOCK_SHIFT));
                 }
             }
             let sequential = match &body {
@@ -277,8 +323,36 @@ impl Kernel {
                 Some(_) => false,
                 None => p.component.is_sequential(),
             };
+            let dip = p.component.as_any().and_then(|a| a.downcast_ref::<DipChip>());
             let body = match body {
                 Some(b) => b,
+                None if dip.is_some_and(|c| c.bit_code().is_some()) => {
+                    let chip = dip.unwrap();
+                    let mut inputs = Vec::new();
+                    let mut outputs = Vec::new();
+                    let mut open_collector = 0;
+                    for (i, pin) in chip.package_pins().iter().enumerate() {
+                        if matches!(pin.kind, DipPinKind::Input | DipPinKind::Bidir) {
+                            inputs.push((nets[i], pin.number));
+                        }
+                        if pin.kind != DipPinKind::Input {
+                            outputs.push((drivers[i], pin.number));
+                        }
+                        if pin.kind == DipPinKind::OpenCollector {
+                            open_collector |= 1 << pin.number;
+                        }
+                    }
+                    Body::Dip {
+                        code: chip.bit_code().unwrap(),
+                        pins: BitPins::default(),
+                        inputs,
+                        outputs,
+                        open_collector,
+                        ttl: chip.ttl_inputs(),
+                        out: 0,
+                        enabled: 0,
+                    }
+                }
                 None if p.component.has_bits() => Body::Bits {
                     component: p.component,
                     values: vec![0; pins.len()],
@@ -316,7 +390,7 @@ impl Kernel {
         let driver_pairs: Vec<(u32, u32)> =
             driver_net.iter().enumerate().map(|(d, &n)| (n, d as u32)).collect();
         let (driver_ranges, net_drivers) = group(&driver_pairs);
-        let (reader_ranges, net_readers) = group(&wakes);
+        let (reader_ranges, mut net_readers) = group(&wakes);
         let resolve: Vec<Resolve> = (0..n_nets)
             .map(|n| {
                 let (s, e) = driver_ranges[n];
@@ -348,7 +422,7 @@ impl Kernel {
                     out.extend(
                         net_readers[s as usize..e as usize]
                             .iter()
-                            .map(|&r| place[r as usize])
+                            .map(|&r| place[(r & INDEX) as usize])
                             .filter(|&k| k != NONE),
                     );
                 }
@@ -363,6 +437,28 @@ impl Kernel {
         for (rank, &i) in order.iter().enumerate() {
             parts[i as usize].rank = rank as u32;
         }
+        if parts.len() as u32 > INDEX {
+            return Err(err(format!("{} parts: the kernel takes up to {INDEX}", parts.len())));
+        }
+        let codes: Vec<u32> = (0..parts.len() as u32)
+            .map(|i| {
+                let p = &parts[i as usize];
+                if p.sequential { SEQUENTIAL | i } else { p.rank }
+            })
+            .collect();
+        for r in &mut net_readers {
+            *r = codes[(*r & INDEX) as usize] | (*r & !INDEX);
+        }
+
+        let mut dip_list = Vec::new();
+        for (i, p) in parts.iter().enumerate() {
+            if let Body::Dip { inputs, ttl, .. } = &p.body {
+                for &(net, pin) in inputs {
+                    dip_list.push((net, (i as u32) << 8 | u32::from(pin) << 1 | u32::from(*ttl)));
+                }
+            }
+        }
+        let (dip_ranges, dip_pins) = group(&dip_list);
 
         let n_drivers = driver_net.len();
         let part_index = parts.iter().enumerate().map(|(i, p)| (p.name.clone(), i as u32)).collect();
@@ -378,6 +474,11 @@ impl Kernel {
             net_drivers,
             reader_ranges,
             net_readers,
+            codes,
+            dip_ranges,
+            dip_pins,
+            dip_now: vec![0; parts.len()],
+            dip_seen: vec![0; parts.len()],
             driver_net,
             driver_value: vec![0; n_drivers],
             driver_enable: vec![0; n_drivers],
@@ -396,6 +497,7 @@ impl Kernel {
         };
         for n in 0..n_nets {
             (k.values[n], k.floating[n]) = k.resolved(n);
+            k.update_dip_pins(n);
         }
         k.start()?;
         Ok(k)
@@ -433,14 +535,20 @@ impl Kernel {
 
     /// Marks part `p` to be computed.
     fn wake(&mut self, p: u32) {
-        let part = &self.parts[p as usize];
-        if part.sequential {
-            if !self.in_queue[p as usize] {
-                self.in_queue[p as usize] = true;
-                self.queued.push(p);
+        self.wake_code(self.codes[p as usize]);
+    }
+
+    /// Marks the part with wake code `code` to be computed.
+    #[inline]
+    fn wake_code(&mut self, code: u32) {
+        let i = code & INDEX;
+        if code & SEQUENTIAL != 0 {
+            if !self.in_queue[i as usize] {
+                self.in_queue[i as usize] = true;
+                self.queued.push(i);
             }
         } else {
-            let r = part.rank as usize;
+            let r = i as usize;
             self.dirty[r / 64] |= 1 << (r % 64);
         }
     }
@@ -464,10 +572,35 @@ impl Kernel {
         }
         self.values[n] = v;
         self.floating[n] = f;
+        self.update_dip_pins(n);
         let (s, e) = self.reader_ranges[n];
         for i in s..e {
-            let r = self.net_readers[i as usize];
-            self.wake(r);
+            let code = self.net_readers[i as usize];
+            let clock = (code >> CLOCK_SHIFT) & 0x7f;
+            if clock != 0 && v & 1 == 0 {
+                // A clock falling: the chip only notes it.
+                self.dip_seen[(code & INDEX) as usize] &= !(1 << clock);
+                continue;
+            }
+            self.wake_code(code);
+        }
+    }
+
+    /// Brings the DIP input pins on net `n` up to date. Floating bits
+    /// read high on a TTL chip.
+    #[inline]
+    fn update_dip_pins(&mut self, n: usize) {
+        let (s, e) = self.dip_ranges[n];
+        if s == e {
+            return;
+        }
+        let (v, f) = (self.values[n], self.floating[n]);
+        for i in s..e {
+            let entry = self.dip_pins[i as usize];
+            let float = if entry & 1 == 1 { f } else { 0 };
+            let pin = entry >> 1 & 0x7f;
+            let word = &mut self.dip_now[(entry >> 8) as usize];
+            *word = *word & !(1 << pin) | ((v | float) & 1) << pin;
         }
     }
 
@@ -547,6 +680,35 @@ impl Kernel {
                     self.timers.push(Reverse((self.now + *phase, p)));
                 }
                 put(part.drivers[0], *level as u64, !0);
+            }
+            Body::Dip { code, pins, outputs, open_collector, out, enabled, .. } => {
+                let now = self.dip_now[pi];
+                pins.before = if init { now } else { self.dip_seen[pi] };
+                self.dip_seen[pi] = now;
+                pins.now = now;
+                (*code)(pins);
+                // Open-collector outputs let go when high.
+                let en = pins.enabled & !(pins.out & *open_collector);
+                let changed = (pins.out ^ *out) | (en ^ *enabled);
+                if changed == 0 && !init {
+                    return;
+                }
+                *out = pins.out;
+                *enabled = en;
+                let (o, e) = (*out, *enabled);
+                let from = self.pending.len();
+                for &(d, n) in outputs.iter() {
+                    if init || (changed >> n & 1 == 1) {
+                        self.pending.push((d, o >> n & 1, e >> n & 1));
+                    }
+                }
+                if !hold {
+                    while self.pending.len() > from {
+                        let (d, v, en) = self.pending.swap_remove(from);
+                        self.drive(d, v, en);
+                    }
+                }
+                return;
             }
             Body::Bits { component, values: pv, floating: pf, out: po, wakeup } => {
                 for (pin, &net) in part.nets.iter().enumerate() {
