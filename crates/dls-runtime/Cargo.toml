@@ -9,9 +9,7 @@ license.workspace = true
 dls-core.workspace = true
 dls-parts.workspace = true
 dls-compile.workspace = true
+dls-format.workspace = true
 dls-gui.workspace = true
 eframe = "0.38"
 parking_lot = "0.12"
-
-[dev-dependencies]
-dls-format.workspace = true

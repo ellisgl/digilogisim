@@ -3,19 +3,26 @@
 //! [`run`] takes a [`Kernel`] running the code generated for a circuit and
 //! runs it on a thread of its own, in step with the wall clock (or as
 //! close to it as it can get), while the window shows the circuit's
-//! screens, sends what is typed to its keyboards and plays its speakers.
+//! screens and front panel, sends what is typed to its keyboards, lets its
+//! switches and buttons be used and plays its speakers.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dls_compile::kernel::{Code, Kernel};
-use dls_core::{SEC, Time};
+use dls_core::{SEC, Time, Value};
+use dls_format::{CircuitFile, PartKind, PortDir};
 use dls_gui::audio::{AudioOut, mix};
-use dls_gui::devices::{image, keys_typed, picture};
+use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
+use dls_gui::devices::{face, image, keys_typed, picture};
+use dls_gui::model::Document;
+use dls_gui::panel::{flipped, initial_input, part_at, poked, switch_bit_at};
+use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keyboard, MidiOut, Speaker};
-use eframe::egui;
+use eframe::egui::{self, Rect};
 use parking_lot::{Mutex, MutexGuard};
 
 /// Simulated time run at a go: between two, the window may look at the
@@ -34,16 +41,18 @@ const RATE_WINDOW: Duration = Duration::from_millis(500);
 /// second, where nothing else (a display's refresh) holds it to that.
 const REPAINT: Duration = Duration::from_millis(15);
 
-/// Runs `kernel` in a window titled `title` until the window is closed.
-pub fn run<C: Code + Send + 'static>(kernel: Kernel<C>, title: &str) -> eframe::Result {
+/// Runs `kernel`, built from `file`, in a window until the window is
+/// closed.
+pub fn run<C: Code + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> eframe::Result {
+    let title = file.name.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_title(title)
+            .with_title(&title)
             .with_inner_size([820.0, 560.0])
             .with_min_inner_size([320.0, 240.0]),
         ..Default::default()
     };
-    eframe::run_native(title, options, Box::new(move |_| Ok(Box::new(Window::new(kernel)))))
+    eframe::run_native(&title, options, Box::new(move |_| Ok(Box::new(Window::new(kernel, file)))))
 }
 
 /// The simulated time due at each moment of the wall clock: as much as
@@ -140,6 +149,162 @@ impl Rate {
     }
 }
 
+/// The circuit's front panel, as the window shows it.
+struct Panel {
+    doc: Document,
+    view: View,
+    /// The switches and buttons as set, by part name.
+    inputs: BTreeMap<String, Value>,
+    /// The button held down, if one is.
+    held: Option<String>,
+    /// Let go of the button at the next frame: it was pressed and let go
+    /// in one.
+    release_next: bool,
+    /// What the lights and probes show, and the displays' faces, as last
+    /// read from the kernel.
+    values: BTreeMap<String, Value>,
+    faces: BTreeMap<String, Face>,
+}
+
+impl Panel {
+    fn new(file: CircuitFile) -> Panel {
+        Panel {
+            doc: Document::from_file(file),
+            view: View::default(),
+            inputs: BTreeMap::new(),
+            held: None,
+            release_next: false,
+            values: BTreeMap::new(),
+            faces: BTreeMap::new(),
+        }
+    }
+
+    /// Reads what the panel's parts show from the kernel.
+    fn read<C: Code>(&mut self, kernel: &Kernel<C>) {
+        // The eye blends about 1/25 s of light.
+        let window = (SEC / 25).min(dls_parts::io::lamps::PERSISTENCE);
+        self.values.clear();
+        self.faces.clear();
+        for (name, _) in self.doc.layout(true) {
+            let Some(entry) = self.doc.part(&name) else { continue };
+            if matches!(
+                entry.kind,
+                PartKind::Led | PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. }
+            ) && let Some(n) = entry.pins.get("in").and_then(|net| kernel.net(net))
+            {
+                self.values.insert(name.clone(), Value::from_u64(kernel.net_width(n), kernel.value(n)));
+            }
+            let part = kernel.component(&name).and_then(|c| c.as_any());
+            if let Some(face) = part.and_then(|p| face(p, kernel.now(), window)) {
+                self.faces.insert(name, face);
+            }
+        }
+    }
+
+    /// The value shown on a part: a switch's setting, a light's input.
+    fn value(&self, name: &str) -> Option<Value> {
+        let entry = self.doc.part(name)?;
+        match &entry.kind {
+            PartKind::Input { .. }
+            | PartKind::Port { dir: PortDir::In, .. }
+            | PartKind::Button
+            | PartKind::Throw { .. } => {
+                Some(self.inputs.get(name).cloned().unwrap_or_else(|| initial_input(&entry.kind)))
+            }
+            _ => self.values.get(name).cloned(),
+        }
+    }
+
+    /// Sets switch or button `name` to `value`.
+    fn set<C: Code>(&mut self, s: &mut Shared<C>, name: &str, value: Value) {
+        let Some(bits) = value.to_u64() else { return };
+        match s.kernel.set_input(name, bits) {
+            Ok(()) => {
+                self.inputs.insert(name.to_string(), value);
+            }
+            Err(e) => s.error = Some(e.to_string()),
+        }
+    }
+
+    /// Presses the button, or flips the switch, at `at`.
+    fn press<C: Code>(&mut self, s: &mut Shared<C>, rect: Rect, at: egui::Pos2) {
+        let Some(name) = part_at(&self.doc, &self.view, rect, at) else { return };
+        let Some(kind) = self.doc.part(&name).map(|e| e.kind.clone()) else { return };
+        if kind == PartKind::Button {
+            self.set(s, &name, Value::from_u64(1, 1));
+            self.held = Some(name);
+            return;
+        }
+        let current = self.value(&name).unwrap_or_else(|| initial_input(&kind));
+        let next = match switch_bit_at(&self.doc, &self.view, rect, at, &name, true) {
+            Some(bit) => Some(flipped(&current, bit)),
+            None => poked(&kind, &current),
+        };
+        if let Some(next) = next {
+            self.set(s, &name, next);
+        }
+    }
+
+    /// Lets go of the button held down, if any.
+    fn release<C: Code>(&mut self, s: &mut Shared<C>) {
+        if let Some(name) = self.held.take() {
+            self.set(s, &name, Value::from_u64(1, 0));
+        }
+    }
+
+    /// True if [`Panel::pointer`] has something to do.
+    fn busy(&self, pressed: Option<egui::Pos2>, released: bool) -> bool {
+        pressed.is_some() || released || self.release_next
+    }
+
+    /// A press of the pointer at `pressed`, and its release. A button
+    /// pressed and let go in one frame stays down until the next, for the
+    /// circuit to see it.
+    fn pointer<C: Code>(
+        &mut self,
+        s: &mut Shared<C>,
+        rect: Rect,
+        pressed: Option<egui::Pos2>,
+        released: bool,
+    ) {
+        if std::mem::take(&mut self.release_next) {
+            self.release(s);
+        }
+        if let Some(at) = pressed {
+            self.press(s, rect, at);
+        }
+        if released {
+            if pressed.is_some() {
+                self.release_next = true;
+            } else {
+                self.release(s);
+            }
+        }
+    }
+
+    fn draw(&mut self, painter: &egui::Painter, rect: Rect) {
+        if let Some((min, max)) = panel_bounds(&self.doc) {
+            self.view.fit(rect, min, max);
+        }
+        let selection = BTreeSet::new();
+        let scene = Scene {
+            doc: &self.doc,
+            routes: &[],
+            palette: ThemeChoice::Dark.palette(),
+            view: self.view,
+            canvas: rect,
+            selection: &selection,
+            selected_wire: None,
+            hovered_pin: None,
+            net_look: &|_| WireLook::Plain,
+            part_value: &|name| self.value(name),
+            part_face: &|name| self.faces.get(name).cloned(),
+            panel: true,
+        };
+        scene.draw(painter);
+    }
+}
+
 /// A screen of the circuit, and its picture as last shown.
 struct Screen {
     name: String,
@@ -155,6 +320,7 @@ struct Window<C: Code + Send + 'static> {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
     screens: Vec<Screen>,
+    panel: Option<Panel>,
     keyboards: Vec<String>,
     speakers: Vec<String>,
     synths: Vec<String>,
@@ -165,7 +331,7 @@ struct Window<C: Code + Send + 'static> {
 }
 
 impl<C: Code + Send + 'static> Window<C> {
-    fn new(kernel: Kernel<C>) -> Window<C> {
+    fn new(kernel: Kernel<C>, file: CircuitFile) -> Window<C> {
         let mut screens = kernel.parts_of_type("text_screen");
         screens.extend(kernel.parts_of_type("monitor"));
         let screens = screens
@@ -186,6 +352,7 @@ impl<C: Code + Send + 'static> Window<C> {
             stop,
             thread: Some(thread),
             screens,
+            panel: file.panel.is_some().then(|| Panel::new(file)),
             keyboards,
             speakers,
             synths,
@@ -263,9 +430,8 @@ impl<C: Code + Send + 'static> Window<C> {
         audio.push(&mixed);
     }
 
-    /// Each screen, side by side, as large as fits.
-    fn draw_screens(&self, ui: &mut egui::Ui) {
-        let area = ui.max_rect();
+    /// Each screen, side by side in `area`, as large as fits.
+    fn draw_screens(&self, ui: &egui::Ui, area: Rect) {
         let width = area.width() / self.screens.len() as f32;
         for (i, screen) in self.screens.iter().enumerate() {
             let Some(texture) = &screen.texture else { continue };
@@ -297,6 +463,9 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
             }
             self.update_screens(&ctx, &s);
             self.play(&mut s);
+            if let Some(panel) = &mut self.panel {
+                panel.read(&s.kernel);
+            }
             (s.kernel.now(), s.error.clone())
         };
         let frames = self.screens.first().map_or(0, |s| s.shown);
@@ -308,14 +477,42 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 } else if !self.keyboards.is_empty() {
                     ui.weak("Typing goes to the circuit's keyboard.");
+                } else if self.panel.is_some() {
+                    ui.weak("Click the switches and buttons to use them.");
                 }
             });
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
-            if self.screens.is_empty() {
-                ui.centered_and_justified(|ui| ui.weak("This circuit has no screen."));
-            } else {
-                self.draw_screens(ui);
+            let area = ui.max_rect();
+            let (screens, panel) = match (self.screens.is_empty(), self.panel.is_some()) {
+                (true, false) => {
+                    ui.centered_and_justified(|ui| ui.weak("This circuit has no screen or front panel."));
+                    return;
+                }
+                (false, false) => (area, None),
+                (true, true) => (Rect::NOTHING, Some(area)),
+                // The screens above, the panel below.
+                (false, true) => {
+                    let split = area.top() + area.height() * 0.6;
+                    let (top, bottom) = area.split_top_bottom_at_y(split);
+                    (top, Some(bottom))
+                }
+            };
+            if !self.screens.is_empty() {
+                self.draw_screens(ui, screens);
+            }
+            if let Some(rect) = panel {
+                let response =
+                    ui.interact(rect, egui::Id::unique("front panel"), egui::Sense::click_and_drag());
+                let (pressed, released) =
+                    ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
+                let at = response.hover_pos().filter(|_| pressed && response.hovered());
+                if let Some(panel) = &mut self.panel {
+                    if panel.busy(at, released) {
+                        panel.pointer(&mut self.shared.lock(), rect, at, released);
+                    }
+                    panel.draw(&ui.painter_at(rect), rect);
+                }
             }
         });
         if error.is_none() {

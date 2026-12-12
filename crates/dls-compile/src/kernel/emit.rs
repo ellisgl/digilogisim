@@ -85,7 +85,6 @@ use std::time::Instant;
 use dls_compile::kernel::Kernel;
 
 const CIRCUIT: &str = {circuit:?};
-const TITLE: &str = {title:?};
 
 fn main() {{
     let mut until = None;
@@ -107,7 +106,7 @@ fn main() {{
         }}
     }};
     let Some(until) = until.or(dump.then_some(dls_core::SEC)) else {{
-        if let Err(e) = dls_runtime::run(k, TITLE) {{
+        if let Err(e) = dls_runtime::run(k, file) {{
             eprintln!("{{e}}");
             std::process::exit(1);
         }}
