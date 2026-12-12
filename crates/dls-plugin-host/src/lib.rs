@@ -176,8 +176,13 @@ fn intern(name: &str) -> &'static str {
     }
 }
 
+/// Held while a module is installed, so that two loads of one module at
+/// once give one plugin rather than refusing the second as a clash.
+static INSTALLING: Mutex<()> = Mutex::new(());
+
 /// Installs the plugin in the module `instance`, loaded from `path`.
 fn install(instance: Instance, path: &str) -> Result<&'static Plugin, String> {
+    let _installing = INSTALLING.lock().unwrap_or_else(|e| e.into_inner());
     let mut module = Module::new(instance);
     let version = module.call(Export::AbiVersion, None)?;
     if version != ABI_VERSION {
