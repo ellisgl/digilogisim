@@ -23,6 +23,7 @@ Both modes run the same netlist, and the same circuit must produce the same resu
 | `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile |
 | `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
 | `dls-plugin-api` | Stable interface for third-party Rust components |
+| `dls-web` | The editor built for the browser: WebAssembly, with the example circuits built in |
 
 ## Signal values
 
@@ -204,6 +205,15 @@ The editor (`dls-gui`) edits the same `CircuitFile` that the CLI runs; there is 
 * **Simulation in the editor** builds a `Simulator` from the document and rebuilds it after every edit, starting again at time 0 but keeping switch settings. Each frame advances simulated time by the chosen speed (simulated time per real second), within a wall-clock budget, so a busy circuit slows down rather than freezing the UI.
 * **Tools**: the Edit tool selects, moves and wires; the Interact tool flips switches and holds buttons. Most actions also have keys (F1 lists them). While the simulation runs, the circuit cannot be edited: the canvas takes the Interact tool, and the palette, the properties and the edit commands wait until it is paused.
 * **Testing**: UI tests drive the real app through simulated mouse and keyboard input with `egui_kittest`, no window or GPU needed. An ignored test renders screenshots for visual review.
+
+### In the browser
+
+The same editor runs in a browser, built for WebAssembly by `dls-web` (`scripts/build-web.sh` writes `web/pkg`, which `web/index.html` loads); every push to `main` publishes it at <https://ellisgl.github.io/digilogisim/>. A page has no files and no threads, so a few things work differently:
+
+* **Files.** The example circuits, with their ROM images, are built into the program and kept in a small in-memory file system under `/examples`, which File > Examples lists; subcircuits and ROMs load from it as from a disk. File > Open reads a file the user picks, and Save downloads the circuit.
+* **Sound** plays through Web Audio: each frame's samples become a buffer, queued to start as the one before ends. The audio starts when Run is pressed, since a page may only make sound once the user has done something.
+* **Speed.** The simulation runs on the page's one thread, between frames, as on the desktop. WebAssembly is slower than native code, so a large circuit reaches less of real time.
+* **Not yet:** Telnet-to-UART (browsers cannot open TCP sockets; see below) and plugins loaded at run time.
 
 ## File format
 

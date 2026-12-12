@@ -8,6 +8,8 @@ Circuits are built and debugged in an interactive simulator that is slower but f
 
 ## Getting started
 
+To try it without installing anything, open the editor in a browser: <https://ellisgl.github.io/digilogisim/> (File > Examples has the example circuits).
+
 Binaries for Linux and Windows are on the [releases page](https://github.com/ellisgl/digilogisim/releases). To build from source, with a [Rust toolchain](https://rustup.rs/) installed:
 
 ```sh
@@ -51,6 +53,8 @@ cargo run --release -p lfsr-noise --example dls -- test examples/plugins/lfsr-no
 ```
 
 See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
+
+To build the browser version, install [wasm-pack](https://github.com/drager/wasm-pack) and run `scripts/build-web.sh`, then serve `web/` (for example `python3 -m http.server -d web`).
 
 Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine benchmarks, and `cargo bench -p dls-format` for the example computers.
 
