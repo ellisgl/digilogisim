@@ -295,3 +295,12 @@ fn the_kernel_runs_the_6502_computer_as_the_simulator() {
 fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
     compare_kernel("ttl8", example("ttl8/computer.ron"), 450 * NS, 500 * NS, 4000);
 }
+
+/// The kernel keeps ROM and RAM words itself.
+#[test]
+fn the_kernel_keeps_rom_and_ram_words() {
+    let mut k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    assert!(k.memory_mut("microcode0").is_some_and(|m| m.iter().any(|&w| w != 0)));
+    assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
+    assert!(k.memory_mut("clock").is_none());
+}

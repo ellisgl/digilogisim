@@ -22,8 +22,8 @@
 //!    outputs only once the gates are quiet: a register is slower than a
 //!    gate.
 //!
-//! Gates, buffers, splits, merges, constants, clocks and inputs are
-//! computed by the kernel itself. Other parts run their own two-state code
+//! Gates, buffers, splits, merges, constants, clocks, inputs, ROMs and RAMs
+//! are computed by the kernel itself. Other parts run their own two-state code
 //! ([`Component::eval_bits`]) if they have it, or else their simulation
 //! code in a [`PartHost`].
 
@@ -34,9 +34,9 @@ use dls_core::analysis::strongly_connected_components;
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Component, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, PartKind};
-use dls_parts::GateOp;
 use dls_parts::dip::bits::{BitEval, BitPins};
 use dls_parts::dip::{DipChip, DipPinKind};
+use dls_parts::{GateOp, Ram, Rom};
 
 const NONE: u32 = u32::MAX;
 
@@ -95,6 +95,16 @@ enum Body {
         out: u64,
         enabled: u64,
     },
+    /// A ROM: its words are memory `mem`. Pins `addr`, `oe`, `data`.
+    Rom {
+        mem: u32,
+    },
+    /// A RAM: its words are memory `mem`, and `clk` is its clock as last
+    /// computed. Pins `addr`, `d`, `we`, `clk`, `oe`, `q`.
+    Ram {
+        mem: u32,
+        clk: bool,
+    },
     /// The part's own two-state code ([`Component::eval_bits`]), with
     /// its pins' words, and what it last drove on each.
     Bits {
@@ -148,6 +158,8 @@ pub struct Kernel {
     values: Vec<u64>,
     /// Bits of each net that nothing drives (read as 0).
     floating: Vec<u64>,
+    /// The words of each ROM and RAM.
+    memories: Vec<Vec<u64>>,
     resolve: Vec<Resolve>,
     /// Range into `net_drivers` of each net.
     driver_ranges: Vec<(u32, u32)>,
@@ -270,6 +282,7 @@ impl Kernel {
 
         // Parts, their nets and drivers.
         let mut parts: Vec<Part> = Vec::new();
+        let mut memories: Vec<Vec<u64>> = Vec::new();
         let mut driver_net: Vec<u32> = Vec::new();
         let mut driver_weak: Vec<bool> = Vec::new();
         let mut driver_always: Vec<bool> = Vec::new();
@@ -335,8 +348,19 @@ impl Kernel {
                 None => p.component.is_sequential(),
             };
             let dip = p.component.as_any().and_then(|a| a.downcast_ref::<DipChip>());
+            let memory = p.component.as_any().and_then(|a| {
+                a.downcast_ref::<Rom>()
+                    .map(|m| (m.words(), false))
+                    .or_else(|| a.downcast_ref::<Ram>().map(|m| (m.words(), true)))
+            });
             let body = match body {
                 Some(b) => b,
+                None if memory.is_some() => {
+                    let (words, ram) = memory.unwrap();
+                    memories.push(words);
+                    let mem = memories.len() as u32 - 1;
+                    if ram { Body::Ram { mem, clk: false } } else { Body::Rom { mem } }
+                }
                 None if dip.is_some_and(|c| c.bit_code().is_some()) => {
                     let chip = dip.unwrap();
                     let mut inputs = Vec::new();
@@ -491,6 +515,7 @@ impl Kernel {
             masks: widths.iter().map(|&w| mask(w)).collect(),
             values: vec![0; n_nets],
             floating: vec![0; n_nets],
+            memories,
             resolve,
             driver_ranges,
             net_drivers,
@@ -726,6 +751,33 @@ impl Kernel {
                 }
                 return;
             }
+            Body::Rom { mem } => {
+                let (addr, oe, data) = (part.nets[0] as usize, part.nets[1] as usize, part.drivers[2]);
+                let (v, en) = if (values[oe] | floating[oe]) & 1 == 1 {
+                    let words = &self.memories[*mem as usize];
+                    (words[values[addr] as usize & (words.len() - 1)], mask(part.widths[2]))
+                } else {
+                    (0, 0)
+                };
+                put(data, v, en);
+            }
+            Body::Ram { mem, clk } => {
+                let n = |pin: usize| part.nets[pin] as usize;
+                let now = values[n(3)] & 1 == 1;
+                let words = &mut self.memories[*mem as usize];
+                let addr = values[n(0)] as usize & (words.len() - 1);
+                // Written on the rising edge of `clk`.
+                if !init && !*clk && now && values[n(2)] & 1 == 1 {
+                    words[addr] = values[n(1)];
+                }
+                *clk = now;
+                let (v, en) = if (values[n(4)] | floating[n(4)]) & 1 == 1 {
+                    (words[addr], mask(part.widths[5]))
+                } else {
+                    (0, 0)
+                };
+                put(part.drivers[5], v, en);
+            }
             Body::Bits { component, values: pv, floating: pf, out: po, wakeup } => {
                 for (pin, &net) in part.nets.iter().enumerate() {
                     pv[pin] = values[net as usize];
@@ -943,6 +995,16 @@ impl Kernel {
         let p = *self.part_index.get(name)?;
         match &mut self.parts[p as usize].body {
             Body::Hosted { component, .. } | Body::Bits { component, .. } => Some(component.as_mut()),
+            _ => None,
+        }
+    }
+
+    /// The words of ROM or RAM `name`. Call [`Kernel::wake_part`] after
+    /// changing them.
+    pub fn memory_mut(&mut self, name: &str) -> Option<&mut [u64]> {
+        let p = *self.part_index.get(name)?;
+        match &self.parts[p as usize].body {
+            Body::Rom { mem } | Body::Ram { mem, .. } => Some(&mut self.memories[*mem as usize]),
             _ => None,
         }
     }
