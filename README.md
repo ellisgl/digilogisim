@@ -50,6 +50,10 @@ target/release/dls test examples/*.ron
 # plugin's examples are the editor and dls with it built in.
 cargo run --release -p lfsr-noise --example digilogisim -- examples/plugins/lfsr-noise/noise.ron
 cargo run --release -p lfsr-noise --example dls -- test examples/plugins/lfsr-noise/noise.ron
+# The same plugin as a WASM module, loaded at run time (also in the
+# editor: File > Plugins > Load plugin).
+cargo build --release -p lfsr-noise --target wasm32-unknown-unknown --features wasm
+cargo run --release -p dls-cli -- --plugin target/wasm32-unknown-unknown/release/lfsr_noise.wasm test examples/plugins/lfsr-noise/noise.ron
 ```
 
 See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
