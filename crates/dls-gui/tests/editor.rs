@@ -780,3 +780,15 @@ fn a_closed_part_window_opens_again_from_its_properties() {
     h.run();
     h.get_by_label(hint);
 }
+
+#[test]
+fn an_led_takes_its_color_from_a_drop_down() {
+    let mut h = harness();
+    place(&mut h, "LED", 10, 10);
+    let name = h.state().selection().next().unwrap().to_string();
+    h.get_by_label("Color").click();
+    h.run();
+    h.get_by_label("blue").click();
+    h.run();
+    assert_eq!(h.state().document().part(&name).unwrap().color.as_deref(), Some("blue"));
+}

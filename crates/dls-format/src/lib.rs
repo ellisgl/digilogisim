@@ -212,7 +212,7 @@ pub struct PartEntry {
     /// so on. Left out, a plain box. Only the editor reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub style: Option<SwitchStyle>,
-    /// The color of a styled switch: a name or `#rrggbb`. Several,
+    /// The color of a styled switch or an LED: a name or `#rrggbb`. Several,
     /// separated by commas, color a row of switches in groups of three
     /// from the right, as on octal front panels.
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -544,8 +544,10 @@ impl Scene<'_> {
                 }
             }
             PartKind::Led => {
+                let color = self.doc.file().parts.get(name).and_then(|e| e.color.as_deref());
+                let on = color.and_then(parse_color).map_or(p.one, rgb);
                 let color = match lit(&value) {
-                    Some(Logic::One) => p.one,
+                    Some(Logic::One) => on,
                     Some(Logic::Zero) | None => p.body_fill,
                     _ => p.unknown,
                 };
