@@ -382,6 +382,9 @@ impl Session {
         if let Some(d) = any.downcast_ref::<SevenSegment>() {
             return Some(Face::Segments { lit: d.lit(now, window), color: d.color() });
         }
+        if let Some(led) = any.downcast_ref::<dls_parts::io::RgbLed>() {
+            return Some(Face::Rgb { lit: led.lit(now, window) });
+        }
         if let Some(lcd) = any.downcast_ref::<dls_parts::io::CharLcd>() {
             let (ink, paper) = lcd.colors();
             return Some(Face::Lcd { dots: lcd.dots(now), ink, paper, backlight: lcd.backlight() });

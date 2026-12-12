@@ -148,6 +148,7 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
     let PartKind::Chip { name, params } = kind else { return None };
     match name.as_str() {
         "7seg" => Some((7, 16)),
+        "rgb_led" => Some((6, 8)),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
             Some((cols as i32 + 3, (rows as i32 + 2) / 2 * 2))

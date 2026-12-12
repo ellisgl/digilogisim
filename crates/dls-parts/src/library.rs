@@ -226,6 +226,23 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "rgb_led",
+        category: "Displays",
+        description: "RGB LED: pins r, g and b light red, green and blue, which mix",
+        params: &[ParamInfo {
+            name: "common",
+            default: "cathode",
+            description: "cathode (a color lights high) or anode (low)",
+            choices: &["cathode", "anode"],
+        }],
+        dip: None,
+        build: |p| match p.get("common") {
+            "cathode" => Ok(Box::new(crate::io::RgbLed::new(false))),
+            "anode" => Ok(Box::new(crate::io::RgbLed::new(true))),
+            other => Err(format!("common: {other:?} is not cathode or anode")),
+        },
+    },
+    ChipInfo {
         name: "led_matrix",
         category: "Displays",
         description: "Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row and column",

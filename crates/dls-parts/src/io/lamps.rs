@@ -105,6 +105,51 @@ impl Component for SevenSegment {
     }
 }
 
+/// An RGB LED: pins `r`, `g` and `b` light its three dies, which mix.
+pub struct RgbLed {
+    /// Common anode: a die lights when its pin is low.
+    common_anode: bool,
+    lamps: Lamps,
+}
+
+impl RgbLed {
+    pub fn new(common_anode: bool) -> RgbLed {
+        RgbLed { common_anode, lamps: Lamps::new(3) }
+    }
+
+    /// The red, green and blue dies (bits 0, 1, 2) that look lit at `now`;
+    /// see [`SevenSegment::lit`].
+    pub fn lit(&self, now: Time, window: Time) -> u8 {
+        self.lamps.lit(now, window).iter().enumerate().fold(0, |acc, (i, &l)| acc | (l as u8) << i)
+    }
+}
+
+impl Component for RgbLed {
+    fn type_name(&self) -> &'static str {
+        "rgb_led"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        ["r", "g", "b"].iter().map(|&n| PinSpec::input(n, 1)).collect()
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let lit_level = if self.common_anode { Logic::Zero } else { Logic::One };
+        for i in 0..3 {
+            let on = ctx.input(i).get(0) == lit_level;
+            self.lamps.set(i, on, ctx.now());
+        }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+}
+
 /// A grid of LEDs: a bar graph, or a dot matrix.
 ///
 /// Wired directly, pin `in` has one bit per LED, row by row from the top
@@ -237,6 +282,18 @@ mod tests {
         b.set(&[("row", "0b10"), ("col", "0b110")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, false, true, false, false]);
+    }
+
+    #[test]
+    fn an_rgb_led_mixes_its_dies() {
+        let mut b = Bench::new(RgbLed::new(false), &[]);
+        b.set(&[("r", "1"), ("b", "1")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<RgbLed>().lit(now, 0), 0b101);
+        let mut b = Bench::new(RgbLed::new(true), &[]);
+        b.set(&[("r", "1"), ("g", "0"), ("b", "1")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<RgbLed>().lit(now, 0), 0b010, "common anode: low lights");
     }
 
     #[test]

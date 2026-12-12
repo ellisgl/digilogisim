@@ -173,6 +173,8 @@ pub struct Scene<'a> {
 pub enum Face {
     /// A 7-segment digit: segments a .. g, dp lit in bits 0 .. 7.
     Segments { lit: u8, color: u32 },
+    /// An RGB LED: red, green and blue lit in bits 0 .. 2.
+    Rgb { lit: u8 },
     /// A grid of LEDs, row by row.
     Leds { cols: usize, rows: usize, lit: Vec<bool>, color: u32 },
     /// A character LCD: five by eight dots per character, row by row,
@@ -589,6 +591,20 @@ impl Scene<'_> {
                     _ => (0, crate::symbol::chip_color(params)),
                 };
                 self.draw_digit(painter, local, lit, color);
+            }
+            PartKind::Chip { name: chip, .. } if chip == "rgb_led" => {
+                let lit = match (self.part_face)(name) {
+                    Some(Face::Rgb { lit }) => lit,
+                    _ => 0,
+                };
+                let color = if lit == 0 {
+                    p.body_fill
+                } else {
+                    let c = |bit: u8| if lit >> bit & 1 == 1 { 0xff } else { 0x30 };
+                    Color32::from_rgb(c(0), c(1), c(2))
+                };
+                let at = local.to_screen(local.w - 2.0, local.h / 2.0);
+                painter.circle(at, self.px(1.2), color, Stroke::new(stroke.width, p.text));
             }
             PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
                 let (cols, rows) = crate::symbol::matrix_size(params);

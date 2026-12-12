@@ -29,7 +29,7 @@ pub use char_lcd::CharLcd;
 pub use crtc::Crtc6845;
 pub use joystick::Joystick;
 pub use keyboard::Keyboard;
-pub use lamps::{LedMatrix, SevenSegment};
+pub use lamps::{LedMatrix, RgbLed, SevenSegment};
 pub use midi::{MidiIn, MidiOut};
 pub use monitor::{Frame, Monitor, MonitorConfig};
 pub use mouse::Mouse;
