@@ -139,7 +139,7 @@ The foundation. No GUI.
 
 - [ ] Manual wire routing, which will add 45 degree and curved corners.
 - [x] WASM build of the simulator and editor
-- [ ] Rewind / time travel (snapshots plus input replay)
+- [x] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
 - [ ] WebSocket bridge for Telnet-to-UART in the browser
 - [ ] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
