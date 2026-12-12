@@ -342,6 +342,75 @@ fn the_canvas_describes_the_selection_for_screen_readers() {
     );
 }
 
+/// Controls a screen reader would read out with no name.
+fn unnamed_controls(h: &Harness<'_, EditorApp>) -> Vec<String> {
+    use eframe::egui::accesskit::Role;
+    use egui_kittest::kittest::NodeT;
+    let controls = [
+        Role::Button,
+        Role::CheckBox,
+        Role::ComboBox,
+        Role::TextInput,
+        Role::MultilineTextInput,
+        Role::Slider,
+        Role::SpinButton,
+        Role::RadioButton,
+        Role::Tab,
+        Role::MenuItem,
+        Role::Link,
+        Role::Canvas,
+    ];
+    h.root()
+        .children_recursive()
+        .map(|n| n.accesskit_node())
+        .filter(|n| controls.contains(&n.role()) && !n.is_hidden())
+        .filter(|n| n.label().is_none_or(|l| l.trim().is_empty()) && n.labelled_by().next().is_none())
+        .map(|n| format!("{:?} {:?} in {:?}", n.role(), n.value(), n.parent().and_then(|p| p.label())))
+        .collect()
+}
+
+#[test]
+fn every_control_has_a_name() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("sap1/computer.ron"));
+    h.run();
+    let mut missing = Vec::new();
+    let mut check = |h: &Harness<'_, EditorApp>, what: &str| {
+        missing.extend(unnamed_controls(h).into_iter().map(|m| format!("{what}: {m}")));
+    };
+    check(&h, "editor");
+    // A part's properties.
+    h.key_press(Key::CloseBracket);
+    h.run();
+    check(&h, "properties");
+    // A wire's.
+    h.key_press(Key::Escape);
+    h.run();
+    for (window, key, modifiers) in [
+        ("help", Key::F1, Modifiers::NONE),
+        ("tests", Key::T, Modifiers::COMMAND),
+        ("breakpoints", Key::B, Modifiers::COMMAND),
+        ("waveforms", Key::W, Modifiers::NONE),
+    ] {
+        h.key_press_modifiers(modifiers, key);
+        h.run();
+        check(&h, window);
+        h.key_press_modifiers(modifiers, key);
+        h.run();
+    }
+    h.get_by_label("File").click();
+    h.run();
+    check(&h, "file menu");
+    h.get_by_label("Export picture...").click();
+    h.run();
+    check(&h, "export");
+    h.key_press(Key::P);
+    h.run();
+    check(&h, "front panel");
+    assert!(missing.is_empty(), "{missing:#?}");
+}
+
 /// Types into a labelled property field and presses Enter.
 fn set_field(h: &mut Harness<'_, EditorApp>, label: &str, text: &str) {
     h.get_by_label(label).focus();
