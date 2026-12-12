@@ -347,6 +347,11 @@ impl Clock {
     pub fn period(&self) -> Time {
         self.high + self.low
     }
+
+    /// How long the clock stays high and low, and when it first rises.
+    pub fn timing(&self) -> (Time, Time, Time) {
+        (self.high, self.low, self.phase)
+    }
 }
 
 impl Component for Clock {
@@ -379,6 +384,10 @@ impl Component for Clock {
         self.level = !self.level;
         ctx.drive_after(0, Value::bit(Logic::from(self.level)), 0);
         ctx.wake_after(if self.level { self.high } else { self.low });
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 

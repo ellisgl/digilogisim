@@ -9,7 +9,7 @@ pub mod bus;
 mod cmos;
 mod ttl;
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
 pub use cmos::CMOS;
 pub use ttl::TTL;
@@ -383,6 +383,35 @@ impl Component for DipChip {
             if *driven != Some(level) {
                 *driven = Some(level);
                 ctx.drive(i as usize, Value::bit(level));
+            }
+        }
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let s = &mut self.state;
+        s.before = s.now;
+        let open = if self.ttl_inputs { Logic::One } else { Logic::X };
+        for &(i, n) in &self.inputs {
+            let i = i as usize;
+            s.now[n as usize] = if io.floating(i) & 1 == 1 {
+                open
+            } else if io.input(i) & 1 == 1 {
+                Logic::One
+            } else {
+                Logic::Zero
+            };
+        }
+        (self.def.eval)(s);
+        for &(i, n, kind) in &self.outputs {
+            let i = i as usize;
+            match (s.out[n as usize], kind) {
+                (Logic::One, DipPinKind::OpenCollector) | (Logic::Z, _) => io.drive_enabled(i, 0, 0),
+                (Logic::One, _) => io.drive(i, 1),
+                _ => io.drive(i, 0),
             }
         }
     }

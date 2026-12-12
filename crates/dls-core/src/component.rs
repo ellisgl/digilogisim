@@ -187,6 +187,23 @@ pub trait Component: Send {
         false
     }
 
+    /// True if the part has two-state code for compiled simulation:
+    /// [`Component::eval_bits`].
+    fn has_bits(&self) -> bool {
+        false
+    }
+
+    /// Two-state [`Component::evaluate`], for compiled simulation: reads
+    /// the pins as words of bits and drives them the same way. Only called
+    /// if [`Component::has_bits`] is true. State is shared with
+    /// `evaluate`; a part is run one way or the other, not both.
+    fn eval_bits(&mut self, _io: &mut BitIo<'_>) {}
+
+    /// Two-state [`Component::init`]. Defaults to [`Component::eval_bits`].
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.eval_bits(io);
+    }
+
     /// True for clock sources. Each clock edge starts a new window for
     /// oscillation detection.
     fn is_clock_source(&self) -> bool {
@@ -222,5 +239,78 @@ pub trait Component: Send {
     /// way, call [`crate::Simulator::wake`] so it can update its outputs.
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
+    }
+}
+
+/// A part's pins as two-state words, for [`Component::eval_bits`]. Pins
+/// are addressed by their index in [`Component::pins`]; a pin's bits are
+/// the low bits of its word (pins are at most 64 bits).
+pub struct BitIo<'a> {
+    now: Time,
+    wakeup: bool,
+    values: &'a [u64],
+    floating: &'a [u64],
+    out: &'a mut [(u64, u64)],
+    wake_at: Option<Time>,
+}
+
+impl<'a> BitIo<'a> {
+    /// Pins reading `values`, with `floating` the bits nothing drives, and
+    /// driving `out` as (value, enabled bits), which starts as each pin's
+    /// last drive.
+    pub fn new(
+        now: Time,
+        wakeup: bool,
+        values: &'a [u64],
+        floating: &'a [u64],
+        out: &'a mut [(u64, u64)],
+    ) -> BitIo<'a> {
+        BitIo { now, wakeup, values, floating, out, wake_at: None }
+    }
+
+    /// Current simulation time.
+    pub fn now(&self) -> Time {
+        self.now
+    }
+
+    /// True if this evaluation is a wake-up the part asked for.
+    pub fn is_wakeup(&self) -> bool {
+        self.wakeup
+    }
+
+    /// The bits on pin `pin`; floating bits read 0.
+    #[inline]
+    pub fn input(&self, pin: usize) -> u64 {
+        self.values[pin]
+    }
+
+    /// The bits of pin `pin` that nothing drives.
+    #[inline]
+    pub fn floating(&self, pin: usize) -> u64 {
+        self.floating[pin]
+    }
+
+    /// Drives every bit of output `pin`.
+    #[inline]
+    pub fn drive(&mut self, pin: usize, value: u64) {
+        self.out[pin] = (value, !0);
+    }
+
+    /// Drives the `enabled` bits of output `pin` and lets go of the rest.
+    #[inline]
+    pub fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64) {
+        self.out[pin] = (value, enabled);
+    }
+
+    /// Asks to be evaluated again after `delay`, with
+    /// [`BitIo::is_wakeup`] true.
+    pub fn wake_after(&mut self, delay: Time) {
+        let at = self.now + delay;
+        self.wake_at = Some(self.wake_at.map_or(at, |t| t.min(at)));
+    }
+
+    /// The wake-up asked for, if any.
+    pub fn wake_at(&self) -> Option<Time> {
+        self.wake_at
     }
 }

@@ -786,3 +786,63 @@ fn edge_triggered_chips_wake_on_their_own_inputs() {
         }
     }
 }
+
+/// Every chip's two-state code drives what its simulation code does, for
+/// random inputs, wherever the simulation drives a known level or lets go.
+#[test]
+fn two_state_code_matches_the_simulation() {
+    use dls_core::BitIo;
+    use dls_core::sim::host::PartHost;
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for def in all() {
+        let family = &TTL_FAMILIES[0];
+        let mut four = DipChip::new(def, family);
+        let mut two = DipChip::new(def, family);
+        let pins = four.pins();
+        let mut host = PartHost::new(&pins);
+        let n = pins.len();
+        let (mut values, floating) = (vec![0u64; n], vec![0u64; n]);
+        let mut out = vec![(0u64, 0u64); n];
+        for step in 0..400 {
+            for (i, p) in pins.iter().enumerate() {
+                if p.is_input() {
+                    values[i] = random() & 1;
+                    // Change few pins at a time, so edges come one by one.
+                    if step > 0 && random() % 4 != 0 {
+                        values[i] = host.input(i).to_u64().unwrap_or(0);
+                    }
+                    host.set_input(i, Value::from_u64(1, values[i]));
+                }
+            }
+            let drives: Vec<(u32, Value)> = host.evaluate(&mut four, 0, step == 0).to_vec();
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            if step == 0 {
+                two.init_bits(&mut io);
+            } else {
+                two.eval_bits(&mut io);
+            }
+            for (pin, v) in drives {
+                let (bit, enabled) = out[pin as usize];
+                match v.get(0) {
+                    Logic::Z => {
+                        assert_eq!(enabled & 1, 0, "{} pin {} step {step}", def.name, pins[pin as usize].name)
+                    }
+                    Logic::X => {}
+                    level => assert_eq!(
+                        (bit & 1, enabled & 1),
+                        ((level == Logic::One) as u64, 1),
+                        "{} pin {} step {step}",
+                        def.name,
+                        pins[pin as usize].name
+                    ),
+                }
+            }
+        }
+    }
+}

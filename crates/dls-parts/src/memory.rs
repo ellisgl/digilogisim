@@ -2,7 +2,7 @@
 //!
 //! Words are at most 64 bits wide, and addresses at most 24 bits.
 
-use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
 use crate::GATE_DELAY;
 
@@ -43,6 +43,12 @@ impl Cells {
         }
     }
 
+    /// The word at `addr`, two-state: an unknown word reads 0.
+    #[inline]
+    fn word(&self, addr: usize) -> u64 {
+        if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 { 0 } else { self.words[addr] }
+    }
+
     fn set(&mut self, addr: usize, value: &Value) {
         match value.to_u64() {
             Some(v) => {
@@ -77,6 +83,17 @@ fn read(cells: &Cells, addr: &Value, oe: Logic) -> Value {
             None => Value::x(cells.data_width),
         },
         Logic::X => Value::x(cells.data_width),
+    }
+}
+
+/// [`read`], two-state: output enable `oe` (a floating pin enables), the
+/// word drives `out`, or lets go.
+#[inline]
+fn read_bits(cells: &Cells, io: &mut BitIo<'_>, addr: usize, oe: usize, out: usize) {
+    if (io.input(oe) | io.floating(oe)) & 1 == 1 {
+        io.drive(out, cells.word(io.input(addr) as usize));
+    } else {
+        io.drive_enabled(out, 0, 0);
     }
 }
 
@@ -122,6 +139,14 @@ impl Component for Rom {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let out = read(&self.cells, ctx.input(0), ctx.input(1).get(0));
         ctx.drive(2, out);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        read_bits(&self.cells, io, 0, 1, 2);
     }
 }
 
@@ -203,6 +228,26 @@ impl Component for Ram {
         }
         let out = read(&self.cells, ctx.input(0), ctx.input(4).get(0));
         ctx.drive(5, out);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.prev_clk = Logic::from(io.input(3) & 1 == 1);
+        self.eval_bits(io);
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let clk = Logic::from(io.input(3) & 1 == 1);
+        if self.prev_clk == Logic::Zero && clk == Logic::One && io.input(2) & 1 == 1 {
+            let addr = io.input(0) as usize;
+            self.cells.words[addr] = io.input(1);
+            self.cells.unknown[addr / 64] &= !(1 << (addr % 64));
+        }
+        self.prev_clk = clk;
+        read_bits(&self.cells, io, 0, 4, 5);
     }
 }
 
