@@ -28,6 +28,10 @@ impl Register {
 }
 
 impl Component for Register {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "register"
     }
@@ -135,6 +139,10 @@ impl Counter {
 }
 
 impl Component for Counter {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "counter"
     }

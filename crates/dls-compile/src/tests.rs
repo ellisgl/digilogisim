@@ -196,3 +196,23 @@ fn generated_code_builds_and_runs_as_the_interpreter() {
     assert_eq!(dumped, expected);
     std::fs::remove_dir_all(&dir).ok();
 }
+
+/// Combinational parts are computed in the block; sequential ones keep
+/// their delays in the simulator.
+#[test]
+fn combinational_parts_join_the_block() {
+    let p = plan(example("sap1/computer.ron").netlist().unwrap()).unwrap();
+    let parts: Vec<&str> = p
+        .groups
+        .iter()
+        .flat_map(|g| &g.ops)
+        .filter(|o| matches!(o.kind, OpKind::Part(_)))
+        .map(|o| o.part.as_str())
+        .collect();
+    for name in ["microcode", "alu", "step_decoder"] {
+        assert!(parts.contains(&name), "{name} in {parts:?}");
+    }
+    for name in ["pc", "a_reg", "ram", "osc"] {
+        assert!(!parts.contains(&name), "{name} in {parts:?}");
+    }
+}

@@ -285,6 +285,10 @@ impl DipChip {
 }
 
 impl Component for DipChip {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         self.def.name
     }

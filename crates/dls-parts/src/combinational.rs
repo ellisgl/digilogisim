@@ -36,6 +36,10 @@ impl Mux {
 }
 
 impl Component for Mux {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "mux"
     }
@@ -85,6 +89,10 @@ impl Decoder {
 }
 
 impl Component for Decoder {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "decoder"
     }
@@ -133,6 +141,10 @@ impl Encoder {
 }
 
 impl Component for Encoder {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "encoder"
     }
@@ -190,6 +202,10 @@ impl Comparator {
 }
 
 impl Component for Comparator {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "comparator"
     }
@@ -245,6 +261,10 @@ impl Alu {
 }
 
 impl Component for Alu {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "alu"
     }

@@ -75,6 +75,10 @@ impl Gate {
 }
 
 impl Component for Gate {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         match self.op {
             GateOp::And => "and",
@@ -129,6 +133,10 @@ impl Not {
 }
 
 impl Component for Not {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "not"
     }
@@ -159,6 +167,10 @@ impl Buffer {
 }
 
 impl Component for Buffer {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "buffer"
     }
@@ -193,6 +205,10 @@ impl TriState {
 }
 
 impl Component for TriState {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "tristate"
     }
@@ -233,6 +249,10 @@ impl Constant {
 }
 
 impl Component for Constant {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "constant"
     }
@@ -449,6 +469,10 @@ impl Adder {
 }
 
 impl Component for Adder {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "adder"
     }

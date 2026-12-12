@@ -77,6 +77,10 @@ impl FlipFlop {
 }
 
 impl Component for FlipFlop {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         match self.kind {
             FlipFlopKind::D => "d_flip_flop",
@@ -203,6 +207,10 @@ impl Latch {
 }
 
 impl Component for Latch {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         match self.kind {
             LatchKind::D => "d_latch",

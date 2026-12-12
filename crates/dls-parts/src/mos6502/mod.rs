@@ -140,6 +140,10 @@ fn active_low(l: Logic) -> bool {
 }
 
 impl Component for Mos6502 {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         if self.core.cmos { "65c02" } else { "6502" }
     }

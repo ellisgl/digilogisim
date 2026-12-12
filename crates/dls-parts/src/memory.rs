@@ -99,6 +99,10 @@ impl Rom {
 }
 
 impl Component for Rom {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "rom"
     }
@@ -144,6 +148,10 @@ impl Ram {
 }
 
 impl Component for Ram {
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
     fn type_name(&self) -> &'static str {
         "ram"
     }
