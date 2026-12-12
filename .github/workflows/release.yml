@@ -2,10 +2,12 @@ name: Release
 
 # Pushing a tag such as v0.2.0 builds the binaries for each platform and
 # publishes them as a GitHub release. The tag must match the workspace
-# version in Cargo.toml.
+# version in Cargo.toml. Run by hand (workflow_dispatch), it only builds,
+# as a check that a release would.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -23,9 +25,14 @@ jobs:
         include:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
+          # Both Macs build on the Apple silicon runner; Intel is a cross
+          # build, which the macOS SDK supports.
+          - { os: macos-latest, target: aarch64-apple-darwin }
+          - { os: macos-latest, target: x86_64-apple-darwin }
     steps:
       - uses: actions/checkout@v7
       - name: Check the tag matches the version
+        if: github.ref_type == 'tag'
         shell: bash
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -46,7 +53,7 @@ jobs:
       - name: Package
         shell: bash
         run: |
-          name=digilogisim-$GITHUB_REF_NAME-${{ matrix.target }}
+          name=digilogisim-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}
           mkdir "$name"
           exe=""
           [[ "${{ matrix.target }}" == *windows* ]] && exe=".exe"
@@ -66,6 +73,7 @@ jobs:
 
   release:
     name: Publish
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     steps:
