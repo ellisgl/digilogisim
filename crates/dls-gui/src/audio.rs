@@ -1,4 +1,5 @@
-//! Sound from the circuit's speakers, played on the default output device.
+//! Sound from the circuit's speakers, played on the default output device
+//! (Web Audio in the browser).
 //!
 //! Each frame the editor renders the speakers' samples for the simulated
 //! time that passed and queues them here; the device's callback takes them
@@ -11,8 +12,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 /// The most sound queued, in seconds; more means the simulation ran ahead
-/// of the speakers, and the oldest is dropped.
-#[cfg(not(target_arch = "wasm32"))]
+/// of the speakers, and some is dropped.
 const MAX_QUEUED: f32 = 0.2;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -79,19 +79,56 @@ impl AudioOut {
     }
 }
 
-/// No sound in the browser build yet.
+/// In the browser, each frame's samples play as a Web Audio buffer,
+/// scheduled to start as the one before ends.
 #[cfg(target_arch = "wasm32")]
-pub struct AudioOut;
+pub struct AudioOut {
+    context: web_sys::AudioContext,
+    /// When the sound queued so far ends, on the context's clock (seconds).
+    end: std::cell::Cell<f64>,
+}
+
+/// How far ahead of the context's clock sound starts after a gap, in
+/// seconds: time for the next frame to queue more before this runs out.
+#[cfg(target_arch = "wasm32")]
+const LATENCY: f64 = 0.05;
 
 #[cfg(target_arch = "wasm32")]
 impl AudioOut {
+    /// Makes an audio context. A page may only start sound once the user
+    /// has done something; the editor opens this when Run is pressed.
     pub fn open() -> Result<AudioOut, String> {
-        Err("sound is not available in the browser yet".into())
+        let context = web_sys::AudioContext::new().map_err(|e| format!("{e:?}"))?;
+        let _ = context.resume();
+        Ok(AudioOut { context, end: std::cell::Cell::new(0.0) })
     }
+
     pub fn rate(&self) -> u32 {
-        48_000
+        self.context.sample_rate() as u32
     }
-    pub fn push(&self, _samples: &[f32]) {}
+
+    /// Queues mono samples. Sound past [`MAX_QUEUED`] ahead (the simulation
+    /// ran ahead of the speakers) is dropped.
+    pub fn push(&self, samples: &[f32]) {
+        if samples.is_empty() {
+            return;
+        }
+        let now = self.context.current_time();
+        let start = self.end.get().max(now + LATENCY);
+        if start - now > MAX_QUEUED as f64 {
+            return;
+        }
+        let rate = self.context.sample_rate();
+        let Ok(buffer) = self.context.create_buffer(1, samples.len() as u32, rate) else { return };
+        let Ok(source) = self.context.create_buffer_source() else { return };
+        source.set_buffer(Some(&buffer));
+        let queued = buffer.copy_to_channel(samples, 0).is_ok()
+            && source.connect_with_audio_node(&self.context.destination()).is_ok()
+            && source.start_with_when(start).is_ok();
+        if queued {
+            self.end.set(start + samples.len() as f64 / rate as f64);
+        }
+    }
 }
 
 /// Adds `b` into `a`, sample by sample.
