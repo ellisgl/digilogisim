@@ -75,7 +75,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Gates, flip-flops, latches, registers, counters, muxes / decoders, adders / ALUs, clocks, constants
   * RAM, ROM, and EEPROM, with hex / binary image loading
   * 7400 series and 4000 series
-  * Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
+  * 6502 / 65C02 CPU and supporting chips
   * 555 / 556 timers
   * Displays: LEDs, 7-segment, character and graphic LCDs, CRT / VGA monitor
   * Speakers / buzzers
@@ -85,6 +85,10 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 ### Future versions
 
+* More parts!
+  * Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
+  * Z80 CPU
+  * RCA CDP1802 CPU
 * Import from other simulators (Logisim-evolution `.circ`, Digital `.dig`)
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first. See [the roadmap](docs/ROADMAP.md#future-versions).
@@ -92,7 +96,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 ### Why?
 
 I want something that feels more modern and offers a lot more upfront. There are many simulators out there, some are forks that offer some neat features, but having 10 different simulators seems kind of annoying. There are other simulators that have a lot of potential, but development has seem to gone to the wayside.
- 
+
 ## License
 
 [BSD-3-Clause](LICENSE)
