@@ -362,7 +362,7 @@ fn add_package(
     params: &BTreeMap<String, String>,
     wired: Vec<(String, usize)>,
 ) -> Result<(), String> {
-    let info = dls_parts::library::chip(chip).ok_or_else(|| format!("there is no chip called {chip:?}"))?;
+    let info = dls_parts::library::find(chip)?;
     let component = info.build(params)?;
     let specs = component.pins();
     let plain = Part {

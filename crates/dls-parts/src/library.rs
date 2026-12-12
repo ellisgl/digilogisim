@@ -1060,6 +1060,13 @@ pub fn chip(name: &str) -> Option<&'static ChipInfo> {
     lookup(name, &plugins())
 }
 
+/// [`chip`], or a message that says there is no such chip.
+pub fn find(name: &str) -> Result<&'static ChipInfo, String> {
+    chip(name).ok_or_else(|| {
+        format!("there is no chip called {name:?} (a plugin's chip needs a program built with the plugin)")
+    })
+}
+
 /// [`chip`], with the plugins `installed`.
 fn lookup(name: &str, installed: &[&'static Plugin]) -> Option<&'static ChipInfo> {
     let name = name.trim();
