@@ -138,7 +138,7 @@ The foundation. No GUI.
 ## M6: Web build and polish
 
 - [ ] Manual wire routing, which will add 45 degree and curved corners.
-- [ ] WASM build of the simulator and editor
+- [x] WASM build of the simulator and editor
 - [ ] Rewind / time travel (snapshots plus input replay)
 - [ ] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
 - [ ] WebSocket bridge for Telnet-to-UART in the browser
