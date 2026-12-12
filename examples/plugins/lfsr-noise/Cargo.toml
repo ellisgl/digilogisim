@@ -6,6 +6,15 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+# A library to build in, and a WASM module to load: cargo build --release
+# -p lfsr-noise --target wasm32-unknown-unknown --features wasm
+[lib]
+crate-type = ["lib", "cdylib"]
+
+[features]
+# The module's exports (see dls_plugin_api::module).
+wasm = []
+
 [dependencies]
 dls-plugin-api.workspace = true
 

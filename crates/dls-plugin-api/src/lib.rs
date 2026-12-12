@@ -19,10 +19,28 @@
 //!
 //! # Programs with plugins
 //!
-//! Plugins are built in, not loaded: a program has the plugins it was
-//! built with. A program installs each, then runs as usual; the editor and
-//! `dls` with plugins are each a few lines (`examples/plugins/lfsr-noise`
-//! in the Digilogisim source has both).
+//! A plugin is built into a program, or loaded by it as a WASM module.
+//! Built in, a program installs each plugin, then runs as usual; the
+//! editor and `dls` with plugins are each a few lines
+//! (`examples/plugins/lfsr-noise` in the Digilogisim source has both).
+//!
+//! Loaded, the same crate is built for `wasm32-unknown-unknown` as a
+//! `cdylib`, with a `wasm` feature of its own that turns on the module's
+//! exports (see [`module`]):
+//!
+//! ```toml
+//! [lib]
+//! crate-type = ["lib", "cdylib"]
+//!
+//! [features]
+//! wasm = []
+//! ```
+//!
+//! `cargo build --release --target wasm32-unknown-unknown --features wasm`
+//! then writes the module, which the editor (File > Load plugin) and
+//! `dls --plugin` load without being built again. A part in a module
+//! cannot have pass pins yet, nor be shown or driven by the editor
+//! ([`Component::as_any`]).
 //!
 //! # Example
 //!
@@ -82,6 +100,8 @@
 //! }
 //! ```
 
+pub mod module;
+
 pub use dls_core::{
     BitIo, Codegen, Component, Delay, DelayMode, EvalContext, Logic, MS, NS, PS, PinDir, PinSpec, SEC,
     Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time, snapshot_by_clone,
@@ -93,6 +113,8 @@ pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chip
 /// [`install`]: `dls_plugin_api::plugin![ChipInfo::new(...), ...];` at the
 /// crate's root. The crate's name, version and directory come from Cargo,
 /// so a compiled circuit that uses the chips can build the crate in.
+/// Built for WASM with the crate's `wasm` feature, it also writes the
+/// exports of the plugin's module (see [`module`]).
 #[macro_export]
 macro_rules! plugin {
     ($($chip:expr),* $(,)?) => {
@@ -106,5 +128,6 @@ macro_rules! plugin {
             chips: &[$($chip),*],
             loaded: false,
         };
+        $crate::__module_exports!(PLUGIN);
     };
 }
