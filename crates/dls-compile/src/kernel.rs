@@ -87,6 +87,10 @@ enum Body {
     Split(Vec<u32>),
     /// The inputs, low field first, joined on output `out`.
     Merge(Vec<u32>),
+    /// A two-way bus tap: pin `bus`, then its fields, low field first.
+    /// Each pin has a strong driver and a weak one after it, and drives
+    /// what the other side's other drivers drive.
+    Tap(Vec<u32>),
     /// Drives a fixed value once.
     Constant(u64),
     /// Set from outside.
@@ -447,6 +451,9 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
         let (high, low, phase) = clock.timing();
         return Some(Body::Clock { high, low, phase, level: false });
     }
+    if let Some(tap) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) {
+        return Some(Body::Tap(tap.fields().to_vec()));
+    }
     let inputs = pins.len() - 1;
     Some(match kind? {
         And { .. } => Body::Gate { op: GateOp::And, inputs },
@@ -464,6 +471,24 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
         Input { .. } | Button { .. } => Body::Input(first_drive(component)?),
         _ => return None,
     })
+}
+
+/// What the drivers of a net but a pass pin's (`own` and its weak twin)
+/// drive: (strong value, strong enabled bits, weak value, weak enabled
+/// bits).
+#[inline]
+fn others(own: u32, drivers: &[u32], weak: &[bool], value: &[u64], enable: &[u64]) -> [u64; 4] {
+    let mut o = [0u64; 4];
+    for &d in drivers {
+        if d == own || d == own + 1 {
+            continue;
+        }
+        let (v, en) = (value[d as usize], enable[d as usize]);
+        let k = if weak[d as usize] { 2 } else { 0 };
+        o[k] |= v & en;
+        o[k + 1] |= en;
+    }
+    o
 }
 
 /// What a part with one output drives when it starts, two-state.
@@ -546,15 +571,15 @@ impl<C: Code> Kernel<C> {
         let mut reads: Vec<(u32, u32)> = Vec::new();
         for mut p in netlist.parts {
             let pins = p.component.pins();
-            if pins.iter().any(|s| s.dir == PinDir::Pass) {
-                return Err(err(format!("{}: switch contacts are not in the kernel yet", p.name)));
-            }
             let mut nets = Vec::with_capacity(pins.len());
             let mut drivers = Vec::with_capacity(pins.len());
             let body = native(p.kind.as_ref(), p.component.as_mut(), &pins);
+            if !matches!(body, Some(Body::Tap(_))) && pins.iter().any(|s| s.dir == PinDir::Pass) {
+                return Err(err(format!("{}: switch contacts are not in the kernel yet", p.name)));
+            }
             // Only these can let go of a net.
             let can_let_go = match &body {
-                Some(Body::TriState) => true,
+                Some(Body::TriState | Body::Tap(_)) => true,
                 Some(_) => false,
                 None => true,
             };
@@ -583,6 +608,12 @@ impl<C: Code> Kernel<C> {
                     driver_net.push(net);
                     driver_weak.push(spec.strength == Strength::Weak);
                     driver_always.push(!can_let_go && spec.strength == Strength::Strong);
+                    if spec.dir == PinDir::Pass {
+                        // Its weak twin.
+                        driver_net.push(net);
+                        driver_weak.push(true);
+                        driver_always.push(false);
+                    }
                 } else {
                     drivers.push(NONE);
                 }
@@ -987,6 +1018,55 @@ impl<C: Code> Kernel<C> {
                     let d = part.drivers[i + 1];
                     if core.driver_value[d as usize] != field || core.driver_enable[d as usize] != !0 {
                         core.pending.push((d, field, !0));
+                    }
+                }
+                if !hold {
+                    self.drain(from);
+                }
+                return;
+            }
+            Body::Tap(fields) => {
+                // Each side carries what the other side's other drivers
+                // drive, strong and weak apart, and lets go where nothing
+                // else drives. Changed drives wait in `pending`, or are
+                // made now.
+                let rest = |pin: usize| {
+                    let own = part.drivers[pin];
+                    let (s, e) = self.driver_ranges[part.nets[pin] as usize];
+                    others(
+                        own,
+                        &self.net_drivers[s as usize..e as usize],
+                        &self.driver_weak,
+                        core.driver_value,
+                        core.driver_enable,
+                    )
+                };
+                let bus = rest(0);
+                let mut up = [0u64; 4];
+                let from = core.pending.len();
+                let mut lo = 0;
+                for (i, &w) in fields.iter().enumerate() {
+                    let field = rest(i + 1);
+                    let m = mask(w);
+                    for (u, f) in up.iter_mut().zip(field) {
+                        *u |= (f & m) << lo;
+                    }
+                    let d = part.drivers[i + 1];
+                    let down = [
+                        (d, bus[0] >> lo & m, bus[1] >> lo & m),
+                        (d + 1, bus[2] >> lo & m, bus[3] >> lo & m),
+                    ];
+                    for (d, v, en) in down {
+                        if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
+                            core.pending.push((d, v, en));
+                        }
+                    }
+                    lo += w;
+                }
+                let d = part.drivers[0];
+                for (d, v, en) in [(d, up[0], up[1]), (d + 1, up[2], up[3])] {
+                    if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
+                        core.pending.push((d, v, en));
                     }
                 }
                 if !hold {

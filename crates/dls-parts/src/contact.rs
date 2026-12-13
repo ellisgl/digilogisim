@@ -104,6 +104,11 @@ impl BusTap {
         let width = crate::combinational::check_fields(&fields)?;
         Ok(BusTap { fields, width })
     }
+
+    /// The widths of its fields, low field first.
+    pub fn fields(&self) -> &[u32] {
+        &self.fields
+    }
 }
 
 impl Component for BusTap {
@@ -133,6 +138,10 @@ impl Component for BusTap {
             lo += w;
         }
         ctx.drive_pass(0, strong, weak, 0);
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 

@@ -299,16 +299,30 @@ fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
     compare_kernel("ttl8", example("ttl8/computer.ron"), 450 * NS, 500 * NS, 4000);
 }
 
+/// `old` in `text`, where it is once, replaced by `new`.
+fn swap(text: String, old: &str, new: &str) -> String {
+    assert_eq!(text.matches(old).count(), 1, "{old}");
+    text.replace(old, new)
+}
+
+/// The 6502 computer's file, in `examples`, made from `text`.
+fn micro6502_from(text: &str) -> CircuitFile {
+    let mut file = CircuitFile::from_ron(text).unwrap();
+    file.base_dir = Some(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/micro6502"));
+    file
+}
+
 /// The 6502 computer with memories as chips have them: a bus RAM and a
 /// bus ROM, selected and enabled by active-low pins.
 fn micro6502_on_bus_memories() -> CircuitFile {
+    micro6502_from(&micro6502_on_bus_memories_text())
+}
+
+/// The text of [`micro6502_on_bus_memories`].
+fn micro6502_on_bus_memories_text() -> String {
     let path = format!("{}/../../examples/micro6502/computer.ron", env!("CARGO_MANIFEST_DIR"));
     // As checked out on Windows, the file may have CRLF line ends.
     let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-    let swap = |text: String, old: &str, new: &str| {
-        assert_eq!(text.matches(old).count(), 1, "{old}");
-        text.replace(old, new)
-    };
     let text = swap(
         text,
         r#""one": 1,"#,
@@ -326,7 +340,7 @@ fn micro6502_on_bus_memories() -> CircuitFile {
             "a": "ram_addr", "d": "data", "ce_n": "ram_ce_n", "oe_n": "ram_oe_n", "we_n": "ram_we_n",
         }"#,
     );
-    let text = swap(
+    swap(
         text,
         r#""rom": (kind: Rom(addr_width: 13, data_width: 8, image: "rom.bin"), pins: {
             "addr": "rom_addr", "oe": "rom_oe", "data": "data",
@@ -336,10 +350,23 @@ fn micro6502_on_bus_memories() -> CircuitFile {
         "rom": (kind: Rom(addr_width: 13, data_width: 8, image: "rom.bin", interface: Bus), pins: {
             "a": "rom_addr", "d": "data", "ce_n": "rom_ce_n", "oe_n": "rom_oe_n",
         }"#,
-    );
-    let mut file = CircuitFile::from_ron(&text).unwrap();
-    file.base_dir = std::path::Path::new(&path).parent().map(Into::into);
-    file
+    )
+}
+
+/// The text of [`micro6502_on_bus_memories`] with its RAM on a data bus of
+/// its own, joined to the CPU's by two two-way bus taps that meet at
+/// their fields.
+fn micro6502_with_taps_text() -> String {
+    let text = micro6502_on_bus_memories_text();
+    let text = swap(text, r#""a": "ram_addr", "d": "data","#, r#""a": "ram_addr", "d": "ram_data","#);
+    let text = swap(text, r#""data": 8,"#, r#""data": 8, "ram_data": 8, "lo": 3, "hi": 5,"#);
+    swap(
+        text,
+        r#""ram": ("#,
+        r#""ram_tap": (kind: Tap(fields: [3, 5]), pins: { "bus": "ram_data", "f0": "lo", "f1": "hi" }),
+        "cpu_tap": (kind: Tap(fields: [3, 5]), pins: { "bus": "data", "f0": "lo", "f1": "hi" }),
+        "ram": ("#,
+    )
 }
 
 /// The 6502 runs the same program the same way from bus memories, and the
@@ -358,6 +385,18 @@ fn the_6502_computer_runs_the_same_on_bus_memories() {
         }
     }
     compare_kernel_at("micro6502 on bus memories", micro6502_on_bus_memories(), &times, |_| true);
+}
+
+/// The kernel runs two-way bus taps as the simulator does.
+#[test]
+fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
+    let file = micro6502_from(&micro6502_with_taps_text());
+    let flows = file.tap_flows();
+    for tap in ["ram_tap", "cpu_tap"] {
+        assert_eq!(flows[tap], dls_format::TapFlow::Both, "{tap}");
+    }
+    let times: Vec<Time> = (0..3000).map(|s| 450 * NS + 500 * NS * s as Time).collect();
+    compare_kernel_at("micro6502 with taps", file, &times, |_| true);
 }
 
 /// The kernel keeps ROM and RAM words itself.
@@ -393,9 +432,9 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
     out
 }
 
-/// Writes kernel code for the examples into a crate, builds it with
-/// cargo, runs each and compares every net, and how many parts were
-/// computed, with the kernel's own run.
+/// Writes kernel code for the examples, and the 6502 computer with two-way
+/// bus taps, into a crate, builds it with cargo, runs each and compares
+/// every net, and how many parts were computed, with the kernel's own run.
 #[test]
 fn generated_kernel_code_runs_as_the_kernel() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
@@ -409,6 +448,16 @@ fn generated_kernel_code_runs_as_the_kernel() {
     ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
+    // And the 6502 computer with two-way bus taps, beside its ROM image.
+    std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
+    std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
+    let paths: Vec<std::path::PathBuf> = examples
+        .iter()
+        .map(|path| workspace.join("examples").join(path))
+        .chain([dir.join("taps.ron")])
+        .collect();
+    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
+    let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
     let dep = |name: &str| {
         format!("{name} = {{ path = {:?} }}\n", workspace.join("crates").join(name).display().to_string())
     };
@@ -439,9 +488,9 @@ fn generated_kernel_code_runs_as_the_kernel() {
          \x20   println!(\"evaluations {}\", k.evaluations);\n\
          }\n\n",
     );
-    for (i, path) in examples.iter().enumerate() {
+    for (i, path) in paths.iter().enumerate() {
         main += &format!("mod c{i};\n");
-        let code = kernel::emit_code(example(path).netlist().unwrap()).unwrap();
+        let code = kernel::emit_code(load(path).netlist().unwrap()).unwrap();
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
@@ -449,7 +498,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
     main += "    let file = dls_format::CircuitFile::load(std::path::Path::new(&args[2])).unwrap();\n";
     main += "    let (until, verify) = (dls_core::parse_time(&args[3]).unwrap(), args.len() > 4);\n";
     main += "    match args[1].as_str() {\n";
-    for i in 0..examples.len() {
+    for i in 0..paths.len() {
         main += &format!("        \"{i}\" => run(file, c{i}::Code::default(), until, verify),\n");
     }
     main += "        _ => unreachable!(),\n    }\n}\n";
@@ -468,14 +517,14 @@ fn generated_kernel_code_runs_as_the_kernel() {
     let exe = workspace
         .join("target/compiled/debug")
         .join(format!("kernel-code-test{}", std::env::consts::EXE_SUFFIX));
-    for (i, path) in examples.iter().enumerate() {
-        let circuit = workspace.join("examples").join(path);
+    for (i, circuit) in paths.iter().enumerate() {
+        let path = circuit.display();
         let out = std::process::Command::new(&exe)
             .args([&i.to_string(), circuit.to_str().unwrap(), "2ms"])
             .output()
             .unwrap();
         assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
-        let mut k = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
+        let mut k = kernel::Kernel::new(load(circuit).netlist().unwrap()).unwrap();
         k.run_until(2 * dls_core::MS).unwrap();
         assert_eq!(String::from_utf8(out.stdout).unwrap(), kernel_dump(&k), "{path}");
         // And as the simulator does, at every clock edge.
