@@ -303,7 +303,8 @@ fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
 /// bus ROM, selected and enabled by active-low pins.
 fn micro6502_on_bus_memories() -> CircuitFile {
     let path = format!("{}/../../examples/micro6502/computer.ron", env!("CARGO_MANIFEST_DIR"));
-    let text = std::fs::read_to_string(&path).unwrap();
+    // As checked out on Windows, the file may have CRLF line ends.
+    let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let swap = |text: String, old: &str, new: &str| {
         assert_eq!(text.matches(old).count(), 1, "{old}");
         text.replace(old, new)
