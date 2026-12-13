@@ -11,6 +11,10 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 3. [Subcircuits](3-subcircuits.md): a circuit with ports used as a part, twice, in a full adder.
 4. [A front panel](4-front-panel.md): a reset button, a panel with a plate and a title, and the circuit compiled into a program of its own.
 
+## Reference
+
+* [Parts](parts.md): every part in the palette, with its settings and pins.
+
 ## Where else to look
 
 * In the editor, F1 lists every keyboard shortcut.

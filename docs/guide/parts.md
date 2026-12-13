@@ -1,0 +1,1991 @@
+# Parts reference
+
+<!-- Made from the editor's palette: do not edit. To make it again, run
+     DLS_UPDATE_DOCS=1 cargo test -p dls-gui --test docs -->
+
+Every part in the editor's palette, in its groups. For each: what it does, how a circuit file writes it with its default settings, and its pins with their widths in bits. Widths follow the settings: a `width: 8` part has 8-bit pins where these have 4.
+
+In a circuit file, settings left out take their defaults, so `And()` is a 2-input, 1-bit AND gate. A chip is written `Chip(name: "...")`, with any parameters in `params`. [Tutorial 5](5-command-line.md) shows how a circuit file uses parts.
+
+## Groups
+
+* [Inputs](#inputs)
+* [Gates](#gates)
+* [Arithmetic & memory](#arithmetic--memory)
+* [Selection](#selection)
+* [Flip-flops & latches](#flip-flops--latches)
+* [Outputs](#outputs)
+* [Subcircuits](#subcircuits)
+* [Wiring](#wiring)
+* [Processors](#processors)
+* [Displays](#displays)
+* [Input devices](#input-devices)
+* [Interfaces](#interfaces)
+* [Sound](#sound)
+* [Timers](#timers)
+* [7400 series](#7400-series)
+* [4000 series](#4000-series)
+
+## Inputs
+
+### Switch
+
+Toggle switch (input).
+
+`Input()`
+
+* Outputs: `out` (1)
+
+### Button
+
+Momentary push button (1 while pressed).
+
+`Button()`
+
+* Outputs: `out` (1)
+
+### SPDT switch
+
+Switch with real contacts: common pin c thrown to a or b, passing signals both ways.
+
+`Throw()`
+
+* Contacts: `c` (1), `a` (1), `b` (1)
+
+### SPDT button
+
+Push button with real contacts: common pin c meets a, or b while it is pressed.
+
+`Throw(momentary: true)`
+
+* Contacts: `c` (1), `a` (1), `b` (1)
+
+### Clock
+
+Free-running clock.
+
+`Clock(frequency: "1MHz")`
+
+* Outputs: `out` (1)
+
+### Constant
+
+Fixed value.
+
+`Constant(value: "1")`
+
+* Outputs: `out` (1)
+
+## Gates
+
+### AND
+
+AND gate.
+
+`And()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### OR
+
+OR gate.
+
+`Or()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### XOR
+
+Exclusive-OR gate.
+
+`Xor()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### NAND
+
+NAND gate.
+
+`Nand()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### NOR
+
+NOR gate.
+
+`Nor()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### XNOR
+
+Exclusive-NOR gate.
+
+`Xnor()`
+
+* Inputs: `in0` (1), `in1` (1)
+* Outputs: `out` (1)
+
+### NOT
+
+Inverter.
+
+`Not()`
+
+* Inputs: `in` (1)
+* Outputs: `out` (1)
+
+### Buffer
+
+Non-inverting buffer.
+
+`Buffer()`
+
+* Inputs: `in` (1)
+* Outputs: `out` (1)
+
+### Tri-state
+
+Tri-state buffer (out = in while en = 1, else Z).
+
+`TriState()`
+
+* Inputs: `in` (1), `en` (1)
+* Outputs: `out` (1)
+
+## Arithmetic & memory
+
+### Adder
+
+Binary adder with carry.
+
+`Adder(width: 4)`
+
+* Inputs: `a` (4), `b` (4), `cin` (1)
+* Outputs: `sum` (4), `cout` (1)
+
+### Register
+
+Rising-edge register with enable and clear.
+
+`Register(width: 4, initial: "0")`
+
+* Inputs: `d` (4), `clk` (1), `en` (1), `clr` (1)
+* Outputs: `q` (4)
+
+### Counter
+
+Binary counter with load, enable, clear and carry out.
+
+`Counter(width: 4, initial: "0")`
+
+* Inputs: `d` (4), `clk` (1), `load` (1), `en` (1), `clr` (1)
+* Outputs: `q` (4), `carry` (1)
+
+### ROM
+
+Read-only memory; contents as hex words or an image file.
+
+`Rom(addr_width: 4, data_width: 8)`
+
+* Inputs: `addr` (4), `oe` (1)
+* Outputs: `data` (8)
+
+### RAM
+
+Memory written on the rising clock edge while we is 1.
+
+`Ram(addr_width: 4, data_width: 8)`
+
+* Inputs: `addr` (4), `d` (8), `clk` (1), `we` (1), `oe` (1)
+* Outputs: `q` (8)
+
+### ALU
+
+op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
+
+`Alu(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `op` (3)
+* Outputs: `out` (8), `carry` (1), `zero` (1)
+
+### Comparator
+
+Unsigned compare: lt, eq, gt.
+
+`Comparator(width: 4)`
+
+* Inputs: `a` (4), `b` (4)
+* Outputs: `lt` (1), `eq` (1), `gt` (1)
+
+## Selection
+
+### Multiplexer
+
+out = the input numbered by sel.
+
+`Mux()`
+
+* Inputs: `in0` (1), `in1` (1), `sel` (1)
+* Outputs: `out` (1)
+
+### Decoder
+
+Sets the output numbered by its input.
+
+`Decoder(select: 2)`
+
+* Inputs: `in` (2), `en` (1)
+* Outputs: `out0` (1), `out1` (1), `out2` (1), `out3` (1)
+
+### Priority encoder
+
+out = number of the highest input that is 1.
+
+`Encoder(select: 2)`
+
+* Inputs: `in0` (1), `in1` (1), `in2` (1), `in3` (1)
+* Outputs: `out` (2), `valid` (1)
+
+## Flip-flops & latches
+
+### D flip-flop
+
+q takes d on each rising clock edge; set / reset act at once.
+
+`DFlipFlop(initial: "0")`
+
+* Inputs: `d` (1), `clk` (1), `set` (1), `reset` (1)
+* Outputs: `q` (1), `nq` (1)
+
+### T flip-flop
+
+q toggles on each rising clock edge while t is 1.
+
+`TFlipFlop(initial: "0")`
+
+* Inputs: `t` (1), `clk` (1), `set` (1), `reset` (1)
+* Outputs: `q` (1), `nq` (1)
+
+### JK flip-flop
+
+jk: 00 hold, 01 reset, 10 set, 11 toggle, on rising clock edges.
+
+`JkFlipFlop(initial: "0")`
+
+* Inputs: `j` (1), `k` (1), `clk` (1), `set` (1), `reset` (1)
+* Outputs: `q` (1), `nq` (1)
+
+### D latch
+
+q follows d while en is 1.
+
+`DLatch`
+
+* Inputs: `d` (1), `en` (1)
+* Outputs: `q` (1), `nq` (1)
+
+### SR latch
+
+s sets q, r resets it.
+
+`SrLatch`
+
+* Inputs: `s` (1), `r` (1)
+* Outputs: `q` (1), `nq` (1)
+
+## Outputs
+
+### LED
+
+1-bit LED.
+
+`Led`
+
+* Inputs: `in` (1)
+
+### Probe
+
+Shows a value.
+
+`Probe(width: 4)`
+
+* Inputs: `in` (4)
+
+## Subcircuits
+
+### Input port
+
+An input pin of this circuit when another circuit uses it.
+
+`Port(dir: In)`
+
+* Outputs: `out` (1)
+
+### Output port
+
+An output pin of this circuit when another circuit uses it.
+
+`Port(dir: Out)`
+
+* Inputs: `in` (1)
+
+## Wiring
+
+### Tunnel
+
+Tunnels with the same label are connected without a wire.
+
+`Tunnel(label: "bus")`
+
+* Inputs: `p` (1)
+
+### Bus splitter
+
+Splits a bus into fields (low bits first), or joins fields into a bus: see its Direction.
+
+`Split(fields: [1, 1, 1, 1])`
+
+* Inputs: `in` (4)
+* Outputs: `out0` (1), `out1` (1), `out2` (1), `out3` (1)
+
+### Pull-up
+
+Weak 1 on undriven bits.
+
+`PullUp()`
+
+* Outputs: `out` (1)
+
+### Pull-down
+
+Weak 0 on undriven bits.
+
+`PullDown()`
+
+* Outputs: `out` (1)
+
+## Processors
+
+### 6502
+
+NMOS 6502 processor: one bus cycle per clock, as the real chip.
+
+`Chip(name: "6502")`
+
+* Inputs: `clk` (1), `reset_n` (1), `irq_n` (1), `nmi_n` (1), `rdy` (1)
+* Outputs: `addr` (16), `rw` (1), `sync` (1)
+* Both ways: `data` (8)
+
+### 65C02
+
+CMOS 65C02 processor (WDC W65C02S): the 6502 with new instructions, bit instructions, WAI and STP.
+
+`Chip(name: "65C02")`
+
+* Inputs: `clk` (1), `reset_n` (1), `irq_n` (1), `nmi_n` (1), `rdy` (1)
+* Outputs: `addr` (16), `rw` (1), `sync` (1)
+* Both ways: `data` (8)
+
+## Displays
+
+### monitor
+
+CRT / VGA monitor that draws the sync and color signals it is given.
+
+`Chip(name: "monitor")`
+
+* Inputs: `hsync` (1), `vsync` (1), `r` (1), `g` (1), `b` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `standard` | `vga` | vga, ntsc, pal or secam. |
+| `sync` | none | separate (hsync, vsync) or composite (sync). |
+| `polarity` | none | negative (sync pulses low) or positive. |
+| `color` | none | rgb (r, g, b pins) or mono (video pin). |
+| `bits` | none | bits per color. |
+| `width` | none | pixels across. |
+| `line` | none | time of a whole line, e.g. 64us. |
+| `h_start` | none | from horizontal sync to the picture. |
+| `h_active` | none | time of the visible part of a line. |
+| `lines` | none | lines per frame. |
+| `v_start` | none | lines from vertical sync to the picture. |
+| `v_active` | none | visible lines. |
+
+### text_screen
+
+Memory-mapped text display: write characters over a bus; draws 60 frames a second.
+
+`Chip(name: "text_screen")`
+
+* Inputs: `addr` (10), `clk` (1), `d` (8), `cs` (1), `we` (1)
+* Outputs: `vblank` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `cols` | `40` | characters across. |
+| `rows` | `25` | lines of characters. |
+| `color` | `green` | green, amber or white on black. |
+
+### 7seg
+
+7-segment digit with decimal point; multiplexed digits stay lit as the eye sees them.
+
+`Chip(name: "7seg")`
+
+* Inputs: `a` (1), `b` (1), `c` (1), `d` (1), `e` (1), `f` (1), `g` (1), `dp` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `common` | `cathode` | cathode (segments light high) or anode (low). |
+| `digits` | `1` | 1, 2 or 4 digits sharing segment pins (dig1 .. digN select them), or clock: 4 with a colon between the middle two. |
+| `color` | `red` | red, green, yellow, amber, blue or white. |
+
+### rgb_led
+
+RGB LED: pins r, g and b light red, green and blue, which mix.
+
+`Chip(name: "rgb_led")`
+
+* Inputs: `r` (1), `g` (1), `b` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `common` | `cathode` | cathode (a color lights high) or anode (low). |
+
+### led_matrix
+
+Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row and column.
+
+`Chip(name: "led_matrix")`
+
+* Inputs: `in` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `cols` | `8` | LEDs across. |
+| `rows` | `1` | LEDs down. |
+| `wiring` | `direct` | direct (pin in: one bit per LED) or scanned (row high and col low light an LED). |
+| `order` | `lsb` | lsb (bit 0 at the top left) or msb (the top bit at the top left). |
+| `color` | `red` | red, green, yellow, amber, blue or white. |
+
+### char_lcd
+
+HD44780 character LCD: parallel bus (8 or 4 bits) or a PCF8574 I2C backpack.
+
+`Chip(name: "char_lcd")`
+
+* Inputs: `rs` (1), `rw` (1), `e` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `cols` | `16` | characters across. |
+| `rows` | `2` | lines of characters, 1 to 4. |
+| `bus` | `parallel` | parallel (rs, rw, e, d) or i2c (scl, sda: needs a pull-up). |
+| `address` | `0x27` | I2C address of the backpack. |
+| `color` | `green` | green, blue, amber or white. |
+| `inverted` | `no` | yes for a negative panel: lit characters on a dark background. One of `no`, `yes`. |
+
+### oled
+
+SSD1306 graphic OLED, like the 128x64 modules: I2C or 4-wire SPI.
+
+`Chip(name: "oled")`
+
+* Inputs: `scl` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `width` | `128` | pixels across, up to 128. |
+| `height` | `64` | pixels down: 64, 32 or 16. |
+| `bus` | `i2c` | i2c (scl, sda: needs a pull-up) or spi (cs, dc, sck, mosi). |
+| `address` | `0x3C` | I2C address. |
+| `color` | `white` | white, blue, yellow, or yellow_blue (top 16 rows yellow). |
+
+### nokia_lcd
+
+84x48 graphic LCD with a PCD8544 (Nokia 5110 / 3310) on its serial bus.
+
+`Chip(name: "nokia_lcd")`
+
+* Inputs: `sce` (1), `dc` (1), `sclk` (1), `sdin` (1), `res` (1)
+
+## Input devices
+
+### serial
+
+Serial port to the host: rx from the circuit, tx to it; a terminal window, or telnet to a TCP port.
+
+`Chip(name: "serial")`
+
+* Inputs: `rx` (1)
+* Outputs: `tx` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `baud` | `9600` | bits per second. |
+| `format` | `8N1` | data bits (5-8), parity (N, E, O), stop bits (1, 2). |
+| `tcp` | none | a TCP port to listen on (on this computer only) for telnet; empty for none. |
+
+### midi_in
+
+MIDI keyboard into the circuit's MIDI in (31250 baud): play it in its window.
+
+`Chip(name: "midi_in")`
+
+* Outputs: `out` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `channel` | `1` | MIDI channel, 1 to 16. |
+
+### mouse
+
+Mouse: quadrature (Amiga, Atari ST, Macintosh) or Microsoft serial; move it in its window.
+
+`Chip(name: "mouse")`
+
+* Outputs: `xa` (1), `xb` (1), `ya` (1), `yb` (1), `left` (1), `right` (1), `middle` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `protocol` | `quadrature` | quadrature (xa, xb, ya, yb and buttons) or serial (tx, 1200 baud 7N1). |
+
+### joystick
+
+Joystick or controller: Atari-style digital, analog, NES or SNES; play it in its window.
+
+`Chip(name: "joystick")`
+
+* Outputs: `up` (1), `down` (1), `left` (1), `right` (1), `fire` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `kind` | `digital` | digital (switches pull low), digital_high, analog (8-bit x, y), nes or snes. |
+
+### keyboard
+
+ASCII keyboard: data and a strobe, taken with ack; type into a monitor window.
+
+`Chip(name: "keyboard")`
+
+* Inputs: `ack` (1)
+* Outputs: `data` (8), `strobe` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `upper` | `0` | 1: letters as capitals. One of `0`, `1`. |
+| `bit7` | `0` | 1: bit 7 set on every code. One of `0`, `1`. |
+
+## Interfaces
+
+### 6520
+
+6520 PIA: two 8-bit ports, each with two handshake / interrupt lines.
+
+`Chip(name: "6520")`
+
+* Inputs: `e` (1), `cs0` (1), `cs1` (1), `cs2_n` (1), `rs` (2), `rw` (1), `ca1` (1), `cb1` (1), `res_n` (1)
+* Outputs: `irqa_n` (1), `irqb_n` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8), `ca2` (1), `cb2` (1)
+
+### 6821
+
+6821 PIA: the 6800 bus's two-port interface, the same as the 6520.
+
+`Chip(name: "6821")`
+
+* Inputs: `e` (1), `cs0` (1), `cs1` (1), `cs2_n` (1), `rs` (2), `rw` (1), `ca1` (1), `cb1` (1), `res_n` (1)
+* Outputs: `irqa_n` (1), `irqb_n` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8), `ca2` (1), `cb2` (1)
+
+### 6522
+
+6522 VIA: two 8-bit ports with handshake lines, two timers and a shift register.
+
+`Chip(name: "6522")`
+
+* Inputs: `phi2` (1), `cs1` (1), `cs2_n` (1), `rs` (4), `rw` (1), `ca1` (1), `res_n` (1)
+* Outputs: `irq_n` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8), `ca2` (1), `cb1` (1), `cb2` (1)
+
+### W65C22
+
+WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
+
+`Chip(name: "W65C22")`
+
+* Inputs: `phi2` (1), `cs1` (1), `cs2_n` (1), `rs` (4), `rw` (1), `ca1` (1), `res_n` (1)
+* Outputs: `irq_n` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8), `ca2` (1), `cb1` (1), `cb2` (1)
+
+### 6532
+
+6532 RIOT: 128 bytes of RAM, two 8-bit ports, an interval timer and a PA7 edge interrupt.
+
+`Chip(name: "6532")`
+
+* Inputs: `phi2` (1), `cs1` (1), `cs2_n` (1), `rs_n` (1), `rw` (1), `a` (7), `res_n` (1)
+* Outputs: `irq_n` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8)
+
+### 6845
+
+MC6845 CRTC: character display timing; ma / ra address the screen RAM and character ROM.
+
+`Chip(name: "6845")`
+
+* Inputs: `clk` (1), `e` (1), `cs_n` (1), `rs` (1), `rw` (1), `res_n` (1)
+* Outputs: `ma` (14), `ra` (5), `de` (1), `hsync` (1), `vsync` (1), `cursor` (1)
+* Both ways: `d` (8)
+
+### 6545
+
+6545 CRTC: the 6845 with a programmable vsync width and a status register.
+
+`Chip(name: "6545")`
+
+* Inputs: `clk` (1), `e` (1), `cs_n` (1), `rs` (1), `rw` (1), `res_n` (1)
+* Outputs: `ma` (14), `ra` (5), `de` (1), `hsync` (1), `vsync` (1), `cursor` (1)
+* Both ways: `d` (8)
+
+### 6850
+
+6850 ACIA: serial interface for 6800 / 6502 buses; txd and rxd to a serial part.
+
+`Chip(name: "6850")`
+
+* Inputs: `rs` (1), `rw` (1), `rxd` (1), `cts_n` (1), `e` (1), `cs0` (1), `cs1` (1), `cs2_n` (1), `dcd_n` (1)
+* Outputs: `irq_n` (1), `txd` (1), `rts_n` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `clock` | `1.8432MHz` | the TxC / RxC clock, divided by 1, 16 or 64 for the baud rate. |
+
+### 6551
+
+6551 ACIA: serial interface with its own baud rate generator; txd and rxd to a serial part.
+
+`Chip(name: "6551")`
+
+* Inputs: `rs` (2), `rw` (1), `rxd` (1), `cts_n` (1), `phi2` (1), `cs0` (1), `cs1_n` (1), `dsr_n` (1), `dcd_n` (1)
+* Outputs: `irq_n` (1), `txd` (1), `rts_n` (1), `dtr_n` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `xtal` | `1.8432MHz` | crystal frequency. |
+
+### W65C51
+
+WDC W65C51N ACIA: a 6551 whose TDRE always reads 1, so software waits a character time between bytes.
+
+`Chip(name: "W65C51")`
+
+* Inputs: `rs` (2), `rw` (1), `rxd` (1), `cts_n` (1), `phi2` (1), `cs0` (1), `cs1_n` (1), `dsr_n` (1), `dcd_n` (1)
+* Outputs: `irq_n` (1), `txd` (1), `rts_n` (1), `dtr_n` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `xtal` | `1.8432MHz` | crystal frequency. |
+
+## Sound
+
+### midi_out
+
+MIDI instrument: plays what the circuit sends on its MIDI out (31250 baud) with a simple synthesizer.
+
+`Chip(name: "midi_out")`
+
+* Inputs: `in` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `volume` | `0.5` | 0 to 1. |
+
+### speaker
+
+Speaker: plays its input's changes as sound, timed by the simulation.
+
+`Chip(name: "speaker")`
+
+* Inputs: `in` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `bits` | `1` | input width: 1 for on / off, more for a DAC. |
+| `volume` | `0.5` | 0 to 1. |
+
+## Timers
+
+### 555
+
+Timer: oscillator, one-shot or latch, timed by R and C.
+
+`Chip(name: "555")`
+
+* Inputs: `TRIG` (1), `~RESET` (1), `THRES` (1)
+* Outputs: `OUT` (1), `DIS` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `mode` | `astable` | astable (oscillator), monostable (one pulse) or bistable (latch). |
+| `r1` | `1k` | R1 in ohms, e.g. 4k7 (astable: VCC to DIS; monostable: R). |
+| `r2` | `10k` | R2 in ohms (astable: DIS to THRES). |
+| `c` | `10n` | timing capacitor, e.g. 100n or 1u. |
+| `frequency` | none | astable: set the frequency directly instead of R and C. |
+| `duty` | `50%` | with frequency: the time high, as a share of the period. |
+| `cv` | none | control voltage as a share of the supply (open: 2/3). |
+| `tolerance` | `0%` | random spread of each interval, e.g. 5%. |
+| `seed` | `1` | seed for the tolerance, so runs repeat. |
+
+### 556
+
+Dual timer: two 555s in one package.
+
+`Chip(name: "556")`
+
+* Inputs: `1TRIG` (1), `~1RESET` (1), `1THRES` (1), `2TRIG` (1), `~2RESET` (1), `2THRES` (1)
+* Outputs: `1OUT` (1), `1DIS` (1), `2OUT` (1), `2DIS` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `mode` | `astable` | timer 1: astable, monostable or bistable. |
+| `r1` | `1k` | timer 1: R1 in ohms. |
+| `r2` | `10k` | timer 1: R2 in ohms. |
+| `c` | `10n` | timer 1: timing capacitor. |
+| `frequency` | none | timer 1: frequency instead of R and C. |
+| `duty` | `50%` | timer 1: share of the period high. |
+| `cv` | none | timer 1: control voltage (open: 2/3). |
+| `mode_2` | `astable` | timer 2: astable, monostable or bistable. |
+| `r1_2` | `1k` | timer 2: R1 in ohms. |
+| `r2_2` | `10k` | timer 2: R2 in ohms. |
+| `c_2` | `10n` | timer 2: timing capacitor. |
+| `frequency_2` | none | timer 2: frequency instead of R and C. |
+| `duty_2` | `50%` | timer 2: share of the period high. |
+| `cv_2` | none | timer 2: control voltage (open: 2/3). |
+| `tolerance` | `0%` | random spread of each interval, e.g. 5%. |
+| `seed` | `1` | seed for the tolerance, so runs repeat. |
+
+## 7400 series
+
+### 7400
+
+Quad 2-input NAND gate.
+
+`Chip(name: "7400")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7402
+
+Quad 2-input NOR gate.
+
+`Chip(name: "7402")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7403
+
+Quad 2-input NAND gate, open-collector outputs.
+
+`Chip(name: "7403")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7404
+
+Hex inverter.
+
+`Chip(name: "7404")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7405
+
+Hex inverter, open-collector outputs.
+
+`Chip(name: "7405")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7406
+
+Hex inverter buffer / driver, open-collector high-voltage outputs.
+
+`Chip(name: "7406")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7407
+
+Hex buffer / driver, open-collector high-voltage outputs.
+
+`Chip(name: "7407")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7408
+
+Quad 2-input AND gate.
+
+`Chip(name: "7408")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7409
+
+Quad 2-input AND gate, open-collector outputs.
+
+`Chip(name: "7409")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7410
+
+Triple 3-input NAND gate.
+
+`Chip(name: "7410")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `2C` (1), `3A` (1), `3B` (1), `3C` (1), `1C` (1)
+* Outputs: `2Y` (1), `3Y` (1), `1Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7411
+
+Triple 3-input AND gate.
+
+`Chip(name: "7411")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `2C` (1), `3A` (1), `3B` (1), `3C` (1), `1C` (1)
+* Outputs: `2Y` (1), `3Y` (1), `1Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7414
+
+Hex Schmitt-trigger inverter.
+
+`Chip(name: "7414")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7420
+
+Dual 4-input NAND gate.
+
+`Chip(name: "7420")`
+
+* Inputs: `1A` (1), `1B` (1), `1C` (1), `1D` (1), `2A` (1), `2B` (1), `2C` (1), `2D` (1)
+* Outputs: `1Y` (1), `2Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7421
+
+Dual 4-input AND gate.
+
+`Chip(name: "7421")`
+
+* Inputs: `1A` (1), `1B` (1), `1C` (1), `1D` (1), `2A` (1), `2B` (1), `2C` (1), `2D` (1)
+* Outputs: `1Y` (1), `2Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7427
+
+Triple 3-input NOR gate.
+
+`Chip(name: "7427")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `2C` (1), `3A` (1), `3B` (1), `3C` (1), `1C` (1)
+* Outputs: `2Y` (1), `3Y` (1), `1Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7430
+
+8-input NAND gate.
+
+`Chip(name: "7430")`
+
+* Inputs: `A` (1), `B` (1), `C` (1), `D` (1), `E` (1), `F` (1), `G` (1), `H` (1)
+* Outputs: `Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7432
+
+Quad 2-input OR gate.
+
+`Chip(name: "7432")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7447
+
+BCD to 7-segment decoder / driver, open-collector active-low outputs.
+
+`Chip(name: "7447")`
+
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7448
+
+BCD to 7-segment decoder, active-high outputs.
+
+`Chip(name: "7448")`
+
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7474
+
+Dual D flip-flop with preset and clear, rising edge.
+
+`Chip(name: "7474")`
+
+* Inputs: `~1CLR` (1), `1D` (1), `1CLK` (1), `~1PRE` (1), `~2PRE` (1), `2CLK` (1), `2D` (1), `~2CLR` (1)
+* Outputs: `1Q` (1), `~1Q` (1), `~2Q` (1), `2Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7476
+
+Dual J-K flip-flop with preset and clear, falling edge.
+
+`Chip(name: "7476")`
+
+* Inputs: `1CLK` (1), `~1PRE` (1), `~1CLR` (1), `1J` (1), `2CLK` (1), `~2PRE` (1), `~2CLR` (1), `2J` (1), `2K` (1), `1K` (1)
+* Outputs: `~2Q` (1), `2Q` (1), `~1Q` (1), `1Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7485
+
+4-bit magnitude comparator.
+
+`Chip(name: "7485")`
+
+* Inputs: `B3` (1), `A<Bi` (1), `A=Bi` (1), `A>Bi` (1), `B0` (1), `A0` (1), `B1` (1), `A1` (1), `A2` (1), `B2` (1), `A3` (1)
+* Outputs: `A>Bo` (1), `A=Bo` (1), `A<Bo` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7486
+
+Quad 2-input XOR gate.
+
+`Chip(name: "7486")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 7493
+
+4-bit binary ripple counter (divide by 2 and divide by 8).
+
+`Chip(name: "7493")`
+
+* Inputs: `CKB` (1), `R0(1)` (1), `R0(2)` (1), `CKA` (1)
+* Outputs: `QC` (1), `QB` (1), `QD` (1), `QA` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74107
+
+Dual J-K flip-flop with clear, falling edge.
+
+`Chip(name: "74107")`
+
+* Inputs: `1J` (1), `1K` (1), `2J` (1), `2CLK` (1), `~2CLR` (1), `2K` (1), `1CLK` (1), `~1CLR` (1)
+* Outputs: `~1Q` (1), `1Q` (1), `2Q` (1), `~2Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74112
+
+Dual J-K flip-flop with preset and clear, falling edge.
+
+`Chip(name: "74112")`
+
+* Inputs: `1CLK` (1), `1K` (1), `1J` (1), `~1PRE` (1), `~2PRE` (1), `2J` (1), `2K` (1), `2CLK` (1), `~2CLR` (1), `~1CLR` (1)
+* Outputs: `1Q` (1), `~1Q` (1), `~2Q` (1), `2Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74125
+
+Quad tri-state buffer, active-low enables.
+
+`Chip(name: "74125")`
+
+* Inputs: `~1OE` (1), `1A` (1), `~2OE` (1), `2A` (1), `3A` (1), `~3OE` (1), `4A` (1), `~4OE` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74126
+
+Quad tri-state buffer, active-high enables.
+
+`Chip(name: "74126")`
+
+* Inputs: `1OE` (1), `1A` (1), `2OE` (1), `2A` (1), `3A` (1), `3OE` (1), `4A` (1), `4OE` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74138
+
+3-to-8 line decoder / demultiplexer, active-low outputs.
+
+`Chip(name: "74138")`
+
+* Inputs: `A` (1), `B` (1), `C` (1), `~G2A` (1), `~G2B` (1), `G1` (1)
+* Outputs: `~Y7` (1), `~Y6` (1), `~Y5` (1), `~Y4` (1), `~Y3` (1), `~Y2` (1), `~Y1` (1), `~Y0` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74139
+
+Dual 2-to-4 line decoder / demultiplexer, active-low outputs.
+
+`Chip(name: "74139")`
+
+* Inputs: `~1G` (1), `1A` (1), `1B` (1), `2B` (1), `2A` (1), `~2G` (1)
+* Outputs: `~1Y0` (1), `~1Y1` (1), `~1Y2` (1), `~1Y3` (1), `~2Y3` (1), `~2Y2` (1), `~2Y1` (1), `~2Y0` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74151
+
+8-to-1 data selector / multiplexer.
+
+`Chip(name: "74151")`
+
+* Inputs: `D3` (1), `D2` (1), `D1` (1), `D0` (1), `~G` (1), `C` (1), `B` (1), `A` (1), `D7` (1), `D6` (1), `D5` (1), `D4` (1)
+* Outputs: `Y` (1), `W` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74153
+
+Dual 4-to-1 data selector / multiplexer.
+
+`Chip(name: "74153")`
+
+* Inputs: `~1G` (1), `B` (1), `1C3` (1), `1C2` (1), `1C1` (1), `1C0` (1), `2C0` (1), `2C1` (1), `2C2` (1), `2C3` (1), `A` (1), `~2G` (1)
+* Outputs: `1Y` (1), `2Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74154
+
+4-to-16 line decoder / demultiplexer, active-low outputs.
+
+`Chip(name: "74154")`
+
+* Inputs: `~G1` (1), `~G2` (1), `D` (1), `C` (1), `B` (1), `A` (1)
+* Outputs: `~Y0` (1), `~Y1` (1), `~Y2` (1), `~Y3` (1), `~Y4` (1), `~Y5` (1), `~Y6` (1), `~Y7` (1), `~Y8` (1), `~Y9` (1), `~Y10` (1), `~Y11` (1), `~Y12` (1), `~Y13` (1), `~Y14` (1), `~Y15` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74157
+
+Quad 2-to-1 data selector / multiplexer.
+
+`Chip(name: "74157")`
+
+* Inputs: `S` (1), `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3B` (1), `3A` (1), `4B` (1), `4A` (1), `~G` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74158
+
+Quad 2-to-1 data selector / multiplexer, inverting outputs.
+
+`Chip(name: "74158")`
+
+* Inputs: `S` (1), `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3B` (1), `3A` (1), `4B` (1), `4A` (1), `~G` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74160
+
+Synchronous decade counter, asynchronous clear.
+
+`Chip(name: "74160")`
+
+* Inputs: `~CLR` (1), `CLK` (1), `A` (1), `B` (1), `C` (1), `D` (1), `ENP` (1), `~LOAD` (1), `ENT` (1)
+* Outputs: `QD` (1), `QC` (1), `QB` (1), `QA` (1), `RCO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74161
+
+Synchronous 4-bit binary counter, asynchronous clear.
+
+`Chip(name: "74161")`
+
+* Inputs: `~CLR` (1), `CLK` (1), `A` (1), `B` (1), `C` (1), `D` (1), `ENP` (1), `~LOAD` (1), `ENT` (1)
+* Outputs: `QD` (1), `QC` (1), `QB` (1), `QA` (1), `RCO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74162
+
+Synchronous decade counter, synchronous clear.
+
+`Chip(name: "74162")`
+
+* Inputs: `~CLR` (1), `CLK` (1), `A` (1), `B` (1), `C` (1), `D` (1), `ENP` (1), `~LOAD` (1), `ENT` (1)
+* Outputs: `QD` (1), `QC` (1), `QB` (1), `QA` (1), `RCO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74163
+
+Synchronous 4-bit binary counter, synchronous clear.
+
+`Chip(name: "74163")`
+
+* Inputs: `~CLR` (1), `CLK` (1), `A` (1), `B` (1), `C` (1), `D` (1), `ENP` (1), `~LOAD` (1), `ENT` (1)
+* Outputs: `QD` (1), `QC` (1), `QB` (1), `QA` (1), `RCO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74164
+
+8-bit serial-in, parallel-out shift register.
+
+`Chip(name: "74164")`
+
+* Inputs: `A` (1), `B` (1), `CLK` (1), `~CLR` (1)
+* Outputs: `QA` (1), `QB` (1), `QC` (1), `QD` (1), `QE` (1), `QF` (1), `QG` (1), `QH` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74165
+
+8-bit parallel-in, serial-out shift register.
+
+`Chip(name: "74165")`
+
+* Inputs: `SH/~LD` (1), `CLK` (1), `E` (1), `F` (1), `G` (1), `H` (1), `SER` (1), `A` (1), `B` (1), `C` (1), `D` (1), `CLKINH` (1)
+* Outputs: `~QH` (1), `QH` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74173
+
+4-bit D register with tri-state outputs.
+
+`Chip(name: "74173")`
+
+* Inputs: `~M` (1), `~N` (1), `CLK` (1), `~G1` (1), `~G2` (1), `4D` (1), `3D` (1), `2D` (1), `1D` (1), `CLR` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74174
+
+Hex D flip-flop with clear.
+
+`Chip(name: "74174")`
+
+* Inputs: `~CLR` (1), `1D` (1), `2D` (1), `3D` (1), `CLK` (1), `4D` (1), `5D` (1), `6D` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1), `5Q` (1), `6Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74175
+
+Quad D flip-flop with clear, true and complement outputs.
+
+`Chip(name: "74175")`
+
+* Inputs: `~CLR` (1), `1D` (1), `2D` (1), `CLK` (1), `3D` (1), `4D` (1)
+* Outputs: `1Q` (1), `~1Q` (1), `~2Q` (1), `2Q` (1), `3Q` (1), `~3Q` (1), `~4Q` (1), `4Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74181
+
+4-bit arithmetic logic unit (active-high data).
+
+`Chip(name: "74181")`
+
+* Inputs: `B0` (1), `A0` (1), `S3` (1), `S2` (1), `S1` (1), `S0` (1), `Cn` (1), `M` (1), `B3` (1), `A3` (1), `B2` (1), `A2` (1), `B1` (1), `A1` (1)
+* Outputs: `F0` (1), `F1` (1), `F2` (1), `F3` (1), `A=B` (1), `~P` (1), `Cn+4` (1), `~G` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74189
+
+64-bit (16 x 4) RAM with tri-state inverted outputs.
+
+`Chip(name: "74189")`
+
+* Inputs: `A0` (1), `~CS` (1), `~WE` (1), `D1` (1), `D2` (1), `D3` (1), `D4` (1), `A3` (1), `A2` (1), `A1` (1)
+* Outputs: `~Q1` (1), `~Q2` (1), `~Q3` (1), `~Q4` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74193
+
+Synchronous 4-bit up / down binary counter, dual clock.
+
+`Chip(name: "74193")`
+
+* Inputs: `B` (1), `DOWN` (1), `UP` (1), `D` (1), `C` (1), `~LOAD` (1), `CLR` (1), `A` (1)
+* Outputs: `QB` (1), `QA` (1), `QC` (1), `QD` (1), `~CO` (1), `~BO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74192
+
+Synchronous decade up / down counter, dual clock.
+
+`Chip(name: "74192")`
+
+* Inputs: `B` (1), `DOWN` (1), `UP` (1), `D` (1), `C` (1), `~LOAD` (1), `CLR` (1), `A` (1)
+* Outputs: `QB` (1), `QA` (1), `QC` (1), `QD` (1), `~CO` (1), `~BO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74194
+
+4-bit bidirectional universal shift register.
+
+`Chip(name: "74194")`
+
+* Inputs: `~CLR` (1), `SR` (1), `A` (1), `B` (1), `C` (1), `D` (1), `SL` (1), `S0` (1), `S1` (1), `CLK` (1)
+* Outputs: `QD` (1), `QC` (1), `QB` (1), `QA` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74240
+
+Octal buffer / line driver, inverting tri-state outputs.
+
+`Chip(name: "74240")`
+
+* Inputs: `~1G` (1), `1A1` (1), `1A2` (1), `1A3` (1), `1A4` (1), `2A1` (1), `2A2` (1), `2A3` (1), `2A4` (1), `~2G` (1)
+* Outputs: `2Y4` (1), `2Y3` (1), `2Y2` (1), `2Y1` (1), `1Y4` (1), `1Y3` (1), `1Y2` (1), `1Y1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74244
+
+Octal buffer / line driver, tri-state outputs.
+
+`Chip(name: "74244")`
+
+* Inputs: `~1G` (1), `1A1` (1), `1A2` (1), `1A3` (1), `1A4` (1), `2A1` (1), `2A2` (1), `2A3` (1), `2A4` (1), `~2G` (1)
+* Outputs: `2Y4` (1), `2Y3` (1), `2Y2` (1), `2Y1` (1), `1Y4` (1), `1Y3` (1), `1Y2` (1), `1Y1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74245
+
+Octal bus transceiver, tri-state.
+
+`Chip(name: "74245")`
+
+* Inputs: `DIR` (1), `~OE` (1)
+* Both ways: `A1` (1), `A2` (1), `A3` (1), `A4` (1), `A5` (1), `A6` (1), `A7` (1), `A8` (1), `B8` (1), `B7` (1), `B6` (1), `B5` (1), `B4` (1), `B3` (1), `B2` (1), `B1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74266
+
+Quad 2-input XNOR gate, open-collector outputs.
+
+`Chip(name: "74266")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74273
+
+Octal D flip-flop with clear.
+
+`Chip(name: "74273")`
+
+* Inputs: `~CLR` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `CLK` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1), `5Q` (1), `6Q` (1), `7Q` (1), `8Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74283
+
+4-bit binary full adder with fast carry.
+
+`Chip(name: "74283")`
+
+* Inputs: `B2` (1), `A2` (1), `A1` (1), `B1` (1), `C0` (1), `B4` (1), `A4` (1), `A3` (1), `B3` (1)
+* Outputs: `S2` (1), `S1` (1), `C4` (1), `S4` (1), `S3` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74373
+
+Octal transparent D latch with tri-state outputs.
+
+`Chip(name: "74373")`
+
+* Inputs: `~OE` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `LE` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1), `5Q` (1), `6Q` (1), `7Q` (1), `8Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74374
+
+Octal D flip-flop with tri-state outputs.
+
+`Chip(name: "74374")`
+
+* Inputs: `~OE` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `CLK` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1), `5Q` (1), `6Q` (1), `7Q` (1), `8Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74377
+
+Octal D flip-flop with enable.
+
+`Chip(name: "74377")`
+
+* Inputs: `~E` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `CLK` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1)
+* Outputs: `1Q` (1), `2Q` (1), `3Q` (1), `4Q` (1), `5Q` (1), `6Q` (1), `7Q` (1), `8Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74541
+
+Octal buffer / line driver, tri-state outputs.
+
+`Chip(name: "74541")`
+
+* Inputs: `~OE1` (1), `A1` (1), `A2` (1), `A3` (1), `A4` (1), `A5` (1), `A6` (1), `A7` (1), `A8` (1), `~OE2` (1)
+* Outputs: `Y8` (1), `Y7` (1), `Y6` (1), `Y5` (1), `Y4` (1), `Y3` (1), `Y2` (1), `Y1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74573
+
+Octal transparent D latch with tri-state outputs, flow-through pinout.
+
+`Chip(name: "74573")`
+
+* Inputs: `~OE` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1), `LE` (1)
+* Outputs: `8Q` (1), `7Q` (1), `6Q` (1), `5Q` (1), `4Q` (1), `3Q` (1), `2Q` (1), `1Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74574
+
+Octal D flip-flop with tri-state outputs, flow-through pinout.
+
+`Chip(name: "74574")`
+
+* Inputs: `~OE` (1), `1D` (1), `2D` (1), `3D` (1), `4D` (1), `5D` (1), `6D` (1), `7D` (1), `8D` (1), `CLK` (1)
+* Outputs: `8Q` (1), `7Q` (1), `6Q` (1), `5Q` (1), `4Q` (1), `3Q` (1), `2Q` (1), `1Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74595
+
+8-bit shift register with output latches, tri-state outputs.
+
+`Chip(name: "74595")`
+
+* Inputs: `~SRCLR` (1), `SRCLK` (1), `RCLK` (1), `~OE` (1), `SER` (1)
+* Outputs: `QB` (1), `QC` (1), `QD` (1), `QE` (1), `QF` (1), `QG` (1), `QH` (1), `QH'` (1), `QA` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+### 74688
+
+8-bit identity comparator, active-low output.
+
+`Chip(name: "74688")`
+
+* Inputs: `~G` (1), `P0` (1), `Q0` (1), `P1` (1), `Q1` (1), `P2` (1), `Q2` (1), `P3` (1), `Q3` (1), `P4` (1), `Q4` (1), `P5` (1), `Q5` (1), `P6` (1), `Q6` (1), `P7` (1), `Q7` (1)
+* Outputs: `~P=Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
+## 4000 series
+
+### 4001
+
+Quad 2-input NOR gate.
+
+`Chip(name: "4001")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4008
+
+4-bit binary full adder with fast carry.
+
+`Chip(name: "4008")`
+
+* Inputs: `A4` (1), `B3` (1), `A3` (1), `B2` (1), `A2` (1), `B1` (1), `A1` (1), `CIN` (1), `B4` (1)
+* Outputs: `S1` (1), `S2` (1), `S3` (1), `S4` (1), `COUT` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4011
+
+Quad 2-input NAND gate.
+
+`Chip(name: "4011")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4012
+
+Dual 4-input NAND gate.
+
+`Chip(name: "4012")`
+
+* Inputs: `1A` (1), `1B` (1), `1C` (1), `1D` (1), `2A` (1), `2B` (1), `2C` (1), `2D` (1)
+* Outputs: `1Y` (1), `2Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4013
+
+Dual D flip-flop with set and reset, rising edge.
+
+`Chip(name: "4013")`
+
+* Inputs: `1CLK` (1), `1RESET` (1), `1D` (1), `1SET` (1), `2SET` (1), `2D` (1), `2RESET` (1), `2CLK` (1)
+* Outputs: `1Q` (1), `~1Q` (1), `~2Q` (1), `2Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4015
+
+Dual 4-bit serial-in, parallel-out shift register.
+
+`Chip(name: "4015")`
+
+* Inputs: `BCLK` (1), `ARESET` (1), `ADATA` (1), `ACLK` (1), `BRESET` (1), `BDATA` (1)
+* Outputs: `B4` (1), `A3` (1), `A2` (1), `A1` (1), `A4` (1), `B3` (1), `B2` (1), `B1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4017
+
+Decade counter / divider with 10 decoded outputs.
+
+`Chip(name: "4017")`
+
+* Inputs: `CLKINH` (1), `CLK` (1), `RESET` (1)
+* Outputs: `Q5` (1), `Q1` (1), `Q0` (1), `Q2` (1), `Q6` (1), `Q7` (1), `Q3` (1), `Q8` (1), `Q4` (1), `Q9` (1), `CO` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4020
+
+14-stage binary ripple counter.
+
+`Chip(name: "4020")`
+
+* Inputs: `~CLK` (1), `RESET` (1)
+* Outputs: `Q12` (1), `Q13` (1), `Q14` (1), `Q6` (1), `Q5` (1), `Q7` (1), `Q4` (1), `Q1` (1), `Q9` (1), `Q8` (1), `Q10` (1), `Q11` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4021
+
+8-bit parallel-in / serial-in, serial-out shift register.
+
+`Chip(name: "4021")`
+
+* Inputs: `P8` (1), `P4` (1), `P3` (1), `P2` (1), `P1` (1), `P/~S` (1), `CLK` (1), `SER` (1), `P5` (1), `P6` (1), `P7` (1)
+* Outputs: `Q6` (1), `Q8` (1), `Q7` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4024
+
+7-stage binary ripple counter.
+
+`Chip(name: "4024")`
+
+* Inputs: `~CLK` (1), `RESET` (1)
+* Outputs: `Q7` (1), `Q6` (1), `Q5` (1), `Q4` (1), `Q3` (1), `Q2` (1), `Q1` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4027
+
+Dual J-K flip-flop with set and reset, rising edge.
+
+`Chip(name: "4027")`
+
+* Inputs: `2CLK` (1), `2RESET` (1), `2K` (1), `2J` (1), `2SET` (1), `1SET` (1), `1J` (1), `1K` (1), `1RESET` (1), `1CLK` (1)
+* Outputs: `2Q` (1), `~2Q` (1), `~1Q` (1), `1Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4028
+
+BCD to decimal decoder, active-high outputs.
+
+`Chip(name: "4028")`
+
+* Inputs: `A` (1), `D` (1), `C` (1), `B` (1)
+* Outputs: `Q4` (1), `Q2` (1), `Q0` (1), `Q7` (1), `Q9` (1), `Q5` (1), `Q6` (1), `Q8` (1), `Q1` (1), `Q3` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4040
+
+12-stage binary ripple counter.
+
+`Chip(name: "4040")`
+
+* Inputs: `~CLK` (1), `RESET` (1)
+* Outputs: `Q12` (1), `Q6` (1), `Q5` (1), `Q7` (1), `Q4` (1), `Q3` (1), `Q2` (1), `Q1` (1), `Q9` (1), `Q8` (1), `Q10` (1), `Q11` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4042
+
+Quad clocked D latch, selectable clock polarity.
+
+`Chip(name: "4042")`
+
+* Inputs: `D1` (1), `CLK` (1), `POL` (1), `D2` (1), `D3` (1), `D4` (1)
+* Outputs: `Q4` (1), `Q1` (1), `~Q1` (1), `~Q2` (1), `Q2` (1), `Q3` (1), `~Q3` (1), `~Q4` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4049
+
+Hex inverting buffer.
+
+`Chip(name: "4049")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4050
+
+Hex non-inverting buffer.
+
+`Chip(name: "4050")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4069
+
+Hex inverter.
+
+`Chip(name: "4069")`
+
+* Inputs: `1A` (1), `2A` (1), `3A` (1), `4A` (1), `5A` (1), `6A` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1), `5Y` (1), `6Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4070
+
+Quad 2-input XOR gate.
+
+`Chip(name: "4070")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4071
+
+Quad 2-input OR gate.
+
+`Chip(name: "4071")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4077
+
+Quad 2-input XNOR gate.
+
+`Chip(name: "4077")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4081
+
+Quad 2-input AND gate.
+
+`Chip(name: "4081")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4082
+
+Dual 4-input AND gate.
+
+`Chip(name: "4082")`
+
+* Inputs: `1A` (1), `1B` (1), `1C` (1), `1D` (1), `2A` (1), `2B` (1), `2C` (1), `2D` (1)
+* Outputs: `1Y` (1), `2Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4093
+
+Quad 2-input NAND Schmitt trigger.
+
+`Chip(name: "4093")`
+
+* Inputs: `1A` (1), `1B` (1), `2A` (1), `2B` (1), `3A` (1), `3B` (1), `4A` (1), `4B` (1)
+* Outputs: `1Y` (1), `2Y` (1), `3Y` (1), `4Y` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4094
+
+8-stage shift-and-store bus register, tri-state outputs.
+
+`Chip(name: "4094")`
+
+* Inputs: `STROBE` (1), `DATA` (1), `CLK` (1), `OE` (1)
+* Outputs: `Q1` (1), `Q2` (1), `Q3` (1), `Q4` (1), `QS` (1), `Q'S` (1), `Q8` (1), `Q7` (1), `Q6` (1), `Q5` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4510
+
+Presettable BCD up / down counter.
+
+`Chip(name: "4510")`
+
+* Inputs: `PE` (1), `P4` (1), `P1` (1), `~CI` (1), `RESET` (1), `UP/~DN` (1), `P2` (1), `P3` (1), `CLK` (1)
+* Outputs: `Q4` (1), `Q1` (1), `~CO` (1), `Q2` (1), `Q3` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4511
+
+BCD to 7-segment latch / decoder / driver.
+
+`Chip(name: "4511")`
+
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~BL` (1), `LE` (1), `D` (1), `A` (1)
+* Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4514
+
+4-to-16 line decoder with input latch, active-high outputs.
+
+`Chip(name: "4514")`
+
+* Inputs: `STROBE` (1), `A` (1), `B` (1), `C` (1), `D` (1), `INHIBIT` (1)
+* Outputs: `S7` (1), `S6` (1), `S5` (1), `S4` (1), `S3` (1), `S1` (1), `S2` (1), `S0` (1), `S13` (1), `S12` (1), `S15` (1), `S14` (1), `S9` (1), `S8` (1), `S11` (1), `S10` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4516
+
+Presettable 4-bit binary up / down counter.
+
+`Chip(name: "4516")`
+
+* Inputs: `PE` (1), `P4` (1), `P1` (1), `~CI` (1), `RESET` (1), `UP/~DN` (1), `P2` (1), `P3` (1), `CLK` (1)
+* Outputs: `Q4` (1), `Q1` (1), `~CO` (1), `Q2` (1), `Q3` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4518
+
+Dual BCD up counter.
+
+`Chip(name: "4518")`
+
+* Inputs: `ACLK` (1), `AEN` (1), `ARESET` (1), `BCLK` (1), `BEN` (1), `BRESET` (1)
+* Outputs: `AQ1` (1), `AQ2` (1), `AQ3` (1), `AQ4` (1), `BQ1` (1), `BQ2` (1), `BQ3` (1), `BQ4` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4520
+
+Dual 4-bit binary up counter.
+
+`Chip(name: "4520")`
+
+* Inputs: `ACLK` (1), `AEN` (1), `ARESET` (1), `BCLK` (1), `BEN` (1), `BRESET` (1)
+* Outputs: `AQ1` (1), `AQ2` (1), `AQ3` (1), `AQ4` (1), `BQ1` (1), `BQ2` (1), `BQ3` (1), `BQ4` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |

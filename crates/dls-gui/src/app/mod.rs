@@ -11,6 +11,7 @@ mod midi;
 mod picture;
 mod plugins;
 mod props;
+mod reference;
 mod rewind;
 mod screens;
 mod serial;
@@ -20,6 +21,7 @@ mod waves_panel;
 #[cfg(target_arch = "wasm32")]
 mod web_save;
 
+pub use reference::parts_reference;
 pub use session::Tool;
 
 use std::path::{Path, PathBuf};
