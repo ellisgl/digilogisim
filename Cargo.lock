@@ -1211,7 +1211,7 @@ dependencies = [
 
 [[package]]
 name = "dls-cli"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "clap",
  "dls-compile",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "dls-compile"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-core",
  "dls-format",
@@ -1233,14 +1233,14 @@ dependencies = [
 
 [[package]]
 name = "dls-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "dls-format"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-compile",
  "dls-core",
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "dls-gui"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "cpal",
  "dls-core",
@@ -1274,14 +1274,14 @@ dependencies = [
 
 [[package]]
 name = "dls-parts"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-core",
 ]
 
 [[package]]
 name = "dls-plugin-api"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-core",
  "dls-parts",
@@ -1289,7 +1289,7 @@ dependencies = [
 
 [[package]]
 name = "dls-plugin-host"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-core",
  "dls-format",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "dls-runtime"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-compile",
  "dls-core",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "dls-web"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "dls-format",
  "dls-gui",
