@@ -1,0 +1,1193 @@
+Circuit(
+    format_version: 5,
+    name: "BE-6502-LCD",
+    nets: {
+        "n1": 1,
+        "n10": 1,
+        "n100": 1,
+        "n11": 1,
+        "n12": 1,
+        "n13": 1,
+        "n14": 1,
+        "n15": 1,
+        "n16": 1,
+        "n17": 1,
+        "n18": 1,
+        "n19": 1,
+        "n2": 1,
+        "n20": 1,
+        "n21": 1,
+        "n22": 1,
+        "n23": 1,
+        "n24": 1,
+        "n25": 1,
+        "n26": 8,
+        "n27": 15,
+        "n28": 8,
+        "n29": 1,
+        "n3": 1,
+        "n30": 1,
+        "n31": 1,
+        "n32": 1,
+        "n33": 1,
+        "n34": 1,
+        "n35": 1,
+        "n36": 1,
+        "n37": 1,
+        "n38": 1,
+        "n39": 1,
+        "n4": 1,
+        "n40": 1,
+        "n41": 1,
+        "n42": 1,
+        "n43": 1,
+        "n44": 1,
+        "n45": 1,
+        "n46": 1,
+        "n47": 1,
+        "n48": 1,
+        "n49": 1,
+        "n5": 1,
+        "n50": 1,
+        "n51": 1,
+        "n52": 1,
+        "n53": 1,
+        "n54": 1,
+        "n55": 1,
+        "n56": 1,
+        "n57": 1,
+        "n58": 1,
+        "n59": 1,
+        "n6": 1,
+        "n60": 1,
+        "n61": 1,
+        "n62": 1,
+        "n63": 1,
+        "n64": 1,
+        "n65": 1,
+        "n66": 1,
+        "n67": 1,
+        "n68": 15,
+        "n69": 8,
+        "n7": 1,
+        "n70": 15,
+        "n71": 8,
+        "n72": 1,
+        "n73": 1,
+        "n74": 1,
+        "n75": 1,
+        "n76": 1,
+        "n77": 1,
+        "n78": 1,
+        "n79": 1,
+        "n8": 1,
+        "n80": 1,
+        "n81": 1,
+        "n82": 1,
+        "n83": 1,
+        "n84": 1,
+        "n85": 1,
+        "n86": 1,
+        "n87": 1,
+        "n88": 1,
+        "n89": 1,
+        "n9": 8,
+        "n90": 1,
+        "n91": 1,
+        "n92": 1,
+        "n93": 1,
+        "n94": 1,
+        "n95": 1,
+        "n96": 1,
+        "n97": 1,
+        "n98": 1,
+        "n99": 1,
+    },
+    parts: {
+        "LCD": (
+            kind: Chip(
+                name: "char_lcd",
+                params: {
+                    "inverted": "yes",
+                },
+            ),
+            pins: {
+                "d": "n9",
+                "e": "n10",
+                "rs": "n12",
+                "rw": "n11",
+            },
+            pos: (144, 2),
+        ),
+        "button1": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n13",
+            },
+            pos: (138, 32),
+            rotation: 270,
+        ),
+        "button2": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n14",
+            },
+            pos: (141, 32),
+            rotation: 270,
+        ),
+        "button3": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n15",
+            },
+            pos: (144, 32),
+            rotation: 270,
+        ),
+        "button4": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n16",
+            },
+            pos: (147, 32),
+            rotation: 270,
+        ),
+        "button5": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n17",
+            },
+            pos: (150, 32),
+            rotation: 270,
+        ),
+        "chip1": (
+            kind: Chip(
+                name: "65C02",
+            ),
+            pins: {
+                "addr0": "n52",
+                "addr1": "n51",
+                "addr10": "n42",
+                "addr11": "n41",
+                "addr12": "n37",
+                "addr13": "n38",
+                "addr14": "n39",
+                "addr15": "n40",
+                "addr2": "n50",
+                "addr3": "n49",
+                "addr4": "n48",
+                "addr5": "n47",
+                "addr6": "n46",
+                "addr7": "n45",
+                "addr8": "n44",
+                "addr9": "n43",
+                "clk": "n75",
+                "data0": "n36",
+                "data1": "n35",
+                "data2": "n34",
+                "data3": "n33",
+                "data4": "n32",
+                "data5": "n31",
+                "data6": "n30",
+                "data7": "n29",
+                "irq_n": "n91",
+                "nmi_n": "n92",
+                "rdy": "n92",
+                "reset_n": "n74",
+                "rw": "n80",
+            },
+            pos: (10, -4),
+            package: true,
+        ),
+        "chip2": (
+            kind: Chip(
+                name: "W65C22",
+            ),
+            pins: {
+                "cs1": "n95",
+                "cs2_n": "n89",
+                "d0": "n25",
+                "d1": "n24",
+                "d2": "n23",
+                "d3": "n22",
+                "d4": "n21",
+                "d5": "n20",
+                "d6": "n19",
+                "d7": "n18",
+                "irq_n": "n90",
+                "pa0": "n13",
+                "pa1": "n14",
+                "pa2": "n15",
+                "pa3": "n16",
+                "pa4": "n17",
+                "pa5": "n12",
+                "pa6": "n11",
+                "pa7": "n10",
+                "pb0": "n8",
+                "pb1": "n7",
+                "pb2": "n6",
+                "pb3": "n5",
+                "pb4": "n4",
+                "pb5": "n3",
+                "pb6": "n2",
+                "pb7": "n1",
+                "phi2": "n94",
+                "res_n": "n96",
+                "rs0": "n100",
+                "rs1": "n99",
+                "rs2": "n98",
+                "rs3": "n97",
+                "rw": "n93",
+            },
+            pos: (123, -7),
+            rotation: 180,
+            package: true,
+        ),
+        "chip3": (
+            kind: Chip(
+                name: "62256",
+            ),
+            pins: {
+                "a": "n70",
+                "ce_n": "n88",
+                "d": "n71",
+                "oe_n": "n82",
+                "we_n": "n81",
+            },
+            pos: (75, 15),
+        ),
+        "chip4": (
+            kind: Chip(
+                name: "28C256",
+                params: {
+                    "image": "sixty5o2.bin",
+                },
+            ),
+            pins: {
+                "a": "n27",
+                "ce_n": "n87",
+                "d": "n69",
+                "oe_n": "n78",
+                "we_n": "n77",
+            },
+            pos: (75, -2),
+        ),
+        "clock1": (
+            kind: Clock(
+                frequency: "1MHz",
+            ),
+            pins: {
+                "out": "n72",
+            },
+            pos: (10, -17),
+        ),
+        "const1": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "n77",
+            },
+            pos: (68, 4),
+            label: Left,
+        ),
+        "const2": (
+            kind: Constant(
+                value: "0",
+            ),
+            pins: {
+                "out": "n78",
+            },
+            pos: (64, 2),
+            label: Left,
+        ),
+        "const3": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "n92",
+            },
+            pos: (-7, -2),
+            label: Left,
+        ),
+        "nand1": (
+            kind: Nand(),
+            pins: {
+                "in0": "n83",
+                "in1": "n79",
+                "out": "n84",
+            },
+            pos: (62, -18),
+        ),
+        "nand2": (
+            kind: Nand(),
+            pins: {
+                "in0": "n85",
+                "in1": "n79",
+                "out": "n86",
+            },
+            pos: (72, -16),
+        ),
+        "not1": (
+            kind: Not(),
+            pins: {
+                "in": "n76",
+                "out": "n79",
+            },
+            pos: (55, -14),
+        ),
+        "reset": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n73",
+            },
+            pos: (10, -13),
+        ),
+        "tap1": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "n9",
+                "f0": "n8",
+                "f1": "n7",
+                "f2": "n6",
+                "f3": "n5",
+                "f4": "n4",
+                "f5": "n3",
+                "f6": "n2",
+                "f7": "n1",
+            },
+            pos: (133, -3),
+            rotation: 180,
+            fan: Right,
+        ),
+        "tap2": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "n26",
+                "f0": "n25",
+                "f1": "n24",
+                "f2": "n23",
+                "f3": "n22",
+                "f4": "n21",
+                "f5": "n20",
+                "f6": "n19",
+                "f7": "n18",
+            },
+            pos: (108, 1),
+            fan: Left,
+            msb_first: true,
+        ),
+        "tap3": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "n28",
+                "f0": "n36",
+                "f1": "n35",
+                "f2": "n34",
+                "f3": "n33",
+                "f4": "n32",
+                "f5": "n31",
+                "f6": "n30",
+                "f7": "n29",
+            },
+            pos: (26, 8),
+            mirror: true,
+            fan: Left,
+        ),
+        "tap4": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "n68",
+                "f0": "n67",
+                "f1": "n66",
+                "f10": "n57",
+                "f11": "n56",
+                "f12": "n55",
+                "f13": "n54",
+                "f14": "n53",
+                "f2": "n65",
+                "f3": "n64",
+                "f4": "n63",
+                "f5": "n62",
+                "f6": "n61",
+                "f7": "n60",
+                "f8": "n59",
+                "f9": "n58",
+            },
+            pos: (43, -3),
+            mirror: true,
+            fan: Left,
+        ),
+        "tunnel1": (
+            kind: Tunnel(
+                label: "DBUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "n26",
+            },
+            pos: (103, 1),
+            rotation: 180,
+        ),
+        "tunnel10": (
+            kind: Tunnel(
+                label: "A7",
+            ),
+            pins: {
+                "p": "n45",
+            },
+            pos: (4, 26),
+            rotation: 180,
+        ),
+        "tunnel11": (
+            kind: Tunnel(
+                label: "A8",
+            ),
+            pins: {
+                "p": "n44",
+            },
+            pos: (4, 28),
+            rotation: 180,
+        ),
+        "tunnel12": (
+            kind: Tunnel(
+                label: "A9",
+            ),
+            pins: {
+                "p": "n43",
+            },
+            pos: (4, 30),
+            rotation: 180,
+        ),
+        "tunnel13": (
+            kind: Tunnel(
+                label: "A10",
+            ),
+            pins: {
+                "p": "n42",
+            },
+            pos: (4, 32),
+            rotation: 180,
+        ),
+        "tunnel14": (
+            kind: Tunnel(
+                label: "A11",
+            ),
+            pins: {
+                "p": "n41",
+            },
+            pos: (4, 34),
+            rotation: 180,
+        ),
+        "tunnel15": (
+            kind: Tunnel(
+                label: "A12",
+            ),
+            pins: {
+                "p": "n37",
+            },
+            pos: (24, 32),
+        ),
+        "tunnel16": (
+            kind: Tunnel(
+                label: "A13",
+            ),
+            pins: {
+                "p": "n38",
+            },
+            pos: (24, 30),
+        ),
+        "tunnel17": (
+            kind: Tunnel(
+                label: "A14",
+            ),
+            pins: {
+                "p": "n39",
+            },
+            pos: (24, 28),
+        ),
+        "tunnel18": (
+            kind: Tunnel(
+                label: "A15",
+            ),
+            pins: {
+                "p": "n40",
+            },
+            pos: (24, 26),
+        ),
+        "tunnel19": (
+            kind: Tunnel(
+                label: "DBUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "n28",
+            },
+            pos: (29, 8),
+        ),
+        "tunnel2": (
+            kind: Tunnel(
+                label: "CS1",
+            ),
+            pins: {
+                "p": "n79",
+            },
+            pos: (59, -10),
+            rotation: 90,
+        ),
+        "tunnel20": (
+            kind: Tunnel(
+                label: "A7",
+            ),
+            pins: {
+                "p": "n60",
+            },
+            pos: (39, 13),
+            rotation: 180,
+        ),
+        "tunnel21": (
+            kind: Tunnel(
+                label: "A8",
+            ),
+            pins: {
+                "p": "n59",
+            },
+            pos: (39, 15),
+            rotation: 180,
+        ),
+        "tunnel22": (
+            kind: Tunnel(
+                label: "A9",
+            ),
+            pins: {
+                "p": "n58",
+            },
+            pos: (39, 17),
+            rotation: 180,
+        ),
+        "tunnel23": (
+            kind: Tunnel(
+                label: "A10",
+            ),
+            pins: {
+                "p": "n57",
+            },
+            pos: (39, 19),
+            rotation: 180,
+        ),
+        "tunnel24": (
+            kind: Tunnel(
+                label: "A11",
+            ),
+            pins: {
+                "p": "n56",
+            },
+            pos: (39, 21),
+            rotation: 180,
+        ),
+        "tunnel25": (
+            kind: Tunnel(
+                label: "A0",
+            ),
+            pins: {
+                "p": "n67",
+            },
+            pos: (39, -1),
+            rotation: 180,
+        ),
+        "tunnel26": (
+            kind: Tunnel(
+                label: "A1",
+            ),
+            pins: {
+                "p": "n66",
+            },
+            pos: (39, 1),
+            rotation: 180,
+        ),
+        "tunnel27": (
+            kind: Tunnel(
+                label: "A2",
+            ),
+            pins: {
+                "p": "n65",
+            },
+            pos: (39, 3),
+            rotation: 180,
+        ),
+        "tunnel28": (
+            kind: Tunnel(
+                label: "A3",
+            ),
+            pins: {
+                "p": "n64",
+            },
+            pos: (39, 5),
+            rotation: 180,
+        ),
+        "tunnel29": (
+            kind: Tunnel(
+                label: "A4",
+            ),
+            pins: {
+                "p": "n63",
+            },
+            pos: (39, 7),
+            rotation: 180,
+        ),
+        "tunnel3": (
+            kind: Tunnel(
+                label: "A0",
+            ),
+            pins: {
+                "p": "n52",
+            },
+            pos: (4, 12),
+            rotation: 180,
+        ),
+        "tunnel30": (
+            kind: Tunnel(
+                label: "A5",
+            ),
+            pins: {
+                "p": "n62",
+            },
+            pos: (39, 9),
+            rotation: 180,
+        ),
+        "tunnel31": (
+            kind: Tunnel(
+                label: "A6",
+            ),
+            pins: {
+                "p": "n61",
+            },
+            pos: (39, 11),
+            rotation: 180,
+        ),
+        "tunnel32": (
+            kind: Tunnel(
+                label: "A12",
+            ),
+            pins: {
+                "p": "n55",
+            },
+            pos: (39, 23),
+            rotation: 180,
+        ),
+        "tunnel33": (
+            kind: Tunnel(
+                label: "A13",
+            ),
+            pins: {
+                "p": "n54",
+            },
+            pos: (39, 25),
+            rotation: 180,
+        ),
+        "tunnel34": (
+            kind: Tunnel(
+                label: "A14",
+            ),
+            pins: {
+                "p": "n53",
+            },
+            pos: (39, 27),
+            rotation: 180,
+        ),
+        "tunnel35": (
+            kind: Tunnel(
+                label: "RRABUS",
+                width: 15,
+            ),
+            pins: {
+                "p": "n68",
+            },
+            pos: (47, -3),
+        ),
+        "tunnel36": (
+            kind: Tunnel(
+                label: "RRABUS",
+                width: 15,
+            ),
+            pins: {
+                "p": "n70",
+            },
+            pos: (66, 15),
+            rotation: 180,
+        ),
+        "tunnel37": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "n83",
+            },
+            pos: (55, -18),
+            rotation: 180,
+        ),
+        "tunnel38": (
+            kind: Tunnel(
+                label: "DBUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "n71",
+            },
+            pos: (85, 18),
+        ),
+        "tunnel39": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "n72",
+            },
+            pos: (15, -17),
+        ),
+        "tunnel4": (
+            kind: Tunnel(
+                label: "A1",
+            ),
+            pins: {
+                "p": "n51",
+            },
+            pos: (4, 14),
+            rotation: 180,
+        ),
+        "tunnel40": (
+            kind: Tunnel(
+                label: "nRESET",
+            ),
+            pins: {
+                "p": "n73",
+            },
+            pos: (15, -13),
+        ),
+        "tunnel41": (
+            kind: Tunnel(
+                label: "nRESET",
+            ),
+            pins: {
+                "p": "n74",
+            },
+            pos: (26, -4),
+        ),
+        "tunnel42": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "n75",
+            },
+            pos: (26, 2),
+        ),
+        "tunnel43": (
+            kind: Tunnel(
+                label: "A14",
+            ),
+            pins: {
+                "p": "n82",
+            },
+            pos: (68, 19),
+            rotation: 180,
+        ),
+        "tunnel44": (
+            kind: Tunnel(
+                label: "A15",
+            ),
+            pins: {
+                "p": "n76",
+            },
+            pos: (50, -14),
+            rotation: 180,
+        ),
+        "tunnel45": (
+            kind: Tunnel(
+                label: "RRABUS",
+                width: 15,
+            ),
+            pins: {
+                "p": "n27",
+            },
+            pos: (66, -2),
+            rotation: 180,
+        ),
+        "tunnel46": (
+            kind: Tunnel(
+                label: "DBUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "n69",
+            },
+            pos: (86, 1),
+        ),
+        "tunnel47": (
+            kind: Tunnel(
+                label: "RW",
+            ),
+            pins: {
+                "p": "n80",
+            },
+            pos: (23, 8),
+        ),
+        "tunnel48": (
+            kind: Tunnel(
+                label: "RW",
+            ),
+            pins: {
+                "p": "n81",
+            },
+            pos: (68, 21),
+            rotation: 180,
+        ),
+        "tunnel49": (
+            kind: Tunnel(
+                label: "CS2",
+            ),
+            pins: {
+                "p": "n84",
+            },
+            pos: (66, -23),
+            rotation: 270,
+        ),
+        "tunnel5": (
+            kind: Tunnel(
+                label: "A2",
+            ),
+            pins: {
+                "p": "n50",
+            },
+            pos: (4, 16),
+            rotation: 180,
+        ),
+        "tunnel50": (
+            kind: Tunnel(
+                label: "A14",
+            ),
+            pins: {
+                "p": "n85",
+            },
+            pos: (68, -16),
+            rotation: 180,
+        ),
+        "tunnel51": (
+            kind: Tunnel(
+                label: "CS3",
+            ),
+            pins: {
+                "p": "n86",
+            },
+            pos: (76, -23),
+            rotation: 270,
+        ),
+        "tunnel52": (
+            kind: Tunnel(
+                label: "CS1",
+            ),
+            pins: {
+                "p": "n87",
+            },
+            pos: (68, 0),
+            rotation: 180,
+        ),
+        "tunnel53": (
+            kind: Tunnel(
+                label: "CS2",
+            ),
+            pins: {
+                "p": "n88",
+            },
+            pos: (68, 17),
+            rotation: 180,
+        ),
+        "tunnel54": (
+            kind: Tunnel(
+                label: "CS3",
+            ),
+            pins: {
+                "p": "n89",
+            },
+            pos: (118, -3),
+            rotation: 180,
+        ),
+        "tunnel55": (
+            kind: Tunnel(
+                label: "IRQ",
+            ),
+            pins: {
+                "p": "n90",
+            },
+            pos: (118, -7),
+            rotation: 180,
+        ),
+        "tunnel56": (
+            kind: Tunnel(
+                label: "IRQ",
+            ),
+            pins: {
+                "p": "n91",
+            },
+            pos: (4, 2),
+            rotation: 180,
+        ),
+        "tunnel57": (
+            kind: Tunnel(
+                label: "RW",
+            ),
+            pins: {
+                "p": "n93",
+            },
+            pos: (118, -5),
+            rotation: 180,
+        ),
+        "tunnel58": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "n94",
+            },
+            pos: (118, 1),
+            rotation: 180,
+        ),
+        "tunnel59": (
+            kind: Tunnel(
+                label: "A13",
+            ),
+            pins: {
+                "p": "n95",
+            },
+            pos: (118, -1),
+            rotation: 180,
+        ),
+        "tunnel6": (
+            kind: Tunnel(
+                label: "A3",
+            ),
+            pins: {
+                "p": "n49",
+            },
+            pos: (4, 18),
+            rotation: 180,
+        ),
+        "tunnel60": (
+            kind: Tunnel(
+                label: "A0",
+            ),
+            pins: {
+                "p": "n100",
+            },
+            pos: (118, 27),
+            rotation: 180,
+        ),
+        "tunnel61": (
+            kind: Tunnel(
+                label: "A1",
+            ),
+            pins: {
+                "p": "n99",
+            },
+            pos: (118, 25),
+            rotation: 180,
+        ),
+        "tunnel62": (
+            kind: Tunnel(
+                label: "A2",
+            ),
+            pins: {
+                "p": "n98",
+            },
+            pos: (118, 23),
+            rotation: 180,
+        ),
+        "tunnel63": (
+            kind: Tunnel(
+                label: "A3",
+            ),
+            pins: {
+                "p": "n97",
+            },
+            pos: (118, 21),
+            rotation: 180,
+        ),
+        "tunnel64": (
+            kind: Tunnel(
+                label: "nRESET",
+            ),
+            pins: {
+                "p": "n96",
+            },
+            pos: (116, 19),
+            rotation: 180,
+        ),
+        "tunnel7": (
+            kind: Tunnel(
+                label: "A4",
+            ),
+            pins: {
+                "p": "n48",
+            },
+            pos: (4, 20),
+            rotation: 180,
+        ),
+        "tunnel8": (
+            kind: Tunnel(
+                label: "A5",
+            ),
+            pins: {
+                "p": "n47",
+            },
+            pos: (4, 22),
+            rotation: 180,
+        ),
+        "tunnel9": (
+            kind: Tunnel(
+                label: "A6",
+            ),
+            pins: {
+                "p": "n46",
+            },
+            pos: (4, 24),
+            rotation: 180,
+        ),
+    },
+    panel: (
+        parts: {
+            "LCD": (
+                pos: (2, 26),
+                label: "",
+            ),
+            "button1": (
+                pos: (20, 41),
+                label: "E",
+            ),
+            "button2": (
+                pos: (20, 46),
+                label: "DOWN",
+            ),
+            "button3": (
+                pos: (20, 36),
+                label: "UP",
+            ),
+            "button4": (
+                pos: (16, 41),
+                label: "LEFT",
+            ),
+            "button5": (
+                pos: (24, 41),
+                label: "RIGHT",
+            ),
+            "reset": (
+                pos: (2, 35),
+            ),
+        },
+        drawings: [
+            (
+                shape: Rect(
+                    size: (35, 29),
+                    filled: true,
+                ),
+                pos: (-2, 23),
+                color: "navy",
+            ),
+            (
+                shape: Text(
+                    text: "BE-6502-LCD",
+                ),
+                pos: (-1, 24),
+                color: "yellow",
+            ),
+        ],
+    ),
+    wires: {
+        "LCD.e": (
+            via: [
+                (138, 16),
+                (138, 8),
+            ],
+        ),
+        "LCD.rs": (
+            via: [
+                (136, 20),
+                (136, 4),
+            ],
+        ),
+        "chip1.nmi_n": (
+            via: [
+                (-2, -1),
+                (-2, 7),
+            ],
+        ),
+        "chip1.rdy": (
+            via: [
+                (-2, -1),
+                (-2, -1),
+            ],
+        ),
+    },
+)
