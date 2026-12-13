@@ -128,7 +128,7 @@ The names and groups below match the palette and the
   - Output port:
 - Wiring:
   - Tunnel:
-  - Bus splitter:
+  - Bus tap:
   - Pull-up:
   - Pull-down:
 - Processors:

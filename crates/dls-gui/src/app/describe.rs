@@ -2,7 +2,6 @@
 //! parts and wires, what each pin connects to, and the values on them
 //! while the circuit simulates.
 
-use dls_core::PinDir;
 use dls_format::{Corners, PartKind};
 
 use super::EditorApp;
@@ -76,9 +75,10 @@ impl EditorApp {
     fn wire_words(&self, sink: &PinRef) -> String {
         let Some(net) = self.doc.net_of(sink) else { return format!("Wire to {sink}") };
         // From the net's drivers (the pin it is drawn from), as routed.
+        let flows = self.doc.file().tap_flows();
         let drives = |p: &PinRef| {
-            self.doc.placed(&p.part).and_then(|pl| pl.symbol.pin(&p.pin).map(|g| g.dir != PinDir::In))
-                == Some(true)
+            let dir = self.doc.placed(&p.part).and_then(|pl| pl.symbol.pin(&p.pin).map(|g| g.dir));
+            dir.is_some_and(|dir| crate::model::pin_drives(&flows, &p.part, &p.pin, dir))
         };
         let others: Vec<PinRef> = self.doc.pins_on(net).into_iter().filter(|p| p != sink).collect();
         let from: Vec<String> = match others.iter().filter(|p| drives(p)).collect::<Vec<_>>() {

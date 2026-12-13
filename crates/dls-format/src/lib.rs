@@ -863,9 +863,10 @@ impl CircuitFile {
             _ => {}
         }
         let mut file = parse_file(text).map_err(|e| LoadError::Parse(e.to_string()))?;
-        // Version 1 -> 2 only added optional layout fields, 2 -> 3 a
-        // button's fields and 3 -> 4 bus taps: nothing to convert.
+        // Version 1 -> 2 only added optional layout fields and 2 -> 3 a
+        // button's fields; 3 -> 4 made splitters and mergers bus taps.
         file.format_version = FORMAT_VERSION;
+        taps::upgrade_splitters(&mut file);
         // A panel's labels, from before drawings, are text drawings.
         if let Some(panel) = &mut file.panel {
             for label in std::mem::take(&mut panel.labels) {

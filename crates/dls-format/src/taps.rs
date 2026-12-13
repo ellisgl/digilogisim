@@ -85,6 +85,53 @@ pub fn field_pin(i: usize) -> String {
     format!("f{i}")
 }
 
+/// Makes the splitters and mergers of a file from before bus taps into
+/// taps, keeping their connections and wires drawn by hand: a split's
+/// `in` and a merge's `out` become `bus`, field `k` becomes `fk`. A
+/// merger is mirrored, so its bus stays on its right.
+pub(crate) fn upgrade_splitters(file: &mut CircuitFile) {
+    let mut renamed: BTreeMap<String, (&str, &str)> = BTreeMap::new();
+    for (name, part) in &mut file.parts {
+        let (fields, bus, field) = match &part.kind {
+            PartKind::Split { fields } => (fields.clone(), "in", "out"),
+            PartKind::Merge { fields } => (fields.clone(), "out", "in"),
+            _ => continue,
+        };
+        if bus == "out" {
+            part.mirror = !part.mirror;
+        }
+        part.kind = PartKind::Tap { fields };
+        part.pins = std::mem::take(&mut part.pins)
+            .into_iter()
+            .map(|(pin, net)| (tap_pin(&pin, bus, field), net))
+            .collect();
+        renamed.insert(name.clone(), (bus, field));
+    }
+    if renamed.is_empty() {
+        return;
+    }
+    file.wires = std::mem::take(&mut file.wires)
+        .into_iter()
+        .map(|(key, wire)| match key.rsplit_once('.') {
+            Some((part, pin)) if renamed.contains_key(part) => {
+                let (bus, field) = renamed[part];
+                (format!("{part}.{}", tap_pin(pin, bus, field)), wire)
+            }
+            _ => (key, wire),
+        })
+        .collect();
+}
+
+/// A tap's name for pin `pin` of a splitter whose bus pin is `bus` and
+/// whose field pins start with `field`.
+fn tap_pin(pin: &str, bus: &str, field: &str) -> String {
+    match pin.strip_prefix(field) {
+        _ if pin == bus => "bus".into(),
+        Some(i) => format!("f{i}"),
+        None => pin.into(),
+    }
+}
+
 impl CircuitFile {
     /// Which way signals go through each of this file's bus taps, by part
     /// name, judged from this file alone: tunnels join their nets, and a
@@ -142,6 +189,29 @@ impl CircuitFile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn splitters_and_mergers_load_as_taps() {
+        let text = r#"Circuit(format_version: 3, name: "old", nets: { "bus": 8, "lo": 4, "hi": 4, "b2": 8 },
+            parts: {
+                "s": (kind: Split(fields: [4, 4]), pins: { "in": "bus", "out0": "lo", "out1": "hi" }),
+                "m": (kind: Merge(fields: [4, 4]), pins: { "in0": "lo", "in1": "hi", "out": "b2" }),
+            },
+            wires: { "s.out1": (via: [(3, 4)]), "m.out": (via: [(5, 6)]) })"#;
+        let file = CircuitFile::from_ron(text).unwrap();
+        let (s, m) = (&file.parts["s"], &file.parts["m"]);
+        assert_eq!((&s.kind, s.mirror), (&PartKind::Tap { fields: vec![4, 4] }, false));
+        assert_eq!(
+            (&m.kind, m.mirror),
+            (&PartKind::Tap { fields: vec![4, 4] }, true),
+            "its bus still on the right"
+        );
+        let pins = |p: &crate::PartEntry| p.pins.iter().map(|(a, b)| format!("{a}={b}")).collect::<Vec<_>>();
+        assert_eq!(pins(s), ["bus=bus", "f0=lo", "f1=hi"]);
+        assert_eq!(pins(m), ["bus=b2", "f0=lo", "f1=hi"]);
+        assert_eq!(file.wires.keys().collect::<Vec<_>>(), ["m.bus", "s.f1"]);
+        assert!(file.to_ron().contains("format_version: 4"));
+    }
 
     #[test]
     fn a_tap_follows_whichever_side_is_driven() {

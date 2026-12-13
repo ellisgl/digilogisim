@@ -1302,7 +1302,7 @@ fn a_part_name_moves_below_it() {
 #[test]
 fn a_splitter_picks_its_look_and_bit_order() {
     let mut h = harness();
-    place(&mut h, "Bus splitter", 10, 10);
+    place(&mut h, "Bus tap", 10, 10);
     let name = h.state().selection().next().unwrap().to_string();
     assert_eq!(h.state().document().part(&name).unwrap().fan, Some(dls_format::FanStyle::Left));
     h.get_by_label("Look").click();
@@ -1319,16 +1319,22 @@ fn a_splitter_picks_its_look_and_bit_order() {
 }
 
 #[test]
-fn a_bus_splitter_joins_fields_into_a_bus() {
+fn a_bus_tap_is_mirrored_to_put_its_bus_on_the_right() {
     let mut h = harness();
-    place(&mut h, "Bus splitter", 10, 10);
+    place(&mut h, "Bus tap", 10, 10);
     let name = h.state().selection().next().unwrap().to_string();
-    assert!(matches!(h.state().document().part(&name).unwrap().kind, dls_format::PartKind::Split { .. }));
-    h.get_by_label("Direction").click();
+    let bus_x = |h: &Harness<'_, EditorApp>| {
+        let placed = dls_gui::symbol::Placed::of(h.state().document().part(&name).unwrap());
+        placed.pin_pos("bus").unwrap().x - placed.pos.x
+    };
+    let part = h.state().document().part(&name).unwrap();
+    assert_eq!(part.kind, dls_format::PartKind::Tap { fields: vec![1, 1, 1, 1] });
+    assert_eq!(bus_x(&h), 0, "the bus on the left");
+    assert!(h.query_by_label("Direction").is_none(), "no direction to choose");
+    h.get_by_label("Mirror").click();
     h.run();
-    h.get_by_label("Join into a bus").click();
-    h.run();
-    assert!(matches!(h.state().document().part(&name).unwrap().kind, dls_format::PartKind::Merge { .. }));
+    assert!(h.state().document().part(&name).unwrap().mirror);
+    assert_eq!(bus_x(&h), 2, "the bus on the right");
 }
 
 #[test]

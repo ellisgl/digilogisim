@@ -346,14 +346,13 @@ Tunnels with the same label are connected without a wire.
 
 * Inputs: `p` (1)
 
-### Bus splitter
+### Bus tap
 
-Splits a bus into fields (low bits first), or joins fields into a bus: see its Direction.
+Joins a bus to its fields (low bits first), whichever way signals go.
 
-`Split(fields: [1, 1, 1, 1])`
+`Tap(fields: [1, 1, 1, 1])`
 
-* Inputs: `in` (4)
-* Outputs: `out0` (1), `out1` (1), `out2` (1), `out3` (1)
+* Both ways: `bus` (4), `f0` (1), `f1` (1), `f2` (1), `f3` (1)
 
 ### Pull-up
 

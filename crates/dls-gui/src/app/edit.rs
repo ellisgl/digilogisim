@@ -209,9 +209,9 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "Tunnels with the same label are connected without a wire",
             },
             PaletteItem {
-                label: "Bus splitter",
-                kind: || PartKind::Split { fields: vec![1, 1, 1, 1] },
-                help: "Splits a bus into fields (low bits first), or joins fields into a bus: see its Direction",
+                label: "Bus tap",
+                kind: || PartKind::Tap { fields: vec![1, 1, 1, 1] },
+                help: "Joins a bus to its fields (low bits first), whichever way signals go",
             },
             PaletteItem {
                 label: "Pull-up",

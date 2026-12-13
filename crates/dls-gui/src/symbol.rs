@@ -383,9 +383,9 @@ pub fn symbol_of(entry: &PartEntry) -> Symbol {
 }
 
 /// True for a part the editor mirrors: a switch or button with contacts,
-/// whose common pins may face either way.
+/// whose common pins may face either way, or a bus tap, whose bus may.
 pub fn mirrorable(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Throw { .. })
+    matches!(kind, PartKind::Throw { .. } | PartKind::Tap { .. })
 }
 
 /// Mirrors a symbol about the part's own vertical axis, wherever its
@@ -430,10 +430,22 @@ fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
         if let Some(fan) = entry.fan {
             return fan_symbol(entry, fields, merge, fan);
         }
-        let mut s = symbol(&entry.kind, entry.rotation);
+        let mut s = match &entry.kind {
+            // A tap's pins go both ways: drawn as a split, the bus on the
+            // left (on the right mirrored).
+            PartKind::Tap { fields } => {
+                let mut s = symbol(&PartKind::Split { fields: fields.clone() }, entry.rotation);
+                for pin in &mut s.pins {
+                    pin.name = tap_pin_name(&pin.name);
+                    pin.dir = PinDir::InOut;
+                }
+                s
+            }
+            kind => symbol(kind, entry.rotation),
+        };
         if entry.msb_first {
             // The same places, the fields in the other order.
-            let bus = if merge { "out" } else { "in" };
+            let bus = bus_pin(&entry.kind);
             let at: Vec<usize> = (0..s.pins.len()).filter(|&i| s.pins[i].name != bus).collect();
             let offsets: Vec<GridPos> = at.iter().map(|&i| s.pins[i].offset).collect();
             for (&i, &o) in at.iter().zip(offsets.iter().rev()) {
@@ -459,12 +471,30 @@ pub fn new_entry(kind: PartKind) -> PartEntry {
     entry
 }
 
-/// A bus splitter's or merger's fields, low first, and true for a merger.
+/// A bus tap's (or splitter's or merger's) fields, low first, and true
+/// for a merger: its bus on the right.
 pub fn splitter(entry: &PartEntry) -> Option<(&[u32], bool)> {
     match &entry.kind {
-        PartKind::Split { fields } => Some((fields, false)),
+        PartKind::Split { fields } | PartKind::Tap { fields } => Some((fields, false)),
         PartKind::Merge { fields } => Some((fields, true)),
         _ => None,
+    }
+}
+
+/// The name of the bus pin of a bus tap, splitter or merger.
+pub fn bus_pin(kind: &PartKind) -> &'static str {
+    match kind {
+        PartKind::Merge { .. } => "out",
+        PartKind::Tap { .. } => "bus",
+        _ => "in",
+    }
+}
+
+/// A splitter's pin name as a tap's: `in` is `bus`, `outk` is `fk`.
+fn tap_pin_name(pin: &str) -> String {
+    match pin.strip_prefix("out") {
+        Some(k) => format!("f{k}"),
+        None => "bus".into(),
     }
 }
 
@@ -506,7 +536,8 @@ fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: dls_format::F
     let h = ys.iter().copied().chain([bus_y]).max().unwrap_or(0) + 1;
     let (bus_x, bus_side, field_x, field_side) =
         if merge { (w, Side::Right, 0, Side::Left) } else { (0, Side::Left, w, Side::Right) };
-    let bus = if merge { "out" } else { "in" };
+    let bus = bus_pin(&entry.kind);
+    let tap = matches!(entry.kind, PartKind::Tap { .. });
     let quarters = ((entry.rotation / 90) % 4) as u8;
     let mut next = ys.iter();
     let pins = specs
@@ -521,7 +552,7 @@ fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: dls_format::F
                 name: s.name.to_string(),
                 offset: rotate(p, w, h, quarters),
                 side: side.rotated(quarters),
-                dir: s.dir,
+                dir: if tap { PinDir::InOut } else { s.dir },
                 width: s.width,
             }
         })
@@ -761,5 +792,22 @@ mod tests {
         assert_eq!(pin(&after, "out0"), pin(&before, "out1"));
         assert_eq!(pin(&after, "in"), pin(&before, "in"));
         assert_eq!(field_ranges(&[1, 3, 4]), ["0", "1-3", "4-7"]);
+    }
+
+    #[test]
+    fn a_bus_tap_is_drawn_as_a_split_its_pins_both_ways() {
+        let pin = |s: &Symbol, n: &str| s.pins.iter().find(|p| p.name == n).unwrap().clone();
+        let mut e = new_entry(PartKind::Tap { fields: vec![4, 4] });
+        let s = symbol_of(&e);
+        assert_eq!((pin(&s, "bus").offset, pin(&s, "f1").offset), (GridPos::new(0, 1), GridPos::new(2, 5)));
+        assert!(s.pins.iter().all(|p| p.dir == PinDir::InOut));
+        e.mirror = true;
+        assert_eq!(pin(&symbol_of(&e), "bus").offset, GridPos::new(2, 1), "mirrored: the bus on the right");
+        // As a box, too.
+        e.fan = None;
+        let s = symbol_of(&e);
+        assert_eq!(pin(&s, "bus").side, Side::Right);
+        assert_eq!(pin(&s, "f0").side, Side::Left);
+        assert!(mirrorable(&e.kind));
     }
 }

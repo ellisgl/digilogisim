@@ -3,7 +3,6 @@
 //! the rest are routed automatically, orthogonally, around parts and the
 //! wires already drawn.
 
-use dls_core::PinDir;
 use dls_format::{CircuitFile, Corners};
 
 use crate::model::PinRef;
@@ -484,6 +483,7 @@ fn free_detour(
 pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
     use std::collections::BTreeMap;
     let mut ends: BTreeMap<&str, Vec<End>> = BTreeMap::new();
+    let flows = file.tap_flows();
     for (part, entry) in &file.parts {
         let placed = Placed::of(entry);
         for (pin, net) in &entry.pins {
@@ -492,7 +492,7 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
                 pin: PinRef::new(part, pin),
                 pos: placed.pos + geom.offset,
                 side: geom.side,
-                driver: geom.dir != PinDir::In,
+                driver: crate::model::pin_drives(&flows, part, pin, geom.dir),
                 bottom: placed.pos.y + placed.symbol.size.y,
             });
         }

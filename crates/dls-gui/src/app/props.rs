@@ -158,7 +158,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         | PartKind::DFlipFlop { .. }
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
-        PartKind::Split { .. } | PartKind::Merge { .. } => &[Field::Fields],
+        PartKind::Split { .. } | PartKind::Merge { .. } | PartKind::Tap { .. } => &[Field::Fields],
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
@@ -186,9 +186,10 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Clock { period, .. }, Field::Period) => opt(period),
         (PartKind::Clock { duty, .. }, Field::Duty) => duty.map(|d| d.to_string()).unwrap_or_default(),
         (PartKind::Clock { phase, .. }, Field::Phase) => opt(phase),
-        (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
-            fields.iter().map(u32::to_string).collect::<Vec<_>>().join(", ")
-        }
+        (
+            PartKind::Split { fields } | PartKind::Merge { fields } | PartKind::Tap { fields },
+            Field::Fields,
+        ) => fields.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
         (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => opt(contents),
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
@@ -265,7 +266,10 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             }
             *path = text.to_string();
         }
-        (PartKind::Split { fields } | PartKind::Merge { fields }, Field::Fields) => {
+        (
+            PartKind::Split { fields } | PartKind::Merge { fields } | PartKind::Tap { fields },
+            Field::Fields,
+        ) => {
             *fields = text
                 .split(|c: char| c == ',' || c.is_whitespace())
                 .filter(|t| !t.is_empty())
@@ -685,23 +689,7 @@ impl EditorApp {
                 }
             }
 
-            if matches!(entry.kind, PartKind::Split { .. } | PartKind::Merge { .. }) {
-                let label = ui.label("Direction");
-                let was = matches!(entry.kind, PartKind::Merge { .. });
-                let mut join = was;
-                egui::ComboBox::from_id_salt("splitter direction")
-                    .selected_text(if join { "Join into a bus" } else { "Split a bus" })
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(&mut join, false, "Split a bus");
-                        ui.selectable_value(&mut join, true, "Join into a bus");
-                    })
-                    .response
-                    .labelled_by(label.id)
-                    .on_hover_text("Split: the bus comes in and its fields go out. Join: the fields come in and the bus goes out.");
-                ui.end_row();
-                if join != was {
-                    self.doc.set_bus_join(&name, join);
-                }
+            if crate::symbol::splitter(&entry).is_some() {
                 let label = ui.label("Look");
                 let mut fan = entry.fan;
                 egui::ComboBox::from_id_salt("splitter look")
