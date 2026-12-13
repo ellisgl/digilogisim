@@ -83,6 +83,7 @@ impl EditorApp {
 
     /// Downloads the circuit as `name`.
     fn download(&mut self, name: &str) -> bool {
+        self.doc.name_after(name);
         match super::browser_files::save(name, self.doc.file().to_ron().as_bytes(), "text/plain") {
             Ok(()) => {
                 self.doc.mark_saved();

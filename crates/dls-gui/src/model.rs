@@ -107,6 +107,9 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// The name of a new circuit, until it is first saved.
+pub const UNTITLED: &str = "untitled";
+
 impl Document {
     pub fn new(name: &str) -> Document {
         Document::from_file(CircuitFile::new(name))
@@ -160,6 +163,18 @@ impl Document {
         !self.redo.is_empty()
     }
 
+    /// Names a new circuit after the file it is first saved as
+    /// (`half_adder.ron` names it `half_adder`). A circuit with a name of
+    /// its own keeps it.
+    pub fn name_after(&mut self, file_name: &str) {
+        let stem = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
+        let stem = stem.strip_suffix(".ron").unwrap_or(stem);
+        if self.file.name == UNTITLED && !stem.is_empty() {
+            self.file.name = stem.to_string();
+            self.changed();
+        }
+    }
+
     /// Records the current state for undo. Call once before a change (for
     /// a drag, once at the start).
     pub fn checkpoint(&mut self) {
@@ -178,6 +193,7 @@ impl Document {
     pub fn undo(&mut self) -> bool {
         let Some(mut prev) = self.undo.pop() else { return false };
         prev.base_dir = self.file.base_dir.clone(); // where the file is now
+        prev.name = self.file.name.clone(); // not undone: it is the file's
         self.redo.push(std::mem::replace(&mut self.file, prev));
         self.changed();
         true
@@ -186,6 +202,7 @@ impl Document {
     pub fn redo(&mut self) -> bool {
         let Some(mut next) = self.redo.pop() else { return false };
         next.base_dir = self.file.base_dir.clone();
+        next.name = self.file.name.clone(); // not undone: it is the file's
         self.undo.push(std::mem::replace(&mut self.file, next));
         self.changed();
         true
@@ -1205,6 +1222,18 @@ mod tests {
         assert!(d.file().panel.is_none(), "a panel left empty goes");
         d.undo();
         assert_eq!(d.drawings(true).len(), 1);
+    }
+
+    #[test]
+    fn a_new_circuit_is_named_after_its_file() {
+        let mut d = Document::new(UNTITLED);
+        d.add_part(and2(), GridPos::new(0, 0));
+        d.name_after("/home/me/half_adder.ron");
+        assert_eq!(d.file().name, "half_adder");
+        d.undo();
+        assert_eq!(d.file().name, "half_adder", "a name is not undone");
+        d.name_after("other.ron");
+        assert_eq!(d.file().name, "half_adder", "only a new circuit is named");
     }
 
     #[test]

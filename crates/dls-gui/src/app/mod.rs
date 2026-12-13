@@ -135,7 +135,7 @@ pub const UI_SCALE_RANGE: std::ops::RangeInclusive<f32> = 0.75..=3.0;
 impl EditorApp {
     pub fn new(cc: &eframe::CreationContext<'_>, open: Option<PathBuf>) -> EditorApp {
         let mut app = EditorApp {
-            doc: Document::new("untitled"),
+            doc: Document::new(crate::model::UNTITLED),
             path: None,
             view: View::default(),
             fit_pending: false,
@@ -189,7 +189,7 @@ impl EditorApp {
     /// An app with no window, for tests.
     pub fn for_tests() -> EditorApp {
         EditorApp {
-            doc: Document::new("untitled"),
+            doc: Document::new(crate::model::UNTITLED),
             path: None,
             view: View::default(),
             fit_pending: false,
@@ -362,6 +362,7 @@ impl EditorApp {
     /// Saves the document to `path`. Returns false (and reports why) on
     /// failure.
     pub fn save_to(&mut self, path: &Path) -> bool {
+        self.doc.name_after(&path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
         match std::fs::write(path, self.doc.file().to_ron()) {
             Ok(()) => {
                 self.doc.set_base_dir(path.parent().map(Path::to_path_buf));
@@ -405,7 +406,7 @@ impl EditorApp {
     fn perform(&mut self, action: Pending) {
         match action {
             Pending::New => {
-                self.doc = Document::new("untitled");
+                self.doc = Document::new(crate::model::UNTITLED);
                 self.session = session::Session::default();
                 self.edit = edit::EditState::default();
                 self.path = None;
