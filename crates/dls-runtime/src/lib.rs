@@ -17,11 +17,11 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
-use dls_gui::devices::{face, image, keys_typed, picture};
+use dls_gui::devices::{face, image, keys_typed};
 use dls_gui::model::Document;
 use dls_gui::panel::{flipped, held_input, initial_input, momentary, part_at, poked, switch_bit_at};
 use dls_gui::theme::ThemeChoice;
-use dls_parts::io::{Keyboard, MidiOut, Speaker};
+use dls_parts::io::{MidiOut, Speaker};
 use eframe::egui::{self, Rect};
 use parking_lot::{Mutex, MutexGuard};
 
@@ -334,14 +334,18 @@ struct Window<C: Code + Send + 'static> {
 }
 
 impl<C: Code + Send + 'static> Window<C> {
-    fn new(kernel: Kernel<C>, file: CircuitFile) -> Window<C> {
-        let mut screens = kernel.parts_of_type("text_screen");
-        screens.extend(kernel.parts_of_type("monitor"));
-        let screens = screens
-            .into_iter()
-            .map(|name| Screen { name, texture: None, shown: 0, aspect: 4.0 / 3.0 })
-            .collect();
-        let keyboards = kernel.parts_of_type("keyboard");
+    fn new(mut kernel: Kernel<C>, file: CircuitFile) -> Window<C> {
+        // Any part may show a picture or take keys: see `dls_core::Device`.
+        let (mut screens, mut keyboards) = (Vec::new(), Vec::new());
+        for name in kernel.devices() {
+            let Some(device) = kernel.component_mut(&name).and_then(|c| c.device()) else { continue };
+            if device.takes_keys() {
+                keyboards.push(name.clone());
+            }
+            if device.picture().is_some() {
+                screens.push(Screen { name, texture: None, shown: 0, aspect: 4.0 / 3.0 });
+            }
+        }
         let speakers = kernel.parts_of_type("speaker");
         let synths = kernel.parts_of_type("midi_out");
         let shared = Arc::new(Mutex::new(Shared { kernel, error: None }));
@@ -368,10 +372,9 @@ impl<C: Code + Send + 'static> Window<C> {
     /// Sends `typed` to every keyboard.
     fn type_keys(&self, s: &mut Shared<C>, typed: &[u8]) {
         for name in &self.keyboards {
-            let keyboard = s.kernel.component_mut(name).and_then(|c| c.as_any_mut());
-            if let Some(keyboard) = keyboard.and_then(|k| k.downcast_mut::<Keyboard>()) {
+            if let Some(keyboard) = s.kernel.component_mut(name).and_then(|c| c.device()) {
                 for &code in typed {
-                    keyboard.press(code);
+                    keyboard.key(code);
                 }
             }
             if let Err(e) = s.kernel.wake_part(name) {
@@ -381,14 +384,15 @@ impl<C: Code + Send + 'static> Window<C> {
     }
 
     /// Shows each screen's latest picture.
-    fn update_screens(&mut self, ctx: &egui::Context, s: &Shared<C>) {
+    fn update_screens(&mut self, ctx: &egui::Context, s: &mut Shared<C>) {
         for screen in &mut self.screens {
-            let part = s.kernel.component(&screen.name).and_then(|c| c.as_any());
-            let Some((frame, count, aspect)) = part.and_then(picture) else { continue };
+            let device = s.kernel.component_mut(&screen.name).and_then(|c| c.device());
+            let Some(shown) = device.and_then(|d| d.picture()) else { continue };
+            let (count, aspect) = (shown.frames, shown.aspect);
             if screen.texture.is_some() && count == screen.shown && count != u64::MAX {
                 continue;
             }
-            let picture = image(frame);
+            let picture = image(&shown);
             match &mut screen.texture {
                 Some(texture) => texture.set(picture, egui::TextureOptions::NEAREST),
                 None => {
@@ -464,7 +468,7 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
             if !typed.is_empty() {
                 self.type_keys(&mut s, &typed);
             }
-            self.update_screens(&ctx, &s);
+            self.update_screens(&ctx, &mut s);
             self.play(&mut s);
             if let Some(panel) = &mut self.panel {
                 panel.read(&s.kernel);

@@ -1098,6 +1098,35 @@ fn a_midi_keyboard_window_plays_into_the_circuit() {
 }
 
 #[test]
+fn a_screen_has_a_window_that_takes_typing_for_the_keyboard() {
+    let mut h = harness();
+    h.state_mut().open_text(
+        "typing.ron",
+        r#"Circuit(
+            format_version: 3,
+            name: "typing",
+            nets: { "data": 8, "strobe": 1 },
+            parts: {
+                "keys": (kind: Chip(name: "keyboard"), pins: { "data": "data", "strobe": "strobe" }),
+                "screen": (kind: Chip(name: "text_screen"), pins: {}),
+            },
+        )"#,
+    );
+    h.run();
+    let on = |h: &Harness<'_, EditorApp>, net| h.state().net_value(net).and_then(|v| v.to_u64());
+    assert_eq!(on(&h, "strobe"), Some(0));
+    // The picture is above its hint; a click on it takes the typing.
+    let hint = h.get_by_label("Click the picture to type on the circuit's keyboard.").rect();
+    click(&mut h, hint.left_top() + eframe::egui::vec2(40.0, -40.0));
+    h.get_by_label("Typing goes to the circuit's keyboard. Click elsewhere to stop.");
+    h.event(Event::Text("h".into()));
+    h.run();
+    h.state_mut().run_for(dls_core::US).unwrap();
+    h.run();
+    assert_eq!((on(&h, "strobe"), on(&h, "data")), (Some(1), Some(b'h'.into())));
+}
+
+#[test]
 fn a_joystick_window_presses_the_circuits_switches() {
     let mut h = harness();
     let path = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/controls.ron"));

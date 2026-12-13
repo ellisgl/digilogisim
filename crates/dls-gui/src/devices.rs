@@ -1,42 +1,29 @@
 //! What the circuit's devices show and take, whatever runs the circuit
 //! (the editor's simulator, or a compiled program): the pictures of
-//! monitors and text screens, the faces of displays, and typed keys as
-//! ASCII codes. Each takes a part as [`dls_core::Simulator::component`]
-//! gives it.
+//! screens ([`dls_core::Device::picture`]), the faces of displays (each
+//! of a part as [`dls_core::Simulator::component`] gives it), and typed
+//! keys as ASCII codes.
 
 use std::any::Any;
 
-use dls_core::Time;
-use dls_parts::io::{Frame, LedMatrix, Monitor, SevenSegment, TextScreen};
+use dls_core::{Picture, Time};
+use dls_parts::io::{LedMatrix, SevenSegment};
 use eframe::egui;
 
 use crate::canvas::Face;
 
-/// A monitor's or text screen's picture, its frame count (`u64::MAX` for a
-/// picture still being drawn) and the width-to-height ratio to show it at.
-pub fn picture(part: &dyn Any) -> Option<(&Frame, u64, f32)> {
-    if let Some(m) = part.downcast_ref::<Monitor>() {
-        // Until a whole picture is drawn, show the one in progress. A CRT
-        // is 4:3 whatever its pixel count.
-        return Some(match m.frames() {
-            0 => (m.drawing(), u64::MAX, 4.0 / 3.0),
-            n => (m.frame(), n, 4.0 / 3.0),
-        });
-    }
-    let t = part.downcast_ref::<TextScreen>()?;
-    let f = t.frame();
-    // Square pixels, doubled up.
-    Some((f, t.frames(), f.width as f32 / f.height as f32))
-}
-
-/// A picture as an image to show.
-pub fn image(frame: &Frame) -> egui::ColorImage {
-    let pixels = frame
+/// A screen's picture as an image to show. A picture with fewer pixels
+/// than its size says is black where they are missing.
+pub fn image(picture: &Picture<'_>) -> egui::ColorImage {
+    let size = picture.width * picture.height;
+    let pixels = picture
         .pixels
         .iter()
         .map(|&p| egui::Color32::from_rgb((p >> 16) as u8, (p >> 8) as u8, p as u8))
+        .chain(std::iter::repeat(egui::Color32::BLACK))
+        .take(size)
         .collect();
-    egui::ColorImage::new([frame.width, frame.height], pixels)
+    egui::ColorImage::new([picture.width, picture.height], pixels)
 }
 
 /// What a display part shows at `now`, with the light of the last

@@ -334,8 +334,18 @@ impl Session {
         Ok(sim.now())
     }
 
-    /// Changes a device part (a keyboard, the mouse, a serial port) as the
-    /// user did, then wakes it; kept to do again when going back.
+    /// Types `codes` on a part that takes keys, then wakes it; kept to do
+    /// again when going back.
+    pub fn type_keys(&mut self, part: PartId, codes: Vec<u8>) {
+        let Some(sim) = &mut self.sim else { return };
+        let action = super::rewind::Action::Keys { part, codes };
+        // Done here exactly as it will be when replayed.
+        let _ = action.apply(sim, &mut dls_core::NullObserver);
+        self.history.push(sim.now(), action);
+    }
+
+    /// Changes a device part (the mouse, a serial port) as the user did,
+    /// then wakes it; kept to do again when going back.
     pub fn operate<T: 'static>(&mut self, part: PartId, change: impl Fn(&mut T) + 'static) {
         let Some(sim) = &mut self.sim else { return };
         let change = move |c: &mut dyn std::any::Any| {
@@ -921,7 +931,6 @@ mod tests {
 
     #[test]
     fn going_back_lands_between_snapshots_doing_again_what_was_done() {
-        use dls_parts::io::Keyboard;
         // Adds the switch to `acc` each clock; latches each key typed.
         let file = CircuitFile::from_ron(
             r#"Circuit(format_version: 1, name: "c", nets: { "clk": 1, "acc": 8, "next": 8, "sw": 8,
@@ -947,9 +956,7 @@ mod tests {
                 s.set_input("sw", Value::from_u64(8, frame.into())).unwrap();
             }
             if frame % 5 == 1 {
-                s.operate(kb, move |k: &mut Keyboard| {
-                    k.press(b'a' + frame);
-                });
+                s.type_keys(kb, vec![b'a' + frame]);
             }
             // 1.3 us a frame: inputs between clock edges.
             s.advance(0.0013).unwrap();

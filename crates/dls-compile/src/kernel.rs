@@ -1581,6 +1581,20 @@ impl<C: Code> Kernel<C> {
             .collect()
     }
 
+    /// The parts with something for the user to see or work (see
+    /// [`Component::device`]), by name.
+    pub fn devices(&mut self) -> Vec<String> {
+        self.parts
+            .iter_mut()
+            .filter_map(|p| match &mut p.body {
+                Body::Hosted { component, .. } | Body::Bits { component, .. } => {
+                    component.device().is_some().then(|| p.name.clone())
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// Each clock's first rising edge, and its period.
     pub fn clocks(&self) -> Vec<(Time, Time)> {
         self.parts

@@ -348,6 +348,7 @@ All I/O goes through an I/O layer so the core engine stays platform-free and bui
 * Keyboard: the `keyboard` chip is an ASCII keyboard with a strobe and a buffer; the editor types into it from a focused screen window or its own Keyboard window. Mouse and gamepad later.
 * Audio output: speakers write samples stamped with simulation time into a buffer that is resampled to the audio device, so pitch stays correct even when the simulation runs slower than real time.
 * Video: the `monitor` chip draws a picture from sync and color signals with NTSC, PAL, SECAM or VGA timing (or custom timing), and the `text_screen` chip is a memory-mapped character display. The editor shows each in its own window.
+* Any part can be a screen or a keyboard: a part offers what it shows its user and takes from them as a `Device` (`Component::device`), with a picture to show and typed keys to take, and the editor and a compiled program's window show and type on every part that has one, whatever its type. The monitor, the text screen and the keyboard are such parts; so can a plugin's be.
 * Real time: while running, each frame simulates the wall-clock time since the last one at the chosen speed (1 s/s is real time). Time a slow frame could not finish is caught up later, up to 0.1 s, and the toolbar shows the speed actually reached.
 * Serial: maps to a host serial port or a terminal window
 * MIDI in / out

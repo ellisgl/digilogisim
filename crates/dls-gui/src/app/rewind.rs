@@ -58,8 +58,10 @@ pub(super) enum Action {
     /// A switch or button set. `settled`: it was set while paused, and the
     /// circuit settled after it; while running it only took effect.
     Input { part: PartId, name: String, value: Value, settled: bool },
-    /// A device part changed (a key typed, the mouse moved, ...), then woken.
+    /// A device part changed (the mouse moved, ...), then woken.
     Device { part: PartId, change: Change },
+    /// Keys typed on a part that takes them, then woken.
+    Keys { part: PartId, codes: Vec<u8> },
 }
 
 /// A change made to a device part, given as `dyn Any` to downcast.
@@ -80,6 +82,15 @@ impl Action {
             Action::Device { part, change } => {
                 if let Some(c) = sim.component_mut(*part) {
                     change(c);
+                }
+                sim.wake(*part);
+                Ok(())
+            }
+            Action::Keys { part, codes } => {
+                if let Some(device) = sim.device(*part) {
+                    for &code in codes {
+                        device.key(code);
+                    }
                 }
                 sim.wake(*part);
                 Ok(())

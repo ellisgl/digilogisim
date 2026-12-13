@@ -1,12 +1,12 @@
-//! Windows showing the pictures of the circuit's monitors.
+//! Windows showing the pictures of the circuit's screens, which also take
+//! what is typed for its keyboards.
 
 use std::collections::BTreeMap;
 
-use dls_parts::io::Keyboard;
 use eframe::egui;
 
 use super::EditorApp;
-use crate::devices::{image, keys_typed, picture};
+use crate::devices::{image, keys_typed};
 
 /// One window per monitor, by part name.
 #[derive(Default)]
@@ -19,22 +19,26 @@ pub(super) struct Screens {
 
 impl EditorApp {
     pub(super) fn screen_windows(&mut self, ctx: &egui::Context) {
-        let Some(sim) = self.session.sim() else {
+        let Some(sim) = self.session.sim_mut() else {
             self.screens.textures.clear();
             return;
         };
         let mut typed: Vec<u8> = Vec::new();
-        let has_keyboard = !sim.parts_of_type("keyboard").is_empty();
-        let mut ids = sim.parts_of_type("monitor");
-        ids.extend(sim.parts_of_type("text_screen"));
-        let monitors: Vec<_> = ids.into_iter().map(|id| (sim.part_name(id).to_string(), id)).collect();
-        self.screens.textures.retain(|name, _| monitors.iter().any(|(n, _)| n == name));
-        for (i, (name, id)) in monitors.into_iter().enumerate() {
-            let Some((frame, count, aspect)) = sim.component(id).and_then(picture) else { continue };
+        // Any part may show a picture or take keys: see `dls_core::Device`.
+        let mut keyboards = Vec::new();
+        let mut monitors = Vec::new();
+        for id in sim.devices().to_vec() {
+            let name = sim.part_name(id).to_string();
+            let Some(device) = sim.device(id) else { continue };
+            if device.takes_keys() {
+                keyboards.push(id);
+            }
+            let Some(picture) = device.picture() else { continue };
+            let (count, aspect) = (picture.frames, picture.aspect);
             let texture = match self.screens.textures.get_mut(&name) {
                 Some((texture, shown)) => {
                     if *shown != count || count == u64::MAX {
-                        texture.set(image(frame), egui::TextureOptions::NEAREST);
+                        texture.set(image(&picture), egui::TextureOptions::NEAREST);
                         *shown = count;
                     }
                     texture.clone()
@@ -42,13 +46,18 @@ impl EditorApp {
                 None => {
                     let texture = ctx.load_texture(
                         format!("screen {name}"),
-                        image(frame),
+                        image(&picture),
                         egui::TextureOptions::NEAREST,
                     );
                     self.screens.textures.insert(name.clone(), (texture.clone(), count));
                     texture
                 }
             };
+            monitors.push((name, texture, aspect));
+        }
+        let has_keyboard = !keyboards.is_empty();
+        self.screens.textures.retain(|name, _| monitors.iter().any(|(n, ..)| n == name));
+        for (i, (name, texture, aspect)) in monitors.into_iter().enumerate() {
             let open = self.screens.closed.entry(name.clone()).or_insert(true);
             if !*open {
                 continue;
@@ -129,21 +138,10 @@ impl EditorApp {
                 }
             });
         }
-        if !typed.is_empty() {
-            self.type_keys(&typed);
-        }
-    }
-
-    /// Sends typed keys to every keyboard in the circuit.
-    fn type_keys(&mut self, typed: &[u8]) {
-        let Some(sim) = self.session.sim() else { return };
-        for id in sim.parts_of_type("keyboard") {
-            let typed = typed.to_vec();
-            self.session.operate(id, move |kb: &mut Keyboard| {
-                for &code in &typed {
-                    kb.press(code);
-                }
-            });
+        for id in keyboards {
+            if !typed.is_empty() {
+                self.session.type_keys(id, typed.clone());
+            }
         }
     }
 
