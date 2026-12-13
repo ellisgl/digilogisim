@@ -631,6 +631,14 @@ impl EditorApp {
                 }
             });
             ui.menu_button("Help", |ui| {
+                if ui
+                    .button("User guide")
+                    .on_hover_text("Tutorials and the parts reference, on the web")
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(USER_GUIDE));
+                    ui.close();
+                }
                 if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text("F1")).clicked() {
                     self.show_help = true;
                 }
@@ -839,6 +847,9 @@ impl EditorApp {
         self.update_title(&ctx);
     }
 }
+
+/// Where Help > User guide goes.
+const USER_GUIDE: &str = "https://github.com/ellisgl/digilogisim/blob/main/docs/guide/README.md";
 
 /// Shortcuts listed in the Help window.
 const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[

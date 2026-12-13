@@ -1384,3 +1384,18 @@ fn a_net_is_renamed_from_its_wire() {
     let tracks: Vec<&str> = h.state().waves().tracks().iter().map(|t| t.name.as_str()).collect();
     assert_eq!(tracks, ["light"], "its waveform follows it");
 }
+
+#[test]
+fn help_opens_the_user_guide() {
+    let mut h = harness();
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("User guide").click();
+    // The frame that sees the click asks for the page.
+    h.step();
+    let opened = h.output().platform_output.commands.iter().find_map(|c| match c {
+        eframe::egui::OutputCommand::OpenUrl(url) => Some(url.clone()),
+        _ => None,
+    });
+    assert!(opened.is_some_and(|u| u.url.ends_with("docs/guide/README.md")));
+}
