@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use dls_format::{CircuitFile, Corners, PartEntry, PartKind, PortDir, Wire};
+use dls_format::{CircuitFile, Corners, Drawing, PartEntry, PartKind, PortDir, Wire};
 
 use crate::symbol::{GridPos, Placed, symbol_of};
 
@@ -401,6 +401,69 @@ impl Document {
         self.changed();
     }
 
+    // ---- Drawings: text and shapes ---------------------------------------
+
+    /// The drawings of the schematic, or of the front panel.
+    pub fn drawings(&self, panel: bool) -> &[Drawing] {
+        if panel { self.file.panel.as_ref().map_or(&[], |p| &p.drawings) } else { &self.file.drawings }
+    }
+
+    fn drawings_mut(&mut self, panel: bool) -> &mut Vec<Drawing> {
+        if panel { &mut self.file.panel.get_or_insert_default().drawings } else { &mut self.file.drawings }
+    }
+
+    /// Adds a drawing to the schematic or the front panel; returns its
+    /// index.
+    pub fn add_drawing(&mut self, panel: bool, d: Drawing) -> usize {
+        self.checkpoint();
+        let drawings = self.drawings_mut(panel);
+        drawings.push(d);
+        let i = drawings.len() - 1;
+        self.changed();
+        i
+    }
+
+    /// Replaces drawing `i` without recording undo (call
+    /// [`Document::checkpoint`] first).
+    pub fn set_drawing(&mut self, panel: bool, i: usize, d: Drawing) {
+        if self.drawings(panel).get(i).is_none_or(|old| *old == d) {
+            return;
+        }
+        self.drawings_mut(panel)[i] = d;
+        self.changed();
+    }
+
+    /// Moves drawings by `delta` without recording undo, like
+    /// [`Document::move_parts_by`].
+    pub fn move_drawings_by(&mut self, panel: bool, which: &BTreeSet<usize>, delta: GridPos) {
+        if delta == GridPos::default() || which.is_empty() || self.drawings(panel).is_empty() {
+            return;
+        }
+        for (i, d) in self.drawings_mut(panel).iter_mut().enumerate() {
+            if which.contains(&i) {
+                d.pos = (d.pos.0 + delta.x, d.pos.1 + delta.y);
+            }
+        }
+        self.changed();
+    }
+
+    /// Deletes drawings. A front panel left empty is removed.
+    pub fn delete_drawings(&mut self, panel: bool, which: &BTreeSet<usize>) {
+        let n = self.drawings(panel).len();
+        if !which.iter().any(|&i| i < n) {
+            return;
+        }
+        self.checkpoint();
+        let drawings = self.drawings_mut(panel);
+        for &i in which.iter().rev().filter(|&&i| i < n) {
+            drawings.remove(i);
+        }
+        if self.file.panel.as_ref().is_some_and(|p| p.parts.is_empty() && p.drawings.is_empty()) {
+            self.file.panel = None;
+        }
+        self.changed();
+    }
+
     /// Mirrors a part left to right, about its own vertical axis.
     pub fn mirror(&mut self, name: &str) {
         if !self.file.parts.contains_key(name) {
@@ -718,10 +781,32 @@ impl Document {
     /// Pastes a clipboard fragment shifted by `offset`. Parts and nets are
     /// renamed where they would clash. Returns the new part names.
     pub fn paste(&mut self, frag: &CircuitFile, offset: GridPos) -> BTreeSet<String> {
-        if frag.parts.is_empty() {
-            return BTreeSet::new();
+        self.paste_into(frag, offset, false).0
+    }
+
+    /// Pastes like [`Document::paste`], with the fragment's drawings put
+    /// on the schematic or the front panel. Returns the new part names and
+    /// the indices of the new drawings.
+    pub fn paste_into(
+        &mut self,
+        frag: &CircuitFile,
+        offset: GridPos,
+        panel: bool,
+    ) -> (BTreeSet<String>, BTreeSet<usize>) {
+        if frag.parts.is_empty() && frag.drawings.is_empty() {
+            return Default::default();
         }
         self.checkpoint();
+        let mut drawn = BTreeSet::new();
+        if !frag.drawings.is_empty() {
+            let drawings = self.drawings_mut(panel);
+            for d in &frag.drawings {
+                let mut d = d.clone();
+                d.pos = (d.pos.0 + offset.x, d.pos.1 + offset.y);
+                drawings.push(d);
+                drawn.insert(drawings.len() - 1);
+            }
+        }
         let mut net_map = BTreeMap::new();
         for (n, &w) in &frag.nets {
             let name = if self.file.nets.contains_key(n) {
@@ -761,7 +846,7 @@ impl Document {
             self.file.wires.insert(PinRef::new(part, p.pin).to_string(), w);
         }
         self.changed();
-        added
+        (added, drawn)
     }
 }
 
@@ -1090,6 +1175,36 @@ mod tests {
             assert_eq!(d.part(n).unwrap().pos.unwrap().1, 10);
         }
         d.file().build().expect("result simulates");
+    }
+
+    #[test]
+    fn drawings_are_added_moved_pasted_and_deleted_on_either_view() {
+        use dls_format::Shape;
+        let mut d = Document::new("t");
+        let text =
+            Drawing { shape: Shape::Text { text: "ALU".into(), size: None }, pos: (1, 2), color: None };
+        assert_eq!(d.add_drawing(false, text.clone()), 0);
+        assert!(d.file().panel.is_none(), "the schematic's own");
+        let line = Drawing { shape: Shape::Line { to: (4, 0) }, pos: (0, 0), color: None };
+        assert_eq!(d.add_drawing(true, line.clone()), 0);
+        assert_eq!(d.drawings(true), std::slice::from_ref(&line));
+        d.move_drawings_by(true, &BTreeSet::from([0]), GridPos::new(3, 1));
+        assert_eq!(d.drawings(true)[0].pos, (3, 1));
+        assert_eq!(d.drawings(false)[0].pos, (1, 2), "the other view's stay");
+
+        let mut frag = CircuitFile::new("clipboard");
+        frag.drawings.push(text.clone());
+        let (parts, drawn) = d.paste_into(&frag, GridPos::new(2, 2), false);
+        assert!(parts.is_empty());
+        assert_eq!(drawn, BTreeSet::from([1]));
+        assert_eq!(d.drawings(false)[1].pos, (3, 4));
+        d.undo();
+        assert_eq!(d.drawings(false).len(), 1, "a paste is one step");
+
+        d.delete_drawings(true, &BTreeSet::from([0]));
+        assert!(d.file().panel.is_none(), "a panel left empty goes");
+        d.undo();
+        assert_eq!(d.drawings(true).len(), 1);
     }
 
     #[test]
