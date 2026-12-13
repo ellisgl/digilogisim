@@ -2,7 +2,63 @@
 //! register reads and writes timed by the bus clock, chip selects, and
 //! interrupt outputs.
 
-use dls_core::{EvalContext, Logic, Value};
+use dls_core::{BitIo, EvalContext, Logic, Value};
+
+/// A chip's pins as its code reads and drives them: four-state in the
+/// simulator ([`EvalContext`]), or two-state in a compiled circuit
+/// ([`BitIo`]), so that one body of code serves both.
+pub(crate) trait Pins {
+    /// The level on 1-bit pin `pin`.
+    fn level(&self, pin: usize) -> Logic;
+    /// Pin `pin`'s bits; unknown and unconnected bits read as 1.
+    fn pulled_up(&self, pin: usize) -> u64;
+    /// The number on pin `pin`, if no bit of it is unknown or unconnected.
+    fn number(&self, pin: usize) -> Option<u64>;
+    /// Drives the `enabled` bits of pin `pin`, `width` bits wide, with
+    /// those of `value`, and lets go of the rest.
+    fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64);
+}
+
+impl Pins for EvalContext<'_> {
+    fn level(&self, pin: usize) -> Logic {
+        self.input(pin).get(0)
+    }
+
+    fn pulled_up(&self, pin: usize) -> u64 {
+        let v = self.input(pin);
+        v.val_words()[0] | v.mask_words()[0]
+    }
+
+    fn number(&self, pin: usize) -> Option<u64> {
+        self.input(pin).to_u64()
+    }
+
+    fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64) {
+        self.drive(pin, Value::from_planes_u64(width, value & enabled, !enabled));
+    }
+}
+
+impl Pins for BitIo<'_> {
+    #[inline]
+    fn level(&self, pin: usize) -> Logic {
+        if self.floating(pin) & 1 == 1 { Logic::Z } else { Logic::from(self.input(pin) & 1 == 1) }
+    }
+
+    #[inline]
+    fn pulled_up(&self, pin: usize) -> u64 {
+        self.input(pin) | self.floating(pin)
+    }
+
+    #[inline]
+    fn number(&self, pin: usize) -> Option<u64> {
+        (self.floating(pin) == 0).then(|| self.input(pin))
+    }
+
+    #[inline]
+    fn put(&mut self, pin: usize, _width: u32, value: u64, enabled: u64) {
+        self.drive_enabled(pin, value & enabled, enabled);
+    }
+}
 
 /// What the bus asks of the chip this clock edge.
 pub(crate) enum BusCycle {
@@ -16,15 +72,16 @@ pub(crate) enum BusCycle {
 
 /// Follows the enable clock on pin `clk`. `selected` and `read` are taken
 /// from the other pins only on an edge.
-pub(crate) fn bus_cycle(
-    ctx: &EvalContext<'_>,
+#[inline]
+pub(crate) fn bus_cycle<P: Pins>(
+    pins: &P,
     prev: &mut Logic,
     clk: usize,
     selected: bool,
     read: bool,
     d: usize,
 ) -> BusCycle {
-    let now = ctx.input(clk).get(0);
+    let now = pins.level(clk);
     let was = std::mem::replace(prev, now);
     if !selected {
         return BusCycle::None;
@@ -32,18 +89,16 @@ pub(crate) fn bus_cycle(
     match (was, now) {
         (Logic::Zero, Logic::One) if read => BusCycle::ReadStart,
         (Logic::One, Logic::Zero) if read => BusCycle::ReadEnd,
-        (Logic::One, Logic::Zero) => {
-            let v = ctx.input(d);
-            // Unknown and floating bits read as 1.
-            BusCycle::Write((v.val_words()[0] | v.mask_words()[0]) as u8)
-        }
+        // Unknown and floating bits read as 1.
+        (Logic::One, Logic::Zero) => BusCycle::Write(pins.pulled_up(d) as u8),
         _ => BusCycle::None,
     }
 }
 
 /// A 1-bit input: true when high. Unconnected reads as `default`.
-pub(crate) fn high(ctx: &EvalContext<'_>, pin: usize, default: bool) -> bool {
-    match ctx.input(pin).get(0) {
+#[inline]
+pub(crate) fn high<P: Pins>(pins: &P, pin: usize, default: bool) -> bool {
+    match pins.level(pin) {
         Logic::One => true,
         Logic::Zero => false,
         _ => default,
@@ -56,25 +111,37 @@ pub(crate) fn port(ddr: u8, out: u8) -> Value {
     Value::from_planes_u64(8, u64::from(out & ddr), u64::from(!ddr))
 }
 
-/// Drives `pin` with `value`, unless that is what it was last driven with
-/// (`shown`).
-pub(crate) fn drive_changed(ctx: &mut EvalContext<'_>, pin: usize, shown: &mut Option<Value>, value: Value) {
-    if shown.as_ref() != Some(&value) {
-        ctx.drive(pin, value.clone());
-        *shown = Some(value);
+/// Drives the `enabled` bits of `pin` with `value` and lets go of the
+/// rest, unless that is how it was last driven (`shown`).
+#[inline]
+pub(crate) fn drive_changed<P: Pins>(
+    pins: &mut P,
+    pin: usize,
+    width: u32,
+    shown: &mut Option<(u64, u64)>,
+    value: u64,
+    enabled: u64,
+) {
+    let now = (value & enabled, enabled);
+    if *shown != Some(now) {
+        pins.put(pin, width, now.0, now.1);
+        *shown = Some(now);
     }
 }
 
-pub(crate) fn drive_irq(ctx: &mut EvalContext<'_>, pin: usize, shown: &mut Option<bool>, active: bool) {
+/// An open-drain interrupt output: low while `active`, let go otherwise.
+#[inline]
+pub(crate) fn drive_irq<P: Pins>(pins: &mut P, pin: usize, shown: &mut Option<bool>, active: bool) {
     if *shown != Some(active) {
         *shown = Some(active);
-        ctx.drive(pin, if active { Value::from_u64(1, 0) } else { Value::z(1) });
+        pins.put(pin, 1, 0, active as u64);
     }
 }
 
-pub(crate) fn drive_bit(ctx: &mut EvalContext<'_>, pin: usize, shown: &mut Option<bool>, level: bool) {
+#[inline]
+pub(crate) fn drive_bit<P: Pins>(pins: &mut P, pin: usize, shown: &mut Option<bool>, level: bool) {
     if *shown != Some(level) {
         *shown = Some(level);
-        ctx.drive(pin, Value::from_u64(1, level as u64));
+        pins.put(pin, 1, level as u64, 1);
     }
 }

@@ -6,9 +6,9 @@
 //! so the part is evaluated every cycle and the other inputs never wake
 //! it. See [`Via6522`].
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
 
-use super::bus::{BusCycle, bus_cycle, drive_changed, drive_irq, high, port};
+use super::bus::{BusCycle, Pins, bus_cycle, drive_bit, drive_changed, drive_irq, high};
 
 const PHI2: usize = 0;
 const CS1: usize = 1;
@@ -90,7 +90,7 @@ pub struct Via6522 {
     prev_phi2: Logic,
     irq: Option<bool>,
     /// PA, PB, CA2, CB1 and CB2 as last driven.
-    shown: [Option<Value>; 5],
+    shown: [Option<(u64, u64)>; 5],
 }
 
 impl Via6522 {
@@ -128,7 +128,7 @@ impl Via6522 {
             prev: [true; 5],
             prev_phi2: Logic::X,
             irq: None,
-            shown: [None, None, None, None, None],
+            shown: [None; 5],
         }
     }
 
@@ -144,9 +144,8 @@ impl Via6522 {
     }
 
     /// A port's pins: unknown and floating bits read 1.
-    fn pins(ctx: &EvalContext<'_>, pin: usize) -> u8 {
-        let v = ctx.input(pin);
-        (v.val_words()[0] | v.mask_words()[0]) as u8
+    fn pins(ctx: &impl Pins, pin: usize) -> u8 {
+        ctx.pulled_up(pin) as u8
     }
 
     fn shift_mode(&self) -> u8 {
@@ -163,7 +162,7 @@ impl Via6522 {
         (self.pcr >> 5) & 7
     }
 
-    fn read(&self, ctx: &EvalContext<'_>, rs: u8) -> u8 {
+    fn read(&self, ctx: &impl Pins, rs: u8) -> u8 {
         match rs {
             0 => {
                 let pins = if self.acr & 2 != 0 { self.irb_latch } else { Via6522::pins(ctx, PB) };
@@ -353,7 +352,7 @@ impl Via6522 {
     }
 
     /// Everything that happens once a cycle, as phi2 falls.
-    fn cycle(&mut self, ctx: &EvalContext<'_>, t1_loaded: bool, t2_loaded: bool) {
+    fn cycle(&mut self, ctx: &impl Pins, t1_loaded: bool, t2_loaded: bool) {
         let level = |pin| high(ctx, pin, true);
         let now = [level(CA1), level(CA2), level(CB1), level(CB2), Via6522::pins(ctx, PB) & 0x40 != 0];
         let prev = self.prev;
@@ -439,26 +438,27 @@ impl Via6522 {
 
     /// Drives the ports and control lines that have changed: this runs
     /// every cycle, and they seldom do.
-    fn drive_outputs(&mut self, ctx: &mut EvalContext<'_>) {
-        drive_changed(ctx, PA, &mut self.shown[0], port(self.ddra, self.ora));
+    fn drive_outputs(&mut self, ctx: &mut impl Pins) {
+        drive_changed(ctx, PA, 8, &mut self.shown[0], self.ora.into(), self.ddra.into());
         let (ddrb, orb) = if self.acr & 0x80 != 0 {
             (self.ddrb | 0x80, (self.orb & 0x7f) | (self.pb7 as u8) << 7)
         } else {
             (self.ddrb, self.orb)
         };
-        drive_changed(ctx, PB, &mut self.shown[1], port(ddrb, orb));
-        let bit = |b: bool| Value::from_u64(1, b as u64);
-        let ca2 = match self.ca2_mode() {
+        drive_changed(ctx, PB, 8, &mut self.shown[1], orb.into(), ddrb.into());
+        // A control line: its level, or let go as an input.
+        let line = |level: Option<bool>| level.map_or((0, 0), |b| (b as u64, 1));
+        let ca2 = line(match self.ca2_mode() {
             4 => Some(self.ca2_out),
             5 => Some(self.ca2_pulse == 0),
             6 => Some(false),
             7 => Some(true),
             _ => None,
-        };
-        drive_changed(ctx, CA2, &mut self.shown[2], ca2.map_or(Value::z(1), bit));
-        let cb1 = matches!(self.shift_mode(), 1 | 2 | 4 | 5 | 6).then_some(self.cb1_out);
-        drive_changed(ctx, CB1, &mut self.shown[3], cb1.map_or(Value::z(1), bit));
-        let cb2 = if self.shift_mode() >= 4 {
+        });
+        drive_changed(ctx, CA2, 1, &mut self.shown[2], ca2.0, ca2.1);
+        let cb1 = line(matches!(self.shift_mode(), 1 | 2 | 4 | 5 | 6).then_some(self.cb1_out));
+        drive_changed(ctx, CB1, 1, &mut self.shown[3], cb1.0, cb1.1);
+        let cb2 = line(if self.shift_mode() >= 4 {
             Some(self.cb2_shift)
         } else {
             match self.cb2_mode() {
@@ -468,14 +468,54 @@ impl Via6522 {
                 7 => Some(true),
                 _ => None,
             }
-        };
-        drive_changed(ctx, CB2, &mut self.shown[4], cb2.map_or(Value::z(1), bit));
+        });
+        drive_changed(ctx, CB2, 1, &mut self.shown[4], cb2.0, cb2.1);
         let irq = self.irq_active();
         if self.push_pull_irq {
-            super::bus::drive_bit(ctx, IRQ, &mut self.irq, !irq);
+            drive_bit(ctx, IRQ, &mut self.irq, !irq);
         } else {
             drive_irq(ctx, IRQ, &mut self.irq, irq);
         }
+    }
+
+    /// [`Component::init`], four-state or two-state.
+    fn start(&mut self, ctx: &mut impl Pins) {
+        self.prev_phi2 = ctx.level(PHI2);
+        ctx.put(D, 8, 0, 0);
+        self.drive_outputs(ctx);
+    }
+
+    /// [`Component::evaluate`], four-state or two-state.
+    #[inline]
+    fn run(&mut self, ctx: &mut impl Pins) {
+        let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
+        let read = high(ctx, RW, true);
+        let rs = ctx.number(RS).unwrap_or(0) as u8;
+        let falling = self.prev_phi2 == Logic::One && ctx.level(PHI2) == Logic::Zero;
+        let mut loaded = (false, false);
+        match bus_cycle(ctx, &mut self.prev_phi2, PHI2, selected, read, D) {
+            BusCycle::ReadStart => {
+                let v = self.read(ctx, rs);
+                ctx.put(D, 8, v.into(), 0xff);
+            }
+            BusCycle::ReadEnd => {
+                self.read_done(rs);
+                ctx.put(D, 8, 0, 0);
+            }
+            BusCycle::Write(v) => loaded = self.write(rs, v),
+            BusCycle::None => {}
+        }
+        if !falling {
+            return;
+        }
+        if !high(ctx, RES, true) {
+            self.reset();
+        } else {
+            self.cycle(ctx, loaded.0, loaded.1);
+            self.ca2_pulse = self.ca2_pulse.saturating_sub(1);
+            self.cb2_pulse = self.cb2_pulse.saturating_sub(1);
+        }
+        self.drive_outputs(ctx);
     }
 }
 
@@ -515,40 +555,28 @@ impl Component for Via6522 {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_phi2 = ctx.input(PHI2).get(0);
-        ctx.drive(D, Value::z(8));
-        self.drive_outputs(ctx);
+        self.start(ctx);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
-        let read = high(ctx, RW, true);
-        let rs = ctx.input(RS).to_u64().unwrap_or(0) as u8;
-        let falling = self.prev_phi2 == Logic::One && ctx.input(PHI2).get(0) == Logic::Zero;
-        let mut loaded = (false, false);
-        match bus_cycle(ctx, &mut self.prev_phi2, PHI2, selected, read, D) {
-            BusCycle::ReadStart => {
-                let v = self.read(ctx, rs);
-                ctx.drive(D, Value::from_u64(8, v as u64));
-            }
-            BusCycle::ReadEnd => {
-                self.read_done(rs);
-                ctx.drive(D, Value::z(8));
-            }
-            BusCycle::Write(v) => loaded = self.write(rs, v),
-            BusCycle::None => {}
-        }
-        if !falling {
-            return;
-        }
-        if !high(ctx, RES, true) {
-            self.reset();
-        } else {
-            self.cycle(ctx, loaded.0, loaded.1);
-            self.ca2_pulse = self.ca2_pulse.saturating_sub(1);
-            self.cb2_pulse = self.cb2_pulse.saturating_sub(1);
-        }
-        self.drive_outputs(ctx);
+        self.run(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.start(io);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        self.run(io);
+    }
+
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::Via6522"))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -564,7 +592,7 @@ impl Component for Via6522 {
 mod tests {
     use super::*;
     use crate::Input;
-    use dls_core::{Circuit, NullObserver, PartId, Simulator, Time};
+    use dls_core::{Circuit, NullObserver, PartId, Simulator, Time, Value};
 
     const CYCLE: Time = 1000 * NS;
 
@@ -826,5 +854,60 @@ mod tests {
         assert_eq!(rig.read(13), IF_T2, "flagged, but not enabled: no IRQ bit");
         rig.write(13, IF_T2);
         assert_eq!(rig.read(13), 0, "writing a 1 clears a flag");
+    }
+
+    /// The two-state code drives what the simulation code does through
+    /// random bus cycles, port and control line levels and resets: with
+    /// every input driven, then with the ones that may be left
+    /// unconnected floating.
+    #[test]
+    fn two_state_code_matches_the_simulation() {
+        for (push_pull, float) in [(false, false), (true, false), (false, true)] {
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut random = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let (mut four, mut two) = (Via6522::new(push_pull), Via6522::new(push_pull));
+            let (mut reads, mut interrupts) = (0, 0);
+            let compared =
+                crate::bench::check_two_state(&mut four, &mut two, 40_000, |step, values, floating, out| {
+                    values[PHI2] = (step & 1) as u64;
+                    reads += (out[D].1 != 0) as u32;
+                    interrupts += (out[IRQ] == (0, 1)) as u32;
+                    if step & 1 == 0 {
+                        return;
+                    }
+                    // A new bus cycle as the clock rises: mostly selected, a
+                    // read or a write of any register.
+                    values[CS1] = (random() % 8 != 0) as u64;
+                    values[CS2] = (random() % 8 == 0) as u64;
+                    values[RS] = random() & 15;
+                    values[RW] = random() & 1;
+                    (values[D], floating[D]) = (random() & 0xff, 0);
+                    if random() % 8 == 0 {
+                        floating[D] = random() & 0xff;
+                    }
+                    values[RES] = (random() % 5000 != 0) as u64;
+                    // The ports and control lines change now and then, and
+                    // some of their bits are driven by nothing.
+                    for pin in [PA, PB, CA1, CA2, CB1, CB2] {
+                        if random() % 4 == 0 {
+                            let all = if pin == PA || pin == PB { 0xff } else { 1 };
+                            values[pin] = random() & all;
+                            floating[pin] = if random() % 4 == 0 { random() & all } else { 0 };
+                        }
+                    }
+                    if float {
+                        for pin in [CS1, CS2, RES, CA1, CA2, CB1, CB2] {
+                            floating[pin] = 1;
+                        }
+                    }
+                });
+            assert!(compared > 200_000, "{compared} known bits compared");
+            assert!(reads > 2000 && interrupts > 100, "{reads} reads, {interrupts} interrupts");
+        }
     }
 }

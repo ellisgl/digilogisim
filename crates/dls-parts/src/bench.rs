@@ -86,3 +86,60 @@ impl Bench {
         self.sim.value(self.nets[pin]).to_binary_string()
     }
 }
+
+/// Runs `four` by its simulation code and `two`, a part made the same
+/// way, by its two-state code, on the same inputs for `steps` steps.
+/// Before each step `stimulus` sets the inputs: each pin's bits and which
+/// of them nothing drives, given the step and what `two` drives so far as
+/// (bits, enabled bits). After each step, every bit `four` drives to a
+/// known level or lets go of must be driven the same by `two`. Returns
+/// the number of such bits compared.
+pub fn check_two_state(
+    four: &mut dyn Component,
+    two: &mut dyn Component,
+    steps: usize,
+    mut stimulus: impl FnMut(usize, &mut [u64], &mut [u64], &[(u64, u64)]),
+) -> usize {
+    use dls_core::sim::host::PartHost;
+    use dls_core::{BitIo, Logic};
+    assert!(two.has_bits(), "{} has two-state code", two.type_name());
+    let pins = four.pins();
+    let mut host = PartHost::new(&pins);
+    let n = pins.len();
+    let (mut values, mut floating) = (vec![0u64; n], vec![0u64; n]);
+    let mut out = vec![(0u64, 0u64); n];
+    let mut driven: Vec<Option<Value>> = vec![None; n];
+    let mut compared = 0;
+    for step in 0..steps {
+        stimulus(step, &mut values, &mut floating, &out);
+        for (i, p) in pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
+            let all = if p.width == 64 { !0 } else { (1u64 << p.width) - 1 };
+            floating[i] &= all;
+            values[i] &= all & !floating[i];
+            host.set_input(i, Value::from_planes_u64(p.width, values[i], floating[i]));
+        }
+        for (pin, v) in host.evaluate(four, 0, step == 0) {
+            driven[*pin as usize] = Some(v.clone());
+        }
+        let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+        if step == 0 {
+            two.init_bits(&mut io);
+        } else {
+            two.eval_bits(&mut io);
+        }
+        for (pin, v) in driven.iter().enumerate().filter_map(|(pin, v)| Some((pin, v.as_ref()?))) {
+            let (bits, enabled) = out[pin];
+            for bit in 0..v.width() {
+                let got = (bits >> bit & 1, enabled >> bit & 1);
+                let what = || format!("{} pin {} bit {bit} step {step}", two.type_name(), pins[pin].name);
+                match v.get(bit) {
+                    Logic::Z => assert_eq!(got.1, 0, "{}", what()),
+                    Logic::X => continue,
+                    level => assert_eq!(got, ((level == Logic::One) as u64, 1), "{}", what()),
+                }
+                compared += 1;
+            }
+        }
+    }
+    compared
+}
