@@ -812,7 +812,7 @@ impl EditorApp {
             }
             ui.separator();
             let current = SPEEDS.iter().find(|s| s.0 == self.session.speed).map_or("custom", |s| s.1);
-            egui::ComboBox::from_id_salt("speed")
+            let speed = egui::ComboBox::from_id_salt("speed")
                 .selected_text(current)
                 // Tall enough for every speed, real time (the last) too.
                 .height(f32::INFINITY)
@@ -823,6 +823,8 @@ impl EditorApp {
                 })
                 .response
                 .on_hover_text("Simulated time per real second");
+            // Named for screen readers; the speed it shows says what it is.
+            ui.ctx().accesskit_node_builder(speed.id, |node| node.set_label("Speed"));
             ui.separator();
             match (&self.session.build_error, self.session.now()) {
                 (Some(e), _) => {
