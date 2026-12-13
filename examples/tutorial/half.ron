@@ -1,0 +1,85 @@
+Circuit(
+    format_version: 3,
+    name: "half_adder",
+    nets: {
+        "n1": 1,
+        "n2": 1,
+        "n3": 1,
+        "n4": 1,
+    },
+    parts: {
+        "a": (
+            kind: Port(
+                dir: In,
+            ),
+            pins: {
+                "out": "n1",
+            },
+            pos: (3, 3),
+        ),
+        "and1": (
+            kind: And(),
+            pins: {
+                "in0": "n1",
+                "in1": "n2",
+                "out": "n4",
+            },
+            pos: (14, 11),
+        ),
+        "b": (
+            kind: Port(
+                dir: In,
+            ),
+            pins: {
+                "out": "n2",
+            },
+            pos: (3, 11),
+        ),
+        "carry": (
+            kind: Port(
+                dir: Out,
+            ),
+            pins: {
+                "in": "n4",
+            },
+            pos: (27, 12),
+        ),
+        "sum": (
+            kind: Port(
+                dir: Out,
+            ),
+            pins: {
+                "in": "n3",
+            },
+            pos: (27, 4),
+        ),
+        "xor1": (
+            kind: Xor(),
+            pins: {
+                "in0": "n1",
+                "in1": "n2",
+                "out": "n3",
+            },
+            pos: (14, 3),
+        ),
+    },
+    tests: [
+        Table(
+            name: "truth table",
+            inputs: [
+                "a",
+                "b",
+            ],
+            outputs: [
+                "carry",
+                "sum",
+            ],
+            rows: [
+                "0 0 | 0 0",
+                "0 1 | 0 1",
+                "1 0 | 0 1",
+                "1 1 | 1 0",
+            ],
+        ),
+    ],
+)

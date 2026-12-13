@@ -162,19 +162,29 @@ fn tutorial_1_a_half_adder() {
     assert_eq!(saved.run_tests().iter().filter(|r| r.passed()).count(), 1);
 }
 
-/// Saves the circuit as `name.ron` and loads it again. With
-/// `DLS_TUTORIAL_DIR` set, the file stays there: `examples/tutorial` has
-/// them, as the tutorials end.
-fn save(h: &mut Harness<'_, EditorApp>, name: &str) -> dls_format::CircuitFile {
-    let keep = std::env::var_os("DLS_TUTORIAL_DIR").map(std::path::PathBuf::from);
-    let dir = keep
-        .clone()
-        .unwrap_or_else(|| std::env::temp_dir().join(format!("dls-tutorials-{}", std::process::id())));
+/// The folder a tutorial saves in. With `DLS_TUTORIAL_DIR` set, that
+/// one: `examples/tutorial` has the files as the tutorials end.
+fn folder(tutorial: &str) -> std::path::PathBuf {
+    let dir = match std::env::var_os("DLS_TUTORIAL_DIR") {
+        Some(dir) => std::path::PathBuf::from(dir),
+        None => std::env::temp_dir().join(format!("dls-{tutorial}-{}", std::process::id())),
+    };
     std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// Saves the circuit as `name.ron` in `dir`, and loads it again.
+fn save_in(h: &mut Harness<'_, EditorApp>, dir: &std::path::Path, name: &str) -> dls_format::CircuitFile {
     let path = dir.join(format!("{name}.ron"));
     assert!(h.state_mut().save_to(&path));
-    let saved = dls_format::CircuitFile::load(&path).unwrap();
-    if keep.is_none() {
+    dls_format::CircuitFile::load(&path).unwrap()
+}
+
+/// Saves the circuit as `name.ron` and loads it again (see [`folder`]).
+fn save(h: &mut Harness<'_, EditorApp>, name: &str) -> dls_format::CircuitFile {
+    let dir = folder(name);
+    let saved = save_in(h, &dir, name);
+    if std::env::var_os("DLS_TUTORIAL_DIR").is_none() {
         std::fs::remove_dir_all(&dir).ok();
     }
     saved
@@ -270,4 +280,99 @@ fn tutorial_2_a_counter() {
 
     let saved = save(&mut h, "counter");
     assert!(saved.run_tests().iter().all(|r| r.passed()));
+}
+
+/// Tutorial 3: the half adder as a part, with ports, and a full adder
+/// made of two of them.
+#[test]
+fn tutorial_3_a_full_adder_from_half_adders() {
+    let mut h = harness();
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    h.state_mut().open_path(&examples.join("tutorial/half_adder.ron"));
+    h.run();
+
+    // Ports in place of the switches and the lights.
+    for (part, port, at) in [
+        ("a", "Input port", (4, 4)),
+        ("b", "Input port", (4, 12)),
+        ("sum", "Output port", (28, 5)),
+        ("carry", "Output port", (28, 13)),
+    ] {
+        click_part(&mut h, part);
+        h.key_press(Key::Delete);
+        h.run();
+        place(&mut h, port, &[at]);
+        let new = h.state().selection().next().unwrap().to_string();
+        rename(&mut h, &new, part);
+    }
+    wire(&mut h, ("a", "out"), ("xor1", "in0"));
+    wire(&mut h, ("a", "out"), ("and1", "in0"));
+    wire(&mut h, ("b", "out"), ("xor1", "in1"));
+    wire(&mut h, ("b", "out"), ("and1", "in1"));
+    wire(&mut h, ("xor1", "out"), ("sum", "in"));
+    wire(&mut h, ("and1", "out"), ("carry", "in"));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    h.get_by_label("Run all").click();
+    h.run();
+    assert!(h.query_by_label_contains("PASS  truth table").is_some(), "its ports keep the table true");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    let dir = folder("tutorial-3");
+    save_in(&mut h, &dir, "half");
+
+    // A new circuit, saved beside it first, so it names it by its name.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::N);
+    h.run();
+    save_in(&mut h, &dir, "full_adder");
+    place(&mut h, "Input port", &[(4, 4), (4, 10), (4, 18)]);
+    rename(&mut h, "in1", "a");
+    rename(&mut h, "in2", "b");
+    rename(&mut h, "in3", "cin");
+    h.state_mut().place_subcircuit(&dir.join("half.ron"), Some(&dir));
+    h.run();
+    let at = grid(&h, 14, 7);
+    click_with(&mut h, at, Modifiers::NONE);
+    h.state_mut().place_subcircuit(&dir.join("half.ron"), Some(&dir));
+    h.run();
+    let at = grid(&h, 24, 14);
+    click_with(&mut h, at, Modifiers::NONE);
+    place(&mut h, "OR", &[(32, 20)]);
+    place(&mut h, "Output port", &[(40, 12), (40, 20)]);
+    rename(&mut h, "out1", "sum");
+    rename(&mut h, "out2", "cout");
+    let pins: Vec<String> =
+        h.state().document().placed("half1").unwrap().symbol.pins.iter().map(|p| p.name.clone()).collect();
+    assert_eq!(pins.len(), 4, "a, b, sum and carry: {pins:?}");
+
+    wire(&mut h, ("a", "out"), ("half1", "a"));
+    wire(&mut h, ("b", "out"), ("half1", "b"));
+    wire(&mut h, ("half1", "sum"), ("half2", "a"));
+    wire(&mut h, ("cin", "out"), ("half2", "b"));
+    wire(&mut h, ("half2", "sum"), ("sum", "in"));
+    wire(&mut h, ("half1", "carry"), ("or1", "in0"));
+    wire(&mut h, ("half2", "carry"), ("or1", "in1"));
+    wire(&mut h, ("or1", "out"), ("cout", "in"));
+
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    h.get_by_label("Record truth table").click();
+    h.run();
+    let saved = save_in(&mut h, &dir, "full_adder");
+    let dls_format::TestCase::Table { inputs, outputs, rows, .. } = &saved.tests[0] else {
+        panic!("a table")
+    };
+    assert_eq!((inputs.join(" "), outputs.join(" ")), ("a b cin".to_string(), "cout sum".to_string()));
+    for row in rows {
+        let bits: Vec<u32> =
+            row.split_whitespace().filter(|c| *c != "|").map(|c| c.parse().unwrap()).collect();
+        let total = bits[0] + bits[1] + bits[2];
+        assert_eq!((bits[3], bits[4]), (total / 2, total % 2), "row {row}");
+    }
+    assert!(
+        matches!(&saved.parts["half1"].kind, dls_format::PartKind::Subcircuit { path, .. } if path == "half.ron")
+    );
+    if std::env::var_os("DLS_TUTORIAL_DIR").is_none() {
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

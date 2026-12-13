@@ -8,6 +8,7 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 
 1. [A half adder](1-half-adder.md): place parts, wire them, try the circuit and test it.
 2. [A counter](2-counter.md): clocks and buses, stepping and going back in time, waveforms, breakpoints and test scripts.
+3. [Subcircuits](3-subcircuits.md): a circuit with ports used as a part, twice, in a full adder.
 
 ## Where else to look
 

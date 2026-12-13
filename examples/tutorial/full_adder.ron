@@ -1,0 +1,118 @@
+Circuit(
+    format_version: 3,
+    name: "full_adder",
+    nets: {
+        "n1": 1,
+        "n2": 1,
+        "n3": 1,
+        "n4": 1,
+        "n5": 1,
+        "n6": 1,
+        "n7": 1,
+        "n8": 1,
+    },
+    parts: {
+        "a": (
+            kind: Port(
+                dir: In,
+            ),
+            pins: {
+                "out": "n1",
+            },
+            pos: (3, 3),
+        ),
+        "b": (
+            kind: Port(
+                dir: In,
+            ),
+            pins: {
+                "out": "n2",
+            },
+            pos: (3, 9),
+        ),
+        "cin": (
+            kind: Port(
+                dir: In,
+            ),
+            pins: {
+                "out": "n4",
+            },
+            pos: (3, 17),
+        ),
+        "cout": (
+            kind: Port(
+                dir: Out,
+            ),
+            pins: {
+                "in": "n8",
+            },
+            pos: (39, 19),
+        ),
+        "half1": (
+            kind: Subcircuit(
+                path: "half.ron",
+            ),
+            pins: {
+                "a": "n1",
+                "b": "n2",
+                "carry": "n6",
+                "sum": "n3",
+            },
+            pos: (12, 5),
+        ),
+        "half2": (
+            kind: Subcircuit(
+                path: "half.ron",
+            ),
+            pins: {
+                "a": "n3",
+                "b": "n4",
+                "carry": "n7",
+                "sum": "n5",
+            },
+            pos: (22, 12),
+        ),
+        "or1": (
+            kind: Or(),
+            pins: {
+                "in0": "n6",
+                "in1": "n7",
+                "out": "n8",
+            },
+            pos: (30, 18),
+        ),
+        "sum": (
+            kind: Port(
+                dir: Out,
+            ),
+            pins: {
+                "in": "n5",
+            },
+            pos: (39, 11),
+        ),
+    },
+    tests: [
+        Table(
+            name: "truth table",
+            inputs: [
+                "a",
+                "b",
+                "cin",
+            ],
+            outputs: [
+                "cout",
+                "sum",
+            ],
+            rows: [
+                "0 0 0 | 0 0",
+                "0 0 1 | 0 1",
+                "0 1 0 | 0 1",
+                "0 1 1 | 1 0",
+                "1 0 0 | 0 1",
+                "1 0 1 | 1 0",
+                "1 1 0 | 1 0",
+                "1 1 1 | 1 1",
+            ],
+        ),
+    ],
+)
