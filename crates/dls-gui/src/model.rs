@@ -380,7 +380,7 @@ impl Document {
             for name in names {
                 panel.parts.remove(name);
             }
-            if panel.parts.is_empty() && panel.labels.is_empty() {
+            if panel.parts.is_empty() && panel.drawings.is_empty() {
                 self.file.panel = None;
             }
         }
@@ -531,7 +531,7 @@ impl Document {
                 panel.parts.remove(n);
             }
         }
-        if self.file.panel.as_ref().is_some_and(|p| p.parts.is_empty() && p.labels.is_empty()) {
+        if self.file.panel.as_ref().is_some_and(|p| p.parts.is_empty() && p.drawings.is_empty()) {
             self.file.panel = None;
         }
         self.prune_nets();

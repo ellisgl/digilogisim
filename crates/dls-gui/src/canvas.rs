@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::{PartKind, PortDir, SwitchStyle};
+use dls_format::{Drawing, PartKind, PortDir, Shape as Drawn, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::model::{Document, PinRef};
@@ -69,7 +69,13 @@ impl View {
     }
 }
 
-/// Bounds of the front panel's parts and labels, if any.
+/// The grid squares `drawing` covers.
+fn drawing_box(drawing: &Drawing) -> (GridPos, GridPos) {
+    let ((x0, y0), (x1, y1)) = drawing.bounds();
+    (GridPos::new(x0.floor() as i32, y0.floor() as i32), GridPos::new(x1.ceil() as i32, y1.ceil() as i32))
+}
+
+/// Bounds of the front panel's parts and drawings, if any.
 pub fn panel_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
     let panel = doc.file().panel.as_ref()?;
     let mut boxes: Vec<(GridPos, GridPos)> = doc
@@ -77,29 +83,21 @@ pub fn panel_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
         .into_iter()
         .map(|(_, p)| (p.pos, p.pos + p.symbol.size + GridPos::new(0, 2)))
         .collect();
-    for l in &panel.labels {
-        let size = l.size.unwrap_or(1.0);
-        let w = (size * 0.6 * l.text.len() as f32).ceil() as i32;
-        let at = GridPos::new(l.pos.0, l.pos.1);
-        boxes.push((at, at + GridPos::new(w, size.ceil() as i32)));
-    }
+    boxes.extend(panel.drawings.iter().map(drawing_box));
     let first = *boxes.first()?;
     Some(boxes.iter().fold(first, |(lo, hi), &(a, b)| {
         (GridPos::new(lo.x.min(a.x), lo.y.min(a.y)), GridPos::new(hi.x.max(b.x), hi.y.max(b.y)))
     }))
 }
 
-/// Bounds of all parts, if any.
+/// Bounds of all parts and drawings, if any.
 pub fn document_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
-    let mut it = doc.file().parts.values().map(Placed::of);
-    let first = it.next()?;
-    let (mut min, mut max) = (first.pos, first.pos + first.symbol.size);
-    for p in it {
-        min = GridPos::new(min.x.min(p.pos.x), min.y.min(p.pos.y));
-        let m = p.pos + p.symbol.size;
-        max = GridPos::new(max.x.max(m.x), max.y.max(m.y));
-    }
-    Some((min, max))
+    let file = doc.file();
+    let mut boxes = file.parts.values().map(Placed::of).map(|p| (p.pos, p.pos + p.symbol.size));
+    let first = boxes.next().or_else(|| file.drawings.first().map(drawing_box))?;
+    Some(boxes.chain(file.drawings.iter().map(drawing_box)).fold(first, |(lo, hi), (a, b)| {
+        (GridPos::new(lo.x.min(a.x), lo.y.min(a.y)), GridPos::new(hi.x.max(b.x), hi.y.max(b.y)))
+    }))
 }
 
 /// How a wire is drawn.
@@ -250,6 +248,7 @@ impl Scene<'_> {
         if self.grid {
             self.draw_grid(painter);
         }
+        self.draw_drawings(painter, &self.doc.file().drawings, self.palette.text);
         for route in self.routes {
             self.draw_net(painter, route);
         }
@@ -283,10 +282,9 @@ impl Scene<'_> {
                 let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
                 add(Rect::from_min_max(egui::pos2(x, y - 1.0), egui::pos2(x + w, y + h + 1.5)));
             }
-            for label in &panel.labels {
-                let size = label.size.unwrap_or(1.0);
-                let (x, y) = (label.pos.0 as f32, label.pos.1 as f32);
-                add(Rect::from_min_size(egui::pos2(x, y), vec2(size * 0.6 * label.text.len() as f32, size)));
+            for d in &panel.drawings {
+                let ((x0, y0), (x1, y1)) = d.bounds();
+                add(Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)));
             }
             if let Some(b) = bounds {
                 let b = b.expand(2.0);
@@ -303,10 +301,7 @@ impl Scene<'_> {
                 );
             }
         }
-        for label in &panel.labels {
-            let at = self.view.to_screen(self.canvas, label.pos.0 as f32, label.pos.1 as f32);
-            self.label(painter, at, &label.text, Align2::LEFT_TOP, label.size.unwrap_or(1.0), text);
-        }
+        self.draw_drawings(painter, &panel.drawings, text);
         for (name, placed) in &parts {
             self.draw_part(painter, name, placed, &self.doc.file().parts[name].kind);
             let caption = match panel.parts.get(name).and_then(|at| at.label.as_deref()) {
@@ -403,6 +398,43 @@ impl Scene<'_> {
             let b = self.view.grid_to_screen(self.canvas, branch.points[1]);
             let at = a + (b - a) * 0.5 + vec2(0.0, -self.px(0.6));
             self.caption(painter, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
+        }
+    }
+
+    /// Text and shapes, in their own colors or `ink`.
+    fn draw_drawings(&self, painter: &egui::Painter, drawings: &[Drawing], ink: Color32) {
+        for d in drawings {
+            let color = d.color.as_deref().and_then(parse_color).map_or(ink, rgb);
+            let at = |x: f32, y: f32| self.view.to_screen(self.canvas, x, y);
+            let (x, y) = (d.pos.0 as f32, d.pos.1 as f32);
+            let stroke = Stroke::new(self.line_width(1.5), color);
+            match &d.shape {
+                Drawn::Text { text, size } => {
+                    // A line `size` high: the font is a little smaller.
+                    let px = (self.px(size.unwrap_or(1.0)) * 0.85).max(3.0);
+                    painter.text(at(x, y), Align2::LEFT_TOP, text, FontId::proportional(px), color);
+                }
+                Drawn::Rect { size, filled } => {
+                    let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));
+                    if *filled {
+                        painter.rect_filled(r, 0.0, color);
+                    } else {
+                        painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+                    }
+                }
+                Drawn::Ellipse { size, filled } => {
+                    let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));
+                    let radius = r.size() / 2.0;
+                    painter.add(if *filled {
+                        Shape::ellipse_filled(r.center(), radius, color)
+                    } else {
+                        Shape::ellipse_stroke(r.center(), radius, stroke)
+                    });
+                }
+                Drawn::Line { to } => {
+                    painter.line_segment([at(x, y), at(x + to.0 as f32, y + to.1 as f32)], stroke);
+                }
+            }
         }
     }
 

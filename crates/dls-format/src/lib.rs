@@ -93,6 +93,9 @@ pub struct CircuitFile {
     /// from `pins`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wires: BTreeMap<String, Wire>,
+    /// Text and shapes on the schematic, under its parts and wires.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<Drawing>,
     /// The directory the file was loaded from or saved to. Memory image
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
@@ -100,7 +103,8 @@ pub struct CircuitFile {
 }
 
 /// A front panel: some of the circuit's parts, each at its own place on
-/// the panel, and text labels. The parts keep their rotation and look.
+/// the panel, and text and shapes. The parts keep their rotation and
+/// look.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Panel {
@@ -110,8 +114,88 @@ pub struct Panel {
     /// Part name to its place on the panel.
     #[serde(default)]
     pub parts: BTreeMap<String, PanelPart>,
+    /// Text printed on the panel, as files before drawings had it: a file
+    /// that loads has its labels among its drawings instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub labels: Vec<PanelLabel>,
+    /// Text and shapes on the panel, under its parts.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub drawings: Vec<Drawing>,
+}
+
+/// Text or a shape on the schematic or a front panel, for whoever reads
+/// it: it takes no part in the circuit. Only the editor reads it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Drawing {
+    pub shape: Shape,
+    /// Its top-left corner, in grid units; a line's start.
+    pub pos: (i32, i32),
+    /// A color name or `#rrggbb`. Left out, the color of text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<String>,
+}
+
+/// What a [`Drawing`] is. Sizes are in grid units.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Shape {
+    /// Text, a line of it for each line of `text`.
+    Text {
+        text: String,
+        /// The height of a line; 1 by default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        size: Option<f32>,
+    },
+    /// A rectangle, `size` wide and high: its outline, or `filled`.
+    Rect {
+        size: (i32, i32),
+        #[serde(default, skip_serializing_if = "is_false")]
+        filled: bool,
+    },
+    /// The ellipse in a rectangle `size` wide and high: its outline, or
+    /// `filled`.
+    Ellipse {
+        size: (i32, i32),
+        #[serde(default, skip_serializing_if = "is_false")]
+        filled: bool,
+    },
+    /// A straight line, to `to` from its start.
+    Line { to: (i32, i32) },
+}
+
+impl Shape {
+    /// What it is, for people: "Text", "Rectangle", ...
+    pub fn name(&self) -> &'static str {
+        match self {
+            Shape::Text { .. } => "Text",
+            Shape::Rect { .. } => "Rectangle",
+            Shape::Ellipse { .. } => "Ellipse",
+            Shape::Line { .. } => "Line",
+        }
+    }
+}
+
+impl Drawing {
+    /// The rectangle it takes, as its top-left and bottom-right corners,
+    /// in grid units. Text is taken as 0.6 of its height wide a character.
+    pub fn bounds(&self) -> ((f32, f32), (f32, f32)) {
+        let (x, y) = (self.pos.0 as f32, self.pos.1 as f32);
+        match &self.shape {
+            Shape::Text { text, size } => {
+                let size = size.unwrap_or(1.0);
+                let lines = text.lines().count().max(1) as f32;
+                let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).max(1) as f32;
+                ((x, y), (x + widest * size * 0.6, y + lines * size))
+            }
+            Shape::Rect { size, .. } | Shape::Ellipse { size, .. } => {
+                ((x, y), (x + size.0 as f32, y + size.1 as f32))
+            }
+            Shape::Line { to } => {
+                let (ex, ey) = (x + to.0 as f32, y + to.1 as f32);
+                ((x.min(ex), y.min(ey)), (x.max(ex), y.max(ey)))
+            }
+        }
+    }
 }
 
 /// How one wire is drawn.
@@ -756,6 +840,7 @@ impl CircuitFile {
             tests: Vec::new(),
             panel: None,
             wires: BTreeMap::new(),
+            drawings: Vec::new(),
             base_dir: None,
         }
     }
@@ -775,6 +860,16 @@ impl CircuitFile {
         // Version 1 -> 2 only added optional layout fields, and 2 -> 3 a
         // button's fields: nothing to convert.
         file.format_version = FORMAT_VERSION;
+        // A panel's labels, from before drawings, are text drawings.
+        if let Some(panel) = &mut file.panel {
+            for label in std::mem::take(&mut panel.labels) {
+                panel.drawings.push(Drawing {
+                    shape: Shape::Text { text: label.text, size: label.size },
+                    pos: label.pos,
+                    color: None,
+                });
+            }
+        }
         for (name, part) in &file.parts {
             if !matches!(part.rotation, 0 | 90 | 180 | 270) {
                 return Err(LoadError::BadRotation { part: name.clone(), rotation: part.rotation });

@@ -51,6 +51,15 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
     }
+    // A front panel, with its title (a text drawing).
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("front_panel.ron"));
+    shoot("front_panel", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+    });
     // Heaviest lines and labels.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("half_adder.ron"));
