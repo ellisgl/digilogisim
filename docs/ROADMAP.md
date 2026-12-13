@@ -157,6 +157,14 @@ The foundation. No GUI.
 - [ ] Add direct calls for other parts that could benifit from it
 - [ ] Tag and release as 0.7.0 - "Beta 2"
 
+## M8: More optimizations
+- [ ] Add in an example based on the EPROMINT project computer.
+- [ ] Look into building out LUTs where possible
+- [ ] Tag and release as 0.8.0 - "Beta 3"
+
+## M9: UI improvements
+- [ ] Allow for alternate display of items on front panel view vs the schematic version.
+
 ## Future versions
 
 Deliberately left out of the first release.
