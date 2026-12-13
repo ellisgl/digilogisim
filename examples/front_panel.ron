@@ -38,8 +38,8 @@ Circuit(
             "load_button": (pos: (10, 17), label: "LOAD"),
             "clear_button": (pos: (16, 17), label: "CLEAR"),
         },
-        labels: [
-            (text: "digilogisim 12", pos: (4, 0), size: 1.5),
+        drawings: [
+            (shape: Text(text: "digilogisim 12", size: 1.5), pos: (4, 0)),
         ],
     ),
 )

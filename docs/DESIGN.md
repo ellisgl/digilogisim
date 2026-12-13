@@ -246,7 +246,7 @@ Parts may also carry a schematic position, `pos: (x, y)` in grid units, `rotatio
 
 ### Front panels
 
-A circuit can carry a front panel: a user-facing view of some of its parts (displays, lights, switches, buttons) at their own places, with the wires and logic hidden. A part on the panel is the same part as on the schematic, so it shows and takes the same values; only its place differs. The panel can have a color, which draws a plate behind its parts, and text labels. A part's `label` replaces its name under it on the panel; an empty label shows nothing. Every part the panel names must exist in the circuit, which is checked when the file loads.
+A circuit can carry a front panel: a user-facing view of some of its parts (displays, lights, switches, buttons) at their own places, with the wires and logic hidden. A part on the panel is the same part as on the schematic, so it shows and takes the same values; only its place differs. The panel can have a color, which draws a plate behind its parts, and its own text and shapes (see [Text and shapes](#text-and-shapes)). A part's `label` replaces its name under it on the panel; an empty label shows nothing. Every part the panel names must exist in the circuit, which is checked when the file loads.
 
 ```ron
 panel: (
@@ -255,11 +255,28 @@ panel: (
         "lights": (pos: (4, 4), label: "ACCUMULATOR"),
         "switch_register": (pos: (4, 10), label: "SWITCH REGISTER"),
     },
-    labels: [(text: "digilogisim 12", pos: (4, 0), size: 1.5)],
+    drawings: [(shape: Text(text: "digilogisim 12", size: 1.5), pos: (4, 0))],
 ),
 ```
 
-In the editor, P (or the toolbar) switches between the schematic and the panel, each with its own view. A part's properties put it on the panel and set its label. On the panel, the Edit tool drags parts to arrange them, and Delete takes them off the panel without removing them from the circuit; the Interact tool plays it. See `examples/front_panel.ron`. `dls compile` exports a panel as a standalone app: see [Compiled simulation](#compiled-simulation).
+Panels saved before drawings had `labels: [(text: ..., pos: ..., size: ...)]`; they still load, as text drawings.
+
+In the editor, P (or the toolbar) switches between the schematic and the panel, each with its own view. A part's properties put it on the panel and set its label. On the panel, the Edit tool drags parts to arrange them, and Delete takes them off the panel without removing them from the circuit; the palette offers only text and shapes there. The Interact tool plays it. See `examples/front_panel.ron`. `dls compile` exports a panel as a standalone app: see [Compiled simulation](#compiled-simulation).
+
+### Text and shapes
+
+The schematic and the front panel each have their own `drawings`: text, rectangles, ellipses and lines, for notes, titles, frames around groups of parts, and dividers. They are for whoever reads the circuit and take no part in it; only the editor reads them. Sizes and positions are in grid units; `pos` is the top-left corner (a line's start). A color is a name or `#rrggbb`; left out, it is the color of text.
+
+```ron
+drawings: [
+    (shape: Text(text: "ALU\nflags", size: 2.0), pos: (1, 2)),
+    (shape: Rect(size: (8, 5)), pos: (0, 0), color: "blue"),
+    (shape: Ellipse(size: (6, 4), filled: true), pos: (12, 0)),
+    (shape: Line(to: (6, 0)), pos: (0, 8)),
+],
+```
+
+In the editor, the palette's Drawing group places them. One is picked on its lines, or anywhere inside text and filled shapes; it moves, copies and deletes with the parts, and Properties edit its text, size, fill and color.
 
 ### Subcircuits and parameters
 

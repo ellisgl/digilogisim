@@ -142,8 +142,6 @@ fn front_panels_round_trip_and_name_real_parts() {
     assert_eq!(panel.color.as_deref(), Some("navy"));
     assert_eq!(panel.parts["lights"].pos, (4, 4));
     assert_eq!(panel.parts["lights"].label.as_deref(), Some("ACCUMULATOR"));
-    // Its label, from before drawings, is a text drawing.
-    assert!(panel.labels.is_empty());
     assert_eq!(
         panel.drawings[0],
         Drawing {
@@ -153,7 +151,18 @@ fn front_panels_round_trip_and_name_real_parts() {
         }
     );
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
-    assert!(!file.to_ron().contains("labels"));
+    // Labels, from before drawings, become text drawings.
+    let old = example("front_panel.ron").replace(
+        r#"drawings: [
+            (shape: Text(text: "digilogisim 12", size: 1.5), pos: (4, 0)),
+        ],"#,
+        r#"labels: [(text: "digilogisim 12", pos: (4, 0), size: 1.5)],"#,
+    );
+    assert!(old.contains("labels"));
+    let migrated = CircuitFile::from_ron(&old).unwrap();
+    assert!(migrated.panel.as_ref().unwrap().labels.is_empty());
+    assert_eq!(migrated, file);
+    assert!(!migrated.to_ron().contains("labels"));
 
     let text = example("front_panel.ron").replace("\"carry_light\": (pos", "\"carry_lamp\": (pos");
     match CircuitFile::from_ron(&text) {
