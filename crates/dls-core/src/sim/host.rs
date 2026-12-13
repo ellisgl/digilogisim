@@ -95,6 +95,7 @@ impl PartHost {
     }
 
     /// Sets what the part reads on pin `pin`.
+    #[inline]
     pub fn set_input(&mut self, pin: usize, value: Value) {
         self.nets[pin].value = value;
     }

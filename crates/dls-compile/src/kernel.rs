@@ -146,10 +146,12 @@ enum Body {
         wakeup: bool,
         codegen: Option<String>,
     },
-    /// The part's own simulation code.
+    /// The part's own simulation code, and each pin as its host last had
+    /// it: (value, floating bits).
     Hosted {
         component: Box<dyn Component>,
         host: Box<PartHost>,
+        seen: Vec<(u64, u64)>,
     },
 }
 
@@ -450,6 +452,8 @@ pub struct Kernel<C: Code = Interpreted> {
     /// Sequential parts' drives, waiting for the gates to settle.
     later: Vec<(u32, u64, u64)>,
     scratch: Vec<u64>,
+    /// A hosted part's drives, while they are made.
+    hosted: Vec<(u32, u64, u64)>,
     /// Wake-ups: (time, part).
     timers: BinaryHeap<Reverse<(Time, u32)>>,
     /// Parts computed so far.
@@ -841,7 +845,12 @@ impl<C: Code> Kernel<C> {
                     out: vec![(0, 0); pins.len()],
                     wakeup: false,
                 },
-                None => Body::Hosted { host: Box::new(PartHost::new(&pins)), component: p.component },
+                None => Body::Hosted {
+                    host: Box::new(PartHost::new(&pins)),
+                    component: p.component,
+                    // No pin reads a bit both set and floating: every pin is new.
+                    seen: vec![(!0, !0); pins.len()],
+                },
             };
             parts.push(Part {
                 name: p.name,
@@ -1016,6 +1025,7 @@ impl<C: Code> Kernel<C> {
             order,
             later: Vec::new(),
             scratch: vec![0; n_dirty],
+            hosted: Vec::new(),
             timers: BinaryHeap::new(),
             evaluations: 0,
         })
@@ -1374,26 +1384,29 @@ impl<C: Code> Kernel<C> {
                 }
                 return;
             }
-            Body::Hosted { component, host } => {
+            Body::Hosted { component, host, seen } => {
                 // Every pin reads what its net carries (a bidirectional
-                // pin reads the bus).
-                for (pin, &w) in part.widths.iter().enumerate() {
-                    host.set_input(pin, Value::from_planes_u64(w, input(pin), float(pin)));
+                // pin reads the bus); the host is told of those that
+                // changed.
+                for ((pin, &w), seen) in part.widths.iter().enumerate().zip(seen) {
+                    let now = (input(pin) & mask(w), float(pin) & mask(w));
+                    if *seen != now {
+                        *seen = now;
+                        host.set_input(pin, Value::from_planes_u64(w, now.0, now.1));
+                    }
                 }
-                let drives: Vec<(u32, u64, u64)> = host
-                    .evaluate(component.as_mut(), self.now, init)
-                    .iter()
-                    .map(|(pin, v)| {
-                        let (val, en) = two_state(v);
-                        (part.drivers[*pin as usize], val, en)
-                    })
-                    .collect();
+                let mut drives = std::mem::take(&mut self.hosted);
+                drives.extend(host.evaluate(component.as_mut(), self.now, init).iter().map(|(pin, v)| {
+                    let (val, en) = two_state(v);
+                    (part.drivers[*pin as usize], val, en)
+                }));
                 if let Some(t) = host.next_wake() {
                     self.timers.push(Reverse((t.max(self.now), p)));
                 }
-                for (d, v, en) in drives {
+                for (d, v, en) in drives.drain(..) {
                     self.drive_or_hold(d, v, en, hold);
                 }
+                self.hosted = drives;
                 return;
             }
         }
