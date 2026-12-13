@@ -15,7 +15,9 @@ pub mod value;
 pub mod vcd;
 
 pub use circuit::{BuildError, Circuit, NetId, PartId};
-pub use component::{BitIo, Codegen, Component, Delay, DelayMode, Join, PinDir, PinSpec, Strength, Wire};
+pub use component::{
+    BitIo, Codegen, Component, Delay, DelayMode, Device, Join, Picture, PinDir, PinSpec, Strength, Wire,
+};
 pub use groups::NetGroups;
 pub use sim::gates;
 pub use sim::{

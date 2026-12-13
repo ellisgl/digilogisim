@@ -7,7 +7,9 @@
 //! `vblank` for a while so software can time itself to the picture. No
 //! pixel is simulated as a signal, so it costs nothing between frames.
 
-use dls_core::{BitIo, Codegen, Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
+use dls_core::{
+    BitIo, Codegen, Component, Device, EvalContext, Logic, MS, Picture, PinSpec, SEC, Time, Value,
+};
 
 use super::Frame;
 use super::font8x8::FONT8X8;
@@ -202,6 +204,18 @@ impl Component for TextScreen {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        Some(self)
+    }
+}
+
+impl Device for TextScreen {
+    /// The screen, with square pixels.
+    fn picture(&mut self) -> Option<Picture<'_>> {
+        let aspect = self.frame.width as f32 / self.frame.height as f32;
+        Some(self.frame.picture(self.frames, aspect))
+    }
 }
 
 #[cfg(test)]
@@ -227,5 +241,11 @@ mod tests {
         let px = |x: usize, y: usize| f.pixels[y * f.width + x];
         assert_eq!(px(8, 8 + 1), 0x00ff00, "{:x}", px(8, 9));
         assert_eq!(px(0, 0), 0, "blank cell");
+        // The same picture, as any program shows any part's.
+        let (frame, mut screen) = (f.clone(), screen.clone());
+        assert!(!screen.takes_keys());
+        let picture = screen.picture().unwrap();
+        assert_eq!((picture.width, picture.height, picture.frames), (320, 200, 1));
+        assert_eq!((picture.pixels, picture.aspect), (&frame.pixels[..], 1.6));
     }
 }

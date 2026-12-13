@@ -8,7 +8,7 @@
 //! few times per line costs a few events per line, whatever the
 //! resolution.
 
-use dls_core::{Component, EvalContext, Logic, NS, PinSpec, Time, US, Value};
+use dls_core::{Component, Device, EvalContext, Logic, NS, Picture, PinSpec, Time, US, Value};
 
 /// A finished picture: `width` x `height` pixels, `0xRRGGBB`, row by row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -21,6 +21,12 @@ pub struct Frame {
 impl Frame {
     fn new(width: usize, height: usize) -> Frame {
         Frame { width, height, pixels: vec![0; width * height] }
+    }
+
+    /// The frame as a device's picture ([`Device::picture`]), numbered
+    /// `frames` and shown `aspect` times as wide as high.
+    pub fn picture(&self, frames: u64, aspect: f32) -> Picture<'_> {
+        Picture { width: self.width, height: self.height, pixels: &self.pixels, frames, aspect }
     }
 }
 
@@ -379,6 +385,21 @@ impl Component for Monitor {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        Some(self)
+    }
+}
+
+impl Device for Monitor {
+    /// The last finished picture, or until there is one, the one being
+    /// drawn. A CRT is 4:3 whatever its pixel count.
+    fn picture(&mut self) -> Option<Picture<'_>> {
+        Some(match self.frames {
+            0 => self.back.picture(u64::MAX, 4.0 / 3.0),
+            n => self.front.picture(n, 4.0 / 3.0),
+        })
+    }
 }
 
 #[cfg(test)]
@@ -473,9 +494,17 @@ mod tests {
         )
         .unwrap();
         let mut sim = Simulator::new(c);
-        sim.run_for(3 * 20 * 10 * US, &mut NullObserver).unwrap();
         let tv = sim.part("tv").unwrap();
+        // Until a picture is finished, the one being drawn shows.
+        assert_eq!(sim.devices(), [tv]);
+        let drawing = sim.device(tv).unwrap().picture().unwrap();
+        assert_eq!((drawing.width, drawing.height, drawing.frames), (16, 16, u64::MAX));
+        sim.run_for(3 * 20 * 10 * US, &mut NullObserver).unwrap();
+        let picture = sim.device(tv).unwrap().picture().unwrap();
+        assert!(picture.frames >= 2 && picture.aspect == 4.0 / 3.0, "{picture:?}");
+        let shown = picture.pixels.to_vec();
         let monitor = sim.component(tv).unwrap().downcast_ref::<Monitor>().unwrap();
+        assert_eq!(shown, monitor.frame().pixels);
         assert!(monitor.frames() >= 2, "{} frames", monitor.frames());
         let f = monitor.frame();
         // Four bars of four pixels: red, black, red, black.

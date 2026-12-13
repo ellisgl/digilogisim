@@ -281,6 +281,53 @@ pub trait Component: Send {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         None
     }
+
+    /// For a part with something for its user to see or work, such as a
+    /// screen or a keyboard: that, as a [`Device`]. A program shows and
+    /// works any part's device, whatever the part's type: see
+    /// [`crate::Simulator::device`].
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        None
+    }
+}
+
+/// What a part shows its user or takes from them: see
+/// [`Component::device`]. A part has what it says it has from the time
+/// it is built.
+pub trait Device {
+    /// The picture of a screen, which a program shows in a window of its
+    /// own.
+    fn picture(&mut self) -> Option<Picture<'_>> {
+        None
+    }
+
+    /// Whether it takes the keys its user types ([`Device::key`]).
+    fn takes_keys(&self) -> bool {
+        false
+    }
+
+    /// A key the user typed, as its ASCII code (13 for Enter, 8 for
+    /// Backspace, 1 to 26 for Ctrl with a letter). The program then wakes
+    /// the part ([`crate::Simulator::wake`]), which can so update its
+    /// outputs.
+    fn key(&mut self, _code: u8) {}
+}
+
+/// A screen's picture: see [`Device::picture`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Picture<'a> {
+    pub width: usize,
+    pub height: usize,
+    /// The pixels, `0xRRGGBB`, row by row from the top: `width * height`
+    /// of them.
+    pub pixels: &'a [u32],
+    /// A number that is different whenever the pixels are: a count of the
+    /// pictures finished, say. `u64::MAX` is a picture still being drawn,
+    /// which may differ each time it is asked for.
+    pub frames: u64,
+    /// The picture's width over its height as it is shown, whatever the
+    /// shape of its pixels.
+    pub aspect: f32,
 }
 
 /// How a compiled program names a part's type: see

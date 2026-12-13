@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{Component, Delay, Device, EvalContext, Logic, NS, PinSpec, Value};
 
 /// Keys typed but not yet taken. A real keyboard has no buffer; this one
 /// keeps a few so fast typing (or pasting) is not lost.
@@ -106,6 +106,21 @@ impl Component for Keyboard {
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        Some(self)
+    }
+}
+
+impl Device for Keyboard {
+    fn takes_keys(&self) -> bool {
+        true
+    }
+
+    /// Types the key; one typed while the buffer is full is lost.
+    fn key(&mut self, code: u8) {
+        self.press(code);
+    }
 }
 
 #[cfg(test)]
@@ -131,8 +146,12 @@ mod tests {
         sim.run_for(US, &mut NullObserver).unwrap();
         assert_eq!(sim.value(strobe).to_u64(), Some(0), "nothing typed");
 
+        // Typed as on any part with keys, then as on a keyboard.
+        assert_eq!(sim.devices(), [kb]);
+        let device = sim.device(kb).unwrap();
+        assert!(device.takes_keys() && device.picture().is_none());
+        device.key(b'h');
         let keyboard = sim.component_mut(kb).unwrap().downcast_mut::<Keyboard>().unwrap();
-        assert!(keyboard.press(b'h'));
         assert!(keyboard.press(b'i'));
         sim.wake(kb);
         sim.run_for(US, &mut NullObserver).unwrap();

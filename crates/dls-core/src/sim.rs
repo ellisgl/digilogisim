@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
-use crate::component::{Component, Delay, DelayMode, PinDir, Strength, Wire};
+use crate::component::{Component, Delay, DelayMode, Device, PinDir, Strength, Wire};
 use crate::groups::NetGroups;
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
@@ -472,6 +472,8 @@ pub struct Simulator {
     pin_nets: Vec<u32>,
     pin_drivers: Vec<u32>,
     components: Vec<Box<dyn Component>>,
+    /// The parts with a [`Component::device`].
+    devices: Vec<PartId>,
     sched: Scheduler,
 
     config: SimConfig,
@@ -770,6 +772,7 @@ impl Simulator {
             pin_nets,
             pin_drivers,
             components,
+            devices: Vec::new(),
             sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers },
             config,
             epoch: 1,
@@ -784,6 +787,11 @@ impl Simulator {
                 data: BlockData::new(&layout, first_block_driver, net_count),
             }),
         };
+
+        sim.devices = (0..sim.components.len())
+            .filter(|&p| sim.components[p].device().is_some())
+            .map(|p| PartId(p as u32))
+            .collect();
 
         // Initial net values from the initial driver values.
         for n in 0..sim.nets.len() {
@@ -928,6 +936,18 @@ impl Simulator {
     /// after changing a part.
     pub fn component_mut(&mut self, part: PartId) -> Option<&mut dyn std::any::Any> {
         self.components[part.index()].as_any_mut()
+    }
+
+    /// The parts with something for the user to see or work, in part
+    /// order: see [`Component::device`].
+    pub fn devices(&self) -> &[PartId] {
+        &self.devices
+    }
+
+    /// What a part shows its user or takes from them, if anything. Call
+    /// [`Simulator::wake`] after giving a part something.
+    pub fn device(&mut self, part: PartId) -> Option<&mut dyn Device> {
+        self.components[part.index()].device()
     }
 
     /// Every part of the given type name (see [`Component::type_name`]).
