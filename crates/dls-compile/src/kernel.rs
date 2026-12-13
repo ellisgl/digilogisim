@@ -626,6 +626,50 @@ impl<C: Code> Kernel<C> {
             }
             left_out[i] = joins.join_all(fields);
         }
+        // A part that only routes bits one way with no delay (a splitter
+        // or a merger) is left out the same way, if nothing else drives
+        // its outputs: each output is then the wires of its inputs.
+        let mut driver_pins = vec![0u32; net_widths.len()];
+        for p in &netlist.parts {
+            for spec in p.component.pins().iter().filter(|s| s.is_output() || s.dir == PinDir::Pass) {
+                if let Some(&(_, net)) = p.pins.iter().find(|(n, _)| *n == spec.name) {
+                    driver_pins[net] += 1;
+                }
+            }
+        }
+        for (i, p) in netlist.parts.iter().enumerate() {
+            let delay = p.delay.unwrap_or_else(|| p.component.default_delay());
+            let Some(wiring) = p.component.wiring().filter(|_| delay.rise == 0 && delay.fall == 0) else {
+                continue;
+            };
+            let pins = p.component.pins();
+            let net = |pin: usize| p.pins.iter().find(|(n, _)| *n == pins[pin].name).map(|&(_, net)| net);
+            let outputs = (0..pins.len()).filter(|&pin| pins[pin].is_output());
+            let mut wires = Vec::new();
+            let mut fits = true;
+            for (output, pieces) in outputs.zip(&wiring) {
+                // An output that is not wired is read by nothing.
+                let Some(out) = net(output) else { continue };
+                fits &= driver_pins[out] == 1;
+                let mut at = 0;
+                for w in pieces {
+                    match net(w.input) {
+                        // All of the output is bits of an input (a
+                        // splitter), or all of an input is bits of the
+                        // output (a merger).
+                        Some(input) if pieces.len() == 1 => wires.push((input, out, w.lo)),
+                        Some(input) if w.lo == 0 && w.width == net_widths[input] => {
+                            wires.push((out, input, at))
+                        }
+                        Some(_) => fits = false,
+                        // An input that is not wired: those bits float.
+                        None => {}
+                    }
+                    at += w.width;
+                }
+            }
+            left_out[i] = fits && joins.join_all(wires);
+        }
         // Each net's word, and its first bit there; each word's name and
         // width.
         let mut slots: Vec<(u32, u32)> = Vec::with_capacity(net_names.len());

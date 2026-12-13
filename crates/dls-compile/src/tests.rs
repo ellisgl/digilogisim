@@ -486,6 +486,51 @@ fn the_kernel_keeps_the_wires_two_buses_do_not_share_apart() {
     compare_kernel_at("a shared wire", shared, &times, |_| true);
 }
 
+/// A count cut into fields by a splitter; the fields joined again the
+/// other way round by one merger, and the clock and a constant joined by
+/// another; and a splitter with a delay.
+fn wiring_text() -> String {
+    r#"Circuit(format_version: 2, name: "wiring", nets: {
+        "clk": 1, "count": 8, "next": 8, "one": 8, "low": 2, "high": 2, "mid": 4, "back": 8,
+        "wide": 9, "slow": 2,
+    }, parts: {
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }),
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "add": (kind: Adder(width: 8), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "count" }),
+        "bits": (kind: Split(fields: [2, 2, 4]),
+            pins: { "in": "count", "out0": "low", "out1": "high", "out2": "mid" }),
+        "swap": (kind: Merge(fields: [4, 2, 2]),
+            pins: { "in0": "mid", "in1": "high", "in2": "low", "out": "back" }),
+        "join": (kind: Merge(fields: [1, 8]), pins: { "in0": "clk", "in1": "one", "out": "wide" }),
+        "late": (kind: Split(fields: [2, 6]), pins: { "in": "count", "out0": "slow" }, delay: "5ns"),
+    })"#
+    .to_string()
+}
+
+/// A splitter or a merger with no delay is left out of the kernel: its
+/// outputs are the bits of its inputs, in the same word. One that puts
+/// bits already in a word in another order stays a part, and so does one
+/// with a delay.
+#[test]
+fn the_kernel_leaves_out_wiring() {
+    let file = CircuitFile::from_ron(&wiring_text()).unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let kept: Vec<bool> = ["bits", "join", "swap", "late"].iter().map(|p| k.has_part(p)).collect();
+    assert_eq!(kept, [false, false, true, true]);
+    // The count is 0b0110_1101.
+    k.run_until(109_450 * NS).unwrap();
+    let net = |name: &str| k.value(k.net(name).unwrap());
+    assert_eq!((net("count"), net("low"), net("high"), net("mid")), (0x6d, 0b01, 0b11, 0b0110));
+    assert_eq!((net("back"), net("slow"), net("wide") >> 1), (0b0111_0110, 0b01, 1));
+    compare_kernel("wiring", file, 450 * NS, 500 * NS, 600);
+    // The example computers' splitters and mergers are all left out.
+    for path in ["ttl8/computer.ron", "sap1/computer.ron", "micro6502/computer.ron"] {
+        let k = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
+        assert!(k.parts_of_type("split").is_empty() && k.parts_of_type("merge").is_empty(), "{path}");
+    }
+}
+
 /// The kernel keeps ROM and RAM words itself.
 #[test]
 fn the_kernel_keeps_rom_and_ram_words() {
@@ -540,10 +585,13 @@ fn generated_kernel_code_runs_as_the_kernel() {
     std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
     std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
     std::fs::write(dir.join("crossed.ron"), crossed_taps_text()).unwrap();
+    // And buses with one wire in common, and splitters and mergers.
+    std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
+    std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
     let paths: Vec<std::path::PathBuf> = examples
         .iter()
         .map(|path| workspace.join("examples").join(path))
-        .chain([dir.join("taps.ron"), dir.join("crossed.ron")])
+        .chain(["taps.ron", "crossed.ron", "shared.ron", "wiring.ron"].map(|name| dir.join(name)))
         .collect();
     dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
