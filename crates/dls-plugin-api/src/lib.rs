@@ -37,10 +37,10 @@
 //! ```
 //!
 //! `cargo build --release --target wasm32-unknown-unknown --features wasm`
-//! then writes the module, which the editor (File > Load plugin) and
-//! `dls --plugin` load without being built again. A part in a module
-//! cannot have pass pins yet, nor be shown or driven by the editor
-//! ([`Component::as_any`]).
+//! then writes the module, which the editor (File > Plugins > Load
+//! plugin...) and `dls --plugin` load without being built again. A part in
+//! a module cannot have pass pins yet, nor be shown or driven by the
+//! editor ([`Component::as_any`]).
 //!
 //! # Example
 //!
