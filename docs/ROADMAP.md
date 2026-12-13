@@ -150,12 +150,11 @@ The foundation. No GUI.
 
 ## M7: Optimization, suggestions and bug fixes:
 
-- [ ] Fix bugs found from GH issues.
-- [ ] Add suggestions from GH issues.
+- [ ] Add compile option in editor.
 - [ ] Pass pins (switch contacts) in plugins loaded as WASM modules
 - [ ] Devices the editor shows or drives (screens, keyboards, ...) in plugins loaded as WASM modules
 - [ ] Stop a plugin's part that never returns (a module that loops forever freezes the editor, as a part built in would)
-- [ ] Profiling and optimization pass on the engine - Might need to switch to Fable 5.x on Max to really get this optimization done.
+- [ ] Add direct calls for other parts that could benifit from it
 - [ ] Tag and release as 0.7.0 - "Beta 2"
 
 ## Future versions
