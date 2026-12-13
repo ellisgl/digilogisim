@@ -24,7 +24,7 @@
 //! | `dls_buffer(len) -> ptr` | | the request buffer |
 //! | `dls_plugin() -> frame` | | package, version; chips: name, category, description; parameters: name, default, description, choices |
 //! | `dls_build(chip) -> frame` | parameters: name, value | handle, type name, pins (name, width, [`PinDir`], [`Strength`], sampled), delay (rise, fall, [`DelayMode`]), [`SEQUENTIAL`] \| [`TIMELESS`] \| [`CLOCK`] |
-//! | `dls_eval(handle) -> frame` | [`INIT`] \| [`WAKEUP`], time, the input pins' values | drives (pin, delay or none for the part's own, value), wake-up times |
+//! | `dls_eval(handle) -> frame` | [`INIT`] \| [`WAKEUP`], time, the input pins' values, each pass pin's followed by what the rest of its net drives, strong and weak | drives (pin, [`DELAY`] \| [`PASS`], the delay if it has one, value, and a pass pin's weak value), wake-up times |
 //! | `dls_snapshot(handle) -> frame` | | a handle to a copy of the part |
 //! | `dls_drop(handle)` | | |
 //! | `dls_panic() -> frame` | | what the last panic said |
@@ -38,7 +38,7 @@ use dls_parts::library::Plugin;
 
 /// The version of this interface: a program loads only modules of its
 /// own version.
-pub const ABI_VERSION: u32 = 1;
+pub const ABI_VERSION: u32 = 2;
 
 /// Status byte of an answer that went well.
 pub const OK: u8 = 0;
@@ -49,6 +49,13 @@ pub const ERR: u8 = 1;
 pub const INIT: u8 = 1;
 /// Request flag: a wake-up the part asked for.
 pub const WAKEUP: u8 = 2;
+
+/// Drive flag: the drive has a delay of its own, which follows; without
+/// it, the part's delay.
+pub const DELAY: u8 = 1;
+/// Drive flag: a pass pin driven strong and weak
+/// ([`dls_core::EvalContext::drive_pass`]): two values follow.
+pub const PASS: u8 = 2;
 
 /// Part flag: [`Component::is_sequential`].
 pub const SEQUENTIAL: u8 = 1;
@@ -218,9 +225,6 @@ impl Guest {
             params.insert(r.str()?.to_string(), r.str()?.to_string());
         }
         let part = Part::new(info.build(&params)?);
-        if part.pins.iter().any(|p| p.dir == PinDir::Pass) {
-            return Err(format!("the {} has a pass pin, which a WASM plugin cannot have yet", info.name));
-        }
         let c = &part.component;
         let delay = c.default_delay();
         put_u32(out, self.add(part));
@@ -270,23 +274,38 @@ impl Guest {
             if pin.is_input() {
                 part.host.set_input(i, r.value(pin.width)?);
             }
+            if pin.dir == PinDir::Pass {
+                let (strong, weak) = (r.value(pin.width)?, r.value(pin.width)?);
+                part.host.set_others(i, strong, weak);
+            }
         }
         if flags & WAKEUP != 0 {
             part.host.set_wakeup();
         }
         let drives = part.host.evaluate(part.component.as_mut(), now, flags & INIT != 0).to_vec();
-        put_u32(out, drives.len() as u32);
-        for ((pin, value), delay) in drives.iter().zip(part.host.delays()) {
+        let (delays, weak) = (part.host.delays(), part.host.weak());
+        // A pass pin's weak drive goes with the strong one before it.
+        let paired = |i: usize| weak.get(i + 1) == Some(&true) && !weak[i] && drives[i + 1].0 == drives[i].0;
+        let count = out.len();
+        put_u32(out, 0);
+        let mut written = 0u32;
+        let mut i = 0;
+        while i < drives.len() {
+            let (pin, value) = &drives[i];
             put_u32(out, *pin);
-            match delay {
-                None => put_u8(out, 0),
-                Some(d) => {
-                    put_u8(out, 1);
-                    put_u64(out, *d);
-                }
+            put_u8(out, if delays[i].is_some() { DELAY } else { 0 } | if paired(i) { PASS } else { 0 });
+            if let Some(d) = delays[i] {
+                put_u64(out, d);
             }
             put_value(out, value);
+            if paired(i) {
+                put_value(out, &drives[i + 1].1);
+                i += 1;
+            }
+            written += 1;
+            i += 1;
         }
+        out[count..count + 4].copy_from_slice(&written.to_le_bytes());
         let wakes = part.host.wakes();
         put_u32(out, wakes.len() as u32);
         for t in wakes {

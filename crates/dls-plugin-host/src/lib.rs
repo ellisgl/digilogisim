@@ -20,11 +20,11 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use dls_core::{Component, Delay, DelayMode, EvalContext, PinSpec, Strength, Value};
+use dls_core::{Component, Delay, DelayMode, EvalContext, PinDir, PinSpec, Strength, Value};
 use dls_parts::library::{self, ChipInfo, ChipParams, ParamInfo, Plugin};
 use dls_plugin_api::module::{
-    ABI_VERSION, CLOCK, ERR, INIT, OK, Reader, SEQUENTIAL, TIMELESS, WAKEUP, pin_dir, put_str, put_u8,
-    put_u32, put_u64, put_value,
+    ABI_VERSION, CLOCK, DELAY, ERR, INIT, OK, PASS, Reader, SEQUENTIAL, TIMELESS, WAKEUP, pin_dir, put_str,
+    put_u8, put_u32, put_u64, put_value,
 };
 
 mod limit;
@@ -402,7 +402,10 @@ impl Part {
             }
             self.broken = true;
             for (i, pin) in self.pins.iter().enumerate() {
-                if pin.is_output() {
+                if pin.dir == PinDir::Pass {
+                    // An open contact.
+                    ctx.drive_pass(i, Value::z(pin.width), Value::z(pin.width), 0);
+                } else if pin.is_output() {
                     ctx.drive(i, Value::x(pin.width));
                 }
             }
@@ -419,6 +422,11 @@ impl Part {
             if pin.is_input() {
                 put_value(request, ctx.input(i));
             }
+            if pin.dir == PinDir::Pass {
+                let (strong, weak) = ctx.others(i);
+                put_value(request, &strong);
+                put_value(request, &weak);
+            }
         }
         let mut m = lock(&self.module);
         if m.start != self.start {
@@ -428,16 +436,22 @@ impl Part {
         let mut r = Reader::new(&m.answer);
         for _ in 0..r.count(13)? {
             let pin = r.u32()? as usize;
-            let delay = match r.u8()? {
-                0 => None,
-                _ => Some(r.u64()?),
-            };
+            let flags = r.u8()?;
+            let delay = if flags & DELAY != 0 { Some(r.u64()?) } else { None };
             let spec = self
                 .pins
                 .get(pin)
                 .filter(|p| p.is_output())
                 .ok_or(format!("drove pin {pin}, not an output"))?;
             let value = r.value(spec.width)?;
+            if flags & PASS != 0 {
+                if spec.dir != PinDir::Pass {
+                    return Err(format!("drove pin {pin} as a pass pin, which it is not"));
+                }
+                let weak = r.value(spec.width)?;
+                ctx.drive_pass(pin, value, weak, delay.unwrap_or(0));
+                continue;
+            }
             match delay {
                 None => ctx.drive(pin, value),
                 Some(d) => ctx.drive_after(pin, value, d),

@@ -21,11 +21,16 @@ pub struct PartHost {
     pin_drivers: Vec<u32>,
     /// The pin of each driver.
     driver_pins: Vec<u32>,
+    /// For each pass pin, the first of the two drivers that stand for
+    /// everything else on its net, strong then weak; `NONE` for others.
+    outside: Vec<u32>,
     captured: Vec<(u32, Value)>,
     /// Drives of the last evaluation, as (pin, value).
     drives: Vec<(u32, Value)>,
     /// The delay each of `drives` asked for, `None` for the part's own.
     delays: Vec<Option<Time>>,
+    /// Whether each of `drives` is on the weak driver of a pass pin.
+    weak: Vec<bool>,
     wake: bool,
 }
 
@@ -37,6 +42,7 @@ impl PartHost {
         let mut net_drivers = Vec::new();
         let mut pin_drivers = Vec::new();
         let mut driver_pins = Vec::new();
+        let mut outside = Vec::new();
         for (i, pin) in pins.iter().enumerate() {
             let first = net_drivers.len() as u32;
             let at = drivers.len() as u32;
@@ -57,11 +63,17 @@ impl PartHost {
                 pin_drivers.push(at);
                 add(Strength::Strong, false, Value::z(pin.width));
                 add(Strength::Weak, true, Value::z(pin.width));
+                // The rest of the net: see `set_others`.
+                outside.push(at + 2);
+                add(Strength::Strong, false, Value::z(pin.width));
+                add(Strength::Weak, false, Value::z(pin.width));
             } else if pin.is_output() {
                 pin_drivers.push(at);
                 add(pin.strength, false, Value::x(pin.width));
+                outside.push(NONE);
             } else {
                 pin_drivers.push(NONE);
+                outside.push(NONE);
             }
             nets.push(NetState {
                 value: Value::z(pin.width),
@@ -90,9 +102,11 @@ impl PartHost {
             pin_nets: (0..pins.len() as u32).collect(),
             pin_drivers,
             driver_pins,
+            outside,
             captured: Vec::new(),
             drives: Vec::new(),
             delays: Vec::new(),
+            weak: Vec::new(),
             wake: false,
         }
     }
@@ -101,6 +115,16 @@ impl PartHost {
     #[inline]
     pub fn set_input(&mut self, pin: usize, value: Value) {
         self.nets[pin].value = value;
+    }
+
+    /// Sets what everything but the part drives onto the net of pass pin
+    /// `pin`, strong and weak, as [`EvalContext::others`] gives it to the
+    /// part: `Z` until set.
+    pub fn set_others(&mut self, pin: usize, strong: Value, weak: Value) {
+        let at = self.outside[pin] as usize;
+        assert_ne!(at, NONE as usize, "pin {pin} is not a pass pin");
+        self.sched.drivers[at].value = strong;
+        self.sched.drivers[at + 1].value = weak;
     }
 
     /// What the part reads on pin `pin`.
@@ -114,7 +138,9 @@ impl PartHost {
     }
 
     /// Evaluates `part` at time `now` (initializes it if `init`). Returns
-    /// what it drove, as (pin, value), with any requested delay ignored.
+    /// what it drove, as (pin, value), with any requested delay ignored. A
+    /// pass pin has two drivers, so it may be driven twice: see
+    /// [`PartHost::weak`].
     pub fn evaluate(&mut self, part: &mut dyn Component, now: Time, init: bool) -> &[(u32, Value)] {
         self.sched.now = now;
         let mut out = std::mem::take(&mut self.captured);
@@ -141,7 +167,9 @@ impl PartHost {
             }
         }
         self.drives.clear();
+        self.weak.clear();
         for (driver, value) in out.drain(..) {
+            self.weak.push(self.sched.drivers[driver as usize].pass);
             self.sched.drivers[driver as usize].value = value.clone();
             self.drives.push((self.driver_pins[driver as usize], value));
         }
@@ -154,6 +182,14 @@ impl PartHost {
     /// delay ([`crate::EvalContext::drive`]).
     pub fn delays(&self) -> &[Option<Time>] {
         &self.delays
+    }
+
+    /// For each drive of the last evaluation, in the order
+    /// [`PartHost::evaluate`] gave them: whether it is on the weak driver
+    /// of a pass pin ([`crate::EvalContext::drive_pass`] drives the
+    /// strong one, then the weak one).
+    pub fn weak(&self) -> &[bool] {
+        &self.weak
     }
 
     /// Takes every wake-up the part has asked for, earliest first.
@@ -227,6 +263,48 @@ mod tests {
             ctx.drive_after(1, ctx.input(0).clone(), 7);
             ctx.wake_after(9);
             ctx.wake_after(3);
+        }
+    }
+
+    /// A contact: passes what is on each side to the other.
+    struct Link;
+
+    impl Component for Link {
+        fn type_name(&self) -> &'static str {
+            "link"
+        }
+        fn pins(&self) -> Vec<PinSpec> {
+            vec![PinSpec::pass("a", 2), PinSpec::pass("b", 2)]
+        }
+        fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+            let (a_strong, a_weak) = ctx.others(0);
+            let (b_strong, b_weak) = ctx.others(1);
+            ctx.drive_pass(1, a_strong, a_weak, 4);
+            ctx.drive_pass(0, b_strong, b_weak, 4);
+        }
+    }
+
+    #[test]
+    fn a_hosted_part_with_pass_pins_is_told_what_the_rest_of_its_nets_drive() {
+        let mut part = Link;
+        let mut host = PartHost::new(&part.pins());
+        let z = Value::z(2);
+        // Nothing but the part on either net.
+        assert_eq!(
+            host.evaluate(&mut part, 0, false),
+            [(1, z.clone()), (1, z.clone()), (0, z.clone()), (0, z.clone())]
+        );
+        assert_eq!(host.weak(), [false, true, false, true]);
+        assert_eq!(host.delays(), [Some(4); 4]);
+        // A strong 2 on a, and a pull-up on b: what the part itself
+        // drives on a net is not among its others.
+        host.set_others(0, Value::from_u64(2, 2), z.clone());
+        host.set_others(1, z.clone(), Value::from_u64(2, 3));
+        for _ in 0..2 {
+            assert_eq!(
+                host.evaluate(&mut part, 10, false),
+                [(1, Value::from_u64(2, 2)), (1, z.clone()), (0, z.clone()), (0, Value::from_u64(2, 3))]
+            );
         }
     }
 

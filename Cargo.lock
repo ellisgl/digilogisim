@@ -1297,6 +1297,7 @@ dependencies = [
  "dls-plugin-api",
  "js-sys",
  "lfsr-noise",
+ "test-parts",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "wasmparser",

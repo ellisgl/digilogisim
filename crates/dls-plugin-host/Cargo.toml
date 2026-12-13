@@ -23,4 +23,5 @@ wasm-bindgen-futures = "0.4"
 [dev-dependencies]
 dls-format.workspace = true
 lfsr-noise = { path = "../../examples/plugins/lfsr-noise" }
+test-parts = { path = "tests/test-parts" }
 wasmparser = { version = "0.263", default-features = false, features = ["std", "simd", "validate"] }
