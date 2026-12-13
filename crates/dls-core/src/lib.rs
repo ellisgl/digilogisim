@@ -7,6 +7,7 @@
 pub mod analysis;
 pub mod circuit;
 pub mod component;
+pub mod groups;
 mod queue;
 pub mod sim;
 pub mod time;
@@ -15,6 +16,7 @@ pub mod vcd;
 
 pub use circuit::{BuildError, Circuit, NetId, PartId};
 pub use component::{BitIo, Codegen, Component, Delay, DelayMode, Join, PinDir, PinSpec, Strength, Wire};
+pub use groups::NetGroups;
 pub use sim::gates;
 pub use sim::{
     Diagnostic, EvalContext, NullObserver, Observer, SimConfig, SimError, SimStats, Simulator, Snapshot,

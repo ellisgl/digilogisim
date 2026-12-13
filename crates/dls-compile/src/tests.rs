@@ -443,6 +443,49 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     compare_kernel_at("crossed taps", crossed, &times, |_| true);
 }
 
+/// Two buses with their first wire in common, each driven half the time:
+/// `x` is `a` then `b`, and `y` is `a` then `c`. `b` and `c` are different
+/// wires, and `c` is pulled down.
+fn shared_wire_text() -> String {
+    r#"Circuit(format_version: 2, name: "shared", nets: {
+        "clk": 1, "count": 8, "next": 8, "one": 8, "low": 2, "high": 2, "dir": 1, "ndir": 1,
+        "x": 2, "y": 2, "a": 1, "b": 1, "c": 1,
+    }, parts: {
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }),
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "add": (kind: Adder(width: 8), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "count" }),
+        "bits": (kind: Split(fields: [2, 2, 4]), pins: { "in": "count", "out0": "low", "out1": "high" }),
+        "turn": (kind: Clock(frequency: "100kHz"), pins: { "out": "dir" }),
+        "back": (kind: Not(), pins: { "in": "dir", "out": "ndir" }),
+        "to_x": (kind: TriState(width: 2), pins: { "in": "low", "en": "dir", "out": "x" }),
+        "to_y": (kind: TriState(width: 2), pins: { "in": "high", "en": "ndir", "out": "y" }),
+        "tap_x": (kind: Tap(fields: [1, 1]), pins: { "bus": "x", "f0": "a", "f1": "b" }),
+        "tap_y": (kind: Tap(fields: [1, 1]), pins: { "bus": "y", "f0": "a", "f1": "c" }),
+        "pull": (kind: PullDown(width: 1), pins: { "out": "c" }),
+    })"#
+    .to_string()
+}
+
+/// Buses that share one wire are not laid over each other in a word: the
+/// wires they do not share stay apart, and one of the taps stays a part.
+#[test]
+fn the_kernel_keeps_the_wires_two_buses_do_not_share_apart() {
+    let shared = CircuitFile::from_ron(&shared_wire_text()).unwrap();
+    let flows = shared.tap_flows();
+    assert_eq!((flows["tap_x"], flows["tap_y"]), (dls_format::TapFlow::Both, dls_format::TapFlow::Both));
+    let mut k = kernel::Kernel::new(shared.netlist().unwrap()).unwrap();
+    assert!(k.has_part("tap_x") != k.has_part("tap_y"));
+    // `x` is driven with 0b11: `b` is 1, and `c`, which nothing drives,
+    // is pulled down.
+    k.run_until(7450 * NS).unwrap();
+    let net = |name: &str| k.value(k.net(name).unwrap());
+    assert_eq!((net("dir"), net("low")), (1, 0b11));
+    assert_eq!((net("x"), net("y"), net("b"), net("c")), (0b11, 0b01, 1, 0));
+    let times: Vec<Time> = (0..400).map(|s| 450 * NS + 500 * NS * s as Time).collect();
+    compare_kernel_at("a shared wire", shared, &times, |_| true);
+}
+
 /// The kernel keeps ROM and RAM words itself.
 #[test]
 fn the_kernel_keeps_rom_and_ram_words() {

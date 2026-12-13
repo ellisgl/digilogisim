@@ -420,6 +420,28 @@ mod tests {
     }
 
     #[test]
+    fn two_buses_sharing_one_wire_keep_their_other_wires_apart() {
+        // `x` is `a` then `b`, and `y` is `a` then `c`: the buses share
+        // their first wire only, so `b` and `c` are different wires.
+        let mut c = Circuit::new("shared");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let nets: Vec<_> = ["a", "b", "c"].iter().map(|n| c.add_net(*n, 1).unwrap()).collect();
+        c.add_part("da", Box::new(Input::new(Value::z(1))), &[("out", nets[0])]).unwrap();
+        c.add_part("db", Box::new(Input::new(bit(1))), &[("out", nets[1])]).unwrap();
+        c.add_part("dc", Box::new(Input::new(bit(0))), &[("out", nets[2])]).unwrap();
+        c.add_part("tx", Box::new(BusTap::new(2)), &[("bus", x), ("f0", nets[0]), ("f1", nets[1])]).unwrap();
+        c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", nets[0]), ("f1", nets[2])]).unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        assert_eq!((value(&sim, "b"), value(&sim, "c")), ("1".into(), "0".into()));
+        assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0b1Z".into(), "0b0Z".into()));
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+        // The shared wire is one wire, on both buses.
+        evaluations(&mut sim, "da", bit(1));
+        assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0b11".into(), "0b01".into()));
+    }
+
+    #[test]
     fn a_tap_with_a_switch_contact_on_its_nets_is_simulated() {
         let mut c = Circuit::new("contact");
         let bus = c.add_net("bus", 2).unwrap();

@@ -40,7 +40,7 @@ use std::collections::{BinaryHeap, HashMap};
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::sim::host::PartHost;
-use dls_core::{BitIo, Component, PinDir, PinSpec, Strength, Time, Value};
+use dls_core::{BitIo, Component, NetGroups, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, PartKind};
 use dls_parts::dip::bits::{BitEval, BitPins};
 use dls_parts::dip::{DipChip, DipPinKind};
@@ -503,58 +503,6 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     })
 }
 
-/// Nets joined into words by two-way bus taps: each net's place is known
-/// from its parent's, and a root's bits run from `lo` to `hi`, counted
-/// from its own first bit.
-#[derive(Clone)]
-struct Joins {
-    parent: Vec<usize>,
-    offset: Vec<i64>,
-    lo: Vec<i64>,
-    hi: Vec<i64>,
-}
-
-impl Joins {
-    fn new(widths: &[u32]) -> Joins {
-        Joins {
-            parent: (0..widths.len()).collect(),
-            offset: vec![0; widths.len()],
-            lo: vec![0; widths.len()],
-            hi: widths.iter().map(|&w| i64::from(w)).collect(),
-        }
-    }
-
-    /// The root of net `x`, and where the net's first bit is from the
-    /// root's.
-    fn find(&self, mut x: usize) -> (usize, i64) {
-        let mut at = 0;
-        while self.parent[x] != x {
-            at += self.offset[x];
-            x = self.parent[x];
-        }
-        (x, at)
-    }
-
-    /// Joins net `b` to net `a`, its first bit at bit `at` of `a`. False,
-    /// with nothing changed, if they are joined another way already, or
-    /// would not fit in a word.
-    fn join(&mut self, a: usize, b: usize, at: i64) -> bool {
-        let ((ra, oa), (rb, ob)) = (self.find(a), self.find(b));
-        let d = oa + at - ob;
-        if ra == rb {
-            return d == 0;
-        }
-        let (lo, hi) = (self.lo[ra].min(self.lo[rb] + d), self.hi[ra].max(self.hi[rb] + d));
-        if hi - lo > 64 {
-            return false;
-        }
-        self.parent[rb] = ra;
-        self.offset[rb] = d;
-        (self.lo[ra], self.hi[ra]) = (lo, hi);
-        true
-    }
-}
-
 /// The drivers of a net: their values, enabled bits, bits and places in
 /// the net, and which are weak.
 struct Drivers<'a> {
@@ -657,30 +605,26 @@ impl<C: Code> Kernel<C> {
 
         // The nets a two-way bus tap joins are kept in one word, and the
         // tap is left out. One that cannot be (its nets are joined another
-        // way round already, or make more than 64 bits) stays a part.
-        let mut joins = Joins::new(&net_widths);
+        // way round already, would lie over nets that are not the same
+        // wires, or make more than 64 bits) stays a part.
+        let mut joins = NetGroups::new(&net_widths, Some(64));
         let mut left_out = vec![false; netlist.parts.len()];
         for (i, p) in netlist.parts.iter().enumerate() {
             let Some(tap) = p.component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) else {
                 continue;
             };
             let net = |pin: &str| p.pins.iter().find(|(n, _)| n == pin).map(|&(_, net)| net);
-            let before = joins.clone();
-            let mut fits = true;
+            let mut fields = Vec::new();
             if let Some(bus) = net("bus") {
                 let mut lo = 0;
                 for (k, &w) in tap.fields().iter().enumerate() {
                     if let Some(field) = net(&format!("f{k}")) {
-                        fits &= joins.join(bus, field, lo);
+                        fields.push((bus, field, lo));
                     }
-                    lo += i64::from(w);
+                    lo += w;
                 }
             }
-            if fits {
-                left_out[i] = true;
-            } else {
-                joins = before;
-            }
+            left_out[i] = joins.join_all(fields);
         }
         // Each net's word, and its first bit there; each word's name and
         // width.
@@ -689,13 +633,13 @@ impl<C: Code> Kernel<C> {
         let mut widths: Vec<u32> = Vec::new();
         let mut word_of: HashMap<usize, u32> = HashMap::new();
         for (n, name) in net_names.iter().enumerate() {
-            let (root, at) = joins.find(n);
+            let (root, at) = joins.place(n);
             let word = *word_of.entry(root).or_insert_with(|| {
                 word_names.push(name.clone());
-                widths.push((joins.hi[root] - joins.lo[root]) as u32);
+                widths.push(joins.width(root));
                 widths.len() as u32 - 1
             });
-            slots.push((word, (at - joins.lo[root]) as u32));
+            slots.push((word, at));
         }
 
         // Parts, their nets and drivers.

@@ -27,6 +27,7 @@ use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
 use crate::component::{Component, Delay, DelayMode, PinDir, Strength, Wire};
+use crate::groups::NetGroups;
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::Value;
@@ -1594,50 +1595,16 @@ fn join_nets(
     (net_names, net_widths, net_private): (&mut Vec<String>, &mut Vec<u32>, &mut Vec<bool>),
     drivers: &mut [Driver],
 ) -> JoinedNets {
-    // Each net's place is known from its parent's; a root's bits run from
-    // `lo` to `hi`, counted from its own first bit.
     let n = net_widths.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    let mut offset = vec![0i64; n];
-    let mut lo = vec![0i64; n];
-    let mut hi: Vec<i64> = net_widths.iter().map(|&w| i64::from(w)).collect();
-    fn find(parent: &[usize], offset: &[i64], mut x: usize) -> (usize, i64) {
-        let mut at = 0;
-        while parent[x] != x {
-            at += offset[x];
-            x = parent[x];
-        }
-        (x, at)
-    }
+    let mut groups = NetGroups::new(net_widths, None);
     // The joining parts whose nets fit together, each with one of its nets.
     let mut joiners: Vec<(usize, usize)> = Vec::new();
     for (pi, component) in components.iter().enumerate() {
         let Some(joins) = component.joins().filter(|j| !j.is_empty()) else { continue };
         let first = parts[pi].pins.0 as usize;
-        // Joins made for this part, to undo if one does not fit: the root
-        // joined to another, and that one's bits as they were.
-        let mut made: Vec<(usize, usize, i64, i64)> = Vec::new();
-        let fits = joins.iter().all(|j| {
-            let (a, b) = (pin_nets[first + j.bus] as usize, pin_nets[first + j.field] as usize);
-            let ((ra, oa), (rb, ob)) = (find(&parent, &offset, a), find(&parent, &offset, b));
-            let d = oa + i64::from(j.lo) - ob;
-            if ra == rb {
-                return d == 0;
-            }
-            made.push((rb, ra, lo[ra], hi[ra]));
-            parent[rb] = ra;
-            offset[rb] = d;
-            (lo[ra], hi[ra]) = (lo[ra].min(lo[rb] + d), hi[ra].max(hi[rb] + d));
-            true
-        });
-        if fits {
-            joiners.push((pi, pin_nets[first + joins[0].bus] as usize));
-        } else {
-            for (rb, ra, was_lo, was_hi) in made.into_iter().rev() {
-                parent[rb] = rb;
-                offset[rb] = 0;
-                (lo[ra], hi[ra]) = (was_lo, was_hi);
-            }
+        let net = |pin: usize| pin_nets[first + pin] as usize;
+        if groups.join_all(joins.iter().map(|j| (net(j.bus), net(j.field), j.lo))) {
+            joiners.push((pi, net(joins[0].bus)));
         }
     }
     let mut idle = Vec::new();
@@ -1652,14 +1619,14 @@ fn join_nets(
     let mut kept = vec![false; n];
     for &(net, part) in pass_pairs {
         if !joiner[part as usize] {
-            kept[find(&parent, &offset, net as usize).0] = true;
+            kept[groups.place(net as usize).0] = true;
         }
     }
-    joiners.retain(|&(_, net)| !kept[find(&parent, &offset, net).0]);
+    joiners.retain(|&(_, net)| !kept[groups.place(net).0]);
     let mut grouped = vec![false; n];
     idle = vec![false; drivers.len()];
     for &(pi, net) in &joiners {
-        grouped[find(&parent, &offset, net).0] = true;
+        grouped[groups.place(net).0] = true;
         parts[pi].wired = true;
         let (s, e) = parts[pi].pins;
         for &d in pin_drivers[s as usize..e as usize].iter().filter(|&&d| d != NONE) {
@@ -1675,17 +1642,16 @@ fn join_nets(
     let mut place: Vec<Option<(u32, u32)>> = vec![None; n];
     let mut nets = Vec::new();
     for net in 0..n {
-        let (root, at) = find(&parent, &offset, net);
+        let (root, at) = groups.place(net);
         if !grouped[root] {
             continue;
         }
         let group = *group_net.entry(root).or_insert_with(|| {
             net_names.push(net_names[net].clone());
-            net_widths.push((hi[root] - lo[root]) as u32);
+            net_widths.push(groups.width(root));
             net_private.push(true);
             net_names.len() as u32 - 1
         });
-        let at = (at - lo[root]) as u32;
         place[net] = Some((group, at));
         nets.push((net as u32, Piece { net: group, lo: at, width: net_widths[net] }));
     }
