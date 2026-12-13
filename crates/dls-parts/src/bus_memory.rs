@@ -10,7 +10,7 @@
 //! While a control is unknown, a read gives unknown data and nothing is
 //! written.
 
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Time, US, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, PinSpec, Time, US, Value};
 
 use crate::GATE_DELAY;
 use crate::memory::{Cells, check};
@@ -186,6 +186,7 @@ impl Component for BusRam {
         true
     }
 
+    #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         let out = self.step(&Bus::of_bits(io, true, self.cells.data_width));
         drive_bits(io, &out);
@@ -193,6 +194,15 @@ impl Component for BusRam {
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    /// A compiled circuit calls `eval_bits` as the type's own.
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::BusRam"))
     }
 }
 
@@ -390,6 +400,7 @@ impl Component for BusRom {
         true
     }
 
+    #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         let bus = Bus::of_bits(io, self.write_time.is_some(), self.cells.data_width);
         let (out, wake) = self.step(io.now(), &bus);
@@ -401,6 +412,15 @@ impl Component for BusRom {
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+        Some(self)
+    }
+
+    /// A compiled circuit calls `eval_bits` as the type's own.
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::BusRom"))
     }
 }
 
