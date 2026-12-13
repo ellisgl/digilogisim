@@ -143,7 +143,8 @@ The foundation. No GUI.
 - [x] Runtime WASM plugins (wasmtime on desktop, browser engine on the web)
   - A plugin crate built for WASM with its `wasm` feature is a module that the editor (File > Plugins) and `dls --plugin` load (`dls-plugin-host`); the LFSR example is a 99 KB module.
 - [x] Screen-reader support (AccessKit), large-print export (SVG / PDF / PNG), full accessibility review
-- [ ] Documentation, tutorials, example circuits
+- [x] Documentation, tutorials, example circuits
+  - A user guide (`docs/guide`, Help > User guide) with six tutorials, from a half adder to a plugin written in Rust, each checked by a test or by running it, and a parts reference made from the palette. The circuits the tutorials end with are in `examples/tutorial`.
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
 - [ ] Tag and release as 0.6.0 - but we want to say this is the first beta release...
 
