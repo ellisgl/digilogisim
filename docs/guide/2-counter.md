@@ -20,8 +20,8 @@ Press **Ctrl+N** to start a new circuit, then place these parts from left to rig
 
 1. A **Clock**, from Inputs, near the top left. Its **Frequency** in Properties is 1MHz: it ticks once every microsecond.
 2. A **Constant**, from Inputs, below the clock. A constant always gives the same value. In Properties, set its **Width** to 4 and its **Value** to 1.
-3. An **Adder**, from Arithmetic & memory, to the right of the constant. Its width is already 4.
-4. A **Register**, from Arithmetic & memory, up and to the right of the adder. Its width is also 4, and its **Initial** value is 0.
+3. An **Adder**, from Arithmetic, to the right of the constant. Its width is already 4.
+4. A **Register**, from Memory, up and to the right of the adder. Its width is also 4, and its **Initial** value is 0.
 5. A **Probe**, from Outputs, to the right of the register. A probe shows the value on its input. Name it `count`.
 
 Set the constant's width before you wire it. A wire joins pins of the same width only, and the editor refuses a wire between a 1-bit pin and a 4-bit pin.

@@ -97,13 +97,28 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
         ],
     ),
     (
-        "Arithmetic & memory",
+        "Arithmetic",
         &[
             PaletteItem {
                 label: "Adder",
                 kind: || PartKind::Adder { width: 4 },
                 help: "Binary adder with carry",
             },
+            PaletteItem {
+                label: "ALU",
+                kind: || PartKind::Alu { width: 8 },
+                help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
+            },
+            PaletteItem {
+                label: "Comparator",
+                kind: || PartKind::Comparator { width: 4 },
+                help: "Unsigned compare: lt, eq, gt",
+            },
+        ],
+    ),
+    (
+        "Memory",
+        &[
             PaletteItem {
                 label: "Register",
                 kind: || PartKind::Register { width: 4, initial: Some("0".into()) },
@@ -123,16 +138,6 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 label: "RAM",
                 kind: || PartKind::Ram { addr_width: 4, data_width: 8, contents: None, image: None },
                 help: "Memory written on the rising clock edge while we is 1",
-            },
-            PaletteItem {
-                label: "ALU",
-                kind: || PartKind::Alu { width: 8 },
-                help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
-            },
-            PaletteItem {
-                label: "Comparator",
-                kind: || PartKind::Comparator { width: 4 },
-                help: "Unsigned compare: lt, eq, gt",
             },
         ],
     ),

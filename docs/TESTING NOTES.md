@@ -102,14 +102,15 @@ The names and groups below match the palette and the
   - Clock:
   - Constant:
 - Gates (AND, OR, XOR, NAND, NOR, XNOR, NOT, Buffer, Tri-state):
-- Arithmetic & memory:
+- Arithmetic:
   - Adder:
+  - ALU:
+  - Comparator:
+- Memory:
   - Register:
   - Counter:
   - ROM:
   - RAM:
-  - ALU:
-  - Comparator:
 - Selection:
   - Multiplexer:
   - Decoder:

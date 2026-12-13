@@ -1250,8 +1250,9 @@ fn a_closed_part_window_opens_again_from_its_properties() {
     h.get_by_label("Close window").click();
     h.run();
     assert!(h.query_by_label(hint).is_none());
+    // Inside the part, not on its corner.
     let (x, y) = pos_of(&h, "port");
-    let at = screen(&h, x, y);
+    let at = screen(&h, x + 1, y + 1);
     click(&mut h, at);
     assert_eq!(h.state().selection().collect::<Vec<_>>(), vec!["port"]);
     h.get_by_label("Show window").click();

@@ -11,7 +11,8 @@ In a circuit file, settings left out take their defaults, so `And()` is a 2-inpu
 
 * [Inputs](#inputs)
 * [Gates](#gates)
-* [Arithmetic & memory](#arithmetic--memory)
+* [Arithmetic](#arithmetic)
+* [Memory](#memory)
 * [Selection](#selection)
 * [Flip-flops & latches](#flip-flops--latches)
 * [Outputs](#outputs)
@@ -159,7 +160,7 @@ Tri-state buffer (out = in while en = 1, else Z).
 * Inputs: `in` (1), `en` (1)
 * Outputs: `out` (1)
 
-## Arithmetic & memory
+## Arithmetic
 
 ### Adder
 
@@ -169,6 +170,26 @@ Binary adder with carry.
 
 * Inputs: `a` (4), `b` (4), `cin` (1)
 * Outputs: `sum` (4), `cout` (1)
+
+### ALU
+
+op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
+
+`Alu(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `op` (3)
+* Outputs: `out` (8), `carry` (1), `zero` (1)
+
+### Comparator
+
+Unsigned compare: lt, eq, gt.
+
+`Comparator(width: 4)`
+
+* Inputs: `a` (4), `b` (4)
+* Outputs: `lt` (1), `eq` (1), `gt` (1)
+
+## Memory
 
 ### Register
 
@@ -205,24 +226,6 @@ Memory written on the rising clock edge while we is 1.
 
 * Inputs: `addr` (4), `d` (8), `clk` (1), `we` (1), `oe` (1)
 * Outputs: `q` (8)
-
-### ALU
-
-op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
-
-`Alu(width: 8)`
-
-* Inputs: `a` (8), `b` (8), `op` (3)
-* Outputs: `out` (8), `carry` (1), `zero` (1)
-
-### Comparator
-
-Unsigned compare: lt, eq, gt.
-
-`Comparator(width: 4)`
-
-* Inputs: `a` (4), `b` (4)
-* Outputs: `lt` (1), `eq` (1), `gt` (1)
 
 ## Selection
 
