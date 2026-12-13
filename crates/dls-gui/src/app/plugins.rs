@@ -57,6 +57,15 @@ impl EditorApp {
         self.plugin_loaded(loaded);
     }
 
+    /// Says what a part of a loaded plugin said went wrong (it panicked,
+    /// or never returned and was stopped), and pauses: the plugin's parts
+    /// drive `X` until the circuit is built again.
+    pub(super) fn report_plugin_errors(&mut self) {
+        let Some(first) = dls_plugin_host::take_errors().into_iter().next() else { return };
+        self.session.running = false;
+        self.set_error(format!("A plugin's part failed: {first}. Reset starts the plugin again."));
+    }
+
     fn plugin_loaded(&mut self, loaded: Loaded) {
         match loaded {
             Ok(plugin) => self.set_status(format!("Loaded the plugin {}", summary(plugin))),

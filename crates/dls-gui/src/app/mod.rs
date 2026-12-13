@@ -811,6 +811,7 @@ impl EditorApp {
         self.edit_shortcuts(&ctx);
         self.simulation_keys(&ctx);
         self.simulate(&ctx);
+        self.report_plugin_errors();
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
