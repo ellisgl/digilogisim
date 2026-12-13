@@ -22,6 +22,8 @@ enum Func {
 }
 
 pub(crate) struct Instance {
+    /// The compiled module, to start again.
+    module: Module,
     store: Store<StoreLimits>,
     memory: Memory,
     /// The counter of [`crate::limit`].
@@ -31,7 +33,15 @@ pub(crate) struct Instance {
 
 impl Instance {
     pub(crate) fn new(bytes: &[u8]) -> Result<Instance, String> {
-        let module = Module::new(engine(), bytes).map_err(|e| format!("not a WASM module: {e}"))?;
+        Instance::start(Module::new(engine(), bytes).map_err(|e| format!("not a WASM module: {e}"))?)
+    }
+
+    /// The module started afresh, with nothing of what it did before.
+    pub(crate) fn again(&self) -> Result<Instance, String> {
+        Instance::start(self.module.clone())
+    }
+
+    fn start(module: Module) -> Result<Instance, String> {
         let mut store = Store::new(engine(), StoreLimitsBuilder::new().memory_size(MEMORY_LIMIT).build());
         store.limiter(|limits| limits);
         let instance = wasmtime::Instance::new(&mut store, &module, &[])
@@ -50,7 +60,7 @@ impl Instance {
                 _ => Func::Take(instance.get_typed_func(&mut store, name).map_err(missing)?),
             });
         }
-        Ok(Instance { store, memory, budget, funcs })
+        Ok(Instance { module, store, memory, budget, funcs })
     }
 
     pub(crate) fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {

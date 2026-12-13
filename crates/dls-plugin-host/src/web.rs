@@ -8,6 +8,8 @@ use wasm_bindgen_futures::JsFuture;
 use crate::Export;
 
 pub(crate) struct Instance {
+    /// The compiled module, to start again.
+    module: WebAssembly::Module,
     memory: WebAssembly::Memory,
     /// The counter of [`crate::limit`]: a `WebAssembly.Global`.
     budget: JsValue,
@@ -32,10 +34,25 @@ impl Instance {
             JsFuture::from(WebAssembly::instantiate_buffer(bytes, &Object::new())).await.map_err(|e| {
                 format!("not a WASM module that can run here (it should import nothing): {}", said(e))
             })?;
+        let module: WebAssembly::Module = Reflect::get(&made, &"module".into())
+            .map_err(said)?
+            .dyn_into()
+            .map_err(|_| "the browser made no module".to_string())?;
         let instance: WebAssembly::Instance = Reflect::get(&made, &"instance".into())
             .map_err(said)?
             .dyn_into()
             .map_err(|_| "the browser made no instance".to_string())?;
+        Instance::start(module, instance)
+    }
+
+    /// The module started afresh, with nothing of what it did before. A
+    /// browser may refuse to start a large module without waiting.
+    pub(crate) fn again(&self) -> Result<Instance, String> {
+        let instance = WebAssembly::Instance::new(&self.module, &Object::new()).map_err(said)?;
+        Instance::start(self.module.clone(), instance)
+    }
+
+    fn start(module: WebAssembly::Module, instance: WebAssembly::Instance) -> Result<Instance, String> {
         let exports = instance.exports();
         let memory = Reflect::get(&exports, &"memory".into())
             .ok()
@@ -51,7 +68,7 @@ impl Instance {
             funcs.push(f);
         }
         let budget = Reflect::get(&exports, &crate::limit::BUDGET.into()).unwrap_or(JsValue::UNDEFINED);
-        Ok(Instance { memory, budget, funcs })
+        Ok(Instance { module, memory, budget, funcs })
     }
 
     pub(crate) fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {

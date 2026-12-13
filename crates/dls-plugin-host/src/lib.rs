@@ -13,7 +13,9 @@
 //!
 //! A call into a module may make only so many turns of its loops: a part
 //! that never returns is stopped, and the plugin with it, rather than
-//! stopping the program.
+//! stopping the program. A plugin stopped so, or by a panic, starts
+//! afresh when a chip of it is next built; [`take_errors`] gives what
+//! went wrong.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -83,6 +85,23 @@ struct Module {
     answer: Vec<u8>,
     /// Set once the module has trapped: its state may be broken.
     trapped: bool,
+    /// How many times the module was started again after it trapped: a
+    /// part of an earlier start is no longer in it.
+    start: u32,
+}
+
+/// What a call into a module that trapped before says.
+const STOPPED: &str = "the plugin stopped after an error";
+
+/// What the parts in modules have said went wrong, until asked for.
+static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Takes what the parts in modules have said went wrong since this was
+/// last called: a part that fails drives `X` from then on, and a plugin
+/// one of whose parts panicked or never returned runs no more until a
+/// chip of it is next built.
+pub fn take_errors() -> Vec<String> {
+    std::mem::take(&mut *ERRORS.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
 type Shared = Arc<Mutex<Module>>;
@@ -93,7 +112,16 @@ fn lock(module: &Shared) -> MutexGuard<'_, Module> {
 
 impl Module {
     fn new(instance: Instance) -> Module {
-        Module { instance, buffer: (0, 0), answer: Vec::new(), trapped: false }
+        Module { instance, buffer: (0, 0), answer: Vec::new(), trapped: false, start: 0 }
+    }
+
+    /// Starts a module that trapped afresh, for parts built from now on.
+    /// Those it had are gone.
+    fn restart(&mut self) -> Result<(), String> {
+        let instance = self.instance.again()?;
+        *self = Module { start: self.start + 1, ..Module::new(instance) };
+        // The module's side starts when it is asked for its chips.
+        self.ask(Export::Plugin, None, None)
     }
 
     /// Calls `export`. On a trap, says that the call ran too long (see
@@ -101,7 +129,7 @@ impl Module {
     /// anything.
     fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {
         if self.trapped {
-            return Err("the plugin stopped after an error".into());
+            return Err(STOPPED.into());
         }
         self.instance.call(export, arg).map_err(|trap| {
             self.trapped = true;
@@ -305,6 +333,12 @@ fn build(p: &ChipParams) -> Result<Box<dyn Component>, String> {
         put_str(&mut request, p.get(param.name));
     }
     let mut m = lock(&module);
+    if m.trapped {
+        // A new circuit, or the same one built again, gets the plugin
+        // afresh.
+        m.restart().map_err(|e| format!("{STOPPED}, and cannot be started again: {e}"))?;
+    }
+    let start = m.start;
     m.ask(Export::Build, Some(index), Some(&request))?;
     let mut r = Reader::new(&m.answer);
     let handle = r.u32()?;
@@ -327,6 +361,7 @@ fn build(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     drop(m);
     Ok(Box::new(Part {
         module,
+        start,
         handle,
         type_name,
         pins: pins.into(),
@@ -340,6 +375,8 @@ fn build(p: &ChipParams) -> Result<Box<dyn Component>, String> {
 /// A part that runs in a module.
 struct Part {
     module: Shared,
+    /// Which start of the module the part is in (see [`Module::start`]).
+    start: u32,
     handle: u32,
     type_name: &'static str,
     pins: Arc<[PinSpec]>,
@@ -357,7 +394,12 @@ impl Part {
             return;
         }
         if let Err(e) = self.try_run(ctx, init) {
-            eprintln!("{}: {e}", self.type_name);
+            // One part says what stopped a plugin, not each part of it.
+            if e != STOPPED {
+                let said = format!("{}: {e}", self.type_name);
+                eprintln!("{said}");
+                ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push(said);
+            }
             self.broken = true;
             for (i, pin) in self.pins.iter().enumerate() {
                 if pin.is_output() {
@@ -379,6 +421,9 @@ impl Part {
             }
         }
         let mut m = lock(&self.module);
+        if m.start != self.start {
+            return Err(STOPPED.into());
+        }
         m.ask(Export::Eval, Some(self.handle), Some(&self.request))?;
         let mut r = Reader::new(&m.answer);
         for _ in 0..r.count(13)? {
@@ -443,11 +488,15 @@ impl Component for Part {
             return None;
         }
         let mut m = lock(&self.module);
+        if m.start != self.start {
+            return None;
+        }
         m.ask(Export::Snapshot, Some(self.handle), None).ok()?;
         let handle = Reader::new(&m.answer).u32().ok()?;
         drop(m);
         Some(Box::new(Part {
             module: self.module.clone(),
+            start: self.start,
             handle,
             type_name: self.type_name,
             pins: self.pins.clone(),
@@ -461,6 +510,10 @@ impl Component for Part {
 
 impl Drop for Part {
     fn drop(&mut self) {
-        let _ = lock(&self.module).call(Export::Drop, Some(self.handle));
+        let mut m = lock(&self.module);
+        // The handle may be another part's since the module started again.
+        if m.start == self.start {
+            let _ = m.call(Export::Drop, Some(self.handle));
+        }
     }
 }
