@@ -413,7 +413,7 @@ fn add_package(
                 PinDir::InOut | PinDir::Pass => (
                     PartKind::Merge { fields: ones },
                     "bus",
-                    "b",
+                    "f",
                     Some(Box::new(dls_parts::BusTap::new(spec.width))),
                 ),
             };

@@ -76,20 +76,33 @@ impl Component for Throw {
     }
 }
 
-/// Joins a bus to one net per bit, both ways: what the rest of the bus
-/// drives reaches the bit nets, and what each bit net carries reaches
-/// its bit of the bus. Weak drivers (pull-ups) pass through as weak.
+/// Joins a bus to a net for each of its fields, both ways: what the rest
+/// of the bus drives reaches the field nets, and what each field net
+/// carries reaches its bits of the bus. Weak drivers (pull-ups) pass
+/// through as weak.
 ///
-/// Pins: `bus` (`width` bits), then `b0` .. `b{width-1}`. Used to draw
-/// a chip with buses as its package, a pin per bit.
+/// Pins: `bus` (the sum of the field widths), then `f0` .. `f{n-1}`, low
+/// field first. A circuit's bus taps are this part only where both sides
+/// are driven; loading makes the others a split or a merge, which cost
+/// nothing. Also joins a chip drawn as its package to its pins, a field
+/// per bit.
 #[derive(Clone)]
 pub struct BusTap {
+    fields: Vec<u32>,
     width: u32,
 }
 
 impl BusTap {
+    /// A tap with a one-bit field for each bit of a `width`-bit bus.
     pub fn new(width: u32) -> BusTap {
-        BusTap { width: width.max(1) }
+        let width = width.max(1);
+        BusTap { fields: vec![1; width as usize], width }
+    }
+
+    /// A tap with fields of these widths, low field first.
+    pub fn with_fields(fields: Vec<u32>) -> Result<BusTap, String> {
+        let width = crate::combinational::check_fields(&fields)?;
+        Ok(BusTap { fields, width })
     }
 }
 
@@ -102,7 +115,7 @@ impl Component for BusTap {
 
     fn pins(&self) -> Vec<PinSpec> {
         let mut pins = vec![PinSpec::pass("bus", self.width)];
-        pins.extend((0..self.width).map(|i| PinSpec::pass(format!("b{i}"), 1)));
+        pins.extend(self.fields.iter().enumerate().map(|(i, &w)| PinSpec::pass(format!("f{i}"), w)));
         pins
     }
 
@@ -110,12 +123,14 @@ impl Component for BusTap {
         let (bus_strong, bus_weak) = ctx.others(0);
         let mut strong = Value::z(self.width);
         let mut weak = Value::z(self.width);
-        for i in 0..self.width {
-            let pin = 1 + i as usize;
-            let (s, w) = ctx.others(pin);
-            strong.splice(i, &s);
-            weak.splice(i, &w);
-            ctx.drive_pass(pin, bus_strong.slice(i, 1), bus_weak.slice(i, 1), 0);
+        let mut lo = 0;
+        for (i, &w) in self.fields.iter().enumerate() {
+            let pin = 1 + i;
+            let (s, wk) = ctx.others(pin);
+            strong.splice(lo, &s);
+            weak.splice(lo, &wk);
+            ctx.drive_pass(pin, bus_strong.slice(lo, w), bus_weak.slice(lo, w), 0);
+            lo += w;
         }
         ctx.drive_pass(0, strong, weak, 0);
     }
@@ -234,7 +249,7 @@ mod tests {
         c.add_part("drv", Box::new(Input::new(Value::z(3))), &[("out", bus)]).unwrap();
         c.add_part("b1", Box::new(Input::new(Value::z(1))), &[("out", bits[1])]).unwrap();
         c.add_part("pull", Box::new(Pull::up(1)), &[("out", bits[2])]).unwrap();
-        let pins = [("bus", bus), ("b0", bits[0]), ("b1", bits[1]), ("b2", bits[2])];
+        let pins = [("bus", bus), ("f0", bits[0]), ("f1", bits[1]), ("f2", bits[2])];
         c.add_part("tap", Box::new(BusTap::new(3)), &pins).unwrap();
         let mut sim = Simulator::new(c);
         assert!(combinational_loops(&sim).is_empty());
@@ -264,7 +279,7 @@ mod tests {
         c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
         c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
         for (name, bus) in [("tx", x), ("ty", y)] {
-            let pins = [("bus", bus), ("b0", bits[0]), ("b1", bits[1])];
+            let pins = [("bus", bus), ("f0", bits[0]), ("f1", bits[1])];
             c.add_part(name, Box::new(BusTap::new(2)), &pins).unwrap();
         }
         let mut sim = Simulator::new(c);
@@ -293,7 +308,7 @@ mod tests {
         let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
         c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
         c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
-        let pins = [("bus", x), ("b0", bits[0]), ("b1", bits[1])];
+        let pins = [("bus", x), ("f0", bits[0]), ("f1", bits[1])];
         c.add_part("tx", Box::new(BusTap::new(2)), &pins).unwrap();
         let split = crate::Split::new(vec![1, 1]).unwrap();
         c.add_part("split", Box::new(split), &[("in", y), ("out0", bits[0]), ("out1", bits[1])]).unwrap();
@@ -304,5 +319,26 @@ mod tests {
         sim.set_input(dy, Value::from_u64(2, 2)).unwrap();
         settle(&mut sim);
         assert_eq!(value(&sim, "x"), "0b10");
+    }
+
+    #[test]
+    fn a_bus_tap_with_wide_fields_passes_each_way() {
+        let mut c = Circuit::new("tap");
+        let bus = c.add_net("bus", 8).unwrap();
+        let (lo, hi) = (c.add_net("lo", 4).unwrap(), c.add_net("hi", 4).unwrap());
+        c.add_part("drv", Box::new(Input::new(Value::z(8))), &[("out", bus)]).unwrap();
+        c.add_part("dhi", Box::new(Input::new(Value::z(4))), &[("out", hi)]).unwrap();
+        let tap = BusTap::with_fields(vec![4, 4]).unwrap();
+        c.add_part("tap", Box::new(tap), &[("bus", bus), ("f0", lo), ("f1", hi)]).unwrap();
+        let mut sim = Simulator::new(c);
+        let (drv, dhi) = (sim.part("drv").unwrap(), sim.part("dhi").unwrap());
+        sim.set_input(drv, Value::from_u64(8, 0xa5)).unwrap();
+        settle(&mut sim);
+        assert_eq!((value(&sim, "lo"), value(&sim, "hi")), ("0b0101".into(), "0b1010".into()));
+        sim.set_input(drv, Value::z(8)).unwrap();
+        sim.set_input(dhi, Value::from_u64(4, 0x3)).unwrap();
+        settle(&mut sim);
+        assert_eq!(value(&sim, "bus"), "0b0011ZZZZ", "a field drives its bits of the bus");
+        assert!(BusTap::with_fields(vec![]).is_err());
     }
 }

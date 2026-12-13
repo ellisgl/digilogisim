@@ -352,7 +352,7 @@ fn known_bit(l: Logic) -> Logic {
     if l == Logic::Z { Logic::X } else { l }
 }
 
-fn check_fields(fields: &[u32]) -> Result<u32, String> {
+pub(crate) fn check_fields(fields: &[u32]) -> Result<u32, String> {
     if fields.is_empty() || fields.contains(&0) {
         return Err("give at least one field, each at least 1 bit wide".into());
     }
