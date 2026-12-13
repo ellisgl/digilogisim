@@ -501,12 +501,17 @@ impl Component for Indicator {
     }
 
     fn pins(&self) -> Vec<PinSpec> {
-        vec![PinSpec::input("in", self.width)]
+        // Nothing to compute when the net changes.
+        vec![PinSpec::sampled("in", self.width)]
     }
 
     fn init(&mut self, _ctx: &mut EvalContext<'_>) {}
 
     fn evaluate(&mut self, _ctx: &mut EvalContext<'_>) {}
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
 }
 
 // ---- Arithmetic ----------------------------------------------------------
