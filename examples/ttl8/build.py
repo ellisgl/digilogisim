@@ -289,40 +289,241 @@ def hex_image(words, comment):
 
 
 # ---- Circuit ----------------------------------------------------------------
+#
+# The schematic has a frame for each section of the computer: clock,
+# registers, ALU, control, program counter, address and memory. A signal
+# that goes from one section to another is a tunnel: a short stub at each
+# pin it reaches, labelled with its name. Wires stay inside a section,
+# and the memories and the address bus go through bus splitters.
+#
+# The geometry is the editor's, in grid units: where each part's pins are,
+# so that stubs and splitters line up with them.
+
+# Chips: width, height, and the pins down the left and the right side, 2
+# units apart from y = 1 ("-" leaves a gap).
+CHIPS = {
+    "7402": (6, 16, "1A 1B 2A 2B 3A 3B 4A 4B", "- - 1Y 2Y 3Y 4Y"),
+    "7404": (6, 12, "1A 2A 3A 4A 5A 6A", "1Y 2Y 3Y 4Y 5Y 6Y"),
+    "7432": (6, 16, "1A 1B 2A 2B 3A 3B 4A 4B", "- - 1Y 2Y 3Y 4Y"),
+    "74138": (8, 16, "- A B C ~G2A ~G2B G1", "~Y7 ~Y6 ~Y5 ~Y4 ~Y3 ~Y2 ~Y1 ~Y0"),
+    "74154": (8, 32, "- - - - - ~G1 ~G2 D C B A", " ".join(f"~Y{i}" for i in range(16))),
+    "74157": (7, 20, "S 1A 1B 2A 2B 3B 3A 4B 4A ~G", "- - - 1Y 2Y 3Y 4Y"),
+    "74161": (9, 18, "~CLR CLK A B C D ENP ~LOAD ENT", "- - QD QC QB QA RCO"),
+    "74181": (8, 28, "B0 A0 S3 S2 S1 S0 Cn M B3 A3 B2 A2 B1 A1", "- - - F0 F1 F2 F3 A=B ~P Cn+4 ~G"),
+    "74377": (7, 20, "~E 1D 2D 3D 4D CLK 5D 6D 7D 8D", "- 1Q 2Q 3Q 4Q 5Q 6Q 7Q 8Q"),
+    "74541": (8, 20, "~OE1 A1 A2 A3 A4 A5 A6 A7 A8 ~OE2", "- Y8 Y7 Y6 Y5 Y4 Y3 Y2 Y1"),
+    "74688": (8, 34, "~G " + " ".join(f"P{i} Q{i}" for i in range(8)), "- - - - - - - - ~P=Q"),
+}
+
+
+def chip_geom(chip):
+    w, h, left, right = CHIPS[chip]
+    pins = {}
+    for names, x, side in ((left, 0, "L"), (right, w, "R")):
+        for i, n in enumerate(names.split()):
+            if n != "-":
+                pins[n] = (x, 1 + 2 * i, side)
+    return w, h, pins
+
+
+SOURCE = (3, 2, {"out": (3, 1, "R")})
+ROM = (6, 2, {"addr": (0, 1, "L"), "data": (6, 1, "R"), "oe": (3, 2, "B")})
+RAM = (5, 6, {"addr": (0, 1, "L"), "d": (0, 3, "L"), "clk": (0, 5, "L"), "q": (5, 3, "R"),
+              "we": (1, 6, "B"), "oe": (3, 6, "B")})
+SCREEN = (13, 8, {"addr": (0, 1, "L"), "clk": (0, 3, "L"), "d": (0, 5, "L"), "cs": (0, 7, "L"),
+                  "vblank": (13, 4, "R"), "we": (6, 8, "B")})
+KEYBOARD = (11, 4, {"ack": (0, 2, "L"), "data": (11, 1, "R"), "strobe": (11, 3, "R")})
+
+
+def fan_geom(fields, merge):
+    """A bus splitter drawn as a fan: the bus at the top, a field every 2
+    units below it."""
+    pins = {"out" if merge else "in": (2 if merge else 0, 1, "R" if merge else "L")}
+    for i in range(fields):
+        pins[f"in{i}" if merge else f"out{i}"] = (0 if merge else 2, 3 + 2 * i, "L" if merge else "R")
+    return 2, 2 * fields + 2, pins
+
+
+def tunnel_width(label):
+    return max(3, -(-(len(label) + 3) // 2))
+
+
+# Widths of the buses; every other signal is one bit.
+WIDTHS = {"addr": 16, "data": 8, "uaddr": 14, "ucode0": 8, "ucode1": 8, "ucode2": 8, "rom_a": 13,
+          "rom_q": 8, "ram_a": 15, "ram_q": 8, "scr_a": 10, "kbd_data": 8}
+WIDTHS.update({f"addr_nibble{k}": 4 for k in range(4)})
+
+# Signals wired within a section rather than through tunnels.
+LOCAL = {"uaddr", "ucode0", "ucode1", "ucode2", "rom_a", "rom_q", "ram_a", "ram_q", "scr_a", "kbd_data",
+         "sel_a13", "sel_a14", "sel_a15"}
+LOCAL.update(f"r{r}{i}" for r in "ax" for i in range(8))
+LOCAL.update(f"{p}{i}" for p in ("rom_q", "ram_q", "kbd") for i in range(8))
+LOCAL.update(f"addr_nibble{k}" for k in range(4))
+LOCAL.update(f"a{i}" for i in range(16))
+
+
+def clean(pin):
+    return pin.replace("~", "n").replace("=", "eq").replace("+", "p")
+
+
+class Part:
+    def __init__(self, name, kind, geom, conns, extra="", named=()):
+        self.name, self.kind, self.conns, self.extra = name, kind, conns, extra
+        self.w, self.h, self.pins = geom
+        # Pins whose stub is on the signal's own net, which keeps its name.
+        self.named = set(named)
+
+    def ext(self, side):
+        """How far the part's stubs reach out from its side."""
+        if side == "B":
+            # A row for each stub below.
+            n = sum(1 for pin, net in self.conns.items()
+                    if net is not None and net not in LOCAL and self.pins[pin][2] == "B")
+            return 2 + 2 * n if n else 0
+        reach = 0
+        for pin, net in self.conns.items():
+            if net is not None and net not in LOCAL and self.pins[pin][2] == side:
+                reach = max(reach, 2 + (3 if net in ("vcc", "gnd") else tunnel_width(net)))
+        return reach
+
+    def label_room(self):
+        return 0 if "label: Hidden" in self.extra else 2
+
+
+def chip(name, kind, conns):
+    return Part(name, f'Chip(name: "{kind}")', chip_geom(kind), conns)
+
+
+def fan(name, fields, conns, merge, named=()):
+    kind = "Merge" if merge else "Split"
+    return Part(name, f"{kind}(fields: [{', '.join(map(str, fields))}])", fan_geom(len(fields), merge), conns,
+                ", fan: Left, label: Hidden", named)
+
+
+def register(name, d, q, enable):
+    conns = {"~E": enable, "CLK": "clk"}
+    for i in range(8):
+        conns[f"{i + 1}D"] = d[i]
+        conns[f"{i + 1}Q"] = q[i]
+    return chip(name, "74377", conns)
+
+
+def buffer(name, a, y, oe1, oe2):
+    conns = {"~OE1": oe1, "~OE2": oe2}
+    for i in range(8):
+        conns[f"A{i + 1}"] = a[i]
+        conns[f"Y{i + 1}"] = y[i]
+    return chip(name, "74541", conns)
 
 
 class Board:
     def __init__(self):
         self.nets = {}
         self.parts = []
+        self.boxes = []
+        self.drawings = []
+        self.where = {}
 
-    def net(self, name, width=1):
-        self.nets.setdefault(name, width)
+    def net(self, name, width=None):
+        self.nets.setdefault(name, width or WIDTHS.get(name, 1))
         return name
 
-    def part(self, name, kind, pins, pos, comment=None):
-        for net in pins.values():
-            self.net(net)
-        self.parts.append((name, kind, pins, pos, comment))
+    def add(self, p, x, y):
+        """Places `p` with its top left at (x, y), and a stub at each pin
+        whose signal comes from another section."""
+        pins = {}
+        # Stubs below the part go a row lower for each pin further right.
+        bottom = sorted((p.pins[pin][0], pin) for pin, n in p.conns.items()
+                        if n is not None and n not in LOCAL and p.pins[pin][2] == "B")
+        depth = {pin: 2 + 2 * j for j, (_, pin) in enumerate(bottom)}
+        for pin, signal in p.conns.items():
+            if signal is None:
+                continue
+            if signal in LOCAL:
+                pins[pin] = self.net(signal)
+                continue
+            px, py, side = p.pins[pin]
+            net = signal if pin in p.named else f"{p.name}_{clean(pin)}"
+            pins[pin] = self.net(net, WIDTHS.get(signal, 1))
+            self.stub(f"{p.name}_{clean(pin)}", signal, net, x + px, y + py, side, depth.get(pin, 0))
+        self.parts.append((p.name, p.kind, pins, (x, y), p.extra))
+        self.where[p.name] = (x, y)
+        self.boxes.append((p.name, x, y - p.label_room(), x + p.w, y + p.h))
 
-    def chip(self, name, chip, pins, pos, comment=None):
-        self.part(name, f'Chip(name: "{chip}")', pins, pos, comment)
+    def stub(self, name, signal, net, px, py, side, depth=0):
+        if signal in ("vcc", "gnd"):
+            kind = f'Constant(value: "{int(signal == "vcc")}")'
+            w, turn, extra = 3, {"L": 0, "R": 180, "B": 0}[side], ", label: Hidden"
+        else:
+            width = WIDTHS.get(signal, 1)
+            kind = f'Tunnel(label: "{signal}"' + (f", width: {width})" if width > 1 else ")")
+            w, turn, extra = tunnel_width(signal), {"L": 180, "R": 0, "B": 180}[side], ""
+        if side == "L":
+            x, y, box = px - 2 - w, py - 1, (px - 2 - w, py - 1, px - 2, py + 1)
+        elif side == "R":
+            x, y, box = px + 2, py - 1, (px + 2, py - 1, px + 2 + w, py + 1)
+        else:
+            # Below the pin and to its left, its wire turning the corner.
+            x, y, box = px - 2 - w, py + depth, (px - 2 - w, py + depth, px - 2, py + depth + 2)
+        if turn:
+            extra = f", rotation: {turn}" + extra
+        self.parts.append((name, kind, {"out" if signal in ("vcc", "gnd") else "p": net}, (x, y), extra))
+        self.boxes.append((name, *box))
+
+    def row(self, items, x, y, gap=3):
+        """Places parts left to right, each (part, dy) at y + dy; returns the
+        right edge."""
+        for p, dy in items:
+            x += p.ext("L")
+            self.add(p, x, y + dy + p.label_room())
+            x += p.w + p.ext("R") + gap
+        return x - gap
+
+    def column(self, parts, x, y, gap=3):
+        """Stacks parts top to bottom, their left edges in line; returns the
+        right edge."""
+        left = max(p.ext("L") for p in parts)
+        for p in parts:
+            self.add(p, x + left, y + p.label_room())
+            y += p.label_room() + p.h + p.ext("B") + gap
+        return x + left + max(p.w + p.ext("R") for p in parts)
+
+    def section(self, title, build, x, y):
+        """Builds a section with `build(x, y)` and frames it; returns the
+        frame's right and bottom edges."""
+        first = len(self.boxes)
+        build(x, y + 5)
+        boxes = self.boxes[first:]
+        x0, y0 = min(b[1] for b in boxes) - 2, min(b[2] for b in boxes) - 2
+        x1, y1 = max(b[3] for b in boxes) + 2, max(b[4] for b in boxes) + 2
+        self.drawings.append(f'(shape: Text(text: "{title}", size: 1.5), pos: ({x0}, {y0 - 3}))')
+        self.drawings.append(f"(shape: Rect(size: ({x1 - x0}, {y1 - y0})), pos: ({x0}, {y0}), color: \"grey\")")
+        return x1, y1
+
+    def check(self):
+        """Fails if any two parts overlap."""
+        boxes = sorted(self.boxes, key=lambda b: b[1])
+        for i, a in enumerate(boxes):
+            for b in boxes[i + 1 :]:
+                if b[1] >= a[3]:
+                    break
+                if a[2] < b[4] and b[2] < a[4]:
+                    raise SystemExit(f"{a[0]} overlaps {b[0]}")
 
     def ron(self):
-        out = []
-        out.append('    nets: {')
+        out = ["    nets: {"]
         items = list(self.nets.items())
-        for i in range(0, len(items), 8):
-            out.append("        " + " ".join(f'"{n}": {w},' for n, w in items[i : i + 8]))
+        for i in range(0, len(items), 6):
+            out.append("        " + " ".join(f'"{n}": {w},' for n, w in items[i : i + 6]))
         out.append("    },")
         out.append("    parts: {")
-        for name, kind, pins, pos, comment in self.parts:
-            if comment:
-                out.append("")
-                out.append(f"        // {comment}")
+        for name, kind, pins, pos, extra in self.parts:
             pin_text = ", ".join(f'"{p}": "{n}"' for p, n in pins.items())
-            out.append(f'        "{name}": (kind: {kind}, pins: {{ {pin_text} }}, pos: {pos}),')
+            out.append(f'        "{name}": (kind: {kind}, pins: {{ {pin_text} }}, pos: {pos}{extra}),')
         out.append("    },")
+        out.append("    drawings: [")
+        out.extend(f"        {d}," for d in self.drawings)
+        out.append("    ],")
         return "\n".join(out)
 
 
@@ -330,193 +531,177 @@ def bits(prefix, n):
     return [f"{prefix}{i}" for i in range(n)]
 
 
-def build_circuit():
-    b = Board()
-    for n in bits("bus", 8) + bits("a", 16):
-        b.net(n)
-    # Buses of the memories and devices, declared first: a net named
-    # first in a pin list is one bit wide.
-    for n, w in [("rom_a", 13), ("rom_q", 8), ("ram_a", 15), ("ram_q", 8), ("data", 8), ("scr_a", 10),
-                 ("kbd_data", 8), ("uaddr", 14), ("ucode0", 8), ("ucode1", 8), ("ucode2", 8), ("addr", 16)]:
-        b.net(n, w)
-    b.part("vcc", 'Constant(value: "1")', {"out": "vcc"}, (0, 0), "Supplies, clock and reset.")
-    b.part("gnd", 'Constant(value: "0")', {"out": "gnd"}, (0, 4))
-    b.part("clock", 'Clock(frequency: "1MHz")', {"out": "clk"}, (0, 8))
-    b.part("reset_button", "Button", {"out": "reset"}, (0, 14))
-    b.chip(
-        "inv",
-        "7404",
-        {"1A": "clk", "1Y": "nclk", "2A": "reset", "2Y": "nreset"},
-        (8, 8),
-    )
+BUS = bits("bus", 8)
 
-    def register(name, d, q, enable, pos, comment=None):
-        pins = {"~E": enable, "CLK": "clk"}
-        for i in range(8):
-            pins[f"{i + 1}D"] = d[i]
-            pins[f"{i + 1}Q"] = q[i]
-        b.chip(name, "74377", pins, pos, comment)
 
-    def buffer(name, a, y, oe1, oe2, pos, comment=None):
-        pins = {"~OE1": oe1, "~OE2": oe2}
-        for i in range(8):
-            pins[f"A{i + 1}"] = a[i]
-            pins[f"Y{i + 1}"] = y[i]
-        b.chip(name, "74541", pins, pos, comment)
+def clock_section(b, x, y):
+    clock = Part("clock", 'Clock(frequency: "1MHz")', SOURCE, {"out": "clk"})
+    button = Part("reset_button", "Button", SOURCE, {"out": "reset"})
+    right = b.column([clock, button], x, y, gap=5)
+    inv = chip("inv", "7404", {"1A": "clk", "1Y": "nclk", "2A": "reset", "2Y": "nreset"})
+    b.row([(inv, 0)], right + 3, y)
 
-    bus = bits("bus", 8)
-    # Registers.
-    register("a_reg", bus, bits("ra", 8), "n_a_in", (30, 0), "The accumulator and the index register.")
-    buffer("a_out", bits("ra", 8), bus, "n_a_out", "gnd", (44, 0))
-    register("x_reg", bus, bits("rx", 8), "n_x_in", (30, 12))
-    buffer("x_out", bits("rx", 8), bus, "n_x_out", "gnd", (44, 12))
 
-    register("t_reg", bus, bits("rt", 8), "n_t_in", (30, 26), "The ALU: T and B in, the result onto the bus.")
-    register("b_reg", bus, bits("rb", 8), "n_b_in", (30, 38))
+def registers_section(b, x, y):
+    for k, r in enumerate("ax"):
+        reg = register(f"{r}_reg", BUS, bits(f"r{r}", 8), f"n_{r}_in")
+        out = buffer(f"{r}_out", bits(f"r{r}", 8), BUS, f"n_{r}_out", "gnd")
+        b.row([(reg, 0), (out, 0)], x, y + 26 * k)
+
+
+def alu_section(b, x, y):
+    t = register("t_reg", BUS, bits("rt", 8), "n_t_in")
+    breg = register("b_reg", BUS, bits("rb", 8), "n_b_in")
+    x = b.column([t, breg], x, y) + 3
     f = bits("f", 8)
+    alus = []
     for k, (lo, carry_in, carry_out) in enumerate([(0, "alu_cn", "alu_c4"), (4, "alu_c4", "alu_c8")]):
-        pins = {"Cn": carry_in, "M": "alu_m", "Cn+4": carry_out}
+        conns = {"Cn": carry_in, "M": "alu_m", "Cn+4": carry_out}
         for i in range(4):
-            pins[f"A{i}"] = f"rt{lo + i}"
-            pins[f"B{i}"] = f"rb{lo + i}"
-            pins[f"F{i}"] = f[lo + i]
-            pins[f"S{i}"] = f"alu_s{i}"
-        b.chip(f"alu{k}", "74181", pins, (44, 26 + 14 * k))
-    buffer("alu_out", f, bus, "n_alu_out", "gnd", (58, 26))
-    pins = {"~G": "gnd", "~P=Q": "alu_nz"}
+            conns[f"A{i}"] = f"rt{lo + i}"
+            conns[f"B{i}"] = f"rb{lo + i}"
+            conns[f"F{i}"] = f[lo + i]
+            conns[f"S{i}"] = f"alu_s{i}"
+        alus.append(chip(f"alu{k}", "74181", conns))
+    x = b.column(alus, x, y) + 3
+    out = buffer("alu_out", f, BUS, "n_alu_out", "gnd")
+    conns = {"~G": "gnd", "~P=Q": "alu_nz"}
     for i in range(8):
-        pins[f"P{i}"] = f[i]
-        pins[f"Q{i}"] = "gnd"
-    b.chip("zero", "74688", pins, (58, 40))
-    flags_d = ["alu_nz", "alu_c8"] + ["gnd"] * 6
-    flags_q = ["flag_nz", "flag_nc"] + [f"flags_q{i}" for i in range(2, 8)]
-    register("flags", flags_d, flags_q, "n_flags_in", (72, 40))
+        conns[f"P{i}"] = f[i]
+        conns[f"Q{i}"] = "gnd"
+    zero = chip("zero", "74688", conns)
+    x = b.column([out, zero], x, y) + 3
+    flags_q = ["flag_nz", "flag_nc"] + [None] * 6
+    b.column([register("flags", ["alu_nz", "alu_c8"] + ["gnd"] * 6, flags_q, "n_flags_in")], x, y)
 
-    # Program counter.
-    pc = bits("pc", 16)
-    mar = bits("mar", 16)
-    for k in range(4):
-        pins = {"~CLR": "nreset", "CLK": "clk", "ENP": "pc_inc", "ENT": "vcc" if k == 0 else f"pc_rco{k - 1}",
-                "~LOAD": "n_pc_load", "RCO": f"pc_rco{k}"}
-        for i, (d, q) in enumerate(zip("ABCD", ["QA", "QB", "QC", "QD"])):
-            pins[d] = mar[4 * k + i]
-            pins[q] = pc[4 * k + i]
-        b.chip(f"pc{k}", "74161", pins, (2 + 10 * k, 54), "The program counter." if k == 0 else None)
-    a = bits("a", 16)
-    buffer("pc_bus_lo", pc[:8], bus, "n_pcl_out", "gnd", (26, 68))
-    buffer("pc_bus_hi", pc[8:], bus, "n_pch_out", "gnd", (38, 68))
 
-    register("mar_lo", bus, mar[:8], "n_marl_in", (2, 82), "The memory address register.")
-    register("mar_hi", bus, mar[8:], "n_marh_in", (14, 82))
-    # The address: PC or MAR, through multiplexers, so the two never
-    # drive it at once.
-    for k in range(4):
-        pins = {"S": "addr_mar", "~G": "gnd"}
-        for i in range(4):
-            n = 4 * k + i
-            pins[f"{i + 1}A"] = pc[n]
-            pins[f"{i + 1}B"] = mar[n]
-            pins[f"{i + 1}Y"] = a[n]
-        b.chip(f"addr_mux{k}", "74157", pins, (26 + 12 * k, 82) if k < 2 else (2 + 12 * (k - 2), 96),
-               "The address bus: PC or MAR." if k == 0 else None)
-
-    # Control.
-    ir = bits("ir", 8)
-    register("ir", bus, ir, "n_ir_in", (72, 0), "Control: the instruction, the step and the microcode.")
-    step = bits("step", 4)
-    pins = {"~CLR": "nreset", "CLK": "nclk", "ENP": "vcc", "ENT": "vcc", "~LOAD": "n_step_reset",
-            "A": "gnd", "B": "gnd", "C": "gnd", "D": "gnd", "RCO": "step_rco"}
-    for i, q in enumerate(["QA", "QB", "QC", "QD"]):
-        pins[q] = step[i]
-    b.chip("step", "74161", pins, (72, 12))
-    uaddr = step + ir + ["flag_nz", "flag_nc"]
-    b.net("uaddr", 14)
-    b.part(
-        "uaddr_merge",
-        f"Merge(fields: [{', '.join(['1'] * 14)}])",
-        {**{f"in{i}": n for i, n in enumerate(uaddr)}, "out": "uaddr"},
-        (86, 12),
-    )
+def control_section(b, x, y):
+    ir = register("ir", BUS, bits("ir", 8), "n_ir_in")
+    conns = {"~CLR": "nreset", "CLK": "nclk", "ENP": "vcc", "ENT": "vcc", "~LOAD": "n_step_reset",
+             "A": "gnd", "B": "gnd", "C": "gnd", "D": "gnd"}
+    conns.update(zip(["QA", "QB", "QC", "QD"], bits("step", 4)))
+    x = b.column([ir, chip("step", "74161", conns)], x, y) + 3
+    # The microcode address: step, instruction and flags.
+    uaddr = bits("step", 4) + bits("ir", 8) + ["flag_nz", "flag_nc"]
+    merge = fan("uaddr_merge", [1] * 14, {**{f"in{i}": n for i, n in enumerate(uaddr)}, "out": "uaddr"}, True)
+    x = b.row([(merge, 0)], x, y) + 4
     control = [
         ["out0", "out1", "out2", "in0", "in1", "in2", "in3", "n_flags_in"],
         ["alu_s0", "alu_s1", "alu_s2", "alu_s3", "alu_m", "alu_cn", "pc_inc", "n_pc_load"],
-        ["addr_mar", "n_step_reset"] + [f"ucode2_b{i}" for i in range(2, 8)],
+        ["addr_mar", "n_step_reset"] + [None] * 6,
     ]
+    right = x
     for k in range(3):
-        b.net(f"ucode{k}", 8)
-        b.part(
-            f"microcode{k}",
-            f'Rom(addr_width: 14, data_width: 8, image: "microcode{k}.hex")',
-            {"addr": "uaddr", "oe": "vcc", "data": f"ucode{k}"},
-            (92, 4 + 12 * k),
-        )
-        b.part(
-            f"ucode{k}_split",
-            f"Split(fields: [{', '.join(['1'] * 8)}])",
-            {"in": f"ucode{k}", **{f"out{i}": n for i, n in enumerate(control[k])}},
-            (104, 4 + 12 * k),
-        )
-    outs = ["n_none_out", "n_a_out", "n_x_out", "n_alu_out", "n_mem_out", "n_pcl_out", "n_pch_out", "n_out7"]
-    pins = {"A": "out0", "B": "out1", "C": "out2", "G1": "vcc", "~G2A": "gnd", "~G2B": "gnd"}
-    pins.update({f"~Y{i}": n for i, n in enumerate(outs)})
-    b.chip("out_decoder", "74138", pins, (112, 0))
-    ins = ["n_none_in", "n_a_in", "n_x_in", "n_t_in", "n_b_in", "n_ir_in", "n_marl_in", "n_marh_in", "n_mem_in"]
-    ins += [f"n_in{i}" for i in range(9, 16)]
-    pins = {"A": "in0", "B": "in1", "C": "in2", "D": "in3", "~G1": "gnd", "~G2": "gnd"}
-    pins.update({f"~Y{i}": n for i, n in enumerate(ins)})
-    b.chip("in_decoder", "74154", pins, (112, 12))
+        rom = Part(f"microcode{k}", f'Rom(addr_width: 14, data_width: 8, image: "microcode{k}.hex")', ROM,
+                   {"addr": "uaddr", "oe": "vcc", "data": f"ucode{k}"})
+        split = fan(f"ucode{k}_split", [1] * 8, {"in": f"ucode{k}", **{f"out{i}": n for i, n in enumerate(control[k])}},
+                    False)
+        right = max(right, b.row([(rom, 0), (split, 2)], x, y + 2 + 22 * k))
+    outs = [None, "n_a_out", "n_x_out", "n_alu_out", "n_mem_out", "n_pcl_out", "n_pch_out", None]
+    conns = {"A": "out0", "B": "out1", "C": "out2", "G1": "vcc", "~G2A": "gnd", "~G2B": "gnd"}
+    conns.update({f"~Y{i}": n for i, n in enumerate(outs)})
+    ins = [None, "n_a_in", "n_x_in", "n_t_in", "n_b_in", "n_ir_in", "n_marl_in", "n_marh_in", "n_mem_in"]
+    conns2 = {"A": "in0", "B": "in1", "C": "in2", "D": "in3", "~G1": "gnd", "~G2": "gnd"}
+    conns2.update({f"~Y{i}": n for i, n in enumerate(ins)})
+    b.column([chip("out_decoder", "74138", conns), chip("in_decoder", "74154", conns2)], right + 3, y)
 
-    # Memory and devices.
-    sel = ["n_rom_sel", "n_sel1", "n_scr_sel", "n_kbd_sel", "n_sel4", "n_sel5", "n_sel6", "n_sel7"]
-    pins = {"A": "a13", "B": "a14", "C": "a15", "G1": "vcc", "~G2A": "gnd", "~G2B": "gnd"}
-    pins.update({f"~Y{i}": n for i, n in enumerate(sel)})
-    b.chip("decoder", "74138", pins, (58, 54), "Memory: address decoding, then each device and its buffer.")
+
+def pc_section(b, x, y):
+    pc, mar = bits("pc", 16), bits("mar", 16)
+    counters = []
+    for k in range(4):
+        conns = {"~CLR": "nreset", "CLK": "clk", "ENP": "pc_inc", "ENT": "vcc" if k == 0 else f"pc_rco{k - 1}",
+                 "~LOAD": "n_pc_load", "RCO": f"pc_rco{k}" if k < 3 else None}
+        for i, (d, q) in enumerate(zip("ABCD", ["QA", "QB", "QC", "QD"])):
+            conns[d] = mar[4 * k + i]
+            conns[q] = pc[4 * k + i]
+        counters.append(chip(f"pc{k}", "74161", conns))
+    x = b.column(counters[:2], x, y) + 3
+    x = b.column(counters[2:], x, y) + 3
+    b.column([buffer("pc_bus_lo", pc[:8], BUS, "n_pcl_out", "gnd"),
+              buffer("pc_bus_hi", pc[8:], BUS, "n_pch_out", "gnd")], x, y)
+
+
+def address_section(b, x, y):
+    pc, mar = bits("pc", 16), bits("mar", 16)
+    mars = [register("mar_lo", BUS, mar[:8], "n_marl_in"), register("mar_hi", BUS, mar[8:], "n_marh_in")]
+    x = b.column(mars, x, y) + 3
+    # PC or MAR, through multiplexers, so the two never drive the address
+    # at once; each one's four lines join into the 16-bit address bus.
+    right = x
+    for k in range(4):
+        conns = {"S": "addr_mar", "~G": "gnd"}
+        for i in range(4):
+            n = 4 * k + i
+            conns.update({f"{i + 1}A": pc[n], f"{i + 1}B": mar[n], f"{i + 1}Y": f"a{n}"})
+        mux = chip(f"addr_mux{k}", "74157", conns)
+        nibble = fan(f"addr_nibble{k}_merge", [1] * 4,
+                     {**{f"in{i}": f"a{4 * k + i}" for i in range(4)}, "out": f"addr_nibble{k}"}, True)
+        right = b.row([(mux, 0), (nibble, 6)], x, y + 24 * k)
+    merge = fan("addr_merge", [4] * 4, {**{f"in{k}": f"addr_nibble{k}" for k in range(4)}, "out": "addr"}, True,
+                named={"out"})
+    b.row([(merge, 0)], right + 6, y + 40)
+
+
+def memory_section(b, x, y):
+    # Decoding: A13-A15 pick a device.
+    sel = ["n_rom_sel", None, "n_scr_sel", "n_kbd_sel", None, None, None, None]
+    conns = {"A": "sel_a13", "B": "sel_a14", "C": "sel_a15", "G1": "vcc", "~G2A": "gnd", "~G2B": "gnd"}
+    conns.update({f"~Y{i}": n for i, n in enumerate(sel)})
+    top = fan("addr_top", [13, 1, 1, 1], {"in": "addr", "out1": "sel_a13", "out2": "sel_a14", "out3": "sel_a15"},
+              False)
+    decoder = chip("decoder", "74138", conns)
     # A chip of its own: through one package, the address bus would loop
     # back to its own enable.
-    b.chip("ram_select", "7404", {"1A": "a15", "1Y": "nram_sel"}, (72, 74))
-    b.chip(
-        "gates",
-        "7402",
-        {"1A": "n_mem_in", "1B": "nram_sel", "1Y": "ram_we", "2A": "n_mem_in", "2B": "n_scr_sel", "2Y": "scr_we"},
-        (72, 54),
-    )
-    b.chip("or", "7432", {"1A": "n_mem_out", "1B": "n_kbd_sel", "1Y": "kbd_ack"}, (72, 64))
+    ram_select = chip("ram_select", "7404", {"1A": "sel_a15", "1Y": "nram_sel"})
+    right = b.row([(top, 0), (decoder, 0)], x, y + 2)
+    b.add(ram_select, b.where["decoder"][0], y + 26)
+    gates = chip("gates", "7402", {"1A": "n_mem_in", "1B": "nram_sel", "1Y": "ram_we", "2A": "n_mem_in",
+                                   "2B": "n_scr_sel", "2Y": "scr_we"})
+    ors = chip("or", "7432", {"1A": "n_mem_out", "1B": "n_kbd_sel", "1Y": "kbd_ack"})
+    data = fan("data_merge", [1] * 8, {**{f"in{i}": n for i, n in enumerate(BUS)}, "out": "data"}, True,
+               named={"out"})
+    x = b.column([gates, ors, data], right + 3, y) + 6
 
-    def merge(name, nets, out, width, pos):
-        b.net(out, width)
-        b.part(name, f"Merge(fields: [{', '.join(['1'] * len(nets))}])",
-               {**{f"in{i}": n for i, n in enumerate(nets)}, "out": out}, pos)
+    # The devices, each with its buffer onto the data bus.
+    rom = Part("rom", 'Rom(addr_width: 13, data_width: 8, image: "program.hex")', ROM,
+               {"addr": "rom_a", "oe": "vcc", "data": "rom_q"})
+    split = fan("rom_split", [1] * 8, {"in": "rom_q", **{f"out{i}": f"rom_q{i}" for i in range(8)}}, False)
+    b.row([(fan("rom_addr", [13, 3], {"in": "addr", "out0": "rom_a"}, False), 0), (rom, 0), (split, 2),
+           (buffer("rom_out", bits("rom_q", 8), BUS, "n_mem_out", "n_rom_sel"), 0)], x, y)
 
-    def split(name, src, nets, width, pos):
-        b.net(src, width)
-        b.part(name, f"Split(fields: [{', '.join(['1'] * len(nets))}])",
-               {"in": src, **{f"out{i}": n for i, n in enumerate(nets)}}, pos)
-
-    merge("rom_addr", a[:13], "rom_a", 13, (58, 68))
-    b.part("rom", 'Rom(addr_width: 13, data_width: 8, image: "program.hex")',
-           {"addr": "rom_a", "oe": "vcc", "data": "rom_q"}, (64, 68))
-    split("rom_split", "rom_q", bits("rom_q", 8), 8, (76, 68))
-    buffer("rom_out", bits("rom_q", 8), bus, "n_mem_out", "n_rom_sel", (82, 68))
-
-    merge("ram_addr", a[:15], "ram_a", 15, (58, 82))
-    merge("data_merge", bus, "data", 8, (58, 92))
-    b.part("ram", "Ram(addr_width: 15, data_width: 8)",
-           {"addr": "ram_a", "d": "data", "we": "ram_we", "clk": "clk", "oe": "vcc", "q": "ram_q"}, (64, 82))
-    split("ram_split", "ram_q", bits("ram_q", 8), 8, (76, 82))
+    ram = Part("ram", "Ram(addr_width: 15, data_width: 8)", RAM,
+               {"addr": "ram_a", "d": "data", "we": "ram_we", "clk": "clk", "oe": "vcc", "q": "ram_q"})
+    split = fan("ram_split", [1] * 8, {"in": "ram_q", **{f"out{i}": f"ram_q{i}" for i in range(8)}}, False)
     # The RAM's buffer is enabled while A15 is high: nram_sel is low.
-    buffer("ram_out", bits("ram_q", 8), bus, "n_mem_out", "nram_sel", (82, 82))
+    b.row([(fan("ram_addr", [15, 1], {"in": "addr", "out0": "ram_a"}, False), 0), (ram, 0), (split, 4),
+           (buffer("ram_out", bits("ram_q", 8), BUS, "n_mem_out", "nram_sel"), 2)], x, y + 28)
 
-    merge("screen_addr", a[:10], "scr_a", 10, (58, 96))
-    b.part("screen", 'Chip(name: "text_screen")',
-           {"addr": "scr_a", "clk": "clk", "d": "data", "we": "scr_we", "cs": "vcc"}, (64, 96))
+    screen = Part("screen", 'Chip(name: "text_screen")', SCREEN,
+                  {"addr": "scr_a", "clk": "clk", "d": "data", "we": "scr_we", "cs": "vcc"})
+    b.row([(fan("screen_addr", [10, 6], {"in": "addr", "out0": "scr_a"}, False), 0), (screen, 0)], x, y + 56)
 
-    b.part("keyboard", 'Chip(name: "keyboard", params: { "upper": "1" })',
-           {"data": "kbd_data", "strobe": "kbd_strobe", "ack": "kbd_ack"}, (64, 112))
-    b.net("kbd_data", 8)
-    split("kbd_split", "kbd_data", bits("kbd", 7) + ["kbd_bit7"], 8, (76, 112))
-    buffer("kbd_out", bits("kbd", 7) + ["kbd_strobe"], bus, "n_mem_out", "n_kbd_sel", (82, 112))
+    keyboard = Part("keyboard", 'Chip(name: "keyboard", params: { "upper": "1" })', KEYBOARD,
+                    {"data": "kbd_data", "strobe": "kbd_strobe", "ack": "kbd_ack"})
+    split = fan("kbd_split", [1] * 8, {"in": "kbd_data", **{f"out{i}": f"kbd{i}" for i in range(7)}}, False)
+    b.row([(keyboard, 0), (split, 2),
+           (buffer("kbd_out", bits("kbd", 7) + ["kbd_strobe"], BUS, "n_mem_out", "n_kbd_sel"), 0)], x, y + 76)
 
-    merge("addr_merge", a, "addr", 16, (26, 96))
+
+def build_circuit():
+    b = Board()
+    gap = 8
+    x, bottom = 0, 0
+    for title, build in [("Clock and reset", clock_section), ("Registers A and X", registers_section),
+                         ("ALU and flags", alu_section), ("Control: instruction, step and microcode", control_section)]:
+        right, low = b.section(title, lambda x, y: build(b, x, y), x, 0)
+        x, bottom = right + gap, max(bottom, low)
+    x, y = 0, bottom + gap
+    for title, build in [("Program counter", pc_section), ("Memory address and the address bus", address_section),
+                         ("Memory: ROM, RAM, screen and keyboard", memory_section)]:
+        right, _ = b.section(title, lambda x, y: build(b, x, y), x, y)
+        x = right + gap
+    b.check()
     return b
 
 
@@ -526,6 +711,9 @@ HEADER = """\
 // and microcode ROMs, with RAM, a program ROM, a 40 x 25 text screen and a
 // keyboard. Generated by build.py, which describes the design; the
 // program is program.s.
+//
+// Each section of the computer has a frame. Signals going from one
+// section to another are tunnels: the stubs labelled with their names.
 //
 // Run it at "1 s/s (real time)", click the screen and type.
 Circuit(
