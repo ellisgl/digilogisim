@@ -134,7 +134,8 @@ mod tests {
 
     /// The LFSR example plugin, built as a WASM module.
     fn lfsr_module() -> PathBuf {
-        let target = std::env::temp_dir().join("dls-gui-plugin-modules");
+        // Under the workspace's target folder, so `cargo clean` clears it.
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/tmp/plugin-modules");
         let status = std::process::Command::new(env!("CARGO"))
             .args([
                 "build",
