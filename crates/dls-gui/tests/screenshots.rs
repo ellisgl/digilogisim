@@ -46,6 +46,7 @@ fn screenshots() {
         "tunnel_bus.ron",
         "drawn_wires.ron",
         "sap1/computer.ron",
+        "tutorial/half_adder.ron",
     ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
