@@ -227,6 +227,35 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 * Inputs: `addr` (4), `d` (8), `clk` (1), `we` (1), `oe` (1)
 * Outputs: `q` (8)
 
+### 62256
+
+62256 static RAM: 32K by 8, a RAM with the bus interface.
+
+`Chip(name: "62256")`
+
+* Inputs: `a` (15), `ce_n` (1), `oe_n` (1), `we_n` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+
+### 28C256
+
+28C256 EEPROM: 32K by 8, a ROM with the bus interface and a write time.
+
+`Chip(name: "28C256")`
+
+* Inputs: `a` (15), `ce_n` (1), `oe_n` (1), `we_n` (1)
+* Both ways: `d` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `10ms` | how long writing a page takes (0: at once). |
+
 ## Selection
 
 ### Multiplexer

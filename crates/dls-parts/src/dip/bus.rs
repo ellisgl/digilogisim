@@ -24,6 +24,15 @@ pub static W65C02: DipDef = DipDef {
     eval: none,
 };
 
+/// The JEDEC 28-pin package of 32K by 8 memories.
+const MEMORY_32K: &str = "a14 a12 a7 a6 a5 a4 a3 a2 a1 a0 =d0 =d1 =d2 GND =d3 =d4 =d5 =d6 =d7 ce_n a10 oe_n a11 a9 a8 a13 we_n VCC";
+
+pub static SRAM62256: DipDef =
+    DipDef { name: "62256", description: "62256 static RAM", pinout: MEMORY_32K, delay_ns: 0, eval: none };
+
+pub static EEPROM28C256: DipDef =
+    DipDef { name: "28C256", description: "28C256 EEPROM", pinout: MEMORY_32K, delay_ns: 0, eval: none };
+
 pub static PIA: DipDef = DipDef {
     name: "6821",
     description: "6520 / 6821 PIA",

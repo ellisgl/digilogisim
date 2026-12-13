@@ -111,6 +111,8 @@ The names and groups below match the palette and the
   - Counter:
   - ROM:
   - RAM:
+  - 62256:
+  - 28C256:
 - Selection:
   - Multiplexer:
   - Decoder:

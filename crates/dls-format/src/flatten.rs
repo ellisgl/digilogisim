@@ -368,8 +368,8 @@ fn add(
                 add(flat, &child, &child_dir, &format!("{full}/"), &child_bindings, stack)?;
                 stack.pop();
             }
-            PartKind::Chip { name: chip, params } if entry.package => {
-                add_package(flat, full.clone(), entry, chip, params, pins).map_err(part_err)?
+            PartKind::Chip { name: chip, .. } if entry.package => {
+                add_package(flat, full.clone(), entry, dir, chip, pins).map_err(part_err)?
             }
             _ => flat.parts.push(Part {
                 name: full,
@@ -411,12 +411,12 @@ fn add_package(
     flat: &mut Flat,
     name: String,
     entry: &PartEntry,
+    dir: &Path,
     chip: &str,
-    params: &BTreeMap<String, String>,
     wired: Vec<(String, usize)>,
 ) -> Result<(), String> {
     let info = dls_parts::library::find(chip)?;
-    let component = info.build(params)?;
+    let component = entry.kind.instantiate_in(Some(dir))?;
     let specs = component.pins();
     let plain = Part {
         name: name.clone(),

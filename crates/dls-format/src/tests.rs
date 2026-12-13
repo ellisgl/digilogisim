@@ -243,6 +243,48 @@ fn packaged_chips_run_a_pin_per_bit() {
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
 
+/// A 28C256 takes its contents as a ROM does, as a block or drawn as its
+/// package; so does a 62256.
+#[test]
+fn memory_chips_read_their_contents() {
+    let read = |chip: &str, package: bool| -> u64 {
+        // Address 2 on a0..a14, the chip selected and its output enabled.
+        let mut nets = String::from(r#""lo": 1, "hi": 1, "d": 8, "addr": 15, "#);
+        let mut pins = String::new();
+        for i in 0..15 {
+            pins.push_str(&format!(r#""a{i}": "{}", "#, if i == 1 { "hi" } else { "lo" }));
+        }
+        if package {
+            for i in 0..8 {
+                nets.push_str(&format!(r#""d{i}": 1, "#));
+                pins.push_str(&format!(r#""d{i}": "d{i}", "#));
+            }
+        } else {
+            pins = r#""a": "addr", "d": "d", "#.into();
+        }
+        let text = format!(
+            r#"Circuit(format_version: 5, name: "m", nets: {{ {nets} }}, parts: {{
+                "lo": (kind: Constant(value: "0"), pins: {{ "out": "lo" }}),
+                "hi": (kind: Constant(value: "1"), pins: {{ "out": "hi" }}),
+                "addr": (kind: Constant(width: 15, value: "2"), pins: {{ "out": "addr" }}),
+                "mem": (kind: Chip(name: "{chip}", params: {{ "contents": "ea 4c 5a" }}), package: {package},
+                    pins: {{ {pins}"ce_n": "lo", "oe_n": "lo" }}),
+            }})"#
+        );
+        let mut sim = Simulator::new(CircuitFile::from_ron(&text).unwrap().build().unwrap());
+        sim.run_until(US, &mut NullObserver).unwrap();
+        if package {
+            (0..8).map(|i| sim.value(sim.net(&format!("d{i}")).unwrap()).to_u64().unwrap() << i).sum()
+        } else {
+            sim.value(sim.net("d").unwrap()).to_u64().unwrap()
+        }
+    };
+    for chip in ["28C256", "62256"] {
+        assert_eq!(read(chip, false), 0x5a, "{chip}");
+        assert_eq!(read(chip, true), 0x5a, "{chip} as its package");
+    }
+}
+
 #[test]
 fn a_netlist_lists_parts_with_their_kinds_and_wired_nets() {
     let file = CircuitFile::from_ron(&example("acia_echo.ron")).unwrap();

@@ -58,8 +58,20 @@ impl ChipInfo {
     }
 
     /// Creates the part. Unknown parameter names are errors; parameters
-    /// left out take their defaults.
+    /// left out take their defaults. A memory chip starts empty: see
+    /// [`ChipInfo::build_with_image`].
     pub fn build(&self, params: &BTreeMap<String, String>) -> Result<Box<dyn Component>, String> {
+        self.build_with_image(params, &|_| Ok(Vec::new()))
+    }
+
+    /// [`ChipInfo::build`], for a chip that takes a memory image: `image`
+    /// gives the words its `contents` or `image` parameter holds, at the
+    /// word width it is asked for.
+    pub fn build_with_image(
+        &self,
+        params: &BTreeMap<String, String>,
+        image: &ImageLoader<'_>,
+    ) -> Result<Box<dyn Component>, String> {
         for name in params.keys() {
             if !self.params.iter().any(|p| p.name == name) {
                 let known: Vec<&str> = self.params.iter().map(|p| p.name).collect();
@@ -70,14 +82,19 @@ impl ChipInfo {
                 });
             }
         }
-        (self.build)(&ChipParams { info: self, values: params })
+        (self.build)(&ChipParams { info: self, values: params, image })
     }
 }
+
+/// Reads a memory chip's image: the words of the given width that its
+/// `contents` or `image` parameter holds.
+pub type ImageLoader<'a> = dyn Fn(u32) -> Result<Vec<u64>, String> + 'a;
 
 /// Parameter values given to a chip's constructor.
 pub struct ChipParams<'a> {
     info: &'a ChipInfo,
     values: &'a BTreeMap<String, String>,
+    image: &'a ImageLoader<'a>,
 }
 
 impl ChipParams<'_> {
@@ -115,6 +132,12 @@ impl ChipParams<'_> {
     /// A frequency, as the period it gives.
     pub fn frequency(&self, name: &str) -> Result<Time, String> {
         parse_frequency(self.get(name)).map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// For a memory chip: the words of `width` bits that its `contents`
+    /// or `image` parameter gives, or none.
+    pub fn image(&self, width: u32) -> Result<Vec<u64>, String> {
+        (self.image)(width)
     }
 }
 
@@ -556,6 +579,25 @@ static CHIPS: &[ChipInfo] = &[
         build: |p| Ok(Box::new(crate::io::Acia6551::new(p.frequency("xtal")?, true))),
     },
     ChipInfo {
+        name: "62256",
+        category: "Memory",
+        description: "62256 static RAM: 32K by 8, a RAM with the bus interface",
+        params: MEMORY_PARAMS,
+        dip: Some(&dip::bus::SRAM62256),
+        build: |p| Ok(Box::new(crate::BusRam::new(15, 8, &p.image(8)?)?.with_access(70 * dls_core::NS))),
+    },
+    ChipInfo {
+        name: "28C256",
+        category: "Memory",
+        description: "28C256 EEPROM: 32K by 8, a ROM with the bus interface and a write time",
+        params: EEPROM_PARAMS,
+        dip: Some(&dip::bus::EEPROM28C256),
+        build: |p| {
+            let rom = crate::BusRom::new(15, 8, &p.image(8)?, Some(p.time("write_time")?))?;
+            Ok(Box::new(rom.with_access(150 * dls_core::NS)))
+        },
+    },
+    ChipInfo {
         name: "midi_out",
         category: "Sound",
         description: "MIDI instrument: plays what the circuit sends on its MIDI out (31250 baud) with a simple synthesizer",
@@ -913,6 +955,28 @@ fn monitor(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     }
     Ok(Box::new(crate::io::Monitor::new(c)?))
 }
+
+const CONTENTS: ParamInfo =
+    ParamInfo { name: "contents", default: "", description: "hex bytes: 1e 2f 3*0", choices: &[] };
+const IMAGE: ParamInfo = ParamInfo {
+    name: "image",
+    default: "",
+    description: "image file, relative to the circuit (.bin for raw bytes)",
+    choices: &[],
+};
+
+const MEMORY_PARAMS: &[ParamInfo] = &[CONTENTS, IMAGE];
+
+const EEPROM_PARAMS: &[ParamInfo] = &[
+    CONTENTS,
+    IMAGE,
+    ParamInfo {
+        name: "write_time",
+        default: "10ms",
+        description: "how long writing a page takes (0: at once)",
+        choices: &[],
+    },
+];
 
 const TTL_PARAMS: &[ParamInfo] = &[ParamInfo {
     name: "family",

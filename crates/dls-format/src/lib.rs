@@ -1368,7 +1368,13 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             return Err("a subcircuit is not a single part; build the circuit that uses it".into());
         }
         PartKind::Tunnel { .. } => return Err("a tunnel is a connection, not a part".into()),
-        PartKind::Chip { ref name, ref params } => parts::library::find(name)?.build(params)?,
+        PartKind::Chip { ref name, ref params } => {
+            let given =
+                |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
+            let (contents, image) = (given("contents"), given("image"));
+            let load = |width| memory_image(width, &contents, &image, dir);
+            parts::library::find(name)?.build_with_image(params, &load)?
+        }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
         PartKind::JkFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::Jk, initial)?,
