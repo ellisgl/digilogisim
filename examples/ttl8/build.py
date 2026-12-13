@@ -423,6 +423,8 @@ class Board:
         self.boxes = []
         self.drawings = []
         self.where = {}
+        # Wires drawn by hand: the pin a wire ends at, and its corners.
+        self.wires = {}
 
     def net(self, name, width=None):
         self.nets.setdefault(name, width or WIDTHS.get(name, 1))
@@ -520,6 +522,10 @@ class Board:
         for name, kind, pins, pos, extra in self.parts:
             pin_text = ", ".join(f'"{p}": "{n}"' for p, n in pins.items())
             out.append(f'        "{name}": (kind: {kind}, pins: {{ {pin_text} }}, pos: {pos}{extra}),')
+        out.append("    },")
+        out.append("    wires: {")
+        for pin, via in self.wires.items():
+            out.append(f'        "{pin}": (via: [{", ".join(f"({x}, {y})" for x, y in via)}]),')
         out.append("    },")
         out.append("    drawings: [")
         out.extend(f"        {d}," for d in self.drawings)
@@ -641,6 +647,10 @@ def address_section(b, x, y):
     merge = fan("addr_merge", [4] * 4, {**{f"in{k}": f"addr_nibble{k}" for k in range(4)}, "out": "addr"}, True,
                 named={"out"})
     b.row([(merge, 0)], right + 6, y + 40)
+    # The lowest four lines, drawn beside the merge rather than over the
+    # other groups' wires.
+    (nx, ny), (mx, my) = b.where["addr_nibble0_merge"], b.where["addr_merge"]
+    b.wires["addr_merge.in0"] = [(mx - 1, ny + 1), (mx - 1, my + 3)]
 
 
 def memory_section(b, x, y):
