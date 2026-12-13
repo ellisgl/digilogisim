@@ -81,6 +81,9 @@ pub(super) struct PropsState {
     /// What each pin is to be connected to, being typed: `part.pin` or a
     /// net's name.
     connect: BTreeMap<String, String>,
+    /// The drawing being edited, (panel, index, revision after the last
+    /// change): changes in a row are one undo step.
+    pub(super) drawing_edit: Option<(bool, usize, u64)>,
 }
 
 /// Human-readable part type.
@@ -329,10 +332,17 @@ impl EditorApp {
         let name = match self.edit.selection.len() {
             1 => self.edit.selection.iter().next().cloned().unwrap(),
             0 => {
-                match self.edit.selected_wire.clone() {
-                    Some(sink) => self.wire_properties(ui, &sink),
-                    None => {
+                match (self.edit.selected_wire.clone(), self.edit.drawings.len()) {
+                    (Some(sink), _) => self.wire_properties(ui, &sink),
+                    (None, 1) => {
+                        let i = *self.edit.drawings.first().unwrap();
+                        self.drawing_properties(ui, i);
+                    }
+                    (None, 0) => {
                         ui.weak("Select a part to edit it.");
+                    }
+                    (None, n) => {
+                        ui.weak(format!("{n} drawings selected."));
                     }
                 }
                 return;
@@ -374,7 +384,13 @@ impl EditorApp {
                     .unwrap_or_default(),
                 _ => BTreeMap::new(),
             };
-            self.props = PropsState { loaded: Some(key), text, params, connect: BTreeMap::new() };
+            self.props = PropsState {
+                loaded: Some(key),
+                text,
+                params,
+                connect: BTreeMap::new(),
+                ..Default::default()
+            };
         }
 
         ui.label(format!("Type: {}", type_label(&entry.kind)));

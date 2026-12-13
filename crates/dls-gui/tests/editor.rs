@@ -1304,3 +1304,60 @@ fn a_bus_splitter_joins_fields_into_a_bus() {
     h.run();
     assert!(matches!(h.state().document().part(&name).unwrap().kind, dls_format::PartKind::Merge { .. }));
 }
+
+#[test]
+fn text_is_placed_typed_moved_and_undone() {
+    use eframe::egui::accesskit::Role;
+    let mut h = harness();
+    place(&mut h, "Text", 5, 5);
+    let drawings = |h: &Harness<'_, EditorApp>| h.state().document().drawings(false).to_vec();
+    assert_eq!(drawings(&h).len(), 1);
+    assert_eq!(drawings(&h)[0].pos, (5, 5), "its top-left where it was clicked");
+    assert!(h.state().document().file().panel.is_none());
+
+    h.get_by_role(Role::MultilineTextInput).focus();
+    h.run();
+    for _ in 0.."Text".len() {
+        h.key_press(Key::Backspace);
+    }
+    h.event(Event::Text("ALU".into()));
+    h.run();
+    let text = |h: &Harness<'_, EditorApp>| match &drawings(h)[0].shape {
+        dls_format::Shape::Text { text, .. } => text.clone(),
+        other => panic!("not text: {other:?}"),
+    };
+    assert_eq!(text(&h), "ALU");
+
+    let on_it = screen(&h, 6, 5);
+    click(&mut h, on_it);
+    h.key_press(Key::ArrowRight);
+    h.run();
+    assert_eq!(drawings(&h)[0].pos, (6, 5));
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(drawings(&h)[0].pos, (5, 5));
+    assert_eq!(text(&h), "ALU");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(text(&h), "Text", "the typing is one step");
+    h.key_press(Key::Delete);
+    h.run();
+    assert!(drawings(&h).is_empty());
+}
+
+#[test]
+fn the_front_panel_gets_drawings_of_its_own() {
+    let mut h = harness();
+    h.key_press(Key::P);
+    h.run();
+    assert!(h.state().showing_panel());
+    assert!(h.query_by_label("AND").is_none(), "parts come from the schematic");
+    place(&mut h, "Rectangle", 4, 4);
+    let doc = h.state().document();
+    assert_eq!(doc.drawings(true).len(), 1);
+    assert!(doc.drawings(false).is_empty());
+    let r = screen(&h, 4, 6);
+    let to = screen(&h, 10, 6);
+    drag(&mut h, r, to);
+    assert_eq!(h.state().document().drawings(true)[0].pos, (10, 4), "dragged by its side");
+}

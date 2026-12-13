@@ -106,6 +106,17 @@ impl EditorApp {
         if let Some(sink) = &self.edit.selected_wire {
             return self.wire_words(sink);
         }
+        if self.edit.selection.is_empty() && !self.edit.drawings.is_empty() {
+            let drawings = self.view_drawings();
+            let what: Vec<String> = self
+                .edit
+                .drawings
+                .iter()
+                .filter_map(|&i| drawings.get(i))
+                .map(super::drawings::words)
+                .collect();
+            return format!("Selected {}.", what.join(", "));
+        }
         match self.edit.selection.len() {
             0 => {
                 let f = self.doc.file();

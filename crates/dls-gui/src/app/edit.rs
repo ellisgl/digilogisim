@@ -305,6 +305,10 @@ pub(super) struct EditState {
     pub palette_filter: String,
     /// Where the pointer was last seen on the canvas, in grid units.
     pub pointer_grid: Option<GridPos>,
+    /// Selected drawings of the view showing, by index.
+    pub drawings: BTreeSet<usize>,
+    /// A drawing being placed (follows the pointer until clicked).
+    pub placing_drawing: Option<dls_format::Shape>,
 }
 
 /// What lies under a canvas point.
@@ -316,17 +320,24 @@ pub(super) enum Hit {
     /// A corner of the selected wire: its index among the wire's inner
     /// points.
     Corner(PinRef, usize),
+    /// A drawing of the view showing, by index.
+    Drawing(usize),
     Nothing,
 }
 
 impl EditorApp {
-    /// The thing under a screen point: pins first, then parts, then wires.
+    /// The thing under a screen point: pins first, then parts, then
+    /// wires, then drawings.
     pub(super) fn hit_test(&mut self, canvas: Rect, at: Pos2) -> Hit {
-        // A front panel shows parts only: no pins or wires to pick.
-        if self.panel {
-            return crate::panel::part_at(&self.doc, &self.view, canvas, at).map_or(Hit::Nothing, Hit::Part);
-        }
         let (x, y) = self.view.to_grid(canvas, at);
+        let drawing_radius = (5.0 / self.view.scale).max(0.3);
+        // A front panel shows parts and drawings: no pins or wires to pick.
+        if self.panel {
+            return match crate::panel::part_at(&self.doc, &self.view, canvas, at) {
+                Some(name) => Hit::Part(name),
+                None => self.drawing_at(x, y, drawing_radius).map_or(Hit::Nothing, Hit::Drawing),
+            };
+        }
         let handle_radius = (6.0 / self.view.scale).max(0.4);
         if let Some(sink) = self.edit.selected_wire.clone()
             && let Some(points) = self.wire_points(&sink)
@@ -370,7 +381,7 @@ impl EditorApp {
                 }
             }
         }
-        Hit::Nothing
+        self.drawing_at(x, y, drawing_radius).map_or(Hit::Nothing, Hit::Drawing)
     }
 
     /// The points of the wire ending at `sink`, as drawn: from the net's
@@ -444,23 +455,33 @@ impl EditorApp {
                 || item.label.to_lowercase().contains(&filter)
                 || item.help.to_lowercase().contains(&filter)
         };
-        if search.lost_focus()
-            && ui.input(|i| i.key_pressed(Key::Enter))
-            && let Some(item) = palette().iter().flat_map(|(_, items)| items.iter()).find(|i| matches(i))
-        {
-            self.start_placing(item);
+        // The front panel's parts come from the schematic: only drawings
+        // are placed on it.
+        let parts = !self.panel;
+        if search.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+            let item = palette().iter().flat_map(|(_, items)| items.iter()).find(|i| parts && matches(i));
+            let shape = super::drawings::shapes()
+                .into_iter()
+                .map(|(s, _)| s)
+                .find(|s| filter.is_empty() || s.name().to_lowercase().contains(&filter));
+            if let Some(item) = item {
+                self.start_placing(item);
+            } else if let Some(shape) = shape {
+                self.start_placing_drawing(shape);
+            }
             self.edit.palette_filter.clear();
             return;
         }
-        if ui
-            .button("Use a circuit file...")
-            .on_hover_text("Place another circuit as a part (its ports become pins)")
-            .clicked()
+        if parts
+            && ui
+                .button("Use a circuit file...")
+                .on_hover_text("Place another circuit as a part (its ports become pins)")
+                .clicked()
         {
             self.pick_subcircuit();
         }
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (group, items) in palette() {
+            for (group, items) in palette().iter().filter(|_| parts) {
                 if !items.iter().any(matches) {
                     continue;
                 }
@@ -488,6 +509,7 @@ impl EditorApp {
                     }
                 });
             }
+            self.drawings_palette(ui, &filter);
         });
     }
 
@@ -524,6 +546,7 @@ impl EditorApp {
     }
 
     fn start_placing(&mut self, item: &PaletteEntry) {
+        self.edit.placing_drawing = None;
         self.edit.placing = Some(item.kind.clone());
         self.set_status(format!(
             "Placing {}: click on the canvas (Enter places at the pointer or center, Esc cancels)",
@@ -568,6 +591,14 @@ impl EditorApp {
             }
             return;
         }
+        if self.edit.placing_drawing.is_some() {
+            if response.clicked()
+                && let Some(p) = pointer
+            {
+                self.place_drawing_at(self.view.snap(canvas, p), shift);
+            }
+            return;
+        }
 
         if response.drag_started_by(egui::PointerButton::Primary)
             && let Some(start) = response.interact_pointer_pos()
@@ -580,8 +611,21 @@ impl EditorApp {
                     if !self.edit.selection.contains(&name) {
                         if !toggle {
                             self.edit.selection.clear();
+                            self.edit.drawings.clear();
                         }
                         self.edit.selection.insert(name);
+                    }
+                    self.edit.selected_wire = None;
+                    self.doc.checkpoint();
+                    Drag::Move { last: self.view.snap(canvas, press) }
+                }
+                Hit::Drawing(i) => {
+                    if !self.edit.drawings.contains(&i) {
+                        if !toggle {
+                            self.edit.selection.clear();
+                            self.edit.drawings.clear();
+                        }
+                        self.edit.drawings.insert(i);
                     }
                     self.edit.selected_wire = None;
                     self.doc.checkpoint();
@@ -604,6 +648,7 @@ impl EditorApp {
                 Hit::Nothing => {
                     if !toggle {
                         self.edit.selection.clear();
+                        self.edit.drawings.clear();
                     }
                     Drag::Box { start: press }
                 }
@@ -660,6 +705,14 @@ impl EditorApp {
                                 self.edit.selection.insert(name);
                             }
                         }
+                        let inside: Vec<usize> = (self.view_drawings().iter().enumerate())
+                            .filter(|(_, d)| {
+                                let ((a, b), (c, e)) = d.bounds();
+                                a >= x0 && b >= y0 && c <= x1 && e <= y1
+                            })
+                            .map(|(i, _)| i)
+                            .collect();
+                        self.edit.drawings.extend(inside);
                     }
                 }
                 Drag::Bend { sink, .. } => self.set_status(format!("Drew the wire to {sink} by hand")),
@@ -688,15 +741,29 @@ impl EditorApp {
                         }
                     } else {
                         self.edit.selection = BTreeSet::from([name]);
+                        self.edit.drawings.clear();
+                    }
+                }
+                Hit::Drawing(i) => {
+                    self.edit.selected_wire = None;
+                    if toggle {
+                        if !self.edit.drawings.remove(&i) {
+                            self.edit.drawings.insert(i);
+                        }
+                    } else {
+                        self.edit.selection.clear();
+                        self.edit.drawings = BTreeSet::from([i]);
                     }
                 }
                 Hit::Wire(sink) | Hit::Corner(sink, _) => {
                     self.edit.selection.clear();
+                    self.edit.drawings.clear();
                     self.edit.selected_wire = Some(sink);
                 }
                 Hit::Pin(..) | Hit::Nothing => {
                     if !toggle {
                         self.edit.selection.clear();
+                        self.edit.drawings.clear();
                     }
                     self.edit.selected_wire = None;
                 }
@@ -749,6 +816,7 @@ impl EditorApp {
                 painter.rect_stroke(r, 3.0, Stroke::new(1.0, palette.selection), egui::StrokeKind::Middle);
             }
         }
+        self.drawing_overlays(painter, canvas);
     }
 
     /// Canvas keyboard commands. Skipped while a text field has focus.
@@ -780,16 +848,21 @@ impl EditorApp {
             self.toggle_panel();
         }
         if esc {
-            if self.edit.placing.take().is_some() {
+            if self.edit.placing.take().is_some() || self.edit.placing_drawing.take().is_some() {
                 self.set_status("Placement cancelled");
             } else {
                 self.edit.selection.clear();
+                self.edit.drawings.clear();
                 self.edit.selected_wire = None;
             }
         }
-        if enter && self.edit.placing.is_some() {
+        if enter && (self.edit.placing.is_some() || self.edit.placing_drawing.is_some()) {
             let at = self.edit.pointer_grid.unwrap_or_else(|| view_center(&self.view, canvas));
-            self.place_at(at, false);
+            if self.edit.placing.is_some() {
+                self.place_at(at, false);
+            } else {
+                self.place_drawing_at(at, false);
+            }
         }
         if delete {
             self.delete_selection();
@@ -806,7 +879,8 @@ impl EditorApp {
         if next || prev {
             self.cycle_selection(next);
         }
-        if arrows != GridPos::default() && !self.edit.selection.is_empty() && self.can_edit() {
+        let selected = !self.edit.selection.is_empty() || !self.edit.drawings.is_empty();
+        if arrows != GridPos::default() && selected && self.can_edit() {
             let step = if big { 5 } else { 1 };
             self.doc.checkpoint();
             let selection = self.edit.selection.clone();
@@ -814,13 +888,15 @@ impl EditorApp {
         }
     }
 
-    /// Moves parts on whichever of the schematic and the panel shows.
+    /// Moves parts, and the selected drawings, on whichever of the
+    /// schematic and the panel shows.
     fn move_selection_by(&mut self, names: &BTreeSet<String>, delta: GridPos) {
         if self.panel {
             self.doc.move_panel_parts_by(names, delta);
         } else {
             self.doc.move_parts_by(names, delta);
         }
+        self.doc.move_drawings_by(self.panel, &self.edit.drawings, delta);
     }
 
     /// Selects the next / previous part by name (keyboard navigation).
@@ -840,13 +916,24 @@ impl EditorApp {
         let name = names[next].clone();
         self.set_status(format!("Selected {}", self.part_summary(&name)));
         self.edit.selection = BTreeSet::from([name]);
+        self.edit.drawings.clear();
         self.edit.selected_wire = None;
     }
 
     pub(super) fn delete_selection(&mut self) {
-        let nothing = self.edit.selection.is_empty() && self.edit.selected_wire.is_none();
+        let nothing = self.edit.selection.is_empty()
+            && self.edit.selected_wire.is_none()
+            && self.edit.drawings.is_empty();
         if nothing || !self.can_edit() {
             return;
+        }
+        if !self.edit.drawings.is_empty() {
+            let drawings = std::mem::take(&mut self.edit.drawings);
+            self.doc.delete_drawings(self.panel, &drawings);
+            if self.edit.selection.is_empty() {
+                self.set_status(format!("Deleted {} drawing(s)", drawings.len()));
+                return;
+            }
         }
         if let Some(sink) = self.edit.selected_wire.take() {
             self.doc.disconnect(&sink);
@@ -900,6 +987,7 @@ impl EditorApp {
         if self.doc.can_undo() && self.can_edit() && self.doc.undo() {
             self.edit.selection.retain(|n| self.doc.part(n).is_some());
             self.edit.selected_wire = None;
+            self.keep_drawing_selection();
             self.set_status("Undone");
         }
     }
@@ -908,26 +996,31 @@ impl EditorApp {
         if self.doc.can_redo() && self.can_edit() && self.doc.redo() {
             self.edit.selection.retain(|n| self.doc.part(n).is_some());
             self.edit.selected_wire = None;
+            self.keep_drawing_selection();
             self.set_status("Redone");
         }
     }
 
     pub(super) fn copy(&mut self, ctx: &egui::Context) -> bool {
-        if self.edit.selection.is_empty() {
+        if self.edit.selection.is_empty() && self.edit.drawings.is_empty() {
             return false;
         }
-        let frag = self.doc.copy(&self.edit.selection);
+        let mut frag = self.doc.copy(&self.edit.selection);
+        let drawings = self.view_drawings();
+        frag.drawings = self.edit.drawings.iter().filter_map(|&i| drawings.get(i).cloned()).collect();
         // Also offer the parts as RON text to other applications.
         ctx.copy_text(frag.to_ron());
-        self.set_status(format!("Copied {} part(s)", frag.parts.len()));
+        self.set_status(format!("Copied {}", count(frag.parts.len(), frag.drawings.len())));
         self.edit.clipboard = Some(frag);
         true
     }
 
     pub(super) fn cut(&mut self, ctx: &egui::Context) {
-        if !self.edit.selection.is_empty() && self.can_edit() && self.copy(ctx) {
+        if self.can_edit() && self.copy(ctx) {
             let selection = std::mem::take(&mut self.edit.selection);
             self.doc.delete_parts(&selection);
+            let drawings = std::mem::take(&mut self.edit.drawings);
+            self.doc.delete_drawings(self.panel, &drawings);
         }
     }
 
@@ -936,14 +1029,16 @@ impl EditorApp {
         if !self.can_edit() {
             return;
         }
-        let added = self.doc.paste(&frag, GridPos::new(2, 2));
-        self.set_status(format!("Pasted {} part(s)", added.len()));
+        let (added, drawn) = self.doc.paste_into(&frag, GridPos::new(2, 2), self.panel);
+        self.set_status(format!("Pasted {}", count(added.len(), drawn.len())));
         self.edit.selection = added;
+        self.edit.drawings = drawn;
         self.edit.selected_wire = None;
     }
 
     pub(super) fn select_all(&mut self) {
         self.edit.selection = self.doc.file().parts.keys().cloned().collect();
+        self.edit.drawings = (0..self.view_drawings().len()).collect();
     }
 
     /// Clipboard and undo shortcuts. Copy / cut / paste arrive as events.
@@ -991,7 +1086,7 @@ impl EditorApp {
     /// The Edit menu.
     pub(super) fn edit_menu(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        let has_selection = !self.edit.selection.is_empty();
+        let has_selection = !self.edit.selection.is_empty() || !self.edit.drawings.is_empty();
         // A running circuit cannot be edited.
         let editable = !self.session.running;
         if !editable {
@@ -1046,8 +1141,8 @@ impl EditorApp {
             self.delete_selection();
         }
         ui.separator();
-        if ui.add_enabled(editable && has_selection, egui::Button::new("Rotate").shortcut_text("R")).clicked()
-        {
+        let has_parts = !self.edit.selection.is_empty();
+        if ui.add_enabled(editable && has_parts, egui::Button::new("Rotate").shortcut_text("R")).clicked() {
             self.rotate_selection();
         }
         let mirrorable = self
@@ -1065,6 +1160,15 @@ impl EditorApp {
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();
         }
+    }
+}
+
+/// "2 part(s)", "1 drawing(s)", or both.
+fn count(parts: usize, drawings: usize) -> String {
+    match (parts, drawings) {
+        (p, 0) => format!("{p} part(s)"),
+        (0, d) => format!("{d} drawing(s)"),
+        (p, d) => format!("{p} part(s) and {d} drawing(s)"),
     }
 }
 

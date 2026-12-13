@@ -60,6 +60,28 @@ fn screenshots() {
         h.run();
         h.state_mut().fit_on_next_frame();
     });
+    // The front panel's title picked, with its properties.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("front_panel.ron"));
+    shoot("front_panel_title_selected", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+        h.run();
+        let at = h.state().screen_pos(dls_gui::symbol::GridPos::new(6, 1));
+        h.event(eframe::egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(eframe::egui::Event::PointerButton {
+                pos: at,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run();
+    });
     // Heaviest lines and labels.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("half_adder.ron"));

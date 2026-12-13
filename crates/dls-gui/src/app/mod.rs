@@ -5,6 +5,7 @@ mod breakpoints;
 mod browser_files;
 mod controls;
 mod describe;
+mod drawings;
 mod edit;
 mod midi;
 mod picture;
@@ -263,6 +264,8 @@ impl EditorApp {
     pub fn toggle_panel(&mut self) {
         self.panel = !self.panel;
         self.edit.placing = None;
+        self.edit.placing_drawing = None;
+        self.edit.drawings.clear();
         self.edit.selected_wire = None;
         self.edit.drag = Default::default();
         match self.other_view.replace(self.view) {
@@ -794,13 +797,11 @@ impl EditorApp {
                 .default_size(180.0)
                 .show(ui, |ui| self.waves_panel(ui));
         }
-        if !self.panel {
-            egui::Panel::left("palette").resizable(true).default_size(130.0).show(ui, |ui| {
-                // A running circuit cannot be edited.
-                let editable = !self.session.running;
-                ui.add_enabled_ui(editable, |ui| self.palette_panel(ui));
-            });
-        }
+        egui::Panel::left("palette").resizable(true).default_size(130.0).show(ui, |ui| {
+            // A running circuit cannot be edited.
+            let editable = !self.session.running;
+            ui.add_enabled_ui(editable, |ui| self.palette_panel(ui));
+        });
         egui::Panel::right("properties")
             .resizable(true)
             .default_size(220.0)
