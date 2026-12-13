@@ -11,6 +11,7 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 3. [Subcircuits](3-subcircuits.md): a circuit with ports used as a part, twice, in a full adder.
 4. [A front panel](4-front-panel.md): a reset button, a panel with a plate and a title, and the circuit compiled into a program of its own.
 5. [Circuit files and the command line](5-command-line.md): a circuit written by hand, checked, tested and run with `dls`.
+6. [A chip written in Rust](6-plugins.md): a plugin, built as a WASM module and loaded into `dls` and the editor.
 
 ## Reference
 

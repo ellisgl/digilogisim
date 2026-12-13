@@ -146,6 +146,6 @@ Other options:
 * `--vcd majority.vcd` writes the run as a waveform file, for a viewer such as [GTKWave](https://gtkwave.sourceforge.net/).
 * Values for `--set` can be decimal, binary (`0b1010`) or hex (`0xff`), or `X` and `Z`.
 
-`dls run --help` lists every option. `dls compile`, from [tutorial 4](4-front-panel.md), is also part of `dls`.
+`dls run --help` lists every option. `dls compile`, from [tutorial 4](4-front-panel.md), and the `--plugin` option, from [tutorial 6](6-plugins.md), are also part of `dls`.
 
 The finished file is [`examples/tutorial/majority.ron`](../../examples/tutorial/majority.ron). Open it in the editor to see the layout the editor gives it.
