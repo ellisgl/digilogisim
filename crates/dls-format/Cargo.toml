@@ -12,6 +12,10 @@ serde.workspace = true
 ron.workspace = true
 thiserror.workspace = true
 
+[dev-dependencies]
+# For the benchmarks: the example machines with their gates compiled.
+dls-compile.workspace = true
+
 [[bench]]
 name = "circuits"
 harness = false

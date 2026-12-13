@@ -1242,6 +1242,7 @@ dependencies = [
 name = "dls-format"
 version = "0.5.0"
 dependencies = [
+ "dls-compile",
  "dls-core",
  "dls-parts",
  "ron",
