@@ -135,6 +135,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",
         Merge { .. } => "Bus splitter",
+        Tap { .. } => "Bus tap",
         Led => "LED",
         Probe { .. } => "Probe",
     }

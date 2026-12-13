@@ -850,3 +850,65 @@ fn a_part_kind_is_written_on_one_line() {
     assert_eq!(chip.to_ron(), r#"Chip(name: "555", params: {"mode": "astable"})"#);
     assert_eq!(PartKind::Split { fields: vec![4, 4] }.to_ron(), "Split(fields: [4, 4])");
 }
+
+/// A bus tap becomes a split where its bus is driven, a merge where its
+/// fields are, and goes both ways where both are; the circuit file and
+/// the circuit built from it agree on which.
+#[test]
+fn bus_taps_go_the_way_their_nets_are_driven() {
+    let text = r#"Circuit(
+        format_version: 4,
+        name: "taps",
+        nets: { "bus": 8, "lo": 4, "hi": 4, "l2": 4, "h2": 4, "bus2": 8, "x": 8, "y": 8, "ylo": 4, "yhi": 4,
+                "both": 8, "blo": 4, "bhi": 4, "bval": 8, "ben": 1 },
+        parts: {
+            "src": (kind: Input(width: 8, initial: "0xa5"), pins: { "out": "bus" }),
+            "split": (kind: Tap(fields: [4, 4]), pins: { "bus": "bus", "f0": "lo", "f1": "hi" }),
+            "l_in": (kind: Input(width: 4, initial: "0x3"), pins: { "out": "l2" }),
+            "h_in": (kind: Input(width: 4, initial: "0xc"), pins: { "out": "h2" }),
+            "join": (kind: Tap(fields: [4, 4]), pins: { "bus": "bus2", "f0": "l2", "f1": "h2" }),
+            "x_in": (kind: Input(width: 8, initial: "0x5a"), pins: { "out": "x" }),
+            "to": (kind: Tunnel(label: "data", width: 8), pins: { "p": "x" }),
+            "from": (kind: Tunnel(label: "data", width: 8), pins: { "p": "y" }),
+            "far": (kind: Tap(fields: [4, 4]), pins: { "bus": "y", "f0": "ylo", "f1": "yhi" }),
+            "b_val": (kind: Input(width: 8, initial: "0x9c"), pins: { "out": "bval" }),
+            "b_en": (kind: Input(), pins: { "out": "ben" }),
+            "b_bus": (kind: TriState(width: 8), pins: { "in": "bval", "en": "ben", "out": "both" }),
+            "b_lo": (kind: Input(width: 4), pins: { "out": "blo" }),
+            "two_way": (kind: Tap(fields: [4, 4]), pins: { "bus": "both", "f0": "blo", "f1": "bhi" }),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let flows = file.tap_flows();
+    let expect = [
+        ("far", TapFlow::Split),
+        ("join", TapFlow::Merge),
+        ("split", TapFlow::Split),
+        ("two_way", TapFlow::Both),
+    ];
+    assert_eq!(flows.into_iter().collect::<Vec<_>>(), expect.map(|(n, f)| (n.to_string(), f)));
+    let netlist = file.netlist().unwrap();
+    let kind = |name: &str| netlist.parts.iter().find(|p| p.name == name).unwrap().kind.clone();
+    assert_eq!(kind("split"), Some(PartKind::Split { fields: vec![4, 4] }));
+    assert_eq!(kind("join"), Some(PartKind::Merge { fields: vec![4, 4] }));
+    assert_eq!(kind("far"), Some(PartKind::Split { fields: vec![4, 4] }));
+    assert_eq!(kind("two_way"), None, "a part passing signals both ways");
+
+    let mut sim = Simulator::new(file.build().unwrap());
+    let value = |sim: &Simulator, net: &str| sim.value(sim.net(net).unwrap()).to_string();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!((value(&sim, "lo"), value(&sim, "hi")), ("0b0101".into(), "0b1010".into()));
+    assert_eq!(value(&sim, "bus2"), "0b11000011");
+    assert_eq!((value(&sim, "ylo"), value(&sim, "yhi")), ("0b1010".into(), "0b0101".into()));
+    // Both ways: a field drives its bits of the bus, then the bus drives
+    // the fields.
+    let (b_en, b_lo) = (sim.part("b_en").unwrap(), sim.part("b_lo").unwrap());
+    sim.set_input(b_lo, dls_core::Value::from_u64(4, 0x6)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(value(&sim, "both"), "0bZZZZ0110");
+    sim.set_input(b_lo, dls_core::Value::z(4)).unwrap();
+    sim.set_input(b_en, dls_core::Value::from_u64(1, 1)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!((value(&sim, "blo"), value(&sim, "bhi")), ("0b1100".into(), "0b1001".into()));
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}

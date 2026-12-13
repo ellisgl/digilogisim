@@ -76,6 +76,7 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Alu { .. } => "alu",
         PartKind::Split { .. } => "split",
         PartKind::Merge { .. } => "merge",
+        PartKind::Tap { .. } => "tap",
         PartKind::DFlipFlop { .. } => "dff",
         PartKind::TFlipFlop { .. } => "tff",
         PartKind::JkFlipFlop { .. } => "jkff",

@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use dls_core::{Circuit, Component, Delay, DelayMode, NetId, PinDir};
 
+use crate::taps::{self, TapFlow};
 use crate::{CircuitFile, DelayModeDef, Form, LoadError, PartEntry, PartKind, PortDir, parse_delay};
 
 /// Subcircuits nested deeper than this are reported as an error.
@@ -136,13 +137,19 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
     for (label, net) in &flat.labels {
         nets[index[roots[*net]]].labels.push(label.clone());
     }
-    let mut parts = Vec::with_capacity(flat.parts.len());
-    for part in std::mem::take(&mut flat.parts) {
+    let mut built = Vec::with_capacity(flat.parts.len());
+    for mut part in std::mem::take(&mut flat.parts) {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
-        let component = match part.built {
+        let component = match part.built.take() {
             Some(c) => c,
             None => part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?,
         };
+        built.push((part, component));
+    }
+    resolve_taps(&mut built, |net| index[roots[net]], nets.len());
+    let mut parts = Vec::with_capacity(built.len());
+    for (part, component) in built {
+        let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
         let entry = &part.entry;
         let mut delay = match &entry.delay {
             Some(text) => Some(parse_delay(text).map_err(part_err)?),
@@ -160,6 +167,52 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
         parts.push(NetlistPart { name: part.name, kind, pins, component, delay });
     }
     Ok(Netlist { name: file.name.clone(), nets, parts })
+}
+
+/// Makes each bus tap a split, a merge or, driven from both sides, a
+/// part passing signals both ways (see [`crate::taps`]). `net` gives a
+/// flat net's index among the `count` joined nets.
+fn resolve_taps(parts: &mut [(Part, Box<dyn Component>)], net: impl Fn(usize) -> usize, count: usize) {
+    let mut driven = vec![false; count];
+    let mut taps = Vec::new();
+    let mut at = Vec::new();
+    for (i, (part, component)) in parts.iter().enumerate() {
+        let wired = |pin: &str| part.pins.iter().find(|(p, _)| p == pin).map(|&(_, n)| net(n));
+        if let (PartKind::Tap { fields }, false) = (&part.entry.kind, part.stand_in) {
+            taps.push((wired("bus"), (0..fields.len()).map(|f| wired(&taps::field_pin(f))).collect()));
+            at.push(i);
+            continue;
+        }
+        for spec in component.pins().iter().filter(|s| s.dir != PinDir::In) {
+            if let Some(n) = wired(&spec.name) {
+                driven[n] = true;
+            }
+        }
+    }
+    for (flow, i) in taps::flows(&driven, &taps).into_iter().zip(at) {
+        let (part, component) = &mut parts[i];
+        let PartKind::Tap { fields } = part.entry.kind.clone() else { continue };
+        // Each pin's name on the part the tap becomes.
+        let (kind, bus, field): (Option<PartKind>, &str, &str) = match flow {
+            TapFlow::Split => (Some(PartKind::Split { fields }), "in", "out"),
+            TapFlow::Merge => (Some(PartKind::Merge { fields }), "out", "in"),
+            TapFlow::Both => (None, "bus", "f"),
+        };
+        for (pin, _) in &mut part.pins {
+            *pin = match pin.strip_prefix('f') {
+                Some(i) => format!("{field}{i}"),
+                None => bus.to_string(),
+            };
+        }
+        match kind {
+            Some(kind) => {
+                // Built from fields that built as a tap, so they are valid.
+                *component = kind.instantiate_in(None).expect("a tap's fields");
+                part.entry.kind = kind;
+            }
+            None => part.stand_in = true,
+        }
+    }
 }
 
 pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {

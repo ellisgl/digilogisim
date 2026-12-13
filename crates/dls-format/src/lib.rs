@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 pub mod files;
 mod flatten;
 pub mod image;
+pub mod taps;
 pub mod testbench;
 
 use dls_core::{BuildError, Circuit, Delay, DelayMode, Value, parse_frequency, parse_time};
@@ -52,10 +53,11 @@ pub use dls_parts::library;
 pub use flatten::{Netlist, NetlistNet, NetlistPart};
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
+pub use taps::TapFlow;
 pub use testbench::{Step, TestCase, TestReport};
 
 /// The format version this build writes and the newest it reads.
-pub const FORMAT_VERSION: u32 = 3;
+pub const FORMAT_VERSION: u32 = 4;
 
 /// A circuit file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -667,6 +669,10 @@ pub enum PartKind {
     Split { fields: Vec<u32> },
     /// Joins fields into a bus, least significant first.
     Merge { fields: Vec<u32> },
+    /// Joins a bus to its fields, least significant first, whichever way
+    /// signals go: loading works that out from what drives each side (see
+    /// [`taps`]). Pins `bus`, then `f0`, `f1`, ...
+    Tap { fields: Vec<u32> },
     /// Read-only memory. Contents come from `contents` (hex words, see
     /// [`image`]) or an `image` file, relative to the circuit file.
     Rom {
@@ -857,8 +863,8 @@ impl CircuitFile {
             _ => {}
         }
         let mut file = parse_file(text).map_err(|e| LoadError::Parse(e.to_string()))?;
-        // Version 1 -> 2 only added optional layout fields, and 2 -> 3 a
-        // button's fields: nothing to convert.
+        // Version 1 -> 2 only added optional layout fields, 2 -> 3 a
+        // button's fields and 3 -> 4 bus taps: nothing to convert.
         file.format_version = FORMAT_VERSION;
         // A panel's labels, from before drawings, are text drawings.
         if let Some(panel) = &mut file.panel {
@@ -1141,6 +1147,7 @@ impl PartKind {
             | Encoder { .. }
             | Split { .. }
             | Merge { .. }
+            | Tap { .. }
             | Subcircuit { .. }
             | Chip { .. } => None,
         }
@@ -1305,6 +1312,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
+        PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
         PartKind::Rom { addr_width, data_width, ref contents, ref image } => {
             let words = memory_image(data_width, contents, image, dir)?;
             Box::new(parts::Rom::new(addr_width, data_width, &words)?)
