@@ -323,6 +323,8 @@ impl EditorApp {
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.download_name = Some(name.to_string());
+                    // Beside the files picked for it, as subcircuits.
+                    self.doc.set_base_dir(Some(PathBuf::from(browser_files::FOLDER)));
                 }
             }
             Err(e) => self.set_error(format!("Could not open {name}: {e}")),
@@ -793,6 +795,8 @@ impl EditorApp {
         }
         #[cfg(target_arch = "wasm32")]
         self.take_loaded_plugin();
+        #[cfg(target_arch = "wasm32")]
+        self.take_picked_subcircuit();
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
         self.simulation_keys(&ctx);

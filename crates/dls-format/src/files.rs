@@ -1,12 +1,13 @@
 //! The files a circuit reads (its own, its subcircuits' and its memories'
 //! images): from disk, or from copies built into a program, so that a
-//! compiled circuit can run where its files are not.
+//! compiled circuit can run where its files are not, or from files added
+//! while it runs, as a browser's user picks them.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock, RwLock};
 
 /// Files built into the program, by the path they were read at, and the
 /// canonical form of each path that was canonicalized.
@@ -16,6 +17,23 @@ struct Builtin {
 }
 
 static BUILTIN: OnceLock<Builtin> = OnceLock::new();
+
+/// Files added while the program runs ([`add`]), by path.
+static ADDED: RwLock<Option<HashMap<PathBuf, Arc<[u8]>>>> = RwLock::new(None);
+
+/// Adds a file at `path` that is not on disk, or replaces one: it is read
+/// from here before the files built in and the disk. For a browser, which
+/// has no disk, with a file the user picked.
+pub fn add(path: impl Into<PathBuf>, bytes: Vec<u8>) {
+    let mut added = ADDED.write().unwrap_or_else(|e| e.into_inner());
+    added.get_or_insert_default().insert(tidy(&path.into()), bytes.into());
+}
+
+/// The file added at `path`, if any.
+fn added(path: &Path) -> Option<Arc<[u8]>> {
+    let added = ADDED.read().unwrap_or_else(|e| e.into_inner());
+    added.as_ref()?.get(&tidy(path)).cloned()
+}
 
 thread_local! {
     static RECORDING: RefCell<Option<Recorded>> = const { RefCell::new(None) };
@@ -78,9 +96,10 @@ pub fn record<T>(f: impl FnOnce() -> T) -> (T, Recorded) {
 
 /// Reads the file at `path`.
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
-    let bytes = match BUILTIN.get().and_then(|b| b.files.get(path)) {
-        Some(bytes) => bytes.to_vec(),
-        None => std::fs::read(path)?,
+    let bytes = match (added(path), BUILTIN.get().and_then(|b| b.files.get(path))) {
+        (Some(bytes), _) => bytes.to_vec(),
+        (None, Some(bytes)) => bytes.to_vec(),
+        (None, None) => std::fs::read(path)?,
     };
     RECORDING.with(|r| {
         if let Some(r) = r.borrow_mut().as_mut()
@@ -105,10 +124,15 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
         // there is no disk.
         None => match path.canonicalize() {
             Ok(canonical) => canonical,
-            Err(e) => match BUILTIN.get().map(|b| (b, tidy(path))) {
-                Some((b, tidy)) if b.files.contains_key(&tidy) => tidy,
-                _ => return Err(e),
-            },
+            Err(e) => {
+                let tidy = tidy(path);
+                let built_in = BUILTIN.get().is_some_and(|b| b.files.contains_key(&tidy));
+                if built_in || added(&tidy).is_some() {
+                    tidy
+                } else {
+                    return Err(e);
+                }
+            }
         },
     };
     RECORDING.with(|r| {
@@ -124,6 +148,16 @@ pub(crate) fn canonicalize(path: &Path) -> io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn added_files_are_read_before_the_disk() {
+        let dir = Path::new("/no/such/folder/dls-added");
+        assert!(read(&dir.join("x.ron")).is_err());
+        add(dir.join("x.ron"), b"first".to_vec());
+        add(dir.join(".").join("x.ron"), b"added".to_vec());
+        assert_eq!(read_to_string(&dir.join("x.ron")).unwrap(), "added", "replaced, by its tidy path");
+        assert_eq!(canonicalize(&dir.join("sub/../x.ron")).unwrap(), dir.join("x.ron"));
+    }
 
     #[test]
     fn files_read_are_recorded_and_can_be_built_in() {

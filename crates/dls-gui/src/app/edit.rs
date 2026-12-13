@@ -514,10 +514,39 @@ impl EditorApp {
     }
 
     /// Asks for a circuit file and starts placing it as a subcircuit.
+    #[cfg(not(target_arch = "wasm32"))]
     fn pick_subcircuit(&mut self) {
         let Some(chosen) = super::pick_open_path() else { return };
         let base = self.doc.file().base_dir.clone();
         self.place_subcircuit(&chosen, base.as_deref());
+    }
+
+    /// Asks for a circuit file to use as a subcircuit; the browser answers
+    /// later, in [`EditorApp::take_picked_subcircuit`].
+    #[cfg(target_arch = "wasm32")]
+    fn pick_subcircuit(&mut self) {
+        if let Some(ctx) = self.ctx.clone() {
+            super::browser_files::pick_subcircuit(ctx);
+        }
+    }
+
+    /// Starts placing the subcircuit the user picked in the browser. Its
+    /// file goes beside the circuit, so the circuit names it by its name
+    /// alone, as it will on a disk once both are downloaded to one folder.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn take_picked_subcircuit(&mut self) {
+        let Some((name, bytes)) = super::browser_files::take_subcircuit() else { return };
+        let base = match self.doc.file().base_dir.clone() {
+            Some(dir) => dir,
+            None => {
+                let dir = std::path::PathBuf::from(super::browser_files::FOLDER);
+                self.doc.set_base_dir(Some(dir.clone()));
+                dir
+            }
+        };
+        let path = base.join(&name);
+        dls_format::files::add(&path, bytes);
+        self.place_subcircuit(&path, Some(&base));
     }
 
     /// Starts placing `file` as a subcircuit. The path is stored relative

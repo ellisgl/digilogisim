@@ -12,7 +12,12 @@ type Opened = Result<(String, String), String>;
 
 thread_local! {
     static OPENED: RefCell<Option<Opened>> = const { RefCell::new(None) };
+    static SUBCIRCUIT: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
 }
+
+/// The folder a circuit made in the browser is in, with the files the
+/// user picks for it.
+pub const FOLDER: &str = "/files";
 
 /// Asks the user for a circuit file; it arrives through [`take_opened`].
 pub fn open(ctx: egui::Context) {
@@ -25,6 +30,25 @@ pub fn open(ctx: egui::Context) {
         OPENED.with(|o| *o.borrow_mut() = Some(text.map(|t| (name, t))));
         ctx.request_repaint();
     });
+}
+
+/// Asks the user for a circuit file to use as a subcircuit; it arrives
+/// through [`take_subcircuit`].
+pub fn pick_subcircuit(ctx: egui::Context) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let picked =
+            rfd::AsyncFileDialog::new().add_filter("Digilogisim circuit", &["ron"]).pick_file().await;
+        let Some(file) = picked else { return };
+        let picked = (file.file_name(), file.read().await);
+        SUBCIRCUIT.with(|s| *s.borrow_mut() = Some(picked));
+        ctx.request_repaint();
+    });
+}
+
+/// The subcircuit file the user picked since the last call: its name and
+/// contents.
+pub fn take_subcircuit() -> Option<(String, Vec<u8>)> {
+    SUBCIRCUIT.with(|s| s.borrow_mut().take())
 }
 
 /// The file the user picked since the last call, if any.
