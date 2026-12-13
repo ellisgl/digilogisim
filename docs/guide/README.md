@@ -7,6 +7,7 @@ Digilogisim is a digital logic simulator. You build circuits from gates, flip-fl
 Each tutorial builds on the one before it. Do them in order. The circuit each one ends with is in [`examples/tutorial`](../../examples/tutorial).
 
 1. [A half adder](1-half-adder.md): place parts, wire them, try the circuit and test it.
+2. [A counter](2-counter.md): clocks and buses, stepping and going back in time, waveforms, breakpoints and test scripts.
 
 ## Where else to look
 

@@ -83,6 +83,27 @@ fn screenshots() {
         }
         h.run();
     });
+    // Tutorial 2's counter, stepped, with its waveforms.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("tutorial/counter.ron"));
+    shoot("tutorial_counter", app, |h| {
+        use eframe::egui::Key;
+        use egui_kittest::kittest::Queryable;
+        h.key_press(Key::W);
+        h.run();
+        for net in ["count", "clk"] {
+            h.get_by_label("Net").click();
+            h.run();
+            h.get_by_label("Net").type_text(net);
+            h.key_press(Key::Enter);
+            h.run();
+        }
+        for _ in 0..6 {
+            h.key_press(Key::Comma);
+            h.run();
+        }
+        h.state_mut().fit_on_next_frame();
+    });
     // Heaviest lines and labels.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("half_adder.ron"));

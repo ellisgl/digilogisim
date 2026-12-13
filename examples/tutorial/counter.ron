@@ -1,0 +1,74 @@
+Circuit(
+    format_version: 3,
+    name: "counter",
+    nets: {
+        "clk": 1,
+        "count": 4,
+        "n1": 4,
+        "n2": 4,
+    },
+    parts: {
+        "adder1": (
+            kind: Adder(
+                width: 4,
+            ),
+            pins: {
+                "a": "count",
+                "b": "n1",
+                "sum": "n2",
+            },
+            pos: (14, 10),
+        ),
+        "clock1": (
+            kind: Clock(
+                frequency: "1MHz",
+            ),
+            pins: {
+                "out": "clk",
+            },
+            pos: (3, 3),
+        ),
+        "const1": (
+            kind: Constant(
+                width: 4,
+                value: "1",
+            ),
+            pins: {
+                "out": "n1",
+            },
+            pos: (3, 13),
+        ),
+        "count": (
+            kind: Probe(
+                width: 4,
+            ),
+            pins: {
+                "in": "count",
+            },
+            pos: (38, 7),
+        ),
+        "reg1": (
+            kind: Register(
+                width: 4,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "clk",
+                "d": "n2",
+                "q": "count",
+            },
+            pos: (26, 6),
+        ),
+    },
+    tests: [
+        Script(
+            name: "counts to 5",
+            steps: [
+                Run("5us"),
+                Expect({
+                    "count": "5",
+                }),
+            ],
+        ),
+    ],
+)
