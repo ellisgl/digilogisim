@@ -152,7 +152,8 @@ fn front_panels_round_trip_and_name_real_parts() {
     );
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
     // Labels, from before drawings, become text drawings.
-    let old = example("front_panel.ron").replace(
+    // (Lines end in CR LF where git checks files out so, as on Windows.)
+    let old = example("front_panel.ron").replace("\r\n", "\n").replace(
         r#"drawings: [
             (shape: Text(text: "digilogisim 12", size: 1.5), pos: (4, 0)),
         ],"#,
