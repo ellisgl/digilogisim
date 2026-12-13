@@ -10,6 +10,7 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 2. [A counter](2-counter.md): clocks and buses, stepping and going back in time, waveforms, breakpoints and test scripts.
 3. [Subcircuits](3-subcircuits.md): a circuit with ports used as a part, twice, in a full adder.
 4. [A front panel](4-front-panel.md): a reset button, a panel with a plate and a title, and the circuit compiled into a program of its own.
+5. [Circuit files and the command line](5-command-line.md): a circuit written by hand, checked, tested and run with `dls`.
 
 ## Reference
 

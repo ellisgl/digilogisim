@@ -1,0 +1,34 @@
+// Majority vote: out is 1 when at least two of a, b and c are 1.
+Circuit(
+    format_version: 3,
+    name: "majority",
+    description: "1 when at least two of three inputs are 1",
+    nets: { "a": 1, "b": 1, "c": 1, "ab": 1, "bc": 1, "ca": 1, "out": 1 },
+    parts: {
+        "in_a": (kind: Input(), pins: { "out": "a" }),
+        "in_b": (kind: Input(), pins: { "out": "b" }),
+        "in_c": (kind: Input(), pins: { "out": "c" }),
+        "and_ab": (kind: And(), pins: { "in0": "a", "in1": "b", "out": "ab" }),
+        "and_bc": (kind: And(), pins: { "in0": "b", "in1": "c", "out": "bc" }),
+        "and_ca": (kind: And(), pins: { "in0": "c", "in1": "a", "out": "ca" }),
+        "or": (kind: Or(inputs: 3), pins: { "in0": "ab", "in1": "bc", "in2": "ca", "out": "out" }),
+        "vote": (kind: Led, pins: { "in": "out" }),
+    },
+    tests: [
+        Table(
+            name: "votes",
+            inputs: ["in_a", "in_b", "in_c"],
+            outputs: ["vote"],
+            rows: [
+                "0 0 0 | 0",
+                "0 0 1 | 0",
+                "0 1 0 | 0",
+                "0 1 1 | 1",
+                "1 0 0 | 0",
+                "1 0 1 | 1",
+                "1 1 0 | 1",
+                "1 1 1 | 1",
+            ],
+        ),
+    ],
+)
