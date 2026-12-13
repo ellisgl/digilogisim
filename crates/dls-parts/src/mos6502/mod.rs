@@ -10,7 +10,7 @@
 
 pub mod core;
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
 
 pub use self::core::{Access, Bus, Core};
 
@@ -142,6 +142,7 @@ fn active_low(l: Logic) -> bool {
 
 impl Component for Mos6502 {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Mos6502");
 
     fn is_timeless(&self) -> bool {
         true
@@ -234,6 +235,80 @@ impl Component for Mos6502 {
         }
         self.current = self.next_access(irq);
         self.drive_bus(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.prev_clk = Logic::from(io.input(CLK) & 1 == 1);
+        self.prev_nmi = driven_low(io, NMI);
+        self.current = self.next_access(false);
+        self.drive_bus_bits(io);
+        io.drive(RW, 1);
+    }
+
+    /// As [`Component::evaluate`]; bits of `data` that nothing drives
+    /// read as 1.
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let clk = Logic::from(io.input(CLK) & 1 == 1);
+        let prev = std::mem::replace(&mut self.prev_clk, clk);
+        if prev == Logic::Zero && clk == Logic::One {
+            if let Access::Write(_, v) = self.current {
+                io.drive(DATA, v as u64);
+            }
+            return;
+        }
+        if !(prev == Logic::One && clk == Logic::Zero) {
+            return;
+        }
+        let nmi = driven_low(io, NMI);
+        if nmi && !self.prev_nmi {
+            self.nmi_pending = true;
+        }
+        self.prev_nmi = nmi;
+        let irq = driven_low(io, IRQ);
+        if driven_low(io, RESET) {
+            self.in_reset = true;
+            self.log.clear();
+            self.core.reset = true;
+            self.nmi_pending = false;
+            io.drive(RW, 1);
+            io.drive(SYNC, 0);
+            io.drive_enabled(DATA, 0, 0);
+            return;
+        }
+        let reading = !matches!(self.current, Access::Write(..));
+        if std::mem::take(&mut self.in_reset) {
+            // Released: start the reset sequence from this cycle.
+        } else if reading && driven_low(io, RDY) {
+            return; // not ready: the read repeats
+        } else {
+            let byte = if reading { (io.input(DATA) | io.floating(DATA)) as u8 } else { 0 };
+            self.log.push(byte);
+        }
+        self.current = self.next_access(irq);
+        self.drive_bus_bits(io);
+    }
+}
+
+/// True if 1-bit input `pin` is driven low: unconnected is high.
+fn driven_low(io: &BitIo<'_>, pin: usize) -> bool {
+    (io.input(pin) | io.floating(pin)) & 1 == 0
+}
+
+impl Mos6502 {
+    fn drive_bus_bits(&self, io: &mut BitIo<'_>) {
+        let (rw, sync) = match self.current {
+            Access::Fetch(_) => (1, 1),
+            Access::Read(_) => (1, 0),
+            Access::Write(..) => (0, 0),
+        };
+        io.drive(ADDR, self.current.addr() as u64);
+        io.drive(RW, rw);
+        io.drive(SYNC, sync);
+        io.drive_enabled(DATA, 0, 0);
     }
 }
 

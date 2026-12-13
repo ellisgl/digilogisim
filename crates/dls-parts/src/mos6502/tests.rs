@@ -469,3 +469,79 @@ fn cmos_wai_waits_for_an_interrupt_and_stp_for_reset() {
     core.step(&mut mem);
     assert_eq!((core.pc, core.jammed), (0x0200, false));
 }
+
+/// The two-state code makes the bus cycles the simulation code does, for
+/// random bytes on the bus and random interrupts, resets and waits: with
+/// every input driven, then with the control pins unconnected.
+#[test]
+fn two_state_code_matches_the_simulation() {
+    use dls_core::BitIo;
+    use dls_core::sim::host::PartHost;
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for (cmos, float) in [(false, false), (true, false), (false, true), (true, true)] {
+        let make = || if cmos { Mos6502::cmos() } else { Mos6502::new() };
+        let (mut four, mut two) = (make(), make());
+        let pins = four.pins();
+        let mut host = PartHost::new(&pins);
+        let n = pins.len();
+        let (mut values, mut floating) = (vec![0u64; n], vec![0u64; n]);
+        let mut out = vec![(0u64, 0u64); n];
+        let mut driven: Vec<Option<Value>> = vec![None; n];
+        let (mut writes, mut fetches) = (0, 0);
+        for step in 0..60_000 {
+            // The clock, a byte on the bus, and now and then a reset, an
+            // interrupt or a wait. Reset is held at the start.
+            values[CLK] = (step as u64 / 2) & 1;
+            values[DATA] = random() & 0xff;
+            floating[DATA] = if random() % 16 == 0 { 0x0f } else { 0 };
+            values[DATA] &= !floating[DATA];
+            // No opcode that stops the processor for good: JAM, STP, and
+            // WAI with no interrupt to come.
+            let stops = |byte: u64| byte & 0x0f == 0x02 || byte == 0xdb || (float && byte == 0xcb);
+            if out[SYNC].0 & 1 == 1 && stops(values[DATA] | floating[DATA]) {
+                (values[DATA], floating[DATA]) = (0xea, 0);
+            }
+            let level = |one_in: u64, r: u64| !r.is_multiple_of(one_in) as u64;
+            values[RESET] = if step < 8 { 0 } else { level(4000, random()) };
+            values[IRQ] = level(50, random());
+            values[NMI] = level(300, random());
+            values[RDY] = level(20, random());
+            for (i, p) in pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
+                if float && i >= RESET {
+                    (values[i], floating[i]) = (0, 1);
+                }
+                let mask = if p.width == 64 { !0 } else { (1u64 << p.width) - 1 };
+                host.set_input(i, Value::from_planes_u64(p.width, values[i], floating[i] & mask));
+            }
+            for (pin, v) in host.evaluate(&mut four, 0, step == 0) {
+                driven[*pin as usize] = Some(v.clone());
+            }
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            if step == 0 {
+                two.init_bits(&mut io);
+            } else {
+                two.eval_bits(&mut io);
+            }
+            for (pin, v) in driven.iter().enumerate().filter_map(|(pin, v)| Some((pin, v.as_ref()?))) {
+                let (val, mask) = v.to_planes_u64().unwrap();
+                let all = (1u64 << v.width()) - 1;
+                let (bits, enabled) = (out[pin].0 & all, out[pin].1 & all);
+                // Planes: a driven bit has no mask; `Z` has only its mask.
+                assert_eq!(mask & val, 0, "the processor drives no X");
+                assert_eq!((bits & !mask, enabled), (val, all & !mask), "pin {} step {step}", pins[pin].name);
+            }
+            writes += (step % 2 == 1 && out[RW].0 & 1 == 0) as u32;
+            fetches += (step % 2 == 1 && out[SYNC].0 & 1 == 1) as u32;
+        }
+        assert!(
+            writes > 1500 && fetches > 5000,
+            "cmos {cmos}, floating {float}: {writes} writes, {fetches} fetches"
+        );
+    }
+}
