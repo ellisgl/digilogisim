@@ -8,7 +8,7 @@
 // entry mode; "Hello, world!"; line 2; "Digilogisim"; then display on
 // with a blinking cursor, repeated once the count stops.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "lcd_hello",
     nets: {
         "clk": 1, "low": 1, "step": 5, "word": 10,
@@ -28,7 +28,7 @@ Circuit(
             pins: { "addr": "step", "data": "word" },
             pos: (14, 2),
         ),
-        "fields": (kind: Split(fields: [8, 1, 1]), pins: { "in": "word", "out0": "data", "out1": "rs", "out2": "done" }, pos: (22, 2)),
+        "fields": (kind: Tap(fields: [8, 1, 1]), pins: { "bus": "word", "f0": "data", "f1": "rs", "f2": "done" }, pos: (22, 2)),
         "lcd": (
             kind: Chip(name: "char_lcd", params: { "cols": "16", "rows": "2" }),
             pins: { "rs": "rs", "rw": "low", "e": "clk", "d": "data" },

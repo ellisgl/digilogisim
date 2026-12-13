@@ -15,7 +15,7 @@
 // Modules connect through labelled tunnels, as on the real board: BUS, CLK,
 // and one per control signal (AI, AO, ... in the microcode's bit order).
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "computer",
     description: "8-bit microcoded computer with 16 bytes of RAM",
     nets: {
@@ -161,8 +161,8 @@ Circuit(
         // Program counter.
         "pc": (kind: Counter(width: 4, initial: "0"), pins: { "d": "pc_d", "clk": "pc_clk", "q": "pc", "load": "pc_load", "en": "pc_en", "clr": "pc_clr" }, pos: (6, 16)),
         "bus_tunnel3": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "pc_bus_in" }, pos: (-13, 16), rotation: 180),
-        "pc_bus": (kind: Split(fields: [4, 4]), pins: { "in": "pc_bus_in", "out0": "pc_d" }, pos: (-8, 15)),
-        "pc_wide": (kind: Merge(fields: [4, 4]), pins: { "in0": "pc", "in1": "pc_zero", "out": "pc8" }, pos: (16, 16)),
+        "pc_bus": (kind: Tap(fields: [4, 4]), pins: { "bus": "pc_bus_in", "f0": "pc_d" }, pos: (-8, 15)),
+        "pc_wide": (kind: Tap(fields: [4, 4]), pins: { "f0": "pc", "f1": "pc_zero", "bus": "pc8" }, pos: (16, 16), mirror: true),
         "pc_zero": (kind: Constant(width: 4, value: "0"), pins: { "out": "pc_zero" }, pos: (9, 28)),
         "co_tunnel1": (kind: Tunnel(label: "CO"), pins: { "p": "pc_out_en" }, pos: (26, 19)),
         "bus_tunnel4": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "pc_out_out" }, pos: (29, 17)),
@@ -174,7 +174,7 @@ Circuit(
         // Memory address register and RAM, with the switches used to program it.
         "mar": (kind: Register(width: 4, initial: "0"), pins: { "d": "mar_d", "clk": "mar_clk", "q": "mar", "en": "mar_en" }, pos: (6, 32)),
         "bus_tunnel5": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "mar_bus_in" }, pos: (-13, 32), rotation: 180),
-        "mar_bus": (kind: Split(fields: [4, 4]), pins: { "in": "mar_bus_in", "out0": "mar_d" }, pos: (-8, 31)),
+        "mar_bus": (kind: Tap(fields: [4, 4]), pins: { "bus": "mar_bus_in", "f0": "mar_d" }, pos: (-8, 31)),
         "addr_sw": (kind: Input(width: 4), pins: { "out": "addr_sw" }, pos: (6, 41)),
         "prog_tunnel2": (kind: Tunnel(label: "PROG"), pins: { "p": "addr_mux_sel" }, pos: (19, 36)),
         "addr_mux": (kind: Mux(width: 4), pins: { "in0": "mar", "in1": "addr_sw", "sel": "addr_mux_sel", "out": "ram_addr" }, pos: (16, 32)),
@@ -205,9 +205,9 @@ Circuit(
         // Instruction register: the opcode goes to the microcode, the operand to the bus.
         "ir": (kind: Register(width: 8, initial: "0"), pins: { "d": "ir_d", "clk": "ir_clk", "q": "ir", "en": "ir_en", "clr": "ir_clr" }, pos: (6, 70)),
         "opcode_tunnel1": (kind: Tunnel(label: "OPCODE", width: 4), pins: { "p": "ir_split_out1" }, pos: (23, 72)),
-        "ir_split": (kind: Split(fields: [4, 4]), pins: { "in": "ir", "out0": "operand", "out1": "ir_split_out1" }, pos: (16, 70)),
+        "ir_split": (kind: Tap(fields: [4, 4]), pins: { "bus": "ir", "f0": "operand", "f1": "ir_split_out1" }, pos: (16, 70)),
         "operand_zero": (kind: Constant(width: 4, value: "0"), pins: { "out": "operand_zero" }, pos: (16, 77)),
-        "operand_wide": (kind: Merge(fields: [4, 4]), pins: { "in0": "operand", "in1": "operand_zero", "out": "operand8" }, pos: (26, 70)),
+        "operand_wide": (kind: Tap(fields: [4, 4]), pins: { "f0": "operand", "f1": "operand_zero", "bus": "operand8" }, pos: (26, 70), mirror: true),
         "io_tunnel1": (kind: Tunnel(label: "IO"), pins: { "p": "ir_out_en" }, pos: (36, 73)),
         "bus_tunnel9": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "ir_out_out" }, pos: (39, 71)),
         "ir_out": (kind: TriState(width: 8), pins: { "in": "operand8", "en": "ir_out_en", "out": "ir_out_out" }, pos: (34, 71)),
@@ -228,7 +228,7 @@ Circuit(
         "bus_tunnel12": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "alu_out_out" }, pos: (89, 19)),
         "alu_out": (kind: TriState(width: 8), pins: { "in": "sum", "en": "alu_out_en", "out": "alu_out_out" }, pos: (84, 19)),
         "su_tunnel1": (kind: Tunnel(label: "SU"), pins: { "p": "alu_op_in0" }, pos: (57, 28), rotation: 180),
-        "alu_op": (kind: Merge(fields: [1, 2]), pins: { "in0": "alu_op_in0", "in1": "alu_op_zero", "out": "alu_op" }, pos: (62, 28)),
+        "alu_op": (kind: Tap(fields: [1, 2]), pins: { "f0": "alu_op_in0", "f1": "alu_op_zero", "bus": "alu_op" }, pos: (62, 28), mirror: true),
         "alu_op_zero": (kind: Constant(width: 2, value: "0"), pins: { "out": "alu_op_zero" }, pos: (54, 32)),
         "bus_tunnel13": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "b_reg_d" }, pos: (53, 36), rotation: 180),
         "clk_tunnel6": (kind: Tunnel(label: "CLK"), pins: { "p": "b_reg_clk" }, pos: (53, 38), rotation: 180),
@@ -238,14 +238,14 @@ Circuit(
         "zero_tunnel2": (kind: Tunnel(label: "ZERO"), pins: { "p": "flag_bits_in1" }, pos: (38, 54), rotation: 180),
 
         // Flags: carry and zero from the last ADD or SUB.
-        "flag_bits": (kind: Merge(fields: [1, 1]), pins: { "in0": "flag_bits_in0", "in1": "flag_bits_in1", "out": "flags_in" }, pos: (44, 52)),
+        "flag_bits": (kind: Tap(fields: [1, 1]), pins: { "f0": "flag_bits_in0", "f1": "flag_bits_in1", "bus": "flags_in" }, pos: (44, 52), mirror: true),
         "clk_tunnel7": (kind: Tunnel(label: "CLK"), pins: { "p": "flags_clk" }, pos: (53, 54), rotation: 180),
         "fi_tunnel1": (kind: Tunnel(label: "FI"), pins: { "p": "flags_en" }, pos: (60, 58)),
         "reset_tunnel4": (kind: Tunnel(label: "RESET"), pins: { "p": "flags_clr" }, pos: (62, 56)),
         "flags": (kind: Register(width: 2, initial: "0"), pins: { "d": "flags_in", "clk": "flags_clk", "q": "flags", "en": "flags_en", "clr": "flags_clr" }, pos: (58, 52)),
         "cf_tunnel1": (kind: Tunnel(label: "CF"), pins: { "p": "flag_split_out0" }, pos: (75, 52)),
         "zf_tunnel1": (kind: Tunnel(label: "ZF"), pins: { "p": "flag_split_out1" }, pos: (75, 54)),
-        "flag_split": (kind: Split(fields: [1, 1]), pins: { "in": "flags", "out0": "flag_split_out0", "out1": "flag_split_out1" }, pos: (68, 52)),
+        "flag_split": (kind: Tap(fields: [1, 1]), pins: { "bus": "flags", "f0": "flag_split_out0", "f1": "flag_split_out1" }, pos: (68, 52)),
         "bus_tunnel14": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "out_reg_d" }, pos: (53, 66), rotation: 180),
         "clk_tunnel8": (kind: Tunnel(label: "CLK"), pins: { "p": "out_reg_clk" }, pos: (53, 68), rotation: 180),
         "oi_tunnel1": (kind: Tunnel(label: "OI"), pins: { "p": "out_reg_en" }, pos: (60, 70)),
@@ -263,7 +263,7 @@ Circuit(
         "opcode_tunnel2": (kind: Tunnel(label: "OPCODE", width: 4), pins: { "p": "uaddr_in1" }, pos: (21, 94), rotation: 180),
         "cf_tunnel2": (kind: Tunnel(label: "CF"), pins: { "p": "uaddr_in2" }, pos: (23, 96), rotation: 180),
         "zf_tunnel2": (kind: Tunnel(label: "ZF"), pins: { "p": "uaddr_in3" }, pos: (23, 98), rotation: 180),
-        "uaddr": (kind: Merge(fields: [3, 4, 1, 1]), pins: { "in0": "step", "in1": "uaddr_in1", "in2": "uaddr_in2", "in3": "uaddr_in3", "out": "uaddr" }, pos: (28, 92)),
+        "uaddr": (kind: Tap(fields: [3, 4, 1, 1]), pins: { "f0": "step", "f1": "uaddr_in1", "f2": "uaddr_in2", "f3": "uaddr_in3", "bus": "uaddr" }, pos: (28, 92), mirror: true),
         "microcode": (kind: Rom(addr_width: 9, data_width: 16, image: "microcode.hex"), pins: { "addr": "uaddr", "data": "control" }, pos: (38, 95)),
         "fi_tunnel2": (kind: Tunnel(label: "FI"), pins: { "p": "control_split_out0" }, pos: (60, 80)),
         "j_tunnel2": (kind: Tunnel(label: "J"), pins: { "p": "control_split_out1" }, pos: (60, 82)),
@@ -281,7 +281,7 @@ Circuit(
         "ri_tunnel2": (kind: Tunnel(label: "RI"), pins: { "p": "control_split_out13" }, pos: (60, 106)),
         "mi_tunnel2": (kind: Tunnel(label: "MI"), pins: { "p": "control_split_out14" }, pos: (60, 108)),
         "hlt_tunnel3": (kind: Tunnel(label: "HLT"), pins: { "p": "control_split_out15" }, pos: (60, 110)),
-        "control_split": (kind: Split(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: { "in": "control", "out0": "control_split_out0", "out1": "control_split_out1", "out2": "control_split_out2", "out3": "control_split_out3", "out4": "control_split_out4", "out5": "control_split_out5", "out6": "control_split_out6", "out7": "control_split_out7", "out8": "control_split_out8", "out9": "control_split_out9", "out10": "control_split_out10", "out11": "control_split_out11", "out12": "control_split_out12", "out13": "control_split_out13", "out14": "control_split_out14", "out15": "control_split_out15" }, pos: (52, 80)),
+        "control_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: { "bus": "control", "f0": "control_split_out0", "f1": "control_split_out1", "f2": "control_split_out2", "f3": "control_split_out3", "f4": "control_split_out4", "f5": "control_split_out5", "f6": "control_split_out6", "f7": "control_split_out7", "f8": "control_split_out8", "f9": "control_split_out9", "f10": "control_split_out10", "f11": "control_split_out11", "f12": "control_split_out12", "f13": "control_split_out13", "f14": "control_split_out14", "f15": "control_split_out15" }, pos: (52, 80)),
     },
     tests: [
         Script(

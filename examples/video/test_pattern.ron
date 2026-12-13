@@ -4,7 +4,7 @@
 // first 3 lines of each frame (which the monitor reads as vertical sync);
 // the picture is a checkerboard from bit 3 of each counter.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "test_pattern",
     description: "Counter-generated checkerboard on a PAL monitor",
     nets: {
@@ -25,8 +25,8 @@ Circuit(
         "vsync": (kind: Comparator(width: 9), pins: { "a": "v", "b": "three", "lt": "vsync_on" }, pos: (26, 12)),
         "sync_or": (kind: Or(), pins: { "in0": "hsync_on", "in1": "vsync_on", "out": "sync_on" }, pos: (36, 4)),
         "sync_inv": (kind: Not(), pins: { "in": "sync_on", "out": "sync_n" }, pos: (42, 4)),
-        "hbits": (kind: Split(fields: [3, 1, 2]), pins: { "in": "h", "out0": "h_lo", "out1": "h3", "out2": "h_hi" }, pos: (26, 30)),
-        "vbits": (kind: Split(fields: [3, 1, 5]), pins: { "in": "v", "out0": "v_lo", "out1": "v3", "out2": "v_hi" }, pos: (26, 38)),
+        "hbits": (kind: Tap(fields: [3, 1, 2]), pins: { "bus": "h", "f0": "h_lo", "f1": "h3", "f2": "h_hi" }, pos: (26, 30)),
+        "vbits": (kind: Tap(fields: [3, 1, 5]), pins: { "bus": "v", "f0": "v_lo", "f1": "v3", "f2": "v_hi" }, pos: (26, 38)),
         "checker": (kind: Xor(), pins: { "in0": "h3", "in1": "v3", "out": "video" }, pos: (36, 32)),
         "screen": (kind: Chip(name: "monitor", params: { "standard": "pal", "width": "208" }), pins: {
             "sync": "sync_n", "video": "video",

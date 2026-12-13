@@ -3,7 +3,7 @@
 // The counter is drawn as its package (pins in datasheet order) and the
 // decoder as a block; switch either in the Properties panel.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "counter_7448",
     nets: {
         "clk": 1, "high": 1,
@@ -30,7 +30,7 @@ Circuit(
             },
             pos: (26, 0),
         ),
-        "join": (kind: Merge(fields: [1, 1, 1, 1]), pins: { "in0": "qa", "in1": "qb", "in2": "qc", "in3": "qd", "out": "count" }, pos: (26, 20)),
+        "join": (kind: Tap(fields: [1, 1, 1, 1]), pins: { "f0": "qa", "f1": "qb", "f2": "qc", "f3": "qd", "bus": "count" }, pos: (26, 20), mirror: true),
         "value": (kind: Probe(width: 4), pins: { "in": "count" }, pos: (34, 20)),
         "digit": (
             kind: Chip(name: "7seg", params: { "color": "red" }),

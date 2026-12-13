@@ -3,7 +3,7 @@
 //   dls run examples/alu.ron --set a=0x2a --set b=0x15 --set op=1
 // op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not a, 6 shift left, 7 shift right.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "alu",
     description: "8-bit ALU with carry and zero flags, plus the result split into nibbles",
     nets: { "a": 8, "b": 8, "op": 3, "out": 8, "carry": 1, "zero": 1, "lo": 4, "hi": 4 },
@@ -15,7 +15,7 @@ Circuit(
         "result": (kind: Probe(width: 8), pins: { "in": "out" }),
         "carry_led": (kind: Led, pins: { "in": "carry" }),
         "zero_led": (kind: Led, pins: { "in": "zero" }),
-        "nibbles": (kind: Split(fields: [4, 4]), pins: { "in": "out", "out0": "lo", "out1": "hi" }),
+        "nibbles": (kind: Tap(fields: [4, 4]), pins: { "bus": "out", "f0": "lo", "f1": "hi" }),
         "low": (kind: Probe(width: 4), pins: { "in": "lo" }),
         "high": (kind: Probe(width: 4), pins: { "in": "hi" }),
     },

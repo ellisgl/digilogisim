@@ -294,10 +294,10 @@ def hex_image(words, comment):
 # registers, ALU, control, program counter, address and memory. A signal
 # that goes from one section to another is a tunnel: a short stub at each
 # pin it reaches, labelled with its name. Wires stay inside a section,
-# and the memories and the address bus go through bus splitters.
+# and the memories and the address bus go through bus taps.
 #
 # The geometry is the editor's, in grid units: where each part's pins are,
-# so that stubs and splitters line up with them.
+# so that stubs and bus taps line up with them.
 
 # Chips: width, height, and the pins down the left and the right side, 2
 # units apart from y = 1 ("-" leaves a gap).
@@ -336,11 +336,11 @@ KEYBOARD = (11, 4, {"ack": (0, 2, "L"), "data": (11, 1, "R"), "strobe": (11, 3, 
 
 
 def fan_geom(fields, merge):
-    """A bus splitter drawn as a fan: the bus at the top, a field every 2
-    units below it."""
-    pins = {"out" if merge else "in": (2 if merge else 0, 1, "R" if merge else "L")}
+    """A bus tap drawn as a fan: the bus at the top, on the left (on the
+    right for a merge, mirrored), a field every 2 units below it."""
+    pins = {"bus": (2 if merge else 0, 1, "R" if merge else "L")}
     for i in range(fields):
-        pins[f"in{i}" if merge else f"out{i}"] = (0 if merge else 2, 3 + 2 * i, "L" if merge else "R")
+        pins[f"f{i}"] = (0 if merge else 2, 3 + 2 * i, "L" if merge else "R")
     return 2, 2 * fields + 2, pins
 
 
@@ -395,9 +395,19 @@ def chip(name, kind, conns):
 
 
 def fan(name, fields, conns, merge, named=()):
-    kind = "Merge" if merge else "Split"
-    return Part(name, f"{kind}(fields: [{', '.join(map(str, fields))}])", fan_geom(len(fields), merge), conns,
-                ", fan: Left, label: Hidden", named)
+    """A bus tap: for a split (bus in, fields out) `conns` names its pins
+    `in`, `out0`, `out1`, ...; for a merge (fields in, bus out) `in0`,
+    `in1`, ..., `out`. A merge is mirrored, its bus on the right; the
+    parts on its nets set which way signals go."""
+    bus, field = ("out", "in") if merge else ("in", "out")
+
+    def pin(p):
+        return "bus" if p == bus else "f" + p[len(field):]
+
+    conns = {pin(p): n for p, n in conns.items()}
+    extra = ", fan: Left, label: Hidden" + (", mirror: true" if merge else "")
+    return Part(name, f"Tap(fields: [{', '.join(map(str, fields))}])", fan_geom(len(fields), merge), conns,
+                extra, {pin(p) for p in named})
 
 
 def register(name, d, q, enable):
@@ -650,7 +660,7 @@ def address_section(b, x, y):
     # The lowest four lines, drawn beside the merge rather than over the
     # other groups' wires.
     (nx, ny), (mx, my) = b.where["addr_nibble0_merge"], b.where["addr_merge"]
-    b.wires["addr_merge.in0"] = [(mx - 1, ny + 1), (mx - 1, my + 3)]
+    b.wires["addr_merge.f0"] = [(mx - 1, ny + 1), (mx - 1, my + 3)]
 
 
 def memory_section(b, x, y):
@@ -727,7 +737,7 @@ HEADER = """\
 //
 // Run it at "1 s/s (real time)", click the screen and type.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "ttl8",
     description: "8-bit computer built from 7400-series chips",
 """

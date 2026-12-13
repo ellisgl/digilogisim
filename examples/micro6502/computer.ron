@@ -14,7 +14,7 @@
 //
 // Run it at "1 s/s (real time)", click the screen and type.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "micro6502",
     description: "6502 microcomputer with text screen, keyboard and speaker",
     nets: {
@@ -46,12 +46,12 @@ Circuit(
         }, pos: (16, 0)),
 
         // Address lines for each chip, and for decoding.
-        "split_ram": (kind: Split(fields: [15, 1]), pins: { "in": "addr", "out0": "ram_addr", "out1": "a15" }, pos: (34, 0)),
-        "split_rom": (kind: Split(fields: [13, 3]), pins: { "in": "addr", "out0": "rom_addr", "out1": "a13_15" }, pos: (34, 8)),
-        "split_screen": (kind: Split(fields: [10, 6]), pins: { "in": "addr", "out0": "screen_addr", "out1": "a10_15" }, pos: (34, 14)),
-        "split_a10": (kind: Split(fields: [1, 1, 4]), pins: { "in": "a10_15", "out0": "a10", "out1": "a11", "out2": "a10_15_rest" }, pos: (42, 14)),
-        "split_decode": (kind: Split(fields: [4, 2, 6, 4]), pins: {
-            "in": "addr", "out0": "a0_3", "out1": "a4_5", "out2": "a6_11", "out3": "a12_15",
+        "split_ram": (kind: Tap(fields: [15, 1]), pins: { "bus": "addr", "f0": "ram_addr", "f1": "a15" }, pos: (34, 0)),
+        "split_rom": (kind: Tap(fields: [13, 3]), pins: { "bus": "addr", "f0": "rom_addr", "f1": "a13_15" }, pos: (34, 8)),
+        "split_screen": (kind: Tap(fields: [10, 6]), pins: { "bus": "addr", "f0": "screen_addr", "f1": "a10_15" }, pos: (34, 14)),
+        "split_a10": (kind: Tap(fields: [1, 1, 4]), pins: { "bus": "a10_15", "f0": "a10", "f1": "a11", "f2": "a10_15_rest" }, pos: (42, 14)),
+        "split_decode": (kind: Tap(fields: [4, 2, 6, 4]), pins: {
+            "bus": "addr", "f0": "a0_3", "f1": "a4_5", "f2": "a6_11", "f3": "a12_15",
         }, pos: (34, 24)),
 
         // Which 4 KiB region: $0xxx .. $Fxxx.
@@ -89,7 +89,7 @@ Circuit(
             "addr": "screen_addr", "clk": "nclk", "d": "data", "we": "nrw", "cs": "screen_sel", "vblank": "vblank",
         }, pos: (70, 14)),
         "zeros": (kind: Constant(width: 7, value: "0"), pins: { "out": "zero7" }, pos: (84, 26)),
-        "vbl_merge": (kind: Merge(fields: [7, 1]), pins: { "in0": "zero7", "in1": "vblank", "out": "vbl_byte" }, pos: (92, 24)),
+        "vbl_merge": (kind: Tap(fields: [7, 1]), pins: { "f0": "zero7", "f1": "vblank", "bus": "vbl_byte" }, pos: (92, 24), mirror: true),
         "vbl_read": (kind: And(inputs: 3), pins: { "in0": "io_vbl", "in1": "rw", "in2": "clk", "out": "vbl_oe" }, pos: (84, 32)),
         "vbl_buffer": (kind: TriState(width: 8), pins: { "in": "vbl_byte", "en": "vbl_oe", "out": "data" }, pos: (100, 24)),
 
@@ -98,8 +98,8 @@ Circuit(
         "keyboard": (kind: Chip(name: "keyboard", params: { "upper": "1" }), pins: {
             "data": "kbd_data", "strobe": "kbd_strobe", "ack": "kbd_ack",
         }, pos: (70, 56)),
-        "kbd_split": (kind: Split(fields: [7, 1]), pins: { "in": "kbd_data", "out0": "kbd_code", "out1": "kbd_bit7" }, pos: (82, 56)),
-        "kbd_merge": (kind: Merge(fields: [7, 1]), pins: { "in0": "kbd_code", "in1": "kbd_strobe", "out": "kbd_byte" }, pos: (90, 56)),
+        "kbd_split": (kind: Tap(fields: [7, 1]), pins: { "bus": "kbd_data", "f0": "kbd_code", "f1": "kbd_bit7" }, pos: (82, 56)),
+        "kbd_merge": (kind: Tap(fields: [7, 1]), pins: { "f0": "kbd_code", "f1": "kbd_strobe", "bus": "kbd_byte" }, pos: (90, 56), mirror: true),
         "kbd_read": (kind: And(inputs: 3), pins: { "in0": "io_kbd", "in1": "rw", "in2": "clk", "out": "kbd_oe" }, pos: (84, 64)),
         "kbd_buffer": (kind: TriState(width: 8), pins: { "in": "kbd_byte", "en": "kbd_oe", "out": "data" }, pos: (100, 56)),
         "kbd_take": (kind: Not(), pins: { "in": "kbd_oe", "out": "kbd_ack" }, pos: (92, 66)),

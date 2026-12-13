@@ -7,7 +7,7 @@
 // $8000-$FFFF the 4 KiB ROM (repeated; the program is at $F000). The ACIA's
 // txd and rxd go to a serial part, which is the terminal window.
 Circuit(
-    format_version: 2,
+    format_version: 4,
     name: "acia_echo",
     nets: {
         "clk": 1, "addr": 16, "data": 8, "rw": 1,
@@ -17,8 +17,8 @@ Circuit(
     parts: {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (0, 0)),
         "cpu": (kind: Chip(name: "65C02"), pins: { "clk": "clk", "addr": "addr", "data": "data", "rw": "rw" }, pos: (8, 0)),
-        "split_rom": (kind: Split(fields: [12, 3, 1]), pins: { "in": "addr", "out0": "rom_addr", "out1": "a12_14", "out2": "a15" }, pos: (26, 0)),
-        "split_rs": (kind: Split(fields: [2, 14]), pins: { "in": "addr", "out0": "rs", "out1": "a2_15" }, pos: (26, 10)),
+        "split_rom": (kind: Tap(fields: [12, 3, 1]), pins: { "bus": "addr", "f0": "rom_addr", "f1": "a12_14", "f2": "a15" }, pos: (26, 0)),
+        "split_rs": (kind: Tap(fields: [2, 14]), pins: { "bus": "addr", "f0": "rs", "f1": "a2_15" }, pos: (26, 10)),
         "io_decode": (kind: Not(), pins: { "in": "a15", "out": "io_sel" }, pos: (34, 6)),
         // The ROM drives the bus only while phi2 is high.
         "rom_enable": (kind: And(), pins: { "in0": "a15", "in1": "clk", "out": "rom_oe" }, pos: (34, 0)),
