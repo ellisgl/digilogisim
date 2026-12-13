@@ -211,7 +211,7 @@ Binary counter with load, enable, clear and carry out.
 
 ### ROM
 
-Read-only memory; contents as hex words or an image file.
+Read-only memory; contents as hex words or an image file. With the bus interface and a write time, an EEPROM.
 
 `Rom(addr_width: 4, data_width: 8)`
 
@@ -220,7 +220,7 @@ Read-only memory; contents as hex words or an image file.
 
 ### RAM
 
-Memory written on the rising clock edge while we is 1.
+Memory written on the rising clock edge while we is 1, or with the bus interface while ce_n and we_n are low.
 
 `Ram(addr_width: 4, data_width: 8)`
 

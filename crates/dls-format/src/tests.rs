@@ -480,16 +480,49 @@ fn memories_load_inline_contents_and_image_files() {
 
     // Errors name the part and the problem.
     let mut bad = file.clone();
-    bad.parts.get_mut("hex").unwrap().kind =
-        PartKind::Rom { addr_width: 4, data_width: 8, contents: None, image: Some("missing.hex".into()) };
+    bad.parts.get_mut("hex").unwrap().kind = PartKind::Rom {
+        addr_width: 4,
+        data_width: 8,
+        contents: None,
+        image: Some("missing.hex".into()),
+        interface: Default::default(),
+        write_time: None,
+    };
     let err = bad.build().err().unwrap().to_string();
     assert!(err.contains("hex") && err.contains("missing.hex"), "{err}");
-    let both =
-        PartKind::Rom { addr_width: 1, data_width: 8, contents: Some("1".into()), image: Some("x".into()) };
+    let both = PartKind::Rom {
+        addr_width: 1,
+        data_width: 8,
+        contents: Some("1".into()),
+        image: Some("x".into()),
+        interface: Default::default(),
+        write_time: None,
+    };
     assert!(both.instantiate().err().unwrap().contains("not both"));
     // Without a directory, image files are not read (enough for pins).
     assert_eq!(bad.parts["hex"].kind.instantiate_in(None).unwrap().pins().len(), 3);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn memories_with_the_bus_interface_have_chip_pins() {
+    let pins = |text: &str| -> Vec<String> {
+        let kind: PartKind = ron::from_str(text).unwrap();
+        kind.instantiate().unwrap().pins().iter().map(|p| p.name.to_string()).collect()
+    };
+    assert_eq!(pins("Ram(addr_width: 4, data_width: 8, interface: Bus)"), ["a", "d", "ce_n", "oe_n", "we_n"]);
+    assert_eq!(pins("Rom(addr_width: 4, data_width: 8, interface: Bus)"), ["a", "d", "ce_n", "oe_n"]);
+    assert_eq!(
+        pins(r#"Rom(addr_width: 4, data_width: 8, interface: Bus, write_time: Some("10ms"))"#),
+        ["a", "d", "ce_n", "oe_n", "we_n"]
+    );
+    // The basic interface is the default, and is not written.
+    let basic: PartKind = ron::from_str("Ram(addr_width: 4, data_width: 8)").unwrap();
+    assert_eq!(basic.instantiate().unwrap().pins()[0].name, "addr");
+    assert!(!ron::to_string(&basic).unwrap().contains("interface"));
+    let writable: PartKind =
+        ron::from_str(r#"Rom(addr_width: 4, data_width: 8, write_time: Some("10ms"))"#).unwrap();
+    assert!(writable.instantiate().err().unwrap().contains("bus interface"));
 }
 
 #[test]

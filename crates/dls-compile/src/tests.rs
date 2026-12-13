@@ -299,6 +299,66 @@ fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
     compare_kernel("ttl8", example("ttl8/computer.ron"), 450 * NS, 500 * NS, 4000);
 }
 
+/// The 6502 computer with memories as chips have them: a bus RAM and a
+/// bus ROM, selected and enabled by active-low pins.
+fn micro6502_on_bus_memories() -> CircuitFile {
+    let path = format!("{}/../../examples/micro6502/computer.ron", env!("CARGO_MANIFEST_DIR"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let swap = |text: String, old: &str, new: &str| {
+        assert_eq!(text.matches(old).count(), 1, "{old}");
+        text.replace(old, new)
+    };
+    let text = swap(
+        text,
+        r#""one": 1,"#,
+        r#""one": 1, "ram_ce_n": 1, "ram_oe_n": 1, "ram_we_n": 1, "rom_ce_n": 1, "rom_oe_n": 1,"#,
+    );
+    let text = swap(
+        text,
+        r#""ram": (kind: Ram(addr_width: 15, data_width: 8), pins: {
+            "addr": "ram_addr", "d": "data", "we": "ram_we", "clk": "nclk", "oe": "ram_oe", "q": "data",
+        }"#,
+        r#""ram_ce": (kind: Not(), pins: { "in": "ram_sel", "out": "ram_ce_n" }),
+        "ram_oe_inv": (kind: Not(), pins: { "in": "ram_oe", "out": "ram_oe_n" }),
+        "ram_we_inv": (kind: Nand(), pins: { "in0": "ram_we", "in1": "clk", "out": "ram_we_n" }),
+        "ram": (kind: Ram(addr_width: 15, data_width: 8, interface: Bus), pins: {
+            "a": "ram_addr", "d": "data", "ce_n": "ram_ce_n", "oe_n": "ram_oe_n", "we_n": "ram_we_n",
+        }"#,
+    );
+    let text = swap(
+        text,
+        r#""rom": (kind: Rom(addr_width: 13, data_width: 8, image: "rom.bin"), pins: {
+            "addr": "rom_addr", "oe": "rom_oe", "data": "data",
+        }"#,
+        r#""rom_ce": (kind: Not(), pins: { "in": "rom_sel", "out": "rom_ce_n" }),
+        "rom_oe_inv": (kind: Not(), pins: { "in": "rom_oe", "out": "rom_oe_n" }),
+        "rom": (kind: Rom(addr_width: 13, data_width: 8, image: "rom.bin", interface: Bus), pins: {
+            "a": "rom_addr", "d": "data", "ce_n": "rom_ce_n", "oe_n": "rom_oe_n",
+        }"#,
+    );
+    let mut file = CircuitFile::from_ron(&text).unwrap();
+    file.base_dir = std::path::Path::new(&path).parent().map(Into::into);
+    file
+}
+
+/// The 6502 runs the same program the same way from bus memories, and the
+/// kernel runs them as the simulator does.
+#[test]
+fn the_6502_computer_runs_the_same_on_bus_memories() {
+    let times: Vec<Time> = (0..3000).map(|s| 450 * NS + 500 * NS * s as Time).collect();
+    let mut basic = Simulator::new(example("micro6502/computer.ron").build().unwrap());
+    let mut bus = Simulator::new(micro6502_on_bus_memories().build().unwrap());
+    for &t in &times {
+        basic.run_until(t, &mut NullObserver).unwrap();
+        bus.run_until(t, &mut NullObserver).unwrap();
+        for net in ["addr", "data", "rw"] {
+            let (a, b) = (basic.value(basic.net(net).unwrap()), bus.value(bus.net(net).unwrap()));
+            assert_eq!(a, b, "{net} at {t} ps");
+        }
+    }
+    compare_kernel_at("micro6502 on bus memories", micro6502_on_bus_memories(), &times, |_| true);
+}
+
 /// The kernel keeps ROM and RAM words itself.
 #[test]
 fn the_kernel_keeps_rom_and_ram_words() {

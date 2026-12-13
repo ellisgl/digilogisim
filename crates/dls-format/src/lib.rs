@@ -57,7 +57,7 @@ pub use taps::TapFlow;
 pub use testbench::{Step, TestCase, TestReport};
 
 /// The format version this build writes and the newest it reads.
-pub const FORMAT_VERSION: u32 = 4;
+pub const FORMAT_VERSION: u32 = 5;
 
 /// A circuit file.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -280,6 +280,21 @@ pub enum Form {
 
 fn is_gates(form: &Form) -> bool {
     *form == Form::Gates
+}
+
+/// The pins a ROM or RAM has.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MemoryInterface {
+    /// A ROM has `addr`, `oe` and `data`; a RAM has `addr`, data in `d`,
+    /// `we`, `clk`, `oe` and data out `q`, and is written on rising clock
+    /// edges while `we` is 1.
+    #[default]
+    Basic,
+    /// As memory chips have: address `a`, one data bus `d` both ways, and
+    /// active-low chip enable `ce_n`, output enable `oe_n` and (for a RAM
+    /// or an EEPROM) write enable `we_n`. Read while `ce_n` and `oe_n` are
+    /// low; written while `ce_n` and `we_n` are low.
+    Bus,
 }
 
 /// Which way a port carries signals, seen from inside the circuit.
@@ -674,7 +689,9 @@ pub enum PartKind {
     /// [`taps`]). Pins `bus`, then `f0`, `f1`, ...
     Tap { fields: Vec<u32> },
     /// Read-only memory. Contents come from `contents` (hex words, see
-    /// [`image`]) or an `image` file, relative to the circuit file.
+    /// [`image`]) or an `image` file, relative to the circuit file. With
+    /// the bus interface and a `write_time`, an EEPROM: it can be written,
+    /// each write taking that long.
     Rom {
         addr_width: u32,
         data_width: u32,
@@ -682,8 +699,13 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        interface: MemoryInterface,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        write_time: Option<String>,
     },
-    /// Read-write memory, written on rising clock edges. Optional initial
+    /// Read-write memory: written on rising clock edges, or with the bus
+    /// interface while it is selected and `we_n` is low. Optional initial
     /// contents as for [`PartKind::Rom`]; other words start unknown.
     Ram {
         addr_width: u32,
@@ -692,6 +714,8 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        #[serde(default, skip_serializing_if = "is_default")]
+        interface: MemoryInterface,
     },
     /// One pin of this circuit's interface when it is used as a
     /// subcircuit; the part's name is the pin's name. On its own (at the
@@ -1314,13 +1338,27 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
-        PartKind::Rom { addr_width, data_width, ref contents, ref image } => {
+        PartKind::Rom { addr_width, data_width, ref contents, ref image, interface, ref write_time } => {
             let words = memory_image(data_width, contents, image, dir)?;
-            Box::new(parts::Rom::new(addr_width, data_width, &words)?)
+            let write_time = write_time.as_deref().map(str::trim).filter(|t| !t.is_empty());
+            let write_time =
+                write_time.map(|t| parse_time(t).map_err(|e| format!("write_time: {e}"))).transpose()?;
+            match interface {
+                MemoryInterface::Basic if write_time.is_some() => {
+                    return Err("write_time: only a ROM with the bus interface can be written".into());
+                }
+                MemoryInterface::Basic => Box::new(parts::Rom::new(addr_width, data_width, &words)?),
+                MemoryInterface::Bus => {
+                    Box::new(parts::BusRom::new(addr_width, data_width, &words, write_time)?)
+                }
+            }
         }
-        PartKind::Ram { addr_width, data_width, ref contents, ref image } => {
+        PartKind::Ram { addr_width, data_width, ref contents, ref image, interface } => {
             let words = memory_image(data_width, contents, image, dir)?;
-            Box::new(parts::Ram::new(addr_width, data_width, &words)?)
+            match interface {
+                MemoryInterface::Basic => Box::new(parts::Ram::new(addr_width, data_width, &words)?),
+                MemoryInterface::Bus => Box::new(parts::BusRam::new(addr_width, data_width, &words)?),
+            }
         }
         PartKind::Port { dir: PortDir::In, width } => {
             Box::new(parts::Input::new(Value::zero(check_width(width)?)))

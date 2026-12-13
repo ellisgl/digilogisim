@@ -9,7 +9,7 @@ use crate::GATE_DELAY;
 /// Largest address width.
 pub const MAX_ADDR_WIDTH: u32 = 24;
 
-fn check(addr_width: u32, data_width: u32) -> Result<(), String> {
+pub(crate) fn check(addr_width: u32, data_width: u32) -> Result<(), String> {
     if !(1..=MAX_ADDR_WIDTH).contains(&addr_width) {
         return Err(format!("address width must be 1 to {MAX_ADDR_WIDTH} bits"));
     }
@@ -21,21 +21,21 @@ fn check(addr_width: u32, data_width: u32) -> Result<(), String> {
 
 /// Memory contents: known words, or unknown (never written) ones.
 #[derive(Clone)]
-struct Cells {
+pub(crate) struct Cells {
     words: Vec<u64>,
     /// One bit per word: set when the word is unknown.
     unknown: Vec<u64>,
-    data_width: u32,
+    pub(crate) data_width: u32,
 }
 
 impl Cells {
-    fn new(addr_width: u32, data_width: u32, unknown: bool) -> Cells {
+    pub(crate) fn new(addr_width: u32, data_width: u32, unknown: bool) -> Cells {
         let n = 1usize << addr_width;
         let fill = if unknown { !0 } else { 0 };
         Cells { words: vec![0; n], unknown: vec![fill; n.div_ceil(64)], data_width }
     }
 
-    fn get(&self, addr: usize) -> Value {
+    pub(crate) fn get(&self, addr: usize) -> Value {
         if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 {
             Value::x(self.data_width)
         } else {
@@ -45,11 +45,11 @@ impl Cells {
 
     /// The word at `addr`, two-state: an unknown word reads 0.
     #[inline]
-    fn word(&self, addr: usize) -> u64 {
+    pub(crate) fn word(&self, addr: usize) -> u64 {
         if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 { 0 } else { self.words[addr] }
     }
 
-    fn set(&mut self, addr: usize, value: &Value) {
+    pub(crate) fn set(&mut self, addr: usize, value: &Value) {
         match value.to_u64() {
             Some(v) => {
                 self.words[addr] = v;
@@ -59,7 +59,7 @@ impl Cells {
         }
     }
 
-    fn load(&mut self, image: &[u64]) -> Result<(), String> {
+    pub(crate) fn load(&mut self, image: &[u64]) -> Result<(), String> {
         if image.len() > self.words.len() {
             return Err(format!("image has {} words; the memory holds {}", image.len(), self.words.len()));
         }

@@ -210,7 +210,7 @@ mod tests {
         assert_eq!(pins(s), ["bus=bus", "f0=lo", "f1=hi"]);
         assert_eq!(pins(m), ["bus=b2", "f0=lo", "f1=hi"]);
         assert_eq!(file.wires.keys().collect::<Vec<_>>(), ["m.bus", "s.f1"]);
-        assert!(file.to_ron().contains("format_version: 4"));
+        assert!(file.to_ron().contains(&format!("format_version: {}", crate::FORMAT_VERSION)));
     }
 
     #[test]

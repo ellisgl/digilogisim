@@ -11,6 +11,7 @@ use std::borrow::Cow;
 
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
 
+mod bus_memory;
 mod combinational;
 pub mod contact;
 pub mod dip;
@@ -22,6 +23,7 @@ pub mod mos6502;
 mod sequential;
 pub mod timer555;
 
+pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use contact::{BusTap, Throw};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};

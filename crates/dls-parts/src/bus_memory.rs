@@ -1,0 +1,590 @@
+//! RAM and ROM with the bus interface of memory chips such as the 6116,
+//! 62256, 2716 and 28C256.
+//!
+//! Each has an address `a`, a data bus `d` that it drives while it is read
+//! and lets go of otherwise, and active-low controls: chip enable `ce_n`,
+//! output enable `oe_n`, and for a RAM or a writable ROM (an EEPROM) write
+//! enable `we_n`. The memory is read while `ce_n` and `oe_n` are low and
+//! `we_n` is high, and written while `ce_n` and `we_n` are low, whatever
+//! `oe_n` is. A control left unconnected reads high, so it is not active.
+//! While a control is unknown, a read gives unknown data and nothing is
+//! written.
+
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Time, US, Value};
+
+use crate::GATE_DELAY;
+use crate::memory::{Cells, check};
+
+const A: usize = 0;
+const D: usize = 1;
+const CE: usize = 2;
+const OE: usize = 3;
+const WE: usize = 4;
+
+/// What the pins ask of the memory: `read` and `write` are `One`, `Zero`
+/// or `X` (perhaps).
+struct Bus {
+    read: Logic,
+    write: Logic,
+    addr: Option<usize>,
+    data: Value,
+}
+
+/// An active-low control: `One` while it is low.
+fn active(level: Logic) -> Logic {
+    match level {
+        Logic::Zero => Logic::One,
+        Logic::One | Logic::Z => Logic::Zero,
+        Logic::X => Logic::X,
+    }
+}
+
+fn both(a: Logic, b: Logic) -> Logic {
+    match (a, b) {
+        (Logic::Zero, _) | (_, Logic::Zero) => Logic::Zero,
+        (Logic::One, Logic::One) => Logic::One,
+        _ => Logic::X,
+    }
+}
+
+fn not(a: Logic) -> Logic {
+    match a {
+        Logic::Zero => Logic::One,
+        Logic::One => Logic::Zero,
+        _ => Logic::X,
+    }
+}
+
+impl Bus {
+    /// From the control levels; a memory with no `we_n` passes `One`.
+    fn new(ce: Logic, oe: Logic, we: Logic, addr: Option<usize>, data: Value) -> Bus {
+        let (ce, oe, we) = (active(ce), active(oe), active(we));
+        Bus { read: both(both(ce, oe), not(we)), write: both(ce, we), addr, data }
+    }
+
+    fn of(ctx: &EvalContext<'_>, has_we: bool) -> Bus {
+        let addr = ctx.input(A).to_u64().map(|a| a as usize);
+        let level = |pin| ctx.input(pin).get(0);
+        let we = if has_we { level(WE) } else { Logic::One };
+        Bus::new(level(CE), level(OE), we, addr, ctx.input(D).clone())
+    }
+
+    /// Two-state: an unconnected control reads high.
+    fn of_bits(io: &BitIo<'_>, has_we: bool, width: u32) -> Bus {
+        let level = |pin| Logic::from((io.input(pin) | io.floating(pin)) & 1 == 1);
+        let we = if has_we { level(WE) } else { Logic::One };
+        let data = Value::from_u64(width, io.input(D));
+        Bus::new(level(CE), level(OE), we, Some(io.input(A) as usize), data)
+    }
+}
+
+/// Puts `out` on `d`, two-state: `Z` lets go, and an unknown word is 0.
+fn drive_bits(io: &mut BitIo<'_>, out: &Value) {
+    if *out == Value::z(out.width()) {
+        io.drive_enabled(D, 0, 0);
+    } else {
+        io.drive(D, out.to_u64().unwrap_or(0));
+    }
+}
+
+/// What a read gives: the word, or `X` for an unknown address or an
+/// unknown control, or `Z` while it is not read.
+fn read(cells: &Cells, bus: &Bus) -> Value {
+    match (bus.read, bus.addr) {
+        (Logic::One, Some(a)) => cells.get(a),
+        (Logic::Zero | Logic::Z, _) => Value::z(cells.data_width),
+        _ => Value::x(cells.data_width),
+    }
+}
+
+fn pins(addr_width: u32, data_width: u32, writable: bool) -> Vec<PinSpec> {
+    let mut pins = vec![
+        PinSpec::input("a", addr_width),
+        if writable { PinSpec::inout("d", data_width) } else { PinSpec::output("d", data_width) },
+        PinSpec::input("ce_n", 1),
+        PinSpec::input("oe_n", 1),
+    ];
+    if writable {
+        pins.push(PinSpec::input("we_n", 1));
+    }
+    pins
+}
+
+/// Static RAM with a bus interface. It is written for as long as `ce_n`
+/// and `we_n` are both low, so a word holds what `d` carries when the
+/// write ends. Contents start unknown, except for words given in an image.
+#[derive(Clone)]
+pub struct BusRam {
+    addr_width: u32,
+    cells: Cells,
+    delay: Delay,
+}
+
+impl BusRam {
+    pub fn new(addr_width: u32, data_width: u32, image: &[u64]) -> Result<BusRam, String> {
+        check(addr_width, data_width)?;
+        let mut cells = Cells::new(addr_width, data_width, true);
+        cells.load(image)?;
+        Ok(BusRam { addr_width, cells, delay: Delay::uniform(10 * GATE_DELAY) })
+    }
+
+    /// The RAM, with reads taking `time`.
+    pub fn with_access(self, time: Time) -> BusRam {
+        BusRam { delay: Delay::uniform(time), ..self }
+    }
+
+    /// The word at `addr`, two-state: an unknown word reads 0.
+    pub fn word(&self, addr: usize) -> u64 {
+        self.cells.word(addr)
+    }
+
+    fn step(&mut self, bus: &Bus) -> Value {
+        // Only a write the controls surely ask for counts: while the
+        // circuit starts, before its gates settle, they are unknown.
+        if bus.write == Logic::One {
+            match bus.addr {
+                Some(a) => self.cells.set(a, &bus.data),
+                // A write to an unknown address may have changed any word.
+                None => self.cells = Cells::new(self.addr_width, self.cells.data_width, true),
+            }
+        }
+        read(&self.cells, bus)
+    }
+}
+
+impl Component for BusRam {
+    dls_core::snapshot_by_clone!();
+
+    fn type_name(&self) -> &'static str {
+        "ram"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        pins(self.addr_width, self.cells.data_width, true)
+    }
+
+    fn default_delay(&self) -> Delay {
+        self.delay
+    }
+
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
+    fn is_sequential(&self) -> bool {
+        // It drives d only while it is read, and takes d in only while it
+        // is written, so d -> d is not a loop.
+        true
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let out = self.step(&Bus::of(ctx, true));
+        ctx.drive(D, out);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let out = self.step(&Bus::of_bits(io, true, self.cells.data_width));
+        drive_bits(io, &out);
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+}
+
+/// How long a writable [`BusRom`] waits for the next word of a page before
+/// it starts writing them.
+pub const BYTE_LOAD: Time = 150 * US;
+
+/// What a writable ROM is doing.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Idle,
+    /// Taking words into its page buffer until `until`.
+    Loading {
+        until: Time,
+    },
+    /// Writing the page buffer, until `until`.
+    Writing {
+        until: Time,
+    },
+}
+
+/// ROM with a bus interface; with a write time, an EEPROM. Words past the
+/// end of the image read as 0.
+///
+/// An EEPROM has `we_n`. A write takes the address when `ce_n` and `we_n`
+/// are both low and the data when the write ends. Words written within
+/// [`BYTE_LOAD`] of each other are taken as one page, then written
+/// together over the write time. Until then, writes are ignored, and a
+/// read gives the last word written with its top bit inverted and the bit
+/// below it toggling from one read to the next (data polling). With a
+/// write time of 0, each word is written at once.
+#[derive(Clone)]
+pub struct BusRom {
+    addr_width: u32,
+    cells: Cells,
+    delay: Delay,
+    /// `None` for a ROM that cannot be written.
+    write_time: Option<Time>,
+    phase: Phase,
+    /// Words waiting to be written, by address.
+    page: Vec<(usize, u64)>,
+    /// The write under way: its address, and what `d` carries.
+    pulse: Option<(usize, Value)>,
+    /// The last word written, for data polling.
+    last: u64,
+    /// Data polling's toggle bit.
+    toggle: bool,
+    reading: bool,
+}
+
+impl BusRom {
+    /// A ROM that cannot be written, or with `write_time` an EEPROM.
+    pub fn new(
+        addr_width: u32,
+        data_width: u32,
+        image: &[u64],
+        write_time: Option<Time>,
+    ) -> Result<BusRom, String> {
+        check(addr_width, data_width)?;
+        let mut cells = Cells::new(addr_width, data_width, false);
+        cells.load(image)?;
+        Ok(BusRom {
+            addr_width,
+            cells,
+            delay: Delay::uniform(10 * GATE_DELAY),
+            write_time,
+            phase: Phase::Idle,
+            page: Vec::new(),
+            pulse: None,
+            last: 0,
+            toggle: false,
+            reading: false,
+        })
+    }
+
+    /// The ROM, with reads taking `time`.
+    pub fn with_access(self, time: Time) -> BusRom {
+        BusRom { delay: Delay::uniform(time), ..self }
+    }
+
+    /// The word at `addr`.
+    pub fn word(&self, addr: usize) -> u64 {
+        self.cells.word(addr)
+    }
+
+    /// True while an EEPROM is taking or writing words.
+    pub fn busy(&self) -> bool {
+        self.phase != Phase::Idle
+    }
+
+    fn commit(&mut self) {
+        let width = self.cells.data_width;
+        for (a, v) in self.page.drain(..) {
+            self.cells.set(a, &Value::from_u64(width, v));
+        }
+        self.phase = Phase::Idle;
+    }
+
+    /// Moves on to the phase `now` is in; returns how long until the next
+    /// change.
+    fn advance(&mut self, now: Time, write_time: Time) -> Option<Time> {
+        loop {
+            match self.phase {
+                Phase::Loading { until } if now >= until => {
+                    self.phase = Phase::Writing { until: until + write_time }
+                }
+                Phase::Writing { until } if now >= until => self.commit(),
+                Phase::Loading { until } | Phase::Writing { until } => return Some(until - now),
+                Phase::Idle => return None,
+            }
+        }
+    }
+
+    /// Takes in the pins at `now`: what to put on `d`, and when to be
+    /// woken.
+    fn step(&mut self, now: Time, bus: &Bus) -> (Value, Option<Time>) {
+        let Some(write_time) = self.write_time else {
+            return (read(&self.cells, bus), None);
+        };
+        let mut wake = self.advance(now, write_time);
+        let writing = matches!(self.phase, Phase::Writing { .. });
+        if bus.write == Logic::One && !writing {
+            match &mut self.pulse {
+                Some((_, data)) => *data = bus.data.clone(),
+                None => self.pulse = bus.addr.map(|a| (a, bus.data.clone())),
+            }
+        } else if bus.write != Logic::One
+            && let Some((a, data)) = self.pulse.take()
+            && let Some(v) = data.to_u64()
+        {
+            self.page.retain(|&(b, _)| b != a);
+            self.page.push((a, v));
+            self.last = v;
+            if write_time == 0 {
+                self.commit();
+            } else {
+                self.phase = Phase::Loading { until: now + BYTE_LOAD };
+                wake = Some(BYTE_LOAD);
+            }
+        }
+        let reading = bus.read == Logic::One;
+        if reading && !self.reading {
+            self.toggle = !self.toggle;
+        }
+        self.reading = reading;
+        let out = if reading && self.busy() { self.polled() } else { read(&self.cells, bus) };
+        (out, wake)
+    }
+
+    /// What a read gives while the EEPROM is busy.
+    fn polled(&self) -> Value {
+        let width = self.cells.data_width;
+        let top = 1u64 << (width - 1);
+        let mut v = (self.last & !top) | (!self.last & top);
+        if width >= 2 {
+            let below = top >> 1;
+            v = (v & !below) | if self.toggle { below } else { 0 };
+        }
+        Value::from_u64(width, v)
+    }
+}
+
+impl Component for BusRom {
+    dls_core::snapshot_by_clone!();
+
+    fn type_name(&self) -> &'static str {
+        "rom"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        pins(self.addr_width, self.cells.data_width, self.write_time.is_some())
+    }
+
+    fn default_delay(&self) -> Delay {
+        self.delay
+    }
+
+    fn is_timeless(&self) -> bool {
+        self.write_time.is_none()
+    }
+
+    fn is_sequential(&self) -> bool {
+        self.write_time.is_some()
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let (out, wake) = self.step(ctx.now(), &Bus::of(ctx, self.write_time.is_some()));
+        ctx.drive(D, out);
+        if let Some(t) = wake {
+            ctx.wake_after(t);
+        }
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let bus = Bus::of_bits(io, self.write_time.is_some(), self.cells.data_width);
+        let (out, wake) = self.step(io.now(), &bus);
+        drive_bits(io, &out);
+        if let Some(t) = wake {
+            io.wake_after(t);
+        }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Input;
+    use dls_core::{Circuit, MS, NullObserver, Simulator};
+
+    /// A memory on a bus driven by inputs; `d` is undriven unless set.
+    struct Rig {
+        sim: Simulator,
+    }
+
+    impl Rig {
+        fn new(part: impl Component + 'static) -> Rig {
+            let mut c = Circuit::new("rig");
+            let mut conns = Vec::new();
+            for spec in part.pins() {
+                let start = match spec.name.as_ref() {
+                    "a" => Some(0),
+                    "d" => None,
+                    _ => Some(1),
+                };
+                let net = c.add_net(spec.name.as_ref(), spec.width).unwrap();
+                let v = start.map_or(Value::z(spec.width), |s| Value::from_u64(spec.width, s));
+                if spec.is_input() {
+                    c.add_part(format!("{}_in", spec.name), Box::new(Input::new(v)), &[("out", net)])
+                        .unwrap();
+                }
+                conns.push((spec.name.to_string(), net));
+            }
+            let conns: Vec<(&str, _)> = conns.iter().map(|(n, id)| (n.as_str(), *id)).collect();
+            c.add_part("mem", Box::new(part), &conns).unwrap();
+            let mut rig = Rig { sim: Simulator::new(c) };
+            rig.run(US);
+            rig
+        }
+
+        fn set(&mut self, name: &str, v: Option<u64>) {
+            let id = self.sim.part(&format!("{name}_in")).unwrap();
+            let w = self.sim.input_width(id).unwrap();
+            self.sim.set_input(id, v.map_or(Value::z(w), |v| Value::from_u64(w, v))).unwrap();
+        }
+
+        fn run(&mut self, time: Time) {
+            let end = self.sim.now() + time;
+            self.sim.run_until(end, &mut NullObserver).unwrap();
+        }
+
+        fn d(&self) -> Value {
+            self.sim.value(self.sim.net("d").unwrap()).clone()
+        }
+
+        /// A read cycle: `ce_n` and `oe_n` low.
+        fn read(&mut self, a: u64) -> Value {
+            self.set("a", Some(a));
+            self.set("ce_n", Some(0));
+            self.set("oe_n", Some(0));
+            self.run(US);
+            let v = self.d();
+            self.set("ce_n", Some(1));
+            self.set("oe_n", Some(1));
+            self.run(US);
+            v
+        }
+
+        /// A write cycle, its end set by `we_n`.
+        fn write(&mut self, a: u64, v: u64) {
+            self.set("a", Some(a));
+            self.set("ce_n", Some(0));
+            self.set("d", Some(v));
+            self.run(US);
+            self.set("we_n", Some(0));
+            self.run(US);
+            self.set("we_n", Some(1));
+            self.run(US);
+            self.set("d", None);
+            self.set("ce_n", Some(1));
+            self.run(US);
+        }
+
+        fn rom(&self) -> &BusRom {
+            self.sim.component(self.sim.part("mem").unwrap()).unwrap().downcast_ref::<BusRom>().unwrap()
+        }
+    }
+
+    fn byte(v: u64) -> Value {
+        Value::from_u64(8, v)
+    }
+
+    #[test]
+    fn a_bus_ram_reads_and_writes_while_selected() {
+        let mut r = Rig::new(BusRam::new(15, 8, &[0x11, 0x22]).unwrap());
+        assert_eq!(r.read(1), byte(0x22), "from the image");
+        assert_eq!(r.read(0x7fff), Value::x(8), "never written");
+        r.write(0x7fff, 0xa5);
+        assert_eq!(r.read(0x7fff), byte(0xa5));
+        assert_eq!(r.d(), Value::z(8), "lets go of d when not read");
+
+        // Not selected: no write.
+        r.set("a", Some(5));
+        r.set("d", Some(0x42));
+        r.set("we_n", Some(0));
+        r.run(US);
+        r.set("we_n", Some(1));
+        r.set("d", None);
+        r.run(US);
+        assert_eq!(r.read(5), Value::x(8));
+
+        // Written with oe_n low too: we_n wins, and d holds the data.
+        r.set("oe_n", Some(0));
+        r.write(6, 0x5a);
+        assert_eq!(r.read(6), byte(0x5a));
+    }
+
+    #[test]
+    fn a_bus_rom_reads_while_selected_and_has_no_we_n() {
+        let rom = BusRom::new(4, 8, &[0xea, 0x4c], None).unwrap();
+        assert!(!rom.pins().iter().any(|p| p.name == "we_n"));
+        let mut r = Rig::new(rom);
+        assert_eq!(r.read(1), byte(0x4c));
+        assert_eq!(r.read(2), byte(0), "past the image");
+        assert_eq!(r.d(), Value::z(8));
+    }
+
+    #[test]
+    fn an_eeprom_polls_while_it_writes() {
+        let mut r = Rig::new(BusRom::new(15, 8, &[0xea], Some(2 * MS)).unwrap());
+        assert_eq!(r.read(0), byte(0xea));
+
+        r.write(0x100, 0x5a);
+        r.write(0x101, 0xc3);
+        // Busy: d7 is the last byte's inverted, d6 toggles.
+        let first = r.read(0x101).to_u64().unwrap();
+        let second = r.read(0x101).to_u64().unwrap();
+        assert_eq!(first & 0x80, !0xc3 & 0x80);
+        assert_ne!(first & 0x40, second & 0x40);
+        r.write(0x102, 0x77);
+        assert!(r.rom().busy());
+
+        r.run(3 * MS);
+        assert!(!r.rom().busy());
+        assert_eq!(r.read(0x100), byte(0x5a));
+        assert_eq!(r.read(0x101), byte(0xc3));
+        assert_eq!(r.read(0x102), byte(0x77), "taken with the page");
+        assert_eq!(r.read(0), byte(0xea));
+
+        // A write while the page is being written is ignored.
+        r.write(0x200, 0x12);
+        r.run(BYTE_LOAD + 10 * US);
+        r.write(0x201, 0x34);
+        r.run(3 * MS);
+        assert_eq!(r.read(0x200), byte(0x12));
+        assert_eq!(r.read(0x201), byte(0), "written while busy");
+    }
+
+    #[test]
+    fn an_eeprom_with_no_write_time_writes_at_once() {
+        let mut r = Rig::new(BusRom::new(4, 8, &[], Some(0)).unwrap());
+        r.write(3, 0x99);
+        assert_eq!(r.read(3), byte(0x99));
+    }
+
+    #[test]
+    fn a_bus_ram_works_two_state() {
+        // a, d, ce_n, oe_n, we_n
+        let steps: [[u64; 5]; 6] = [
+            [1, 0, 0, 1, 1],
+            [1, 0x33, 0, 1, 0],
+            [1, 0x33, 0, 1, 1],
+            [1, 0, 0, 0, 1],
+            [2, 0, 0, 0, 1],
+            [2, 0, 1, 0, 1],
+        ];
+        let mut ram = BusRam::new(4, 8, &[0, 7, 9]).unwrap();
+        let mut seen = Vec::new();
+        for s in &steps {
+            let floating = [0u64; 5];
+            let mut out = [(0u64, 0u64); 5];
+            let mut io = BitIo::new(0, false, s, &floating, &mut out);
+            ram.eval_bits(&mut io);
+            seen.push(out[D]);
+        }
+        assert_eq!(seen, [(0, 0), (0, 0), (0, 0), (0x33, !0), (9, !0), (0, 0)]);
+    }
+}

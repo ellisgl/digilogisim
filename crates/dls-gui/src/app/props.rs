@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{Form, PartKind, PortDir};
+use dls_format::{Form, MemoryInterface, PartKind, PortDir};
 use eframe::egui;
 
 use super::EditorApp;
@@ -22,6 +22,7 @@ pub(super) enum Field {
     Fields,
     Contents,
     Image,
+    WriteTime,
     Path,
     Label,
     PanelLabel,
@@ -42,6 +43,7 @@ impl Field {
             Field::Fields => "Fields",
             Field::Contents => "Contents",
             Field::Image => "Image file",
+            Field::WriteTime => "Write time",
             Field::Path => "Circuit file",
             Field::Label => "Label",
             Field::PanelLabel => "Panel label",
@@ -61,6 +63,7 @@ impl Field {
             Field::Fields => "bit widths, low first: 4, 4",
             Field::Contents => "hex words: 1e 2f 3*0",
             Field::Image => "path, relative to the circuit",
+            Field::WriteTime => "empty: read-only; e.g. 10ms",
             Field::Path => "path, relative to this circuit",
             Field::Label => "tunnels with one label connect",
             Field::Poles => "1 for SPDT, 2 for DPDT",
@@ -141,6 +144,13 @@ fn type_label(kind: &PartKind) -> &'static str {
     }
 }
 
+fn interface_label(interface: MemoryInterface) -> &'static str {
+    match interface {
+        MemoryInterface::Basic => "Basic",
+        MemoryInterface::Bus => "Bus (as chips)",
+    }
+}
+
 fn form_label(form: Form) -> &'static str {
     match form {
         Form::Gates => "Gate level",
@@ -159,6 +169,9 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
         PartKind::Split { .. } | PartKind::Merge { .. } | PartKind::Tap { .. } => &[Field::Fields],
+        PartKind::Rom { interface: MemoryInterface::Bus, .. } => {
+            &[Field::Contents, Field::Image, Field::WriteTime]
+        }
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
@@ -192,6 +205,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         ) => fields.iter().map(u32::to_string).collect::<Vec<_>>().join(", "),
         (PartKind::Rom { contents, .. } | PartKind::Ram { contents, .. }, Field::Contents) => opt(contents),
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => opt(image),
+        (PartKind::Rom { write_time, .. }, Field::WriteTime) => opt(write_time),
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
         (PartKind::Throw { poles, .. }, Field::Poles) => poles.to_string(),
@@ -248,6 +262,7 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             *contents = opt()
         }
         (PartKind::Rom { image, .. } | PartKind::Ram { image, .. }, Field::Image) => *image = opt(),
+        (PartKind::Rom { write_time, .. }, Field::WriteTime) => *write_time = opt(),
         (PartKind::Tunnel { label, .. }, Field::Label) => {
             if text.is_empty() {
                 return Err("a tunnel needs a label".into());
@@ -617,6 +632,39 @@ impl EditorApp {
                     let mut kind = entry.kind.clone();
                     if let PartKind::Subcircuit { form, .. } = &mut kind {
                         *form = chosen;
+                    }
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            if let PartKind::Rom { interface, .. } | PartKind::Ram { interface, .. } = &entry.kind {
+                let label = ui.label("Interface");
+                let mut chosen = *interface;
+                egui::ComboBox::from_id_salt("memory_interface")
+                    .selected_text(interface_label(chosen))
+                    .show_ui(ui, |ui| {
+                        for i in [MemoryInterface::Basic, MemoryInterface::Bus] {
+                            ui.selectable_value(&mut chosen, i, interface_label(i));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "Basic: separate pins, active high. Bus: as memory chips have, a shared data bus d \
+                         and active-low ce_n, oe_n and we_n",
+                    );
+                ui.end_row();
+                if chosen != *interface {
+                    let mut kind = entry.kind.clone();
+                    match &mut kind {
+                        PartKind::Rom { interface, write_time, .. } => {
+                            *interface = chosen;
+                            if chosen == MemoryInterface::Basic {
+                                *write_time = None;
+                            }
+                        }
+                        PartKind::Ram { interface, .. } => *interface = chosen,
+                        _ => {}
                     }
                     self.apply_kind(&name, kind);
                 }

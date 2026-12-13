@@ -768,12 +768,40 @@ fn rom_contents_from_the_properties_panel() {
             addr_width: 4,
             data_width: 8,
             contents: Some("de ad 2*be".into()),
-            image: None
+            image: None,
+            interface: Default::default(),
+            write_time: None,
         }
     );
     // A word too wide for the data bits is refused.
     set_field(&mut h, "Contents", "1ff");
     assert_eq!(h.state().document().part("rom1").unwrap().kind, rom.kind);
+}
+
+#[test]
+fn a_rom_on_the_bus_interface_becomes_an_eeprom_with_a_write_time() {
+    use dls_format::{MemoryInterface, PartKind};
+    let mut h = harness();
+    place(&mut h, "ROM", 10, 10);
+    assert!(h.query_by_label("Write time").is_none(), "only with the bus interface");
+    h.get_by_label("Interface").click();
+    h.run();
+    h.get_by_label("Bus (as chips)").click();
+    h.run();
+    set_field(&mut h, "Write time", "10ms");
+    let PartKind::Rom { interface, write_time, .. } = &h.state().document().part("rom1").unwrap().kind else {
+        panic!("not a ROM");
+    };
+    assert_eq!((*interface, write_time.as_deref()), (MemoryInterface::Bus, Some("10ms")));
+    // Back to basic: no longer writable.
+    h.get_by_label("Interface").click();
+    h.run();
+    h.get_by_label("Basic").click();
+    h.run();
+    let PartKind::Rom { interface, write_time, .. } = &h.state().document().part("rom1").unwrap().kind else {
+        panic!("not a ROM");
+    };
+    assert_eq!((*interface, write_time.as_deref()), (MemoryInterface::Basic, None));
 }
 
 #[test]
