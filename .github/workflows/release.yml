@@ -58,7 +58,7 @@ jobs:
           exe=""
           [[ "${{ matrix.target }}" == *windows* ]] && exe=".exe"
           cp target/${{ matrix.target }}/release/dls$exe target/${{ matrix.target }}/release/digilogisim$exe "$name"/
-          cp -r README.md LICENSE examples "$name"/
+          cp -r README.md LICENSE docs examples "$name"/
           if [[ -n "$exe" ]]; then
             7z a "$name.zip" "$name" > /dev/null
             echo "ASSET=$name.zip" >> "$GITHUB_ENV"
