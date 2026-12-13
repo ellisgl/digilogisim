@@ -998,6 +998,32 @@ fn a_click_flips_one_switch_of_a_styled_row() {
 }
 
 #[test]
+fn run_reopens_closed_device_windows() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.get_by_label("Serial: port");
+    h.get_by_label("Close window").click();
+    h.run();
+    assert!(h.query_by_label("Serial: port").is_none(), "the window is closed");
+    h.get_by_label("Run").click();
+    h.run_steps(3);
+    h.get_by_label("Serial: port");
+    // Closed while running, it stays closed until the next run.
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    assert!(h.query_by_label("Serial: port").is_none(), "the window is closed");
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    assert!(h.query_by_label("Serial: port").is_none(), "pausing leaves it closed");
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.get_by_label("Serial: port");
+}
+
+#[test]
 fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     let mut h = harness();
     let path =

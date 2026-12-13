@@ -539,7 +539,19 @@ impl EditorApp {
             // A running circuit cannot be edited.
             self.edit.placing = None;
             self.edit.drag = Default::default();
+            // The circuit's devices are used while it runs: bring back
+            // the windows of any the user closed.
+            self.show_device_windows();
         }
+    }
+
+    /// Opens the closed windows of the circuit's devices: monitors,
+    /// terminals, MIDI windows, mice and joysticks.
+    pub(super) fn show_device_windows(&mut self) {
+        self.show_screens();
+        self.show_terminals();
+        self.show_midi();
+        self.show_controls();
     }
 
     /// The tool the canvas uses: the Interact tool while the simulation
