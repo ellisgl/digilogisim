@@ -47,6 +47,9 @@ pub struct Hd44780 {
     read_low: Option<u8>,
     /// The levels of `e`, for its edges.
     e: bool,
+    /// `rs`, `rw` and the data bus as they were at the last change of any
+    /// pin: what the controller latches when `e` falls.
+    held: (bool, bool, u8),
     /// Instructions and data written while busy, and so lost.
     lost: u64,
 }
@@ -78,6 +81,7 @@ impl Hd44780 {
             half: None,
             read_low: None,
             e: false,
+            held: (false, false, 0),
             lost: 0,
         }
     }
@@ -94,9 +98,29 @@ impl Hd44780 {
     /// The bus pins as they are now: `rs`, `rw`, `e` and the data bus
     /// (`d7` in bit 7; on a 4-bit bus only bits 4 to 7 are used). Returns
     /// the byte to drive onto the data bus during a read, or `None`.
+    ///
+    /// When `e` falls, the controller takes `rs`, `rw` and the data as
+    /// they were just before: the datasheet asks them to stay 10 ns longer,
+    /// and on real boards they do even when a program changes them with
+    /// `e` in the same write, as many do.
     pub fn bus(&mut self, rs: bool, rw: bool, e: bool, d: u8, now: Time) -> Option<u8> {
         let fell = self.e && !e;
+        let held = std::mem::replace(&mut self.held, (rs, rw, d));
         self.e = e;
+        if fell {
+            let (rs, rw, d) = held;
+            if rw {
+                self.end_read(rs, now);
+            } else if self.eight_bit {
+                self.write(rs, d, now);
+            } else {
+                match self.half.take() {
+                    None => self.half = Some(d >> 4),
+                    Some(high) => self.write(rs, high << 4 | d >> 4, now),
+                }
+            }
+            return None;
+        }
         if rw {
             if !e {
                 return None;
@@ -108,22 +132,12 @@ impl Hd44780 {
             };
             return Some(byte);
         }
-        if fell {
-            if self.eight_bit {
-                self.write(rs, d, now);
-            } else {
-                match self.half.take() {
-                    None => self.half = Some(d >> 4),
-                    Some(high) => self.write(rs, high << 4 | d >> 4, now),
-                }
-            }
-        }
         None
     }
 
     /// Ends a read cycle at the falling edge of `e`: a data read moves the
     /// address counter; on a 4-bit bus the second half is next.
-    pub fn end_read(&mut self, rs: bool, now: Time) {
+    fn end_read(&mut self, rs: bool, now: Time) {
         if self.eight_bit {
             if rs {
                 self.advance();
@@ -383,11 +397,7 @@ impl Expander<'_> {
     fn apply(&mut self) {
         let p = *self.port;
         let (rs, rw, e) = (p & 1 != 0, p & 2 != 0, p & 4 != 0);
-        let was_e = self.lcd.e;
         *self.lcd_out = self.lcd.bus(rs, rw, e, p & 0xf0, self.now);
-        if rw && was_e && !e {
-            self.lcd.end_read(rs, self.now);
-        }
     }
 }
 
@@ -523,14 +533,10 @@ impl Component for CharLcd {
         match &mut self.bus {
             Bus::Parallel => {
                 let (rs, rw, e) = (high(ctx.input(RS), 0), high(ctx.input(RW), 0), high(ctx.input(E), 0));
-                let was_e = self.lcd.e;
                 let d = ctx.input(D);
                 // Unconnected or unknown data bits read as low.
                 let byte = (0..8).fold(0u8, |acc, i| acc | (high(d, i) as u8) << i);
                 let out = self.lcd.bus(rs, rw, e, byte, now);
-                if rw && was_e && !e {
-                    self.lcd.end_read(rs, now);
-                }
                 let drive = match out {
                     Some(b) if self.lcd.eight_bit => Value::from_u64(8, b as u64),
                     Some(b) => {
@@ -608,7 +614,6 @@ mod tests {
                 let v = lcd.bus(rs, true, true, 0, *now).unwrap();
                 *now += US;
                 lcd.bus(rs, true, false, 0, *now);
-                lcd.end_read(rs, *now);
                 v
             };
             if self.four_bit {
@@ -632,6 +637,24 @@ mod tests {
         h.print("world!");
         assert_eq!(h.lcd.text(16, 2), ["Hello           ", "world!          "]);
         assert_eq!(h.read(false), 0x46, "address after line 2's six characters");
+    }
+
+    /// A program may clear RS, or set R/W, in the same write that ends E:
+    /// the controller takes what they were before E fell.
+    #[test]
+    fn takes_rs_and_data_from_before_e_falls() {
+        let mut h = Host::new();
+        h.send(false, 0x38);
+        h.send(false, 0x0c);
+        for b in "Hi".bytes() {
+            h.now += US;
+            h.lcd.bus(true, false, true, b, h.now);
+            h.now += US;
+            h.lcd.bus(false, true, false, 0xff, h.now);
+            h.now += CLEAR_TIME;
+        }
+        assert_eq!(h.lcd.text(16, 2)[0], "Hi              ");
+        assert_eq!(h.read(false), 0x02, "two characters, as data");
     }
 
     #[test]
