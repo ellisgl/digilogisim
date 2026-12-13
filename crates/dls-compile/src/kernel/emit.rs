@@ -210,12 +210,13 @@ impl<C: Code> Kernel<C> {
                     writeln!(inits, "            p{i}: DipState::default(),")?;
                     let pins: Vec<String> = inputs
                         .iter()
-                        .map(|&(net, pin)| {
+                        .map(|&(net, pin, bit)| {
                             let level = if *ttl {
                                 format!("(self.values[{net}] | self.floating[{net}])")
                             } else {
                                 format!("self.values[{net}]")
                             };
+                            let level = if bit == 0 { level } else { format!("({level} >> {bit})") };
                             format!("(({level} & 1) << {pin})")
                         })
                         .collect();
@@ -379,7 +380,7 @@ impl Code {{
     }}
 
 "#,
-            nets = self.net_names.len(),
+            nets = self.masks.len(),
             drivers = self.driver_net.len(),
             words = self.order.len().div_ceil(64),
             parts = self.parts.len(),
@@ -395,16 +396,30 @@ impl Code {{
         for d in 0..self.driver_net.len() {
             self.write_driver(o, d)?;
         }
-        for n in 0..self.net_names.len() {
+        for n in 0..self.masks.len() {
             self.write_net(o, n)?;
         }
         writeln!(o, "}}")
     }
 
+    /// Pin `pin` of part `p` as read from `plane` (`values` or
+    /// `floating`): its net's word, or its bits of a word it shares.
+    fn read(&self, p: &Part, pin: usize, plane: &str) -> String {
+        let (n, shift, bits) = (p.nets[pin] as usize, p.shifts[pin], mask(p.widths[pin]));
+        if shift == 0 && bits == self.masks[n] {
+            format!("self.{plane}[{n}]")
+        } else if shift == 0 {
+            format!("(self.{plane}[{n}] & {bits:#x})")
+        } else {
+            format!("(self.{plane}[{n}] >> {shift} & {bits:#x})")
+        }
+    }
+
     /// Part `i`'s computation.
     fn write_part(&self, o: &mut String, i: usize) -> std::fmt::Result {
         let p = &self.parts[i];
-        let net = |pin: usize| p.nets[pin];
+        let (val, float) =
+            (|pin: usize| self.read(p, pin, "values"), |pin: usize| self.read(p, pin, "floating"));
         let kind = match &p.body {
             Body::Gate { op, .. } => format!("{op:?}"),
             Body::Dip { chip, .. } => chip.to_string(),
@@ -433,7 +448,7 @@ impl Code {{
                     GateOp::Or | GateOp::Nor => " | ",
                     GateOp::Xor | GateOp::Xnor => " ^ ",
                 };
-                let terms: Vec<String> = (0..*inputs).map(|k| format!("self.values[{}]", net(k))).collect();
+                let terms: Vec<String> = (0..*inputs).map(val).collect();
                 let v = terms.join(sep);
                 let v = if matches!(op, GateOp::Nand | GateOp::Nor | GateOp::Xnor) {
                     format!("!({v})")
@@ -444,20 +459,20 @@ impl Code {{
                 writeln!(o, "        {}", put(p.drivers[*inputs], "v", "!0"))?;
             }
             Body::Not => {
-                writeln!(o, "        let v = !self.values[{}];", net(0))?;
+                writeln!(o, "        let v = !{};", val(0))?;
                 writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
             }
             Body::Buffer => {
-                writeln!(o, "        let v = self.values[{}];", net(0))?;
+                writeln!(o, "        let v = {};", val(0))?;
                 writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
             }
             Body::TriState => {
-                writeln!(o, "        let v = self.values[{}];", net(0))?;
-                writeln!(o, "        let en = if self.values[{}] & 1 == 1 {{ !0 }} else {{ 0 }};", net(1))?;
+                writeln!(o, "        let v = {};", val(0))?;
+                writeln!(o, "        let en = if {} & 1 == 1 {{ !0 }} else {{ 0 }};", val(1))?;
                 writeln!(o, "        {}", put(p.drivers[2], "v", "en"))?;
             }
             Body::Split(fields) => {
-                writeln!(o, "        let v = self.values[{}];", net(0))?;
+                writeln!(o, "        let v = {};", val(0))?;
                 if !direct {
                     writeln!(o, "        let from = self.pending.len();")?;
                 }
@@ -486,7 +501,7 @@ impl Code {{
                 let mut terms = Vec::new();
                 for (k, &w) in fields.iter().enumerate() {
                     if lo < 64 {
-                        terms.push(format!("((self.values[{}] & {:#x}) << {lo})", net(k), mask(w)));
+                        terms.push(format!("(({} & {:#x}) << {lo})", val(k), mask(w)));
                     }
                     lo += w;
                 }
@@ -532,15 +547,11 @@ impl Code {{
             }
             Body::Rom { mem } => {
                 let len = self.memory_lens[*mem as usize];
+                writeln!(o, "        let (v, en) = if ({} | {}) & 1 == 1 {{", val(1), float(1))?;
                 writeln!(
                     o,
-                    "        let (v, en) = if (self.values[{oe}] | self.floating[{oe}]) & 1 == 1 {{",
-                    oe = net(1)
-                )?;
-                writeln!(
-                    o,
-                    "            (self.memories[{mem}][self.values[{}] as usize & {:#x}], {:#x})",
-                    net(0),
+                    "            (self.memories[{mem}][{} as usize & {:#x}], {:#x})",
+                    val(0),
                     len - 1,
                     mask(p.widths[2])
                 )?;
@@ -549,17 +560,13 @@ impl Code {{
             }
             Body::Ram { mem, .. } => {
                 let len = self.memory_lens[*mem as usize];
-                writeln!(o, "        let now = self.values[{}] & 1 == 1;", net(3))?;
-                writeln!(o, "        let addr = self.values[{}] as usize & {:#x};", net(0), len - 1)?;
-                writeln!(o, "        if !init && !self.p{i} && now && self.values[{}] & 1 == 1 {{", net(2))?;
-                writeln!(o, "            self.memories[{mem}][addr] = self.values[{}];", net(1))?;
+                writeln!(o, "        let now = {} & 1 == 1;", val(3))?;
+                writeln!(o, "        let addr = {} as usize & {:#x};", val(0), len - 1)?;
+                writeln!(o, "        if !init && !self.p{i} && now && {} & 1 == 1 {{", val(2))?;
+                writeln!(o, "            self.memories[{mem}][addr] = {};", val(1))?;
                 writeln!(o, "        }}")?;
                 writeln!(o, "        self.p{i} = now;")?;
-                writeln!(
-                    o,
-                    "        let (v, en) = if (self.values[{oe}] | self.floating[{oe}]) & 1 == 1 {{",
-                    oe = net(4)
-                )?;
+                writeln!(o, "        let (v, en) = if ({} | {}) & 1 == 1 {{", val(4), float(4))?;
                 writeln!(o, "            (self.memories[{mem}][addr], {:#x})", mask(p.widths[5]))?;
                 writeln!(o, "        }} else {{ (0, 0) }};")?;
                 // A sequential part's drives always wait, as in the kernel.
@@ -579,8 +586,8 @@ impl Code {{
     fn write_bits(&self, o: &mut String, i: usize, path: &str) -> std::fmt::Result {
         let p = &self.parts[i];
         let pins = p.nets.len();
-        let values: Vec<String> = p.nets.iter().map(|n| format!("self.values[{n}]")).collect();
-        let floating: Vec<String> = p.nets.iter().map(|n| format!("self.floating[{n}]")).collect();
+        let values: Vec<String> = (0..pins).map(|pin| self.read(p, pin, "values")).collect();
+        let floating: Vec<String> = (0..pins).map(|pin| self.read(p, pin, "floating")).collect();
         writeln!(o, "    /// {path} {}", comment(&p.name))?;
         writeln!(o, "    #[inline(always)]")?;
         writeln!(
@@ -633,6 +640,14 @@ impl Code {{
         writeln!(o, "        if self.driver_value[{d}] == v && self.driver_enable[{d}] == en {{ return; }}")?;
         writeln!(o, "        self.driver_value[{d}] = v;")?;
         writeln!(o, "        self.driver_enable[{d}] = en;")?;
+        // The bus taps on the net, but for the tap's own driver.
+        let (s, e) = self.watcher_ranges[n];
+        for &(code, own) in &self.watchers[s as usize..e as usize] {
+            if d as u32 != own && d as u32 != own + 1 {
+                let rank = (code & INDEX) as usize;
+                writeln!(o, "        self.dirty[{}] |= {:#x};", rank / 64, 1u64 << (rank % 64))?;
+            }
+        }
         match self.resolve[n] {
             Resolve::Direct => writeln!(o, "        self.n{n}(v & {:#x}, 0);", self.masks[n])?,
             _ => writeln!(o, "        self.r{n}();")?,
@@ -660,60 +675,88 @@ impl Code {{
                     ds.iter().map(|&d| f(d)).collect::<Vec<_>>().join(" | ")
                 }
             };
+            // A driver of the whole net as it is; one of some bits of a
+            // net shared through bus taps, its bits where they are.
+            let whole = |d: u32| self.driver_shift[d as usize] == 0 && self.driver_mask[d as usize] == m;
+            let value = |d: u32| {
+                let (bits, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
+                if whole(d) {
+                    format!("(dv[{d}] & de[{d}])")
+                } else {
+                    format!("((dv[{d}] & de[{d}] & {bits:#x}) << {shift})")
+                }
+            };
+            let enable = |d: u32| {
+                let (bits, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
+                if whole(d) { format!("de[{d}]") } else { format!("((de[{d}] & {bits:#x}) << {shift})") }
+            };
             writeln!(o, "    #[inline(always)]")?;
             writeln!(o, "    fn r{n}(&mut self) {{")?;
             writeln!(o, "        let (dv, de) = (&*self.driver_value, &*self.driver_enable);")?;
-            writeln!(o, "        let strong: u64 = {};", or(&strong, &|d| format!("(dv[{d}] & de[{d}])")))?;
-            writeln!(o, "        let strong_en: u64 = {};", or(&strong, &|d| format!("de[{d}]")))?;
-            writeln!(o, "        let weak: u64 = {};", or(&weak, &|d| format!("(dv[{d}] & de[{d}])")))?;
-            writeln!(o, "        let weak_en: u64 = {};", or(&weak, &|d| format!("de[{d}]")))?;
+            writeln!(o, "        let strong: u64 = {};", or(&strong, &value))?;
+            writeln!(o, "        let strong_en: u64 = {};", or(&strong, &enable))?;
+            writeln!(o, "        let weak: u64 = {};", or(&weak, &value))?;
+            writeln!(o, "        let weak_en: u64 = {};", or(&weak, &enable))?;
             writeln!(o, "        let v = ((strong & strong_en) | (weak & weak_en & !strong_en)) & {m:#x};")?;
             writeln!(o, "        let f = !strong_en & !weak_en & {m:#x};")?;
             writeln!(o, "        self.n{n}(v, f);")?;
             writeln!(o, "    }}\n")?;
         }
-        writeln!(o, "    /// {}", comment(&self.net_names[n]))?;
+        // Readers, with the bits each reads: of a net shared through bus
+        // taps, only those reading bits that changed are woken.
+        let (rs, re) = self.reader_ranges[n];
+        let readers: Vec<(u32, u64)> =
+            (rs as usize..re as usize).map(|i| (self.net_readers[i], self.reader_masks[i])).collect();
+        let shared = readers.iter().any(|&(_, read)| read != m);
+        writeln!(o, "    /// {}", comment(&self.word_names[n]))?;
         writeln!(o, "    #[inline(always)]")?;
         writeln!(o, "    fn n{n}(&mut self, v: u64, f: u64) {{")?;
-        writeln!(o, "        if v == self.values[{n}] && f == self.floating[{n}] {{ return; }}")?;
+        if shared {
+            writeln!(o, "        let c = (v ^ self.values[{n}]) | (f ^ self.floating[{n}]);")?;
+            writeln!(o, "        if c == 0 {{ return; }}")?;
+        } else {
+            writeln!(o, "        if v == self.values[{n}] && f == self.floating[{n}] {{ return; }}")?;
+        }
         writeln!(o, "        self.values[{n}] = v;")?;
         writeln!(o, "        self.floating[{n}] = f;")?;
         // DIP chips' input pins on the net.
         let (ds, de) = self.dip_ranges[n];
         for &entry in &self.dip_pins[ds as usize..de as usize] {
-            let (part, pin, ttl) = (entry >> 8, entry >> 1 & 0x7f, entry & 1 == 1);
+            let (part, bit, pin, ttl) = (entry >> 16, entry >> 8 & 0x3f, entry >> 1 & 0x7f, entry & 1 == 1);
             let level = if ttl { "(v | f)" } else { "v" };
+            let level = if bit == 0 { level.to_string() } else { format!("({level} >> {bit})") };
             writeln!(
                 o,
                 "        self.p{part}.now = (self.p{part}.now & !(1 << {pin})) | (({level} & 1) << {pin});"
             )?;
         }
-        // Readers: combinational ones by word of `dirty`, then sequential
-        // ones in the kernel's order.
-        let (rs, re) = self.reader_ranges[n];
-        let readers = &self.net_readers[rs as usize..re as usize];
-        let mut words: Vec<(usize, u64)> = Vec::new();
-        for &code in readers.iter().filter(|&&c| c & SEQUENTIAL == 0) {
+        // Combinational readers by word of `dirty` (and by the bits they
+        // read), then sequential ones in the kernel's order.
+        let when = |read: u64, wake: String| {
+            if read == m { wake } else { format!("if c & {read:#x} != 0 {{ {wake} }}") }
+        };
+        let mut words: Vec<(usize, u64, u64)> = Vec::new();
+        for &(code, read) in readers.iter().filter(|&&(c, _)| c & SEQUENTIAL == 0) {
             let r = (code & INDEX) as usize;
-            match words.iter_mut().find(|(w, _)| *w == r / 64) {
-                Some((_, bits)) => *bits |= 1 << (r % 64),
-                None => words.push((r / 64, 1 << (r % 64))),
+            match words.iter_mut().find(|(w, of, _)| *w == r / 64 && *of == read) {
+                Some((_, _, bits)) => *bits |= 1 << (r % 64),
+                None => words.push((r / 64, read, 1 << (r % 64))),
             }
         }
-        for (w, bits) in words {
-            writeln!(o, "        self.dirty[{w}] |= {bits:#x};")?;
+        for (w, read, bits) in words {
+            writeln!(o, "        {}", when(read, format!("self.dirty[{w}] |= {bits:#x};")))?;
         }
-        for &code in readers.iter().filter(|&&c| c & SEQUENTIAL != 0) {
+        for &(code, read) in readers.iter().filter(|&&(c, _)| c & SEQUENTIAL != 0) {
             let p = code & INDEX;
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
-            if clock != 0 {
-                writeln!(
-                    o,
-                    "        if v & 1 == 0 {{ self.p{p}.seen &= !(1 << {clock}); }} else {{ self.wake_sequential({p}); }}"
-                )?;
+            let wake = if clock != 0 {
+                format!(
+                    "if v & {read:#x} == 0 {{ self.p{p}.seen &= !(1 << {clock}); }} else {{ self.wake_sequential({p}); }}"
+                )
             } else {
-                writeln!(o, "        self.wake_sequential({p});")?;
-            }
+                format!("self.wake_sequential({p});")
+            };
+            writeln!(o, "        {}", when(read, wake))?;
         }
         writeln!(o, "    }}\n")
     }

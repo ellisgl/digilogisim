@@ -387,7 +387,32 @@ fn the_6502_computer_runs_the_same_on_bus_memories() {
     compare_kernel_at("micro6502 on bus memories", micro6502_on_bus_memories(), &times, |_| true);
 }
 
-/// The kernel runs two-way bus taps as the simulator does.
+/// Two buses of two bits, each driven half the time, joined by two two-way
+/// bus taps with their wires crossed: each bus carries the other's bits
+/// the other way round.
+fn crossed_taps_text() -> String {
+    r#"Circuit(format_version: 2, name: "crossed", nets: {
+        "clk": 1, "count": 8, "next": 8, "one": 8, "low": 2, "high": 2, "dir": 1, "ndir": 1,
+        "x": 2, "y": 2, "a": 1, "b": 1,
+    }, parts: {
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }),
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "add": (kind: Adder(width: 8), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "count" }),
+        "bits": (kind: Split(fields: [2, 2, 4]), pins: { "in": "count", "out0": "low", "out1": "high" }),
+        "turn": (kind: Clock(frequency: "100kHz"), pins: { "out": "dir" }),
+        "back": (kind: Not(), pins: { "in": "dir", "out": "ndir" }),
+        "to_x": (kind: TriState(width: 2), pins: { "in": "low", "en": "dir", "out": "x" }),
+        "to_y": (kind: TriState(width: 2), pins: { "in": "high", "en": "ndir", "out": "y" }),
+        "tap_x": (kind: Tap(fields: [1, 1]), pins: { "bus": "x", "f0": "a", "f1": "b" }),
+        "tap_y": (kind: Tap(fields: [1, 1]), pins: { "bus": "y", "f0": "b", "f1": "a" }),
+    })"#
+    .to_string()
+}
+
+/// The kernel runs two-way bus taps as the simulator does: it keeps the
+/// nets they join in one word and leaves the taps out, or computes a tap
+/// whose nets cannot be.
 #[test]
 fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     let file = micro6502_from(&micro6502_with_taps_text());
@@ -395,8 +420,27 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     for tap in ["ram_tap", "cpu_tap"] {
         assert_eq!(flows[tap], dls_format::TapFlow::Both, "{tap}");
     }
+    let k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert!(!k.has_part("ram_tap") && !k.has_part("cpu_tap") && k.has_part("ram"));
     let times: Vec<Time> = (0..3000).map(|s| 450 * NS + 500 * NS * s as Time).collect();
     compare_kernel_at("micro6502 with taps", file, &times, |_| true);
+
+    // Crossed, `a` and `b` are in `x` one way round and in `y` the other:
+    // the second tap stays a part.
+    let crossed = CircuitFile::from_ron(&crossed_taps_text()).unwrap();
+    let flows = crossed.tap_flows();
+    assert_eq!((flows["tap_x"], flows["tap_y"]), (dls_format::TapFlow::Both, dls_format::TapFlow::Both));
+    let mut k = kernel::Kernel::new(crossed.netlist().unwrap()).unwrap();
+    assert!(!k.has_part("tap_x") && k.has_part("tap_y"));
+    // `y` is driven with 0b01, and `x` reads it the other way round; then
+    // `x` is driven with 0b01.
+    let buses = |k: &kernel::Kernel| (k.value(k.net("x").unwrap()), k.value(k.net("y").unwrap()));
+    k.run_until(4450 * NS).unwrap();
+    assert_eq!(buses(&k), (0b10, 0b01));
+    k.run_until(5450 * NS).unwrap();
+    assert_eq!(buses(&k), (0b01, 0b10));
+    let times: Vec<Time> = (0..400).map(|s| 450 * NS + 500 * NS * s as Time).collect();
+    compare_kernel_at("crossed taps", crossed, &times, |_| true);
 }
 
 /// The kernel keeps ROM and RAM words itself.
@@ -432,8 +476,8 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
     out
 }
 
-/// Writes kernel code for the examples, and the 6502 computer with two-way
-/// bus taps, into a crate, builds it with cargo, runs each and compares
+/// Writes kernel code for the examples, and the circuits with two-way bus
+/// taps, into a crate, builds it with cargo, runs each and compares
 /// every net, and how many parts were computed, with the kernel's own run.
 #[test]
 fn generated_kernel_code_runs_as_the_kernel() {
@@ -448,13 +492,15 @@ fn generated_kernel_code_runs_as_the_kernel() {
     ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
-    // And the 6502 computer with two-way bus taps, beside its ROM image.
+    // And the 6502 computer with two-way bus taps, beside its ROM image,
+    // and the buses joined by crossed ones.
     std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
     std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
+    std::fs::write(dir.join("crossed.ron"), crossed_taps_text()).unwrap();
     let paths: Vec<std::path::PathBuf> = examples
         .iter()
         .map(|path| workspace.join("examples").join(path))
-        .chain([dir.join("taps.ron")])
+        .chain([dir.join("taps.ron"), dir.join("crossed.ron")])
         .collect();
     dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();

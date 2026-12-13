@@ -9,6 +9,10 @@
 //! part the kernel hosts reads floating bits as `Z`, so a TTL chip reads
 //! them high and an unwired pin reads as unwired.
 //!
+//! Nets that two-way bus taps join are the same wires, so they are kept
+//! in one word, each at its place in it, and the taps are left out: a
+//! part on a field's net reads and drives its bits of the word.
+//!
 //! Time moves from clock edge to clock edge (and to the wake-ups parts ask
 //! for). At each, the parts woken are settled in steps of one gate delay
 //! until nothing changes:
@@ -89,7 +93,9 @@ enum Body {
     Merge(Vec<u32>),
     /// A two-way bus tap: pin `bus`, then its fields, low field first.
     /// Each pin has a strong driver and a weak one after it, and drives
-    /// what the other side's other drivers drive.
+    /// what the other side's other drivers drive. So it is woken by those
+    /// drivers changing (see `watchers`), not by its nets: one driver can
+    /// take over from another and leave the net as it was.
     Tap(Vec<u32>),
     /// Drives a fixed value once.
     Constant(u64),
@@ -103,13 +109,14 @@ enum Body {
         level: bool,
     },
     /// A DIP chip's two-state code, its pins as bits by pin number: input
-    /// pins' (net, number) and output pins' (driver, number), the
-    /// open-collector pins, and whether floating inputs read high.
+    /// pins' (net, number, bit of the net) and output pins' (driver,
+    /// number), the open-collector pins, and whether floating inputs read
+    /// high.
     Dip {
         chip: &'static str,
         code: BitEval,
         pins: BitPins,
-        inputs: Vec<(u32, u8)>,
+        inputs: Vec<(u32, u8, u32)>,
         outputs: Vec<(u32, u8)>,
         open_collector: u64,
         ttl: bool,
@@ -150,8 +157,10 @@ enum Body {
 struct Part {
     name: String,
     body: Body,
-    /// The net of each pin, in [`Component::pins`] order.
+    /// The net of each pin, in [`Component::pins`] order: the word it is
+    /// kept in, and its first bit there.
     nets: Vec<u32>,
+    shifts: Vec<u32>,
     /// The driver of each pin, or `NONE` for an input.
     drivers: Vec<u32>,
     widths: Vec<u32>,
@@ -391,8 +400,15 @@ struct Sizes {
 pub struct Kernel<C: Code = Interpreted> {
     code: C,
     now: Time,
+    /// The circuit's nets by name, and where each is kept: its word, its
+    /// first bit there, and its bits.
     net_names: Vec<String>,
     net_index: HashMap<String, u32>,
+    slots: Vec<(u32, u32, u64)>,
+    /// From here on a net is a word of state: one of the circuit's nets,
+    /// or several that two-way bus taps join. Each word's name (that of
+    /// its first net) and bits.
+    word_names: Vec<String>,
     masks: Vec<u64>,
     /// How many words each ROM and RAM has.
     memory_lens: Vec<usize>,
@@ -401,22 +417,32 @@ pub struct Kernel<C: Code = Interpreted> {
     driver_ranges: Vec<(u32, u32)>,
     net_drivers: Vec<u32>,
     /// Range into `net_readers`: the parts a change of each net wakes, as
-    /// wake codes (see [`Kernel::wake_code`]).
+    /// wake codes (see [`Kernel::wake_code`]), and the bits of the net
+    /// each reads.
     reader_ranges: Vec<(u32, u32)>,
     net_readers: Vec<u32>,
+    reader_masks: Vec<u64>,
+    /// Range into `watchers`: the bus taps a change of any driver of each
+    /// net wakes, but a change of the tap's own (the driver given, and
+    /// its weak twin), as (wake code, driver).
+    watcher_ranges: Vec<(u32, u32)>,
+    watchers: Vec<(u32, u32)>,
     /// Each part's wake code.
     codes: Vec<u32>,
     /// Range into `dip_pins`: the DIP input pins on each net, as
-    /// `part << 8 | pin << 1 | ttl`.
+    /// `part << 16 | bit of the net << 8 | pin << 1 | ttl`.
     dip_ranges: Vec<(u32, u32)>,
-    dip_pins: Vec<u32>,
+    dip_pins: Vec<u64>,
     /// Each DIP part's input pins as they are, kept up to date as nets
     /// change, and as they were when it was last computed.
     dip_now: Vec<u64>,
     dip_seen: Vec<u64>,
-    /// Each driver's net; true for a weak one.
+    /// Each driver's net; true for a weak one; and its bits, and where
+    /// its first bit is in the net.
     driver_net: Vec<u32>,
     driver_weak: Vec<bool>,
+    driver_mask: Vec<u64>,
+    driver_shift: Vec<u32>,
     parts: Vec<Part>,
     part_index: HashMap<String, u32>,
     /// Combinational parts by rank.
@@ -473,22 +499,87 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     })
 }
 
-/// What the drivers of a net but a pass pin's (`own` and its weak twin)
-/// drive: (strong value, strong enabled bits, weak value, weak enabled
-/// bits).
-#[inline]
-fn others(own: u32, drivers: &[u32], weak: &[bool], value: &[u64], enable: &[u64]) -> [u64; 4] {
-    let mut o = [0u64; 4];
-    for &d in drivers {
-        if d == own || d == own + 1 {
-            continue;
+/// Nets joined into words by two-way bus taps: each net's place is known
+/// from its parent's, and a root's bits run from `lo` to `hi`, counted
+/// from its own first bit.
+#[derive(Clone)]
+struct Joins {
+    parent: Vec<usize>,
+    offset: Vec<i64>,
+    lo: Vec<i64>,
+    hi: Vec<i64>,
+}
+
+impl Joins {
+    fn new(widths: &[u32]) -> Joins {
+        Joins {
+            parent: (0..widths.len()).collect(),
+            offset: vec![0; widths.len()],
+            lo: vec![0; widths.len()],
+            hi: widths.iter().map(|&w| i64::from(w)).collect(),
         }
-        let (v, en) = (value[d as usize], enable[d as usize]);
-        let k = if weak[d as usize] { 2 } else { 0 };
-        o[k] |= v & en;
-        o[k + 1] |= en;
     }
-    o
+
+    /// The root of net `x`, and where the net's first bit is from the
+    /// root's.
+    fn find(&self, mut x: usize) -> (usize, i64) {
+        let mut at = 0;
+        while self.parent[x] != x {
+            at += self.offset[x];
+            x = self.parent[x];
+        }
+        (x, at)
+    }
+
+    /// Joins net `b` to net `a`, its first bit at bit `at` of `a`. False,
+    /// with nothing changed, if they are joined another way already, or
+    /// would not fit in a word.
+    fn join(&mut self, a: usize, b: usize, at: i64) -> bool {
+        let ((ra, oa), (rb, ob)) = (self.find(a), self.find(b));
+        let d = oa + at - ob;
+        if ra == rb {
+            return d == 0;
+        }
+        let (lo, hi) = (self.lo[ra].min(self.lo[rb] + d), self.hi[ra].max(self.hi[rb] + d));
+        if hi - lo > 64 {
+            return false;
+        }
+        self.parent[rb] = ra;
+        self.offset[rb] = d;
+        (self.lo[ra], self.hi[ra]) = (lo, hi);
+        true
+    }
+}
+
+/// The drivers of a net: their values, enabled bits, bits and places in
+/// the net, and which are weak.
+struct Drivers<'a> {
+    value: &'a [u64],
+    enable: &'a [u64],
+    mask: &'a [u64],
+    shift: &'a [u32],
+    weak: &'a [bool],
+}
+
+impl Drivers<'_> {
+    /// What `drivers` but a pass pin's (`own` and its weak twin) drive on
+    /// their net: (strong value, strong enabled bits, weak value, weak
+    /// enabled bits).
+    #[inline]
+    fn others(&self, own: u32, drivers: &[u32]) -> [u64; 4] {
+        let mut o = [0u64; 4];
+        for &d in drivers {
+            if d == own || d == own + 1 {
+                continue;
+            }
+            let di = d as usize;
+            let en = (self.enable[di] & self.mask[di]) << self.shift[di];
+            let k = if self.weak[di] { 2 } else { 0 };
+            o[k] |= (self.value[di] << self.shift[di]) & en;
+            o[k + 1] |= en;
+        }
+        o
+    }
 }
 
 /// What a part with one output drives when it starts, two-state.
@@ -543,7 +634,7 @@ impl<C: Code> Kernel<C> {
     ) -> Result<Kernel<C>, KernelError> {
         let err = |m: String| KernelError::Build(m);
         let mut net_names: Vec<String> = Vec::new();
-        let mut widths: Vec<u32> = Vec::new();
+        let mut net_widths: Vec<u32> = Vec::new();
         let mut net_index = HashMap::new();
         for net in &netlist.nets {
             if net.width > 64 {
@@ -557,7 +648,50 @@ impl<C: Code> Kernel<C> {
                 net_index.entry(name.clone()).or_insert(id);
             }
             net_names.push(net.name.clone());
-            widths.push(net.width);
+            net_widths.push(net.width);
+        }
+
+        // The nets a two-way bus tap joins are kept in one word, and the
+        // tap is left out. One that cannot be (its nets are joined another
+        // way round already, or make more than 64 bits) stays a part.
+        let mut joins = Joins::new(&net_widths);
+        let mut left_out = vec![false; netlist.parts.len()];
+        for (i, p) in netlist.parts.iter().enumerate() {
+            let Some(tap) = p.component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) else {
+                continue;
+            };
+            let net = |pin: &str| p.pins.iter().find(|(n, _)| n == pin).map(|&(_, net)| net);
+            let before = joins.clone();
+            let mut fits = true;
+            if let Some(bus) = net("bus") {
+                let mut lo = 0;
+                for (k, &w) in tap.fields().iter().enumerate() {
+                    if let Some(field) = net(&format!("f{k}")) {
+                        fits &= joins.join(bus, field, lo);
+                    }
+                    lo += i64::from(w);
+                }
+            }
+            if fits {
+                left_out[i] = true;
+            } else {
+                joins = before;
+            }
+        }
+        // Each net's word, and its first bit there; each word's name and
+        // width.
+        let mut slots: Vec<(u32, u32)> = Vec::with_capacity(net_names.len());
+        let mut word_names: Vec<String> = Vec::new();
+        let mut widths: Vec<u32> = Vec::new();
+        let mut word_of: HashMap<usize, u32> = HashMap::new();
+        for (n, name) in net_names.iter().enumerate() {
+            let (root, at) = joins.find(n);
+            let word = *word_of.entry(root).or_insert_with(|| {
+                word_names.push(name.clone());
+                widths.push((joins.hi[root] - joins.lo[root]) as u32);
+                widths.len() as u32 - 1
+            });
+            slots.push((word, (at - joins.lo[root]) as u32));
         }
 
         // Parts, their nets and drivers.
@@ -565,13 +699,22 @@ impl<C: Code> Kernel<C> {
         let mut memories: Vec<Vec<u64>> = Vec::new();
         let mut driver_net: Vec<u32> = Vec::new();
         let mut driver_weak: Vec<bool> = Vec::new();
+        let mut driver_mask: Vec<u64> = Vec::new();
+        let mut driver_shift: Vec<u32> = Vec::new();
         let mut driver_always: Vec<bool> = Vec::new();
-        let mut wakes: Vec<(u32, u32)> = Vec::new();
-        // Every input pin's (net, part), sampled or not.
-        let mut reads: Vec<(u32, u32)> = Vec::new();
-        for mut p in netlist.parts {
+        // Every pin that wakes its part: (net, (wake code, its bits)).
+        let mut wakes: Vec<(u32, (u32, u64))> = Vec::new();
+        // Every input pin's (net, (part, its bits)), sampled or not.
+        let mut reads: Vec<(u32, (u32, u64))> = Vec::new();
+        // Every bus tap's pin: (net, (part, its driver)).
+        let mut watches: Vec<(u32, (u32, u32))> = Vec::new();
+        for (i, mut p) in netlist.parts.into_iter().enumerate() {
+            if left_out[i] {
+                continue;
+            }
             let pins = p.component.pins();
             let mut nets = Vec::with_capacity(pins.len());
+            let mut shifts = Vec::with_capacity(pins.len());
             let mut drivers = Vec::with_capacity(pins.len());
             let body = native(p.kind.as_ref(), p.component.as_mut(), &pins);
             if !matches!(body, Some(Body::Tap(_))) && pins.iter().any(|s| s.dir == PinDir::Pass) {
@@ -594,38 +737,53 @@ impl<C: Code> Kernel<C> {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
                 }
-                let net = match p.pins.iter().find(|(n, _)| *n == spec.name) {
-                    Some(&(_, net)) => net as u32,
+                let (net, shift) = match p.pins.iter().find(|(n, _)| *n == spec.name) {
+                    Some(&(_, net)) => slots[net],
                     None => {
+                        // An unwired pin has a net of its own.
                         net_names.push(format!("{}.{}", p.name, spec.name));
+                        net_widths.push(spec.width);
+                        word_names.push(format!("{}.{}", p.name, spec.name));
                         widths.push(spec.width);
-                        net_names.len() as u32 - 1
+                        slots.push((widths.len() as u32 - 1, 0));
+                        slots[slots.len() - 1]
                     }
                 };
+                let bits = mask(spec.width) << shift;
                 nets.push(net);
+                shifts.push(shift);
                 if spec.is_output() {
+                    // Alone on its net, it is the net only if it drives
+                    // every bit of it.
+                    let whole = shift == 0 && spec.width == widths[net as usize];
                     drivers.push(driver_net.len() as u32);
                     driver_net.push(net);
                     driver_weak.push(spec.strength == Strength::Weak);
-                    driver_always.push(!can_let_go && spec.strength == Strength::Strong);
+                    driver_mask.push(mask(spec.width));
+                    driver_shift.push(shift);
+                    driver_always.push(!can_let_go && whole && spec.strength == Strength::Strong);
                     if spec.dir == PinDir::Pass {
                         // Its weak twin.
                         driver_net.push(net);
                         driver_weak.push(true);
+                        driver_mask.push(mask(spec.width));
+                        driver_shift.push(shift);
                         driver_always.push(false);
                     }
                 } else {
                     drivers.push(NONE);
                 }
                 if spec.is_input() {
-                    reads.push((net, parts.len() as u32));
+                    reads.push((net, (parts.len() as u32, bits)));
                 }
-                if spec.is_input() && !spec.sampled {
+                if matches!(body, Some(Body::Tap(_))) {
+                    watches.push((net, (parts.len() as u32, drivers[pin])));
+                } else if spec.is_input() && !spec.sampled {
                     let clock = match &clocks {
                         Some((mask, numbers)) if mask >> numbers[pin] & 1 == 1 => numbers[pin] as u32,
                         _ => 0,
                     };
-                    wakes.push((net, parts.len() as u32 | clock << CLOCK_SHIFT));
+                    wakes.push((net, (parts.len() as u32 | clock << CLOCK_SHIFT, bits)));
                 }
             }
             let sequential = match &body {
@@ -654,7 +812,7 @@ impl<C: Code> Kernel<C> {
                     let mut open_collector = 0;
                     for (i, pin) in chip.package_pins().iter().enumerate() {
                         if matches!(pin.kind, DipPinKind::Input | DipPinKind::Bidir) {
-                            inputs.push((nets[i], pin.number));
+                            inputs.push((nets[i], pin.number, shifts[i]));
                         }
                         if pin.kind != DipPinKind::Input {
                             outputs.push((drivers[i], pin.number));
@@ -689,6 +847,7 @@ impl<C: Code> Kernel<C> {
                 name: p.name,
                 body,
                 nets,
+                shifts,
                 drivers,
                 widths: pins.iter().map(|s| s.width).collect(),
                 sequential,
@@ -712,8 +871,10 @@ impl<C: Code> Kernel<C> {
             }
         }
 
-        let n_nets = net_names.len();
-        let group = |pairs: &[(u32, u32)]| -> (Vec<(u32, u32)>, Vec<u32>) {
+        let n_nets = widths.len();
+        /// Groups `(net, item)` pairs by net: each net's range into the
+        /// items, which keep their order within a net.
+        fn group<T: Copy>(n_nets: usize, pairs: &[(u32, T)]) -> (Vec<(u32, u32)>, Vec<T>) {
             let mut sorted = pairs.to_vec();
             sorted.sort_by_key(|&(n, _)| n);
             let mut ranges = vec![(0u32, 0u32); n_nets];
@@ -725,11 +886,12 @@ impl<C: Code> Kernel<C> {
                 r.1 = i as u32 + 1;
             }
             (ranges, sorted.into_iter().map(|(_, x)| x).collect())
-        };
+        }
         let driver_pairs: Vec<(u32, u32)> =
             driver_net.iter().enumerate().map(|(d, &n)| (n, d as u32)).collect();
-        let (driver_ranges, net_drivers) = group(&driver_pairs);
-        let (reader_ranges, mut net_readers) = group(&wakes);
+        let (driver_ranges, net_drivers) = group(n_nets, &driver_pairs);
+        let (reader_ranges, readers) = group(n_nets, &wakes);
+        let (mut net_readers, reader_masks): (Vec<u32>, Vec<u64>) = readers.into_iter().unzip();
         let resolve: Vec<Resolve> = (0..n_nets)
             .map(|n| {
                 let (s, e) = driver_ranges[n];
@@ -749,7 +911,7 @@ impl<C: Code> Kernel<C> {
         for (k, &i) in comb.iter().enumerate() {
             place[i as usize] = k as u32;
         }
-        let (read_ranges, net_reads) = group(&reads);
+        let (read_ranges, net_reads) = group(n_nets, &reads);
         let adjacency: Vec<Vec<u32>> = comb
             .iter()
             .map(|&i| {
@@ -759,11 +921,14 @@ impl<C: Code> Kernel<C> {
                     if d == NONE {
                         continue;
                     }
+                    // The parts reading the bits it drives.
+                    let bits = mask(p.widths[pin]) << p.shifts[pin];
                     let (s, e) = read_ranges[p.nets[pin] as usize];
                     out.extend(
                         net_reads[s as usize..e as usize]
                             .iter()
-                            .map(|&r| place[r as usize])
+                            .filter(|&&(_, read)| read & bits != 0)
+                            .map(|&(r, _)| place[r as usize])
                             .filter(|&k| k != NONE),
                     );
                 }
@@ -797,16 +962,22 @@ impl<C: Code> Kernel<C> {
         for r in &mut net_readers {
             *r = codes[(*r & INDEX) as usize] | (*r & !INDEX);
         }
+        let (watcher_ranges, mut watchers) = group(n_nets, &watches);
+        for (part, _) in &mut watchers {
+            *part = codes[*part as usize];
+        }
 
         let mut dip_list = Vec::new();
         for (i, p) in parts.iter().enumerate() {
             if let Body::Dip { inputs, ttl, .. } = &p.body {
-                for &(net, pin) in inputs {
-                    dip_list.push((net, (i as u32) << 8 | u32::from(pin) << 1 | u32::from(*ttl)));
+                for &(net, pin, shift) in inputs {
+                    let entry =
+                        (i as u64) << 16 | u64::from(shift) << 8 | u64::from(pin) << 1 | u64::from(*ttl);
+                    dip_list.push((net, entry));
                 }
             }
         }
-        let (dip_ranges, dip_pins) = group(&dip_list);
+        let (dip_ranges, dip_pins) = group(n_nets, &dip_list);
 
         let n_dirty = order.len().div_ceil(64);
         let part_index = parts.iter().enumerate().map(|(i, p)| (p.name.clone(), i as u32)).collect();
@@ -817,8 +988,10 @@ impl<C: Code> Kernel<C> {
         Ok(Kernel {
             code,
             now: 0,
+            slots: slots.iter().zip(&net_widths).map(|(&(word, shift), &w)| (word, shift, mask(w))).collect(),
             net_names,
             net_index,
+            word_names,
             masks: widths.iter().map(|&w| mask(w)).collect(),
             memory_lens,
             resolve,
@@ -826,6 +999,9 @@ impl<C: Code> Kernel<C> {
             net_drivers,
             reader_ranges,
             net_readers,
+            reader_masks,
+            watcher_ranges,
+            watchers,
             codes,
             dip_ranges,
             dip_pins,
@@ -833,6 +1009,8 @@ impl<C: Code> Kernel<C> {
             dip_seen: vec![0; parts.len()],
             driver_net,
             driver_weak,
+            driver_mask,
+            driver_shift,
             parts,
             part_index,
             order,
@@ -866,8 +1044,12 @@ impl<C: Code> Kernel<C> {
         let (s, e) = self.driver_ranges[n];
         let (mut strong, mut strong_en, mut weak, mut weak_en) = (0u64, 0u64, 0u64, 0u64);
         for &d in &self.net_drivers[s as usize..e as usize] {
-            let (v, en) = (core.driver_value[d as usize], core.driver_enable[d as usize]);
-            if self.driver_weak[d as usize] {
+            // Its bits, where they are in the net.
+            let di = d as usize;
+            let shift = self.driver_shift[di];
+            let en = (core.driver_enable[di] & self.driver_mask[di]) << shift;
+            let v = core.driver_value[di] << shift;
+            if self.driver_weak[di] {
                 weak |= v & en;
                 weak_en |= en;
             } else {
@@ -908,11 +1090,19 @@ impl<C: Code> Kernel<C> {
         self.code.core().driver_value[di] = value;
         self.code.core().driver_enable[di] = enable;
         let n = self.driver_net[di] as usize;
+        let (s, e) = self.watcher_ranges[n];
+        for i in s..e {
+            let (code, own) = self.watchers[i as usize];
+            if d != own && d != own + 1 {
+                self.wake_code(code);
+            }
+        }
         let (v, f) = match self.resolve[n] {
             Resolve::Direct => (value & self.masks[n], 0),
             _ => self.resolved(n),
         };
-        if v == self.code.core().values[n] && f == self.code.core().floating[n] {
+        let changed = (v ^ self.code.core().values[n]) | (f ^ self.code.core().floating[n]);
+        if changed == 0 {
             return;
         }
         self.code.core().values[n] = v;
@@ -920,9 +1110,14 @@ impl<C: Code> Kernel<C> {
         self.update_dip_pins(n);
         let (s, e) = self.reader_ranges[n];
         for i in s..e {
+            // Only the parts reading the bits that changed.
+            let bits = self.reader_masks[i as usize];
+            if changed & bits == 0 {
+                continue;
+            }
             let code = self.net_readers[i as usize];
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
-            if clock != 0 && v & 1 == 0 {
+            if clock != 0 && v & bits == 0 {
                 // A clock falling: the chip only notes it.
                 self.dip_seen[(code & INDEX) as usize] &= !(1 << clock);
                 continue;
@@ -943,9 +1138,9 @@ impl<C: Code> Kernel<C> {
         for i in s..e {
             let entry = self.dip_pins[i as usize];
             let float = if entry & 1 == 1 { f } else { 0 };
-            let pin = entry >> 1 & 0x7f;
-            let word = &mut self.dip_now[(entry >> 8) as usize];
-            *word = *word & !(1 << pin) | ((v | float) & 1) << pin;
+            let (pin, bit) = (entry >> 1 & 0x7f, entry >> 8 & 0x3f);
+            let word = &mut self.dip_now[(entry >> 16) as usize];
+            *word = *word & !(1 << pin) | ((v | float) >> bit & 1) << pin;
         }
     }
 
@@ -983,7 +1178,10 @@ impl<C: Code> Kernel<C> {
         let core = self.code.core();
         let values = &*core.values;
         let floating = &*core.floating;
-        let input = |pin: usize| values[part.nets[pin] as usize];
+        // A pin's bits, with any above them of its net's word; and its
+        // floating bits.
+        let input = |pin: usize| values[part.nets[pin] as usize] >> part.shifts[pin];
+        let float = |pin: usize| floating[part.nets[pin] as usize] >> part.shifts[pin];
         match &mut part.body {
             Body::Gate { op, inputs } => {
                 let mut v = input(0);
@@ -1030,16 +1228,17 @@ impl<C: Code> Kernel<C> {
                 // drive, strong and weak apart, and lets go where nothing
                 // else drives. Changed drives wait in `pending`, or are
                 // made now.
+                let all = Drivers {
+                    value: core.driver_value,
+                    enable: core.driver_enable,
+                    mask: &self.driver_mask,
+                    shift: &self.driver_shift,
+                    weak: &self.driver_weak,
+                };
                 let rest = |pin: usize| {
-                    let own = part.drivers[pin];
                     let (s, e) = self.driver_ranges[part.nets[pin] as usize];
-                    others(
-                        own,
-                        &self.net_drivers[s as usize..e as usize],
-                        &self.driver_weak,
-                        core.driver_value,
-                        core.driver_enable,
-                    )
+                    all.others(part.drivers[pin], &self.net_drivers[s as usize..e as usize])
+                        .map(|bits| bits >> part.shifts[pin])
                 };
                 let bus = rest(0);
                 let mut up = [0u64; 4];
@@ -1119,36 +1318,31 @@ impl<C: Code> Kernel<C> {
                 return;
             }
             Body::Rom { mem } => {
-                let (addr, oe, data) = (part.nets[0] as usize, part.nets[1] as usize, part.drivers[2]);
-                let (v, en) = if (values[oe] | floating[oe]) & 1 == 1 {
+                let (v, en) = if (input(1) | float(1)) & 1 == 1 {
                     let words = &core.memories[*mem as usize];
-                    (words[values[addr] as usize & (words.len() - 1)], mask(part.widths[2]))
+                    (words[input(0) as usize & (words.len() - 1)], mask(part.widths[2]))
                 } else {
                     (0, 0)
                 };
-                put(data, v, en);
+                put(part.drivers[2], v, en);
             }
             Body::Ram { mem, clk } => {
-                let n = |pin: usize| part.nets[pin] as usize;
-                let now = values[n(3)] & 1 == 1;
+                let now = input(3) & 1 == 1;
                 let words = &mut core.memories[*mem as usize];
-                let addr = values[n(0)] as usize & (words.len() - 1);
+                let addr = input(0) as usize & (words.len() - 1);
                 // Written on the rising edge of `clk`.
-                if !init && !*clk && now && values[n(2)] & 1 == 1 {
-                    words[addr] = values[n(1)];
+                if !init && !*clk && now && input(2) & 1 == 1 {
+                    words[addr] = input(1) & mask(part.widths[1]);
                 }
                 *clk = now;
-                let (v, en) = if (values[n(4)] | floating[n(4)]) & 1 == 1 {
-                    (words[addr], mask(part.widths[5]))
-                } else {
-                    (0, 0)
-                };
+                let (v, en) =
+                    if (input(4) | float(4)) & 1 == 1 { (words[addr], mask(part.widths[5])) } else { (0, 0) };
                 put(part.drivers[5], v, en);
             }
             Body::Bits { component, values: pv, floating: pf, out: po, wakeup, .. } => {
-                for (pin, &net) in part.nets.iter().enumerate() {
-                    pv[pin] = values[net as usize];
-                    pf[pin] = floating[net as usize];
+                for (pin, &w) in part.widths.iter().enumerate() {
+                    pv[pin] = input(pin) & mask(w);
+                    pf[pin] = float(pin) & mask(w);
                 }
                 let mut io = BitIo::new(self.now, std::mem::take(wakeup), pv, pf, po);
                 if init {
@@ -1183,9 +1377,8 @@ impl<C: Code> Kernel<C> {
             Body::Hosted { component, host } => {
                 // Every pin reads what its net carries (a bidirectional
                 // pin reads the bus).
-                for (pin, &net) in part.nets.iter().enumerate() {
-                    let n = net as usize;
-                    host.set_input(pin, Value::from_planes_u64(part.widths[pin], values[n], floating[n]));
+                for (pin, &w) in part.widths.iter().enumerate() {
+                    host.set_input(pin, Value::from_planes_u64(w, input(pin), float(pin)));
                 }
                 let drives: Vec<(u32, u64, u64)> = host
                     .evaluate(component.as_mut(), self.now, init)
@@ -1340,12 +1533,13 @@ impl<C: Code> Kernel<C> {
 
     /// How many bits net `n` has.
     pub fn net_width(&self, n: u32) -> u32 {
-        self.masks[n as usize].count_ones()
+        self.slots[n as usize].2.count_ones()
     }
 
     /// The value of net `n`.
     pub fn value(&self, n: u32) -> u64 {
-        self.code.values()[n as usize]
+        let (word, shift, bits) = self.slots[n as usize];
+        self.code.values()[word as usize] >> shift & bits
     }
 
     pub fn net_names(&self) -> &[String] {
@@ -1361,6 +1555,13 @@ impl<C: Code> Kernel<C> {
         *v = value;
         self.compute(p, false, false);
         self.settle()
+    }
+
+    /// True if the kernel has a part `name` (it leaves out the bus taps
+    /// whose nets it joins).
+    #[cfg(test)]
+    pub(crate) fn has_part(&self, name: &str) -> bool {
+        self.part_index.contains_key(name)
     }
 
     /// The parts the kernel runs by their own code (see
