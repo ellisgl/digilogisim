@@ -73,6 +73,8 @@ impl PartHost {
                 wired_by: NONE,
                 has_weak: pin.strength == Strength::Weak,
                 dirty: false,
+                lazy: false,
+                stale: false,
                 watched: false,
                 in_contention: false,
                 contention_start: 0,

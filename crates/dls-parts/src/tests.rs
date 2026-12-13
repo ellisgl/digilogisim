@@ -589,6 +589,80 @@ fn splitters_and_mergers_are_just_wiring() {
 }
 
 #[test]
+fn wiring_nothing_reads_is_worked_out_when_a_run_returns() {
+    // No part has a pin on `lo`, `hi` or `y`, and nothing watches them.
+    let mut sim = nibble_swap(None);
+    let (input, y, hi) = (sim.part("in").unwrap(), sim.net("y").unwrap(), sim.net("hi").unwrap());
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let before = sim.stats().net_changes;
+    sim.schedule_input(input, Value::from_u64(8, 0x3c), 2 * US).unwrap();
+    sim.schedule_input(input, Value::from_u64(8, 0x5a), 3 * US).unwrap();
+    sim.run_until(4 * US, &mut NullObserver).unwrap();
+    assert_eq!(sim.stats().net_changes, before + 2, "only the input's net is followed");
+    assert_eq!((sim.value(y).to_u64(), sim.value(hi).to_u64()), (Some(0xa5), Some(5)));
+    // Each way of running leaves every net with its value.
+    sim.set_input(input, Value::from_u64(8, 0x12)).unwrap();
+    assert!(sim.step(&mut NullObserver).unwrap());
+    assert_eq!(sim.value(y).to_u64(), Some(0x21));
+    sim.set_input(input, Value::from_u64(8, 0x34)).unwrap();
+    assert!(sim.settle(US, &mut NullObserver).unwrap());
+    assert_eq!(sim.value(y).to_u64(), Some(0x43));
+    // A net watched from now on has its changes reported.
+    sim.watch(y);
+    sim.set_input(input, Value::from_u64(8, 0x56)).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    assert_eq!(rec.changes(y).len(), 1);
+    assert_eq!(sim.value(y).to_u64(), Some(0x65));
+}
+
+#[test]
+fn a_part_reads_through_wiring_nothing_else_reads() {
+    // in -> split -> merge (nibbles swapped) -> inverter: the inverter's
+    // input is worked out from `a` in one go, past `lo` and `hi`.
+    let mut c = Circuit::new("swap");
+    let a = c.add_net("a", 8).unwrap();
+    let (lo, hi) = (c.add_net("lo", 4).unwrap(), c.add_net("hi", 4).unwrap());
+    let (y, z) = (c.add_net("y", 8).unwrap(), c.add_net("z", 8).unwrap());
+    c.add_part("in", Box::new(Input::new(Value::zero(8))), &[("out", a)]).unwrap();
+    let split = Split::new(vec![4, 4]).unwrap();
+    c.add_part("split", Box::new(split), &[("in", a), ("out0", lo), ("out1", hi)]).unwrap();
+    let merge = Merge::new(vec![4, 4]).unwrap();
+    c.add_part("merge", Box::new(merge), &[("in0", hi), ("in1", lo), ("out", y)]).unwrap();
+    let inv = c.add_part("inv", Box::new(Not::new(8)), &[("in", y), ("out", z)]).unwrap();
+    c.set_delay(inv, Delay::uniform(5 * NS));
+    let mut sim = Simulator::new(c);
+    let (input, z, lo) = (sim.part("in").unwrap(), sim.net("z").unwrap(), sim.net("lo").unwrap());
+    sim.watch(z);
+    sim.run_for(US, &mut NullObserver).unwrap();
+    sim.set_input(input, Value::from_u64(8, 0x3c)).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    assert_eq!(rec.changes(z), [(US + 5 * NS, "0b00111100")]);
+    assert_eq!(sim.value(lo).to_u64(), Some(0xc));
+}
+
+#[test]
+fn wiring_nothing_reads_goes_back_with_a_snapshot() {
+    let mut sim = nibble_swap(None);
+    let (input, y, hi) = (sim.part("in").unwrap(), sim.net("y").unwrap(), sim.net("hi").unwrap());
+    sim.set_input(input, Value::from_u64(8, 0x3c)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    let saved = sim.snapshot().unwrap();
+    sim.watch(hi);
+    sim.set_input(input, Value::from_u64(8, 0x5a)).unwrap();
+    sim.run_for(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(y).to_u64(), Some(0xa5));
+    sim.restore(&saved);
+    assert_eq!((sim.value(y).to_u64(), sim.value(hi).to_u64()), (Some(0xc3), Some(3)));
+    sim.set_input(input, Value::from_u64(8, 0x5a)).unwrap();
+    let mut rec = Recorder::default();
+    sim.run_for(US, &mut rec).unwrap();
+    assert_eq!(sim.value(y).to_u64(), Some(0xa5));
+    assert_eq!(rec.changes(hi), [(US, "0b0101")], "watched since the snapshot, and still");
+}
+
+#[test]
 fn a_splitter_with_a_delay_is_simulated() {
     let mut sim = nibble_swap(Some(Delay::uniform(5 * NS)));
     let (input, y) = (sim.part("in").unwrap(), sim.net("y").unwrap());

@@ -165,7 +165,8 @@ struct NetState {
     /// Range into `net_passes`: parts with a pass pin on this net.
     passes: (u32, u32),
     /// For a net computed from other nets by a wiring part: range into
-    /// `pieces`. Empty otherwise.
+    /// `pieces`, which are of nets that are not computed themselves.
+    /// Empty otherwise.
     source: (u32, u32),
     /// Range into `net_derived`: nets computed from this one.
     derived: (u32, u32),
@@ -174,6 +175,12 @@ struct NetState {
     wired_by: u32,
     has_weak: bool,
     dirty: bool,
+    /// A computed net that no part has a pin on, and that is not watched:
+    /// it is only looked at from outside, so it is computed when a run
+    /// method returns (see `Simulator::refresh`), not at every change.
+    lazy: bool,
+    /// A lazy net waiting to be computed.
+    stale: bool,
     watched: bool,
     in_contention: bool,
     /// When the current contention began.
@@ -221,6 +228,7 @@ struct PartState {
 const JOINED: u32 = NONE - 1;
 
 /// Bits `lo .. lo + width` of `net`, one piece of a derived net.
+#[derive(Clone, Copy)]
 struct Piece {
     net: u32,
     lo: u32,
@@ -455,6 +463,10 @@ pub struct Simulator {
     net_passes: Vec<u32>,
     pieces: Vec<Piece>,
     net_derived: Vec<u32>,
+    /// Range into `wire_readers` of each net: the wiring parts that
+    /// compute a net from it, for the loop check.
+    wire_ranges: Vec<(u32, u32)>,
+    wire_readers: Vec<u32>,
     parts: Vec<PartState>,
     pin_nets: Vec<u32>,
     pin_drivers: Vec<u32>,
@@ -465,6 +477,8 @@ pub struct Simulator {
     epoch: u64,
     stamp: u64,
     dirty: Vec<u32>,
+    /// Lazy nets waiting to be computed.
+    stale: Vec<u32>,
     eval_queue: Vec<u32>,
     /// Nets that have had contention.
     contention: Vec<ContentionRecord>,
@@ -651,20 +665,64 @@ impl Simulator {
         pass_pairs.dedup();
         let (pass_ranges, net_passes) = group_by_net(net_count, &pass_pairs);
         drop(reader_pairs);
+        // Each derived net is computed straight from the nets that are
+        // not derived: a piece of a derived net becomes the pieces it is
+        // made of, and pieces that follow on in the same net become one.
+        // A bus split into its bits and merged again is one slice of it.
         let mut source_ranges = vec![(0, 0); net_count];
         let mut wired_by = vec![NONE; net_count];
-        let mut pieces = Vec::new();
+        let mut pieces: Vec<Piece> = Vec::new();
         let mut derived_pairs = Vec::new();
+        let mut wire_pairs = Vec::new();
         for (net, part, net_pieces) in &derived_nets.nets {
-            let start = pieces.len() as u32;
+            let start = pieces.len();
+            let add = |pieces: &mut Vec<Piece>, p: Piece| match pieces[start..].last_mut() {
+                Some(last) if last.net == p.net && last.lo + last.width == p.lo => last.width += p.width,
+                _ => pieces.push(p),
+            };
             for p in net_pieces {
-                derived_pairs.push((p.net, *net));
-                pieces.push(Piece { ..*p });
+                if *part != JOINED {
+                    wire_pairs.push((p.net, *part));
+                }
+                let (s, e) = source_ranges[p.net as usize];
+                if s == e {
+                    add(&mut pieces, *p);
+                    continue;
+                }
+                // Bits `p.lo .. p.lo + p.width` of a derived net.
+                let (mut skip, mut left) = (p.lo, p.width);
+                for i in s as usize..e as usize {
+                    let of = pieces[i];
+                    if left == 0 {
+                        break;
+                    }
+                    if skip >= of.width {
+                        skip -= of.width;
+                        continue;
+                    }
+                    let take = (of.width - skip).min(left);
+                    add(&mut pieces, Piece { net: of.net, lo: of.lo + skip, width: take });
+                    left -= take;
+                    skip = 0;
+                }
             }
-            source_ranges[*net as usize] = (start, pieces.len() as u32);
+            let mut sources: Vec<u32> = pieces[start..].iter().map(|p| p.net).collect();
+            sources.sort_unstable();
+            sources.dedup();
+            derived_pairs.extend(sources.into_iter().map(|source| (source, *net)));
+            source_ranges[*net as usize] = (start as u32, pieces.len() as u32);
             wired_by[*net as usize] = *part;
         }
+        debug_assert!(pieces.iter().all(|p| wired_by[p.net as usize] == NONE), "derived nets come in order");
         let (derived_ranges, net_derived) = group_by_net(net_count, &derived_pairs);
+        let (wire_ranges, wire_readers) = group_by_net(net_count, &wire_pairs);
+        // Nets with a pin of a part that is simulated on them.
+        let mut pinned = vec![false; net_count];
+        for part in parts.iter().filter(|p| !p.wired) {
+            for &net in &pin_nets[part.pins.0 as usize..part.pins.1 as usize] {
+                pinned[net as usize] = true;
+            }
+        }
         let mut nets = Vec::with_capacity(net_count);
         for i in 0..net_count {
             let (d0, d1) = driver_ranges[i];
@@ -681,6 +739,8 @@ impl Simulator {
                 wired_by: wired_by[i],
                 has_weak,
                 dirty: false,
+                lazy: wired_by[i] != NONE && !pinned[i] && block.is_none(),
+                stale: false,
                 watched: false,
                 in_contention: false,
                 contention_start: 0,
@@ -703,6 +763,8 @@ impl Simulator {
             net_passes,
             pieces,
             net_derived,
+            wire_ranges,
+            wire_readers,
             parts,
             pin_nets,
             pin_drivers,
@@ -712,6 +774,7 @@ impl Simulator {
             epoch: 1,
             stamp: 0,
             dirty: Vec::new(),
+            stale: Vec::new(),
             eval_queue: Vec::new(),
             contention: Vec::new(),
             stats: SimStats::default(),
@@ -934,7 +997,20 @@ impl Simulator {
     /// Reports changes on `net` to the observer passed to
     /// [`Simulator::run_until`].
     pub fn watch(&mut self, net: NetId) {
-        self.nets[net.index()].watched = true;
+        let state = &mut self.nets[net.index()];
+        state.watched = true;
+        state.lazy = false;
+    }
+
+    /// Computes the lazy nets that have changed, for a run method that is
+    /// about to return: outside one, every net has its value.
+    fn refresh(&mut self) {
+        while let Some(net) = self.stale.pop() {
+            let value = self.derive(net as usize);
+            let state = &mut self.nets[net as usize];
+            state.value = value;
+            state.stale = false;
+        }
     }
 
     // ---- Snapshots -----------------------------------------------------
@@ -972,6 +1048,7 @@ impl Simulator {
             let watched = net.watched;
             *net = saved.clone();
             net.watched = watched;
+            net.lazy &= !watched;
         }
         self.parts.clone_from(&snapshot.parts);
         for (part, saved) in self.components.iter_mut().zip(&snapshot.components) {
@@ -986,6 +1063,7 @@ impl Simulator {
             block.data.set_state(state);
         }
         self.dirty.clear();
+        self.stale.clear();
         self.eval_queue.clear();
     }
 
@@ -1018,11 +1096,17 @@ impl Simulator {
     /// Processes every event up to and including time `end`, then sets the
     /// current time to `end`.
     pub fn run_until<O: Observer + ?Sized>(&mut self, end: Time, obs: &mut O) -> Result<(), SimError> {
+        let result = self.run_to(end, obs);
+        self.refresh();
+        result
+    }
+
+    fn run_to<O: Observer + ?Sized>(&mut self, end: Time, obs: &mut O) -> Result<(), SimError> {
         while let Some(t) = self.next_event_time() {
             if t > end {
                 break;
             }
-            self.step(obs)?;
+            self.step_on(obs)?;
         }
         self.sched.now = self.sched.now.max(end);
         Ok(())
@@ -1041,6 +1125,12 @@ impl Simulator {
     /// processed. Returns true if the circuit is quiet apart from its
     /// clocks.
     pub fn settle<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
+        let result = self.settle_on(limit, obs);
+        self.refresh();
+        result
+    }
+
+    fn settle_on<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
         let end = self.now().saturating_add(limit);
         loop {
             let Some(next) = self.sched.queue.peek_time() else { return Ok(true) };
@@ -1050,7 +1140,7 @@ impl Simulator {
             if next > end {
                 return Ok(false);
             }
-            self.step(obs)?;
+            self.step_on(obs)?;
         }
     }
 
@@ -1076,6 +1166,13 @@ impl Simulator {
     /// Runs to the next rising edge of any clock, then lets the circuit
     /// settle. Returns false, having run at most `limit`, if no edge came.
     pub fn step_clock<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
+        let result = self.step_clock_on(limit, obs);
+        self.refresh();
+        result
+    }
+
+    fn step_clock_on<O: Observer + ?Sized>(&mut self, limit: Time, obs: &mut O) -> Result<bool, SimError> {
+        // A clock's net is its part's, never a lazy one.
         let clocks = self.clock_nets();
         let end = self.now().saturating_add(limit);
         let high = |sim: &Simulator, n: &NetId| sim.value(*n).to_u64() == Some(1);
@@ -1083,7 +1180,7 @@ impl Simulator {
             let before: Vec<bool> = clocks.iter().map(|n| high(self, n)).collect();
             match self.next_event_time() {
                 Some(t) if t <= end => {
-                    self.step(obs)?;
+                    self.step_on(obs)?;
                 }
                 _ => return Ok(false),
             }
@@ -1091,13 +1188,20 @@ impl Simulator {
                 break;
             }
         }
-        self.settle(end.saturating_sub(self.now()), obs)?;
+        self.settle_on(end.saturating_sub(self.now()), obs)?;
         Ok(true)
     }
 
     /// Processes every event at the next pending time (all its delta
     /// cycles). Returns false if no events were pending.
     pub fn step<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
+        let result = self.step_on(obs);
+        self.refresh();
+        result
+    }
+
+    /// [`Simulator::step`], leaving lazy nets for later.
+    fn step_on<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
         let Some(t) = self.next_event_time() else { return Ok(false) };
         self.sched.now = t;
         self.stats.timesteps += 1;
@@ -1206,7 +1310,12 @@ impl Simulator {
             for j in d0..d1 {
                 let d = self.net_derived[j as usize];
                 let dn = &mut self.nets[d as usize];
-                if !dn.dirty {
+                if dn.lazy {
+                    if !dn.stale {
+                        dn.stale = true;
+                        self.stale.push(d);
+                    }
+                } else if !dn.dirty {
                     dn.dirty = true;
                     dirty.push(d);
                 }
@@ -1444,7 +1553,9 @@ impl Simulator {
                 .copied()
                 .filter(|&other| {
                     let p = &self.pieces[self.nets[other as usize].source.0 as usize];
-                    p.lo < own.lo + own.width && own.lo < p.lo + p.width
+                    self.nets[other as usize].wired_by == JOINED
+                        && p.lo < own.lo + own.width
+                        && own.lo < p.lo + p.width
                 })
                 .collect()
         } else {
@@ -1452,13 +1563,11 @@ impl Simulator {
         };
         nets.into_iter().flat_map(move |net| {
             let (r0, r1) = self.nets[net as usize].readers;
-            let (d0, d1) = self.nets[net as usize].derived;
-            self.net_readers[r0 as usize..r1 as usize].iter().copied().chain(
-                self.net_derived[d0 as usize..d1 as usize]
-                    .iter()
-                    .map(|&d| self.nets[d as usize].wired_by)
-                    .filter(|&part| part != JOINED),
-            )
+            let (w0, w1) = self.wire_ranges[net as usize];
+            self.net_readers[r0 as usize..r1 as usize]
+                .iter()
+                .chain(&self.wire_readers[w0 as usize..w1 as usize])
+                .copied()
         })
     }
 }
