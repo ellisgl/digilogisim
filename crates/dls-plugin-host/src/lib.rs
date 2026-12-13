@@ -10,6 +10,10 @@
 //! module costs more than a call to a part built in, which matters for
 //! small parts more than for large ones. See `dls_plugin_api::module` for
 //! what passes between them.
+//!
+//! A call into a module may make only so many turns of its loops: a part
+//! that never returns is stopped, and the plugin with it, rather than
+//! stopping the program.
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -21,6 +25,7 @@ use dls_plugin_api::module::{
     put_u32, put_u64, put_value,
 };
 
+mod limit;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
@@ -91,14 +96,20 @@ impl Module {
         Module { instance, buffer: (0, 0), answer: Vec::new(), trapped: false }
     }
 
-    /// Calls `export`, and on a trap says what the module's last panic
-    /// said, if it said anything.
+    /// Calls `export`. On a trap, says that the call ran too long (see
+    /// [`limit`]), or what the module's last panic said, if it said
+    /// anything.
     fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {
         if self.trapped {
             return Err("the plugin stopped after an error".into());
         }
         self.instance.call(export, arg).map_err(|trap| {
             self.trapped = true;
+            // Asked before the module is called again, which fills it.
+            if self.instance.budget() == Some(0) {
+                return "the plugin was stopped: a part of it ran too long, as one that never returns would"
+                    .to_string();
+            }
             let said = self
                 .instance
                 .call(Export::Panic, None)
@@ -241,13 +252,20 @@ fn install(instance: Instance, path: &str) -> Result<&'static Plugin, String> {
     Ok(plugin)
 }
 
+/// The module `bytes` with a limit on the work a call into it may do, so
+/// that a part that never returns is stopped (see [`limit`]).
+fn limited(bytes: &[u8]) -> Result<Vec<u8>, String> {
+    limit::limit(bytes, limit::TURNS).map_err(|e| format!("not a WASM module that can be a plugin: {e}"))
+}
+
 /// Loads the plugin in the WASM module `bytes`, read from `path`, and
 /// installs its chips. Loading a module from the same path again gives
 /// the plugin loaded before; a plugin with the name of one built in or
 /// loaded from elsewhere, or with a chip whose name is taken, is refused.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn load(bytes: &[u8], path: &str) -> Result<&'static Plugin, String> {
-    install(native::Instance::new(bytes).map_err(|e| format!("{path}: {e}"))?, path)
+    let bytes = limited(bytes).map_err(|e| format!("{path}: {e}"))?;
+    install(native::Instance::new(&bytes).map_err(|e| format!("{path}: {e}"))?, path)
         .map_err(|e| format!("{path}: {e}"))
 }
 
@@ -257,7 +275,8 @@ pub fn load(bytes: &[u8], path: &str) -> Result<&'static Plugin, String> {
 /// loaded from elsewhere, or with a chip whose name is taken, is refused.
 #[cfg(target_arch = "wasm32")]
 pub async fn load(bytes: &[u8], path: &str) -> Result<&'static Plugin, String> {
-    install(web::Instance::new(bytes).await.map_err(|e| format!("{path}: {e}"))?, path)
+    let bytes = limited(bytes).map_err(|e| format!("{path}: {e}"))?;
+    install(web::Instance::new(&bytes).await.map_err(|e| format!("{path}: {e}"))?, path)
         .map_err(|e| format!("{path}: {e}"))
 }
 

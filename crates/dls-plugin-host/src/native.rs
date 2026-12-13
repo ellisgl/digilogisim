@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use wasmtime::{Engine, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
+use wasmtime::{Engine, Global, Memory, Module, Store, StoreLimits, StoreLimitsBuilder, TypedFunc};
 
 use crate::Export;
 
@@ -24,6 +24,8 @@ enum Func {
 pub(crate) struct Instance {
     store: Store<StoreLimits>,
     memory: Memory,
+    /// The counter of [`crate::limit`].
+    budget: Option<Global>,
     funcs: Vec<Func>,
 }
 
@@ -35,6 +37,7 @@ impl Instance {
         let instance = wasmtime::Instance::new(&mut store, &module, &[])
             .map_err(|e| format!("the module cannot run here (it should import nothing): {e}"))?;
         let memory = instance.get_memory(&mut store, "memory").ok_or("the module has no memory")?;
+        let budget = instance.get_global(&mut store, crate::limit::BUDGET);
         let mut funcs = Vec::new();
         for export in Export::ALL {
             let name = export.name();
@@ -47,7 +50,7 @@ impl Instance {
                 _ => Func::Take(instance.get_typed_func(&mut store, name).map_err(missing)?),
             });
         }
-        Ok(Instance { store, memory, funcs })
+        Ok(Instance { store, memory, budget, funcs })
     }
 
     pub(crate) fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {
@@ -58,6 +61,11 @@ impl Instance {
             Func::Put(f) => f.call(&mut self.store, arg).map(|()| 0),
         };
         result.map_err(|e| e.to_string())
+    }
+
+    /// What is left of the turns of loops the last call could make.
+    pub(crate) fn budget(&mut self) -> Option<u32> {
+        Some(self.budget?.get(&mut self.store).i32()? as u32)
     }
 
     fn range(&self, at: u32, len: usize) -> Result<std::ops::Range<usize>, String> {

@@ -9,6 +9,8 @@ use crate::Export;
 
 pub(crate) struct Instance {
     memory: WebAssembly::Memory,
+    /// The counter of [`crate::limit`]: a `WebAssembly.Global`.
+    budget: JsValue,
     funcs: Vec<Function>,
 }
 
@@ -48,7 +50,8 @@ impl Instance {
                 .ok_or_else(|| format!("not a Digilogisim plugin: it has no {name}"))?;
             funcs.push(f);
         }
-        Ok(Instance { memory, funcs })
+        let budget = Reflect::get(&exports, &crate::limit::BUDGET.into()).unwrap_or(JsValue::UNDEFINED);
+        Ok(Instance { memory, budget, funcs })
     }
 
     pub(crate) fn call(&mut self, export: Export, arg: Option<u32>) -> Result<u32, String> {
@@ -59,6 +62,11 @@ impl Instance {
         };
         // An i32 comes back as a signed number.
         Ok(result.map_err(said)?.as_f64().unwrap_or(0.0) as i32 as u32)
+    }
+
+    /// What is left of the turns of loops the last call could make.
+    pub(crate) fn budget(&mut self) -> Option<u32> {
+        Some(Reflect::get(&self.budget, &"value".into()).ok()?.as_f64()? as i32 as u32)
     }
 
     /// The module's memory from `at`, `len` bytes long. The memory's
