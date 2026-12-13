@@ -50,6 +50,21 @@ pub(crate) fn high(ctx: &EvalContext<'_>, pin: usize, default: bool) -> bool {
     }
 }
 
+/// A port's pins as the chip drives them: the bits of `out` that `ddr`
+/// makes outputs, and `Z` for the rest.
+pub(crate) fn port(ddr: u8, out: u8) -> Value {
+    Value::from_planes_u64(8, u64::from(out & ddr), u64::from(!ddr))
+}
+
+/// Drives `pin` with `value`, unless that is what it was last driven with
+/// (`shown`).
+pub(crate) fn drive_changed(ctx: &mut EvalContext<'_>, pin: usize, shown: &mut Option<Value>, value: Value) {
+    if shown.as_ref() != Some(&value) {
+        ctx.drive(pin, value.clone());
+        *shown = Some(value);
+    }
+}
+
 pub(crate) fn drive_irq(ctx: &mut EvalContext<'_>, pin: usize, shown: &mut Option<bool>, active: bool) {
     if *shown != Some(active) {
         *shown = Some(active);

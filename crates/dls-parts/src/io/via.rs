@@ -8,7 +8,7 @@
 
 use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
 
-use super::bus::{BusCycle, bus_cycle, drive_irq, high};
+use super::bus::{BusCycle, bus_cycle, drive_changed, drive_irq, high, port};
 
 const PHI2: usize = 0;
 const CS1: usize = 1;
@@ -89,6 +89,8 @@ pub struct Via6522 {
     prev: [bool; 5],
     prev_phi2: Logic,
     irq: Option<bool>,
+    /// PA, PB, CA2, CB1 and CB2 as last driven.
+    shown: [Option<Value>; 5],
 }
 
 impl Via6522 {
@@ -126,6 +128,7 @@ impl Via6522 {
             prev: [true; 5],
             prev_phi2: Logic::X,
             irq: None,
+            shown: [None, None, None, None, None],
         }
     }
 
@@ -434,23 +437,16 @@ impl Via6522 {
         self.prev = now;
     }
 
+    /// Drives the ports and control lines that have changed: this runs
+    /// every cycle, and they seldom do.
     fn drive_outputs(&mut self, ctx: &mut EvalContext<'_>) {
-        let port = |ddr: u8, out: u8| {
-            let mut v = Value::z(8);
-            for bit in 0..8 {
-                if ddr >> bit & 1 != 0 {
-                    v.set(bit, if out >> bit & 1 != 0 { Logic::One } else { Logic::Zero });
-                }
-            }
-            v
-        };
-        ctx.drive(PA, port(self.ddra, self.ora));
+        drive_changed(ctx, PA, &mut self.shown[0], port(self.ddra, self.ora));
         let (ddrb, orb) = if self.acr & 0x80 != 0 {
             (self.ddrb | 0x80, (self.orb & 0x7f) | (self.pb7 as u8) << 7)
         } else {
             (self.ddrb, self.orb)
         };
-        ctx.drive(PB, port(ddrb, orb));
+        drive_changed(ctx, PB, &mut self.shown[1], port(ddrb, orb));
         let bit = |b: bool| Value::from_u64(1, b as u64);
         let ca2 = match self.ca2_mode() {
             4 => Some(self.ca2_out),
@@ -459,9 +455,9 @@ impl Via6522 {
             7 => Some(true),
             _ => None,
         };
-        ctx.drive(CA2, ca2.map_or(Value::z(1), bit));
+        drive_changed(ctx, CA2, &mut self.shown[2], ca2.map_or(Value::z(1), bit));
         let cb1 = matches!(self.shift_mode(), 1 | 2 | 4 | 5 | 6).then_some(self.cb1_out);
-        ctx.drive(CB1, cb1.map_or(Value::z(1), bit));
+        drive_changed(ctx, CB1, &mut self.shown[3], cb1.map_or(Value::z(1), bit));
         let cb2 = if self.shift_mode() >= 4 {
             Some(self.cb2_shift)
         } else {
@@ -473,7 +469,7 @@ impl Via6522 {
                 _ => None,
             }
         };
-        ctx.drive(CB2, cb2.map_or(Value::z(1), bit));
+        drive_changed(ctx, CB2, &mut self.shown[4], cb2.map_or(Value::z(1), bit));
         let irq = self.irq_active();
         if self.push_pull_irq {
             super::bus::drive_bit(ctx, IRQ, &mut self.irq, !irq);

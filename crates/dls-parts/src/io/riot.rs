@@ -183,15 +183,7 @@ impl Riot6532 {
     }
 
     fn drive_outputs(&mut self, ctx: &mut EvalContext<'_>) {
-        let port = |ddr: u8, out: u8| {
-            let mut v = Value::z(8);
-            for bit in 0..8 {
-                if ddr >> bit & 1 != 0 {
-                    v.set(bit, if out >> bit & 1 != 0 { Logic::One } else { Logic::Zero });
-                }
-            }
-            v
-        };
+        let port = super::bus::port;
         ctx.drive(PA, port(self.ddra, self.ora));
         ctx.drive(PB, port(self.ddrb, self.orb));
         let irq =

@@ -118,13 +118,7 @@ impl Side {
     }
 
     fn port(&self) -> Value {
-        let mut v = Value::z(8);
-        for bit in 0..8 {
-            if self.ddr >> bit & 1 != 0 {
-                v.set(bit, if self.or >> bit & 1 != 0 { Logic::One } else { Logic::Zero });
-            }
-        }
-        v
+        super::bus::port(self.ddr, self.or)
     }
 }
 
