@@ -650,7 +650,16 @@ impl Code {{
         }
         match self.resolve[n] {
             Resolve::Direct => writeln!(o, "        self.n{n}(v & {:#x}, 0);", self.masks[n])?,
-            _ => writeln!(o, "        self.r{n}();")?,
+            // A driver of some bits of a net works those bits out again,
+            // and no others.
+            _ => {
+                let bits = self.driver_mask[d] << self.driver_shift[d];
+                if bits == self.masks[n] {
+                    writeln!(o, "        self.r{n}();")?
+                } else {
+                    writeln!(o, "        self.r{n}_{bits:x}();")?
+                }
+            }
         }
         writeln!(o, "    }}\n")
     }
@@ -664,43 +673,71 @@ impl Code {{
         }
         let m = self.masks[n];
         if !matches!(self.resolve[n], Resolve::Direct) {
-            let (mut strong, mut weak) = (Vec::new(), Vec::new());
-            for &d in &self.net_drivers[s as usize..e as usize] {
-                if self.driver_weak[d as usize] { &mut weak } else { &mut strong }.push(d);
+            let drivers = &self.net_drivers[s as usize..e as usize];
+            let place = |d: u32| self.driver_mask[d as usize] << self.driver_shift[d as usize];
+            // The whole net, and each run of its bits that a driver of
+            // only those bits drives: the net is shared through bus taps
+            // or wiring, and such a driver's change is a change of them.
+            let mut runs = vec![m];
+            for &d in drivers {
+                if !runs.contains(&place(d)) {
+                    runs.push(place(d));
+                }
             }
-            let or = |ds: &[u32], f: &dyn Fn(u32) -> String| -> String {
-                if ds.is_empty() {
-                    "0".to_string()
-                } else {
-                    ds.iter().map(|&d| f(d)).collect::<Vec<_>>().join(" | ")
+            for bits in runs {
+                let (mut strong, mut weak) = (Vec::new(), Vec::new());
+                for &d in drivers.iter().filter(|&&d| place(d) & bits != 0) {
+                    if self.driver_weak[d as usize] { &mut weak } else { &mut strong }.push(d);
                 }
-            };
-            // A driver of the whole net as it is; one of some bits of a
-            // net shared through bus taps, its bits where they are.
-            let whole = |d: u32| self.driver_shift[d as usize] == 0 && self.driver_mask[d as usize] == m;
-            let value = |d: u32| {
-                let (bits, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
-                if whole(d) {
-                    format!("(dv[{d}] & de[{d}])")
+                let or = |ds: &[u32], f: &dyn Fn(u32) -> String| -> String {
+                    if ds.is_empty() {
+                        "0".to_string()
+                    } else {
+                        ds.iter().map(|&d| f(d)).collect::<Vec<_>>().join(" | ")
+                    }
+                };
+                // A driver of the whole net as it is; one of some bits,
+                // its bits where they are.
+                let whole = |d: u32| self.driver_shift[d as usize] == 0 && self.driver_mask[d as usize] == m;
+                let value = |d: u32| {
+                    let (of, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
+                    if whole(d) {
+                        format!("(dv[{d}] & de[{d}])")
+                    } else {
+                        format!("((dv[{d}] & de[{d}] & {of:#x}) << {shift})")
+                    }
+                };
+                let enable = |d: u32| {
+                    let (of, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
+                    if whole(d) { format!("de[{d}]") } else { format!("((de[{d}] & {of:#x}) << {shift})") }
+                };
+                writeln!(o, "    #[inline(always)]")?;
+                if bits == m {
+                    writeln!(o, "    fn r{n}(&mut self) {{")?;
                 } else {
-                    format!("((dv[{d}] & de[{d}] & {bits:#x}) << {shift})")
+                    writeln!(o, "    fn r{n}_{bits:x}(&mut self) {{")?;
                 }
-            };
-            let enable = |d: u32| {
-                let (bits, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
-                if whole(d) { format!("de[{d}]") } else { format!("((de[{d}] & {bits:#x}) << {shift})") }
-            };
-            writeln!(o, "    #[inline(always)]")?;
-            writeln!(o, "    fn r{n}(&mut self) {{")?;
-            writeln!(o, "        let (dv, de) = (&*self.driver_value, &*self.driver_enable);")?;
-            writeln!(o, "        let strong: u64 = {};", or(&strong, &value))?;
-            writeln!(o, "        let strong_en: u64 = {};", or(&strong, &enable))?;
-            writeln!(o, "        let weak: u64 = {};", or(&weak, &value))?;
-            writeln!(o, "        let weak_en: u64 = {};", or(&weak, &enable))?;
-            writeln!(o, "        let v = ((strong & strong_en) | (weak & weak_en & !strong_en)) & {m:#x};")?;
-            writeln!(o, "        let f = !strong_en & !weak_en & {m:#x};")?;
-            writeln!(o, "        self.n{n}(v, f);")?;
-            writeln!(o, "    }}\n")?;
+                writeln!(o, "        let (dv, de) = (&*self.driver_value, &*self.driver_enable);")?;
+                writeln!(o, "        let strong: u64 = {};", or(&strong, &value))?;
+                writeln!(o, "        let strong_en: u64 = {};", or(&strong, &enable))?;
+                writeln!(o, "        let weak: u64 = {};", or(&weak, &value))?;
+                writeln!(o, "        let weak_en: u64 = {};", or(&weak, &enable))?;
+                writeln!(
+                    o,
+                    "        let v = ((strong & strong_en) | (weak & weak_en & !strong_en)) & {bits:#x};"
+                )?;
+                writeln!(o, "        let f = !strong_en & !weak_en & {bits:#x};")?;
+                if bits == m {
+                    writeln!(o, "        self.n{n}(v, f);")?;
+                } else {
+                    writeln!(
+                        o,
+                        "        self.n{n}((self.values[{n}] & {keep:#x}) | v, (self.floating[{n}] & {keep:#x}) | f);",
+                        keep = m & !bits
+                    )?;
+                }
+                writeln!(o, "    }}\n")?;
+            }
         }
         // Readers, with the bits each reads: of a net shared through bus
         // taps, only those reading bits that changed are woken.
@@ -719,16 +756,31 @@ impl Code {{
         }
         writeln!(o, "        self.values[{n}] = v;")?;
         writeln!(o, "        self.floating[{n}] = f;")?;
-        // DIP chips' input pins on the net.
+        // DIP chips' input pins on the net: in a shared net, those on
+        // the bits that changed.
         let (ds, de) = self.dip_ranges[n];
-        for &entry in &self.dip_pins[ds as usize..de as usize] {
-            let (part, bit, pin, ttl) = (entry >> 16, entry >> 8 & 0x3f, entry >> 1 & 0x7f, entry & 1 == 1);
-            let level = if ttl { "(v | f)" } else { "v" };
-            let level = if bit == 0 { level.to_string() } else { format!("({level} >> {bit})") };
-            writeln!(
-                o,
-                "        self.p{part}.now = (self.p{part}.now & !(1 << {pin})) | (({level} & 1) << {pin});"
-            )?;
+        let pins = &self.dip_pins[ds as usize..de as usize];
+        let mut bits: Vec<u64> = pins.iter().map(|entry| entry >> 8 & 0x3f).collect();
+        bits.sort_unstable();
+        bits.dedup();
+        for at in bits {
+            let by_bit = shared && m != 1;
+            if by_bit {
+                writeln!(o, "        if c & {:#x} != 0 {{", 1u64 << at)?;
+            }
+            for &entry in pins.iter().filter(|&&entry| entry >> 8 & 0x3f == at) {
+                let (part, pin, ttl) = (entry >> 16, entry >> 1 & 0x7f, entry & 1 == 1);
+                let level = if ttl { "(v | f)" } else { "v" };
+                let level = if at == 0 { level.to_string() } else { format!("({level} >> {at})") };
+                let indent = if by_bit { "    " } else { "" };
+                writeln!(
+                    o,
+                    "        {indent}self.p{part}.now = (self.p{part}.now & !(1 << {pin})) | (({level} & 1) << {pin});"
+                )?;
+            }
+            if by_bit {
+                writeln!(o, "        }}")?;
+            }
         }
         // Combinational readers by word of `dirty` (and by the bits they
         // read), then sequential ones in the kernel's order.
