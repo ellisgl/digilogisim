@@ -23,8 +23,9 @@
 //! | `dls_abi_version() -> u32` | | [`ABI_VERSION`] |
 //! | `dls_buffer(len) -> ptr` | | the request buffer |
 //! | `dls_plugin() -> frame` | | package, version; chips: name, category, description; parameters: name, default, description, choices |
-//! | `dls_build(chip) -> frame` | parameters: name, value | handle, type name, pins (name, width, [`PinDir`], [`Strength`], sampled), delay (rise, fall, [`DelayMode`]), [`SEQUENTIAL`] \| [`TIMELESS`] \| [`CLOCK`] |
-//! | `dls_eval(handle) -> frame` | [`INIT`] \| [`WAKEUP`], time, the input pins' values, each pass pin's followed by what the rest of its net drives, strong and weak | drives (pin, [`DELAY`] \| [`PASS`], the delay if it has one, value, and a pass pin's weak value), wake-up times |
+//! | `dls_build(chip) -> frame` | parameters: name, value | handle, type name, pins (name, width, [`PinDir`], [`Strength`], sampled), delay (rise, fall, [`DelayMode`]), [`SEQUENTIAL`] \| [`TIMELESS`] \| [`CLOCK`], [`PICTURE`] \| [`KEYS`] |
+//! | `dls_eval(handle) -> frame` | [`INIT`] \| [`WAKEUP`], time, the input pins' values, each pass pin's followed by what the rest of its net drives, strong and weak; for a part with [`KEYS`], the keys typed since: their number (`u32`) and codes | drives (pin, [`DELAY`] \| [`PASS`], the delay if it has one, value, and a pass pin's weak value), wake-up times |
+//! | `dls_picture(handle) -> frame` | whether the program has a picture of the part (`u8`), and its number | [`SAME`], or [`NONE`], or [`NEW`] and the picture: width, height (`u32`), number (`u64`), aspect (the bits of an `f32`), the pixels' number and the pixels (`u32`) |
 //! | `dls_snapshot(handle) -> frame` | | a handle to a copy of the part |
 //! | `dls_drop(handle)` | | |
 //! | `dls_panic() -> frame` | | what the last panic said |
@@ -107,6 +108,19 @@ pub fn pin_dir(code: u8) -> Result<PinDir, String> {
     })
 }
 
+/// Device flag: the part shows a picture ([`dls_core::Device::picture`]).
+pub const PICTURE: u8 = 1;
+/// Device flag: the part takes typed keys
+/// ([`dls_core::Device::takes_keys`]).
+pub const KEYS: u8 = 2;
+
+/// Picture answer: the picture is the one the program has.
+pub const SAME: u8 = 0;
+/// Picture answer: the picture follows.
+pub const NEW: u8 = 1;
+/// Picture answer: the part shows no picture now.
+pub const NONE: u8 = 2;
+
 /// Reads what [`put_u8`] and the others wrote.
 pub struct Reader<'a> {
     data: &'a [u8],
@@ -172,13 +186,19 @@ struct Part {
     component: Box<dyn Component>,
     pins: Vec<PinSpec>,
     host: PartHost,
+    /// [`PICTURE`] | [`KEYS`]: what the part has as a device.
+    device: u8,
 }
 
 impl Part {
-    fn new(component: Box<dyn Component>) -> Part {
+    fn new(mut component: Box<dyn Component>) -> Part {
         let pins = component.pins();
         let host = PartHost::new(&pins);
-        Part { component, pins, host }
+        let device = component.device().map_or(0, |d| {
+            let keys = if d.takes_keys() { KEYS } else { 0 };
+            keys | if d.picture().is_some() { PICTURE } else { 0 }
+        });
+        Part { component, pins, host, device }
     }
 }
 
@@ -248,6 +268,7 @@ impl Guest {
                 | if c.is_timeless() { TIMELESS } else { 0 }
                 | if c.is_clock_source() { CLOCK } else { 0 },
         );
+        put_u8(out, part.device);
         Ok(())
     }
 
@@ -277,6 +298,14 @@ impl Guest {
             if pin.dir == PinDir::Pass {
                 let (strong, weak) = (r.value(pin.width)?, r.value(pin.width)?);
                 part.host.set_others(i, strong, weak);
+            }
+        }
+        if part.device & KEYS != 0 {
+            let keys = r.count(1)?;
+            if let Some(device) = part.component.device() {
+                for _ in 0..keys {
+                    device.key(r.u8()?);
+                }
             }
         }
         if flags & WAKEUP != 0 {
@@ -310,6 +339,32 @@ impl Guest {
         put_u32(out, wakes.len() as u32);
         for t in wakes {
             put_u64(out, t);
+        }
+        Ok(())
+    }
+
+    /// The picture part `handle` shows, if it is not the one `request`
+    /// says the program has, for `dls_picture`.
+    pub fn picture(&mut self, handle: u32, request: &[u8], out: &mut Vec<u8>) -> Result<(), String> {
+        let part = self.part(handle)?;
+        let mut r = Reader::new(request);
+        let has = (r.u8()? != 0).then_some(r.u64()?);
+        match part.component.device().and_then(|d| d.picture()) {
+            None => put_u8(out, NONE),
+            // A picture still being drawn has no number of its own.
+            Some(p) if has == Some(p.frames) && p.frames != u64::MAX => put_u8(out, SAME),
+            Some(p) => {
+                put_u8(out, NEW);
+                put_u32(out, p.width as u32);
+                put_u32(out, p.height as u32);
+                put_u64(out, p.frames);
+                put_u32(out, p.aspect.to_bits());
+                put_u32(out, p.pixels.len() as u32);
+                out.reserve(4 * p.pixels.len());
+                for &pixel in p.pixels {
+                    put_u32(out, pixel);
+                }
+            }
         }
         Ok(())
     }
@@ -407,6 +462,10 @@ pub mod exports {
         with_guest(|g, request, out| g.eval(handle, request, out))
     }
 
+    pub fn picture(handle: u32) -> u32 {
+        with_guest(|g, request, out| g.picture(handle, request, out))
+    }
+
     pub fn snapshot(handle: u32) -> u32 {
         with_guest(|g, _, out| {
             put_u32(out, g.snapshot(handle)?);
@@ -461,6 +520,10 @@ macro_rules! __module_exports {
                 #[unsafe(no_mangle)]
                 extern "C" fn dls_eval(handle: u32) -> u32 {
                     e::eval(handle)
+                }
+                #[unsafe(no_mangle)]
+                extern "C" fn dls_picture(handle: u32) -> u32 {
+                    e::picture(handle)
                 }
                 #[unsafe(no_mangle)]
                 extern "C" fn dls_snapshot(handle: u32) -> u32 {
@@ -572,6 +635,9 @@ mod tests {
             (r.u64().unwrap(), r.u64().unwrap(), r.u8().unwrap(), r.u8().unwrap()),
             (0, 0, 0, SEQUENTIAL)
         );
+        // Not a device.
+        assert_eq!(r.u8().unwrap(), 0);
+        assert!(r.u8().is_err());
         handle
     }
 

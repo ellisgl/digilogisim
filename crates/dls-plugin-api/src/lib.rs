@@ -38,9 +38,13 @@
 //!
 //! `cargo build --release --target wasm32-unknown-unknown --features wasm`
 //! then writes the module, which the editor (File > Plugins > Load
-//! plugin...) and `dls --plugin` load without being built again. A part in
-//! a module cannot yet be shown or driven by the editor
-//! ([`Component::as_any`]).
+//! plugin...) and `dls --plugin` load without being built again.
+//!
+//! # Screens and keyboards
+//!
+//! A part can show a picture in a window of its own, as the monitor does,
+//! and take what its user types, as the keyboard does: it offers a
+//! [`Device`] ([`Component::device`]), built in or in a module.
 //!
 //! # Example
 //!
@@ -103,8 +107,9 @@
 pub mod module;
 
 pub use dls_core::{
-    BitIo, Codegen, Component, Delay, DelayMode, EvalContext, Logic, MS, NS, PS, PinDir, PinSpec, SEC,
-    Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time, snapshot_by_clone,
+    BitIo, Codegen, Component, Delay, DelayMode, Device, EvalContext, Logic, MS, NS, PS, Picture, PinDir,
+    PinSpec, SEC, Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time,
+    snapshot_by_clone,
 };
 pub use dls_parts::dip::DipDef;
 pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chips, install, installed};

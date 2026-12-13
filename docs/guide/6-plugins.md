@@ -196,6 +196,9 @@ fn parity_ron_passes_its_tests() {
 
 * **Speed.** A plugin can also be built into a program, rather than loaded. A built-in chip runs as fast as the built-in parts, and `dls compile` builds it into compiled programs. It can also give two-state code for compiled programs (`has_bits` and `eval_bits`), and have that code written out in place (`codegen`). [`examples/plugins/lfsr-noise`](../../examples/plugins/lfsr-noise) does all of this, and its `examples` folder has the editor and `dls` with the plugin built in, each a few lines long.
 * **State.** A chip with memory, such as a register, keeps it in its struct. It says it is sequential (`is_sequential`), and sets itself up in `init`. The lfsr chip is one.
-* **Not yet in modules.** A part in a module can't have switch contacts (pins that pass signals both ways), and the editor can't show it or play it, as it does a screen or a keyboard. Built in, a plugin's parts can do both.
+* **Screens and keyboards.** A chip can show a picture in a window of its own, as the monitor does, and take what is typed, as the keyboard does. It gives a `Device` (`Component::device`) with a `picture` or a `key` method, or both.
+* **Switch contacts.** A chip can have pins that pass signals both ways (`PinSpec::pass`), as a switch has.
+* **A chip that never returns.** A chip in a module that loops forever is stopped after about a second. The status bar says so, the plugin's chips give `X`, and Reset starts the plugin again.
+* **Not yet.** A plugin's chip can't make sound, or be a serial port, a joystick, a mouse or a MIDI device: the editor plays only its own parts of those kinds.
 
 The documentation of `dls-plugin-api` describes every method of `Component`. To read it, run `cargo doc --open -p dls-plugin-api` in the Digilogisim source.

@@ -104,6 +104,51 @@ fn a_part_with_pass_pins_runs_in_a_module_as_built_in() {
     }
 }
 
+/// What `part` shows, to keep: its size, pixels, number and aspect.
+fn shown(part: &mut dyn Component) -> (usize, usize, Vec<u32>, u64, f32) {
+    let picture = part.device().unwrap().picture().unwrap();
+    (picture.width, picture.height, picture.pixels.to_vec(), picture.frames, picture.aspect)
+}
+
+#[test]
+fn a_device_in_a_module_shows_its_picture_and_takes_keys() {
+    use test_parts::Console;
+    let mut part = chip("console", &[("width", "4")]);
+    let mut native = Console::new(4);
+    let pins = part.pins();
+    let (mut host, mut native_host) = (PartHost::new(&pins), PartHost::new(&pins));
+    assert!(chip("relay", &[]).device().is_none(), "a relay is not a device");
+    assert!(part.device().unwrap().takes_keys());
+    assert_eq!(shown(part.as_mut()), (4, 1, vec![Console::UNKNOWN; 4], 0, 4.0));
+
+    // The picture follows the part, and is the one the part built in has.
+    for (step, d) in [0b0101, 0b0101, 0b0011].into_iter().enumerate() {
+        host.set_input(0, Value::from_u64(4, d));
+        native_host.set_input(0, Value::from_u64(4, d));
+        let drives = host.evaluate(part.as_mut(), step as u64, false).to_vec();
+        assert_eq!(drives, native_host.evaluate(&mut native, step as u64, false));
+        assert_eq!(shown(part.as_mut()), shown(&mut native), "step {step}");
+    }
+    let (lit, dark) = (Console::LIT, Console::DARK);
+    assert_eq!(shown(part.as_mut()), (4, 1, vec![lit, lit, dark, dark], 2, 4.0));
+
+    // A key typed reaches the part with its next evaluation.
+    part.device().unwrap().key(b'k');
+    assert_eq!(host.evaluate(part.as_mut(), 10, false), [(1, Value::from_u64(8, b'k'.into()))]);
+    assert_eq!(host.evaluate(part.as_mut(), 11, false), [(1, Value::from_u64(8, b'k'.into()))]);
+
+    // A copy has the picture, and a key typed but not yet taken.
+    part.device().unwrap().key(b'z');
+    let mut copy = part.snapshot().unwrap();
+    assert_eq!(shown(copy.as_mut()), shown(part.as_mut()));
+    let mut copy_host = PartHost::new(&pins);
+    copy_host.set_input(0, Value::from_u64(4, 0b1111));
+    assert_eq!(copy_host.evaluate(copy.as_mut(), 12, false), [(1, Value::from_u64(8, b'z'.into()))]);
+    assert_eq!(shown(copy.as_mut()), (4, 1, vec![lit; 4], 3, 4.0));
+    assert_eq!(shown(part.as_mut()).3, 2, "the part itself is as it was");
+    assert_eq!(host.evaluate(part.as_mut(), 12, false), [(1, Value::from_u64(8, b'z'.into()))]);
+}
+
 /// A circuit of two relays of the module: one from a driven net to one
 /// pulled down, the other from a net pulled up to one with nothing on it.
 const RELAYS: &str = r#"Circuit(

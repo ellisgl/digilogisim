@@ -3,7 +3,9 @@
 
 use std::hint::black_box;
 
-use dls_plugin_api::{ChipInfo, ChipParams, Component, EvalContext, Logic, NS, ParamInfo, PinSpec, Value};
+use dls_plugin_api::{
+    ChipInfo, ChipParams, Component, Device, EvalContext, Logic, NS, ParamInfo, Picture, PinSpec, Value,
+};
 
 /// Passes `go` on to `q`, until `go` is 1: then it never returns.
 #[derive(Clone)]
@@ -86,6 +88,80 @@ fn relay(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     }
 }
 
+/// A row of lamps and a key: the bits of `d` show as a picture one pixel
+/// high, bit 0 at the left, and the last key typed is on `q`.
+#[derive(Clone)]
+pub struct Console {
+    pixels: Vec<u32>,
+    /// How many times the picture has changed.
+    frames: u64,
+    key: u8,
+}
+
+impl Console {
+    pub fn new(width: u32) -> Console {
+        Console { pixels: vec![Console::UNKNOWN; width as usize], frames: 0, key: 0 }
+    }
+
+    pub const LIT: u32 = 0xff2010;
+    pub const DARK: u32 = 0x301008;
+    pub const UNKNOWN: u32 = 0x808080;
+}
+
+impl Component for Console {
+    dls_plugin_api::snapshot_by_clone!();
+
+    fn type_name(&self) -> &'static str {
+        "console"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![PinSpec::input("d", self.pixels.len() as u32), PinSpec::output("q", 8)]
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let d = ctx.input(0);
+        let pixels: Vec<u32> = (0..d.width())
+            .map(|bit| match d.get(bit) {
+                Logic::One => Console::LIT,
+                Logic::Zero => Console::DARK,
+                _ => Console::UNKNOWN,
+            })
+            .collect();
+        if pixels != self.pixels {
+            self.pixels = pixels;
+            self.frames += 1;
+        }
+        ctx.drive(1, Value::from_u64(8, self.key.into()));
+    }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        Some(self)
+    }
+}
+
+impl Device for Console {
+    fn picture(&mut self) -> Option<Picture<'_>> {
+        let width = self.pixels.len();
+        Some(Picture { width, height: 1, pixels: &self.pixels, frames: self.frames, aspect: width as f32 })
+    }
+
+    fn takes_keys(&self) -> bool {
+        true
+    }
+
+    fn key(&mut self, code: u8) {
+        self.key = code;
+    }
+}
+
+fn console(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    match p.number("width")? {
+        width @ 1..=128 => Ok(Box::new(Console::new(width as u32))),
+        width => Err(format!("width: {width} is not 1 to 128")),
+    }
+}
+
 const WIDTH: ParamInfo = ParamInfo { name: "width", default: "1", description: "Bits", choices: &[] };
 
 const HOW: ParamInfo = ParamInfo {
@@ -98,4 +174,5 @@ const HOW: ParamInfo = ParamInfo {
 dls_plugin_api::plugin![
     ChipInfo::new("stuck", "Test", "Never returns once go is 1", &[HOW], stuck),
     ChipInfo::new("relay", "Test", "A contact closed while on is 1", &[WIDTH], relay),
+    ChipInfo::new("console", "Test", "Lamps for the bits of d, and the last key typed", &[WIDTH], console),
 ];

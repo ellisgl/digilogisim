@@ -20,11 +20,11 @@
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex, MutexGuard};
 
-use dls_core::{Component, Delay, DelayMode, EvalContext, PinDir, PinSpec, Strength, Value};
+use dls_core::{Component, Delay, DelayMode, Device, EvalContext, Picture, PinDir, PinSpec, Strength, Value};
 use dls_parts::library::{self, ChipInfo, ChipParams, ParamInfo, Plugin};
 use dls_plugin_api::module::{
-    ABI_VERSION, CLOCK, DELAY, ERR, INIT, OK, PASS, Reader, SEQUENTIAL, TIMELESS, WAKEUP, pin_dir, put_str,
-    put_u8, put_u32, put_u64, put_value,
+    ABI_VERSION, CLOCK, DELAY, ERR, INIT, KEYS, NEW, NONE, OK, PASS, PICTURE, Reader, SAME, SEQUENTIAL,
+    TIMELESS, WAKEUP, pin_dir, put_str, put_u8, put_u32, put_u64, put_value,
 };
 
 mod limit;
@@ -45,18 +45,20 @@ enum Export {
     Plugin,
     Build,
     Eval,
+    Picture,
     Snapshot,
     Drop,
     Panic,
 }
 
 impl Export {
-    const ALL: [Export; 8] = [
+    const ALL: [Export; 9] = [
         Export::AbiVersion,
         Export::Buffer,
         Export::Plugin,
         Export::Build,
         Export::Eval,
+        Export::Picture,
         Export::Snapshot,
         Export::Drop,
         Export::Panic,
@@ -69,6 +71,7 @@ impl Export {
             Export::Plugin => "dls_plugin",
             Export::Build => "dls_build",
             Export::Eval => "dls_eval",
+            Export::Picture => "dls_picture",
             Export::Snapshot => "dls_snapshot",
             Export::Drop => "dls_drop",
             Export::Panic => "dls_panic",
@@ -102,6 +105,14 @@ static ERRORS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// chip of it is next built.
 pub fn take_errors() -> Vec<String> {
     std::mem::take(&mut *ERRORS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// Keeps what went wrong in a part of type `type_name` for
+/// [`take_errors`], and says it.
+fn report(type_name: &str, error: &str) {
+    let said = format!("{type_name}: {error}");
+    eprintln!("{said}");
+    ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push(said);
 }
 
 type Shared = Arc<Mutex<Module>>;
@@ -358,6 +369,7 @@ fn build(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     let (rise, fall) = (r.u64()?, r.u64()?);
     let mode = if r.u8()? == 1 { DelayMode::Transport } else { DelayMode::Inertial };
     let flags = r.u8()?;
+    let device = r.u8()?;
     drop(m);
     Ok(Box::new(Part {
         module,
@@ -367,6 +379,9 @@ fn build(p: &ChipParams) -> Result<Box<dyn Component>, String> {
         pins: pins.into(),
         delay: Delay { rise, fall, mode },
         flags,
+        device,
+        keys: Vec::new(),
+        shown: None,
         request: Vec::new(),
         broken: false,
     }))
@@ -382,6 +397,13 @@ struct Part {
     pins: Arc<[PinSpec]>,
     delay: Delay,
     flags: u8,
+    /// [`PICTURE`] | [`KEYS`]: what the part has as a [`Device`].
+    device: u8,
+    /// Keys typed since the part was last evaluated: they go with its
+    /// next evaluation.
+    keys: Vec<u8>,
+    /// The part's picture as last fetched from the module.
+    shown: Option<Shown>,
     /// Reused for each evaluation's request.
     request: Vec<u8>,
     /// Set after an error: the part then drives `X` and does nothing more.
@@ -396,9 +418,7 @@ impl Part {
         if let Err(e) = self.try_run(ctx, init) {
             // One part says what stopped a plugin, not each part of it.
             if e != STOPPED {
-                let said = format!("{}: {e}", self.type_name);
-                eprintln!("{said}");
-                ERRORS.lock().unwrap_or_else(|e| e.into_inner()).push(said);
+                report(self.type_name, &e);
             }
             self.broken = true;
             for (i, pin) in self.pins.iter().enumerate() {
@@ -427,6 +447,10 @@ impl Part {
                 put_value(request, &strong);
                 put_value(request, &weak);
             }
+        }
+        if self.device & KEYS != 0 {
+            put_u32(request, self.keys.len() as u32);
+            request.append(&mut self.keys);
         }
         let mut m = lock(&self.module);
         if m.start != self.start {
@@ -516,9 +540,103 @@ impl Component for Part {
             pins: self.pins.clone(),
             delay: self.delay,
             flags: self.flags,
+            device: self.device,
+            keys: self.keys.clone(),
+            shown: None,
             request: Vec::new(),
             broken: false,
         }))
+    }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        if self.device == 0 {
+            return None;
+        }
+        Some(self)
+    }
+}
+
+/// A picture as a module gave it.
+struct Shown {
+    width: usize,
+    height: usize,
+    pixels: Vec<u32>,
+    frames: u64,
+    aspect: f32,
+}
+
+/// The most pixels a picture may have: a module that says it has more is
+/// not believed.
+const MOST_PIXELS: usize = 1 << 24;
+
+impl Part {
+    /// Brings `self.shown` up to date with the picture the part shows in
+    /// its module.
+    fn fetch_picture(&mut self) -> Result<(), String> {
+        let request = &mut self.request;
+        request.clear();
+        put_u8(request, self.shown.is_some() as u8);
+        put_u64(request, self.shown.as_ref().map_or(0, |s| s.frames));
+        let mut m = lock(&self.module);
+        if m.start != self.start {
+            return Err(STOPPED.into());
+        }
+        m.ask(Export::Picture, Some(self.handle), Some(&self.request))?;
+        let mut r = Reader::new(&m.answer);
+        match r.u8()? {
+            SAME => {}
+            NONE => self.shown = None,
+            NEW => {
+                let (width, height) = (r.u32()? as usize, r.u32()? as usize);
+                let (frames, aspect) = (r.u64()?, f32::from_bits(r.u32()?));
+                let count = r.count(4)?;
+                if width.saturating_mul(height) > MOST_PIXELS || count != width * height {
+                    return Err(format!("showed a picture {width} by {height} of {count} pixels"));
+                }
+                let mut pixels = self.shown.take().map_or_else(Vec::new, |s| s.pixels);
+                pixels.clear();
+                pixels.reserve(count);
+                for _ in 0..count {
+                    pixels.push(r.u32()?);
+                }
+                self.shown = Some(Shown { width, height, pixels, frames, aspect });
+            }
+            other => return Err(format!("answered {other} when asked for its picture")),
+        }
+        Ok(())
+    }
+}
+
+impl Device for Part {
+    /// The part's picture, fetched from its module if it has changed.
+    fn picture(&mut self) -> Option<Picture<'_>> {
+        if self.device & PICTURE == 0 {
+            return None;
+        }
+        if let Err(e) = self.fetch_picture() {
+            // Its evaluation says that the plugin stopped.
+            if e != STOPPED {
+                report(self.type_name, &e);
+            }
+            self.device &= !PICTURE;
+            self.shown = None;
+        }
+        let shown = self.shown.as_ref()?;
+        Some(Picture {
+            width: shown.width,
+            height: shown.height,
+            pixels: &shown.pixels,
+            frames: shown.frames,
+            aspect: shown.aspect,
+        })
+    }
+
+    fn takes_keys(&self) -> bool {
+        self.device & KEYS != 0
+    }
+
+    fn key(&mut self, code: u8) {
+        self.keys.push(code);
     }
 }
 
