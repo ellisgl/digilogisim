@@ -3,7 +3,7 @@
 //! Unconnected (`Z`) control inputs are inactive: asynchronous `set` and
 //! `reset` read as 0, a latch's `en` reads as 0.
 
-use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
 use crate::GATE_DELAY;
 
@@ -79,6 +79,7 @@ impl FlipFlop {
 
 impl Component for FlipFlop {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("FlipFlop");
 
     fn is_timeless(&self) -> bool {
         true
@@ -154,9 +155,55 @@ impl Component for FlipFlop {
             self.drive(ctx, self.state, not(self.state), None);
         }
     }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        let n = self.data_pins();
+        self.prev_clk = Logic::from(io.input(n) & 1 == 1);
+        self.state = Logic::from(self.initial == Logic::One);
+        self.forced = false;
+        self.drive_bits(io, self.state == Logic::One, self.state != Logic::One);
+    }
+
+    /// An unknown state is 0 here.
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let n = self.data_pins();
+        let clk = Logic::from(io.input(n) & 1 == 1);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let (set, reset) = (io.input(n + 1) & 1 == 1, io.input(n + 2) & 1 == 1);
+        if set || reset {
+            self.state = Logic::from(set && !reset);
+            self.forced = true;
+            return self.drive_bits(io, set, reset);
+        }
+        let mut q = self.state == Logic::One;
+        if edge {
+            let input = |i: usize| io.input(i) & 1 == 1;
+            q = match self.kind {
+                FlipFlopKind::D => input(0),
+                FlipFlopKind::T => q ^ input(0),
+                FlipFlopKind::Jk => (input(0) && !q) || (!input(1) && q),
+            };
+            self.state = Logic::from(q);
+        }
+        if edge || std::mem::take(&mut self.forced) {
+            self.drive_bits(io, q, !q);
+        }
+    }
 }
 
 impl FlipFlop {
+    fn drive_bits(&self, io: &mut BitIo<'_>, q: bool, nq: bool) {
+        let n = self.data_pins();
+        io.drive(n + 3, q as u64);
+        io.drive(n + 4, nq as u64);
+    }
+
     /// Applies `set` / `reset`. Returns true if either may be active (the
     /// clock is then ignored).
     fn evaluate_async(&mut self, ctx: &mut EvalContext<'_>) -> bool {
@@ -212,6 +259,7 @@ impl Latch {
 
 impl Component for Latch {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Latch");
 
     fn is_timeless(&self) -> bool {
         true
@@ -278,6 +326,27 @@ impl Component for Latch {
         };
         ctx.drive(2, Value::bit(q));
         ctx.drive(3, Value::bit(nq));
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    /// An unknown state is 0 here.
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let (a, b) = (io.input(0) & 1 == 1, io.input(1) & 1 == 1);
+        let (q, nq) = match self.kind {
+            LatchKind::D => {
+                let q = if b { a } else { self.state == Logic::One };
+                (q, !q)
+            }
+            LatchKind::Sr if a || b => (a && !b, b && !a),
+            LatchKind::Sr => (self.state == Logic::One, self.state != Logic::One),
+        };
+        self.state = Logic::from(q);
+        io.drive(2, q as u64);
+        io.drive(3, nq as u64);
     }
 }
 

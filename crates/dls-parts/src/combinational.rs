@@ -3,9 +3,9 @@
 
 use std::borrow::Cow;
 
-use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value, Wire};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value, Wire};
 
-use crate::GATE_DELAY;
+use crate::{GATE_DELAY, ones};
 
 /// `prefix0`, `prefix1`, ...
 fn indexed(prefix: &str, i: usize) -> Cow<'static, str> {
@@ -38,6 +38,7 @@ impl Mux {
 
 impl Component for Mux {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Mux");
 
     fn is_timeless(&self) -> bool {
         true
@@ -71,6 +72,16 @@ impl Component for Mux {
         };
         ctx.drive(n + 1, out);
     }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let n = 1usize << self.select;
+        io.drive(n + 1, io.input(io.input(n) as usize & (n - 1)));
+    }
 }
 
 /// Sets the one output numbered by its input.
@@ -94,6 +105,7 @@ impl Decoder {
 
 impl Component for Decoder {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Decoder");
 
     fn is_timeless(&self) -> bool {
         true
@@ -126,6 +138,20 @@ impl Component for Decoder {
             ctx.drive(2 + i, Value::bit(bit));
         }
     }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let n = 1usize << self.select;
+        let en = (io.input(1) | io.floating(1)) & 1 == 1;
+        let sel = io.input(0) as usize;
+        for i in 0..n {
+            io.drive(2 + i, (en && sel == i) as u64);
+        }
+    }
 }
 
 /// Priority encoder: gives the number of the highest input that is `1`.
@@ -149,6 +175,7 @@ impl Encoder {
 
 impl Component for Encoder {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Encoder");
 
     fn is_timeless(&self) -> bool {
         true
@@ -194,6 +221,18 @@ impl Component for Encoder {
         ctx.drive(n, out);
         ctx.drive(n + 1, valid);
     }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let n = 1usize << self.select;
+        let found = (0..n).rev().find(|&i| io.input(i) & 1 == 1);
+        io.drive(n, found.unwrap_or(0) as u64);
+        io.drive(n + 1, found.is_some() as u64);
+    }
 }
 
 /// Compares two unsigned numbers.
@@ -213,6 +252,7 @@ impl Comparator {
 
 impl Component for Comparator {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Comparator");
 
     fn is_timeless(&self) -> bool {
         true
@@ -243,6 +283,18 @@ impl Component for Comparator {
             let bit = order.map_or(Logic::X, |o| Logic::from(o == want));
             ctx.drive(pin, Value::bit(bit));
         }
+    }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let (a, b) = (io.input(0), io.input(1));
+        io.drive(2, (a < b) as u64);
+        io.drive(3, (a == b) as u64);
+        io.drive(4, (a > b) as u64);
     }
 }
 
@@ -275,6 +327,7 @@ impl Alu {
 
 impl Component for Alu {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Alu");
 
     fn is_timeless(&self) -> bool {
         true
@@ -333,6 +386,33 @@ impl Component for Alu {
         ctx.drive(3, out);
         ctx.drive(4, Value::bit(carry));
         ctx.drive(5, Value::bit(zero));
+    }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let (w, all) = (self.width, ones(self.width));
+        let (a, b) = (io.input(0), io.input(1));
+        let sum = |b: u64, carry: u128| {
+            let sum = a as u128 + b as u128 + carry;
+            (sum as u64 & all, (sum >> w) as u64 & 1)
+        };
+        let (out, carry) = match io.input(2) & 7 {
+            0 => sum(b, 0),
+            1 => sum(!b & all, 1),
+            2 => (a & b, 0),
+            3 => (a | b, 0),
+            4 => (a ^ b, 0),
+            5 => (!a & all, 0),
+            6 => (a << 1 & all, a >> (w - 1) & 1),
+            _ => (a >> 1, a & 1),
+        };
+        io.drive(3, out);
+        io.drive(4, carry);
+        io.drive(5, (out == 0) as u64);
     }
 }
 

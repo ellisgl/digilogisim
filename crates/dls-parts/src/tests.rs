@@ -711,3 +711,102 @@ fn wiring_in_a_loop_still_runs_and_is_reported() {
     let loops: Vec<Vec<String>> = loops.iter().map(names).collect();
     assert_eq!(loops, [vec!["s1", "s2"], vec!["inv", "s3"]]);
 }
+
+/// The plain parts' two-state code drives what their simulation code
+/// does, for random inputs, wherever the simulation drives a known level
+/// or lets go: with every input driven, then with the pins that may be
+/// left unconnected floating.
+#[test]
+fn two_state_code_matches_the_simulation() {
+    use dls_core::sim::host::PartHost;
+    use dls_core::{BitIo, Component};
+    type Make = Box<dyn Fn() -> Box<dyn Component>>;
+    fn make<T: Component + 'static>(f: impl Fn() -> T + 'static) -> Make {
+        Box::new(move || Box::new(f()))
+    }
+    let parts: Vec<Make> = vec![
+        make(|| Register::new(8, Some(Value::from_u64(8, 0x5a)))),
+        make(|| Register::new(64, None)),
+        make(|| Counter::new(3, None)),
+        make(|| Counter::new(8, Some(Value::from_u64(8, 0xfd)))),
+        make(|| Mux::new(8, 2).unwrap()),
+        make(|| Mux::new(1, 1).unwrap()),
+        make(|| Decoder::new(3).unwrap()),
+        make(|| Encoder::new(3).unwrap()),
+        make(|| Comparator::new(2)),
+        make(|| Comparator::new(64)),
+        make(|| Alu::new(1)),
+        make(|| Alu::new(8)),
+        make(|| Alu::new(64)),
+        make(|| Adder::new(8)),
+        make(|| Adder::new(64)),
+        make(|| FlipFlop::new(FlipFlopKind::D, None)),
+        make(|| FlipFlop::new(FlipFlopKind::T, Some(true))),
+        make(|| FlipFlop::new(FlipFlopKind::Jk, Some(false))),
+        make(|| Latch::new(LatchKind::D)),
+        make(|| Latch::new(LatchKind::Sr)),
+    ];
+    let optional = ["en", "clr", "load", "cin", "set", "reset"];
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let ones = |w: u32| if w == 64 { !0 } else { (1u64 << w) - 1 };
+    for (make, float) in parts.iter().flat_map(|m| [(m, false), (m, true)]) {
+        let (mut four, mut two) = (make(), make());
+        let name = four.type_name();
+        assert!(two.has_bits(), "{name}");
+        let pins = four.pins();
+        let mut host = PartHost::new(&pins);
+        let n = pins.len();
+        let (mut values, mut floating) = (vec![0u64; n], vec![0u64; n]);
+        let mut out = vec![(0u64, 0u64); n];
+        let mut driven: Vec<Option<Value>> = vec![None; n];
+        let mut compared = 0;
+        for step in 0..2000 {
+            for (i, p) in pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
+                if float && optional.contains(&p.name.as_ref()) {
+                    floating[i] = ones(p.width);
+                    host.set_input(i, Value::z(p.width));
+                    continue;
+                }
+                // Change few pins at a time, so edges come one by one.
+                if step == 0 || random() % 4 == 0 {
+                    values[i] = random() & ones(p.width);
+                    host.set_input(i, Value::from_u64(p.width, values[i]));
+                }
+            }
+            for (pin, v) in host.evaluate(four.as_mut(), 0, step == 0) {
+                driven[*pin as usize] = Some(v.clone());
+            }
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            if step == 0 {
+                two.init_bits(&mut io);
+            } else {
+                two.eval_bits(&mut io);
+            }
+            for (pin, v) in driven.iter().enumerate().filter_map(|(pin, v)| Some((pin, v.as_ref()?))) {
+                let (bits, enabled) = out[pin];
+                for bit in 0..v.width() {
+                    let got = (bits >> bit & 1, enabled >> bit & 1);
+                    let what =
+                        || format!("{name} pin {} bit {bit} step {step} (floating: {float})", pins[pin].name);
+                    match v.get(bit) {
+                        Logic::Z => assert_eq!(got.1, 0, "{}", what()),
+                        Logic::X => continue,
+                        level => assert_eq!(got, ((level == Logic::One) as u64, 1), "{}", what()),
+                    }
+                    compared += 1;
+                }
+            }
+        }
+        // A counter never loaded or cleared and a latch never enabled
+        // stay unknown.
+        let unknown =
+            float && ["counter", "d_latch"].contains(&name) && driven.iter().flatten().all(|v| !v.is_known());
+        assert!(compared > 1000 || unknown, "{name}: only {compared} known bits to compare");
+    }
+}

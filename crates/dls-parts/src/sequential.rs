@@ -1,8 +1,8 @@
 //! Registers and counters.
 
-use dls_core::{Component, Delay, EvalContext, Logic, PinSpec, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
-use crate::GATE_DELAY;
+use crate::{GATE_DELAY, known_bits, ones};
 
 /// Edge-triggered register: on each rising edge of `clk` (`0` to `1`)
 /// while `en` is 1, `q` takes the value of `d`. `clr` sets `q` to 0 at
@@ -30,6 +30,7 @@ impl Register {
 
 impl Component for Register {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Register");
 
     fn is_timeless(&self) -> bool {
         true
@@ -95,6 +96,33 @@ impl Component for Register {
             ctx.drive(2, self.state.clone());
         }
     }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.prev_clk = Logic::from(io.input(1) & 1 == 1);
+        let q = self.initial.as_ref().map_or(0, known_bits);
+        self.state = Value::from_u64(self.width, q);
+        io.drive(2, q);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let clk = Logic::from(io.input(1) & 1 == 1);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let q = if io.input(4) & 1 == 1 {
+            0
+        } else if edge && (io.input(3) | io.floating(3)) & 1 == 1 {
+            io.input(0)
+        } else {
+            return;
+        };
+        self.state = Value::from_u64(self.width, q);
+        io.drive(2, q);
+    }
 }
 
 /// A synchronous binary counter (like a 74x161, any width). On each
@@ -144,6 +172,7 @@ impl Counter {
 
 impl Component for Counter {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Counter");
 
     fn is_timeless(&self) -> bool {
         true
@@ -210,6 +239,41 @@ impl Component for Counter {
             _ => {}
         }
         self.outputs(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.prev_clk = Logic::from(io.input(1) & 1 == 1);
+        let q = self.initial.as_ref().map_or(0, known_bits);
+        self.state = Value::from_u64(self.width, q);
+        let en = (io.input(5) | io.floating(5)) & 1 == 1;
+        io.drive(2, q);
+        io.drive(3, (en && q == ones(self.width)) as u64);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let clk = Logic::from(io.input(1) & 1 == 1);
+        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
+        self.prev_clk = clk;
+        let all = ones(self.width);
+        let en = (io.input(5) | io.floating(5)) & 1 == 1;
+        let mut q = known_bits(&self.state);
+        if io.input(6) & 1 == 1 {
+            q = 0;
+        } else if edge {
+            if io.input(4) & 1 == 1 {
+                q = io.input(0);
+            } else if en {
+                q = q.wrapping_add(1) & all;
+            }
+        }
+        self.state = Value::from_u64(self.width, q);
+        io.drive(2, q);
+        io.drive(3, (en && q == all) as u64);
     }
 }
 

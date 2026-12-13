@@ -9,7 +9,26 @@
 
 use std::borrow::Cow;
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+
+/// Inside `impl Component for` a part of this crate with two-state code:
+/// lets a compiled program call that code as the type's own, written out
+/// for the part's pins ([`Component::codegen`]).
+macro_rules! bits_by_type {
+    ($name:literal) => {
+        fn codegen(&self) -> Option<dls_core::Codegen> {
+            Some(dls_core::Codegen::new(concat!("dls_parts::", $name)))
+        }
+
+        fn as_any(&self) -> Option<&dyn std::any::Any> {
+            Some(self)
+        }
+
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
+    };
+}
 
 mod bus_memory;
 mod combinational;
@@ -509,6 +528,7 @@ impl Adder {
 
 impl Component for Adder {
     dls_core::snapshot_by_clone!();
+    bits_by_type!("Adder");
 
     fn is_timeless(&self) -> bool {
         true
@@ -541,6 +561,27 @@ impl Component for Adder {
         ctx.drive(3, sum);
         ctx.drive(4, Value::bit(cout));
     }
+
+    fn has_bits(&self) -> bool {
+        self.width <= 64
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let sum = io.input(0) as u128 + io.input(1) as u128 + (io.input(2) & 1) as u128;
+        io.drive(3, sum as u64 & ones(self.width));
+        io.drive(4, (sum >> self.width) as u64 & 1);
+    }
+}
+
+/// `width` one bits, for two-state code.
+pub(crate) fn ones(width: u32) -> u64 {
+    if width >= 64 { !0 } else { (1 << width) - 1 }
+}
+
+/// A value's bits for two-state code: an unknown bit reads 0.
+pub(crate) fn known_bits(value: &Value) -> u64 {
+    value.to_planes_u64().map_or(0, |(val, mask)| val & !mask)
 }
 
 #[cfg(test)]
