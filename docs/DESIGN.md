@@ -184,7 +184,7 @@ The same compiled program is also how **front panels** ship. `dls compile` lists
 **First target:** a TTL 6502-class system with **60 FPS** video output, in real time.
 
 * In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 500 kHz in the editor on a low-power laptop CPU (Intel i3-1125G4), with the 1 MHz design run at 0.5x.
-* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 1.25x real time compiled on the same CPU, and the 6502 computer at about 2.4x.
+* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 1.3x real time compiled on the same CPU, and the 6502 computer at about 2.4x.
 * The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
 
 Benchmarks (tracked in CI from the first engine milestone):

@@ -7,7 +7,7 @@
 //! `vblank` for a while so software can time itself to the picture. No
 //! pixel is simulated as a signal, so it costs nothing between frames.
 
-use dls_core::{BitIo, Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
+use dls_core::{BitIo, Codegen, Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
 
 use super::Frame;
 use super::font8x8::FONT8X8;
@@ -164,6 +164,7 @@ impl Component for TextScreen {
         io.wake_after(FRAME_PERIOD);
     }
 
+    #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         if io.is_wakeup() {
             let into = io.now() % FRAME_PERIOD;
@@ -187,6 +188,11 @@ impl Component for TextScreen {
         {
             *cell = io.input(DATA) as u8;
         }
+    }
+
+    /// A compiled circuit calls `eval_bits` as the type's own.
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::TextScreen"))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
