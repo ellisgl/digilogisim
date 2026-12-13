@@ -84,6 +84,8 @@ pub(super) struct PropsState {
     /// The drawing being edited, (panel, index, revision after the last
     /// change): changes in a row are one undo step.
     pub(super) drawing_edit: Option<(bool, usize, u64)>,
+    /// The selected wire's net, and its name as being typed.
+    net_name: Option<(String, String)>,
 }
 
 /// Human-readable part type.
@@ -293,7 +295,36 @@ impl EditorApp {
     fn wire_properties(&mut self, ui: &mut egui::Ui, sink: &crate::model::PinRef) {
         use dls_format::Corners;
         let net = self.doc.net_of(sink).unwrap_or("").to_string();
-        ui.label(format!("Wire of net {net}, to {sink}"));
+        ui.label(format!("Wire to {sink}"));
+        if self.props.net_name.as_ref().is_none_or(|(n, _)| *n != net) {
+            self.props.net_name = Some((net.clone(), net.clone()));
+        }
+        let mut renamed = None;
+        ui.horizontal(|ui| {
+            let label = ui.label("Net name");
+            let Some((_, text)) = self.props.net_name.as_mut() else { return };
+            let field = ui
+                .add(egui::TextEdit::singleline(text).desired_width(120.0))
+                .labelled_by(label.id)
+                .on_hover_text("The name of the net this wire is part of");
+            if field.lost_focus() && text.trim() != net {
+                renamed = Some(text.trim().to_string());
+            }
+        });
+        if let Some(new) = renamed {
+            match self.doc.rename_net(&net, &new) {
+                Ok(()) => {
+                    self.session.waves.rename(&net, &new);
+                    for bp in self.session.breakpoints.iter_mut().filter(|b| b.net.trim() == net) {
+                        bp.net = new.clone();
+                    }
+                }
+                Err(e) => {
+                    self.set_error(format!("{net}: {e}"));
+                    self.props.net_name = None;
+                }
+            }
+        }
         let wire = self.doc.wire(sink).cloned().unwrap_or_default();
         let mut corners = wire.corners;
         ui.horizontal(|ui| {

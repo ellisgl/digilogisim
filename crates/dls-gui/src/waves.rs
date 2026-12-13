@@ -51,6 +51,13 @@ impl Waves {
         self.tracks.push(track);
     }
 
+    /// Follows a net to its new name.
+    pub fn rename(&mut self, old: &str, new: &str) {
+        for track in self.tracks.iter_mut().filter(|t| t.name == old) {
+            track.name = new.to_string();
+        }
+    }
+
     pub fn remove(&mut self, index: usize) {
         self.tracks.remove(index);
     }

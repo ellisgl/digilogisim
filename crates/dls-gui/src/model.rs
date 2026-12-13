@@ -750,6 +750,37 @@ impl Document {
         Ok(())
     }
 
+    /// Renames a net, in the pins on it and in the parameters that set its
+    /// width.
+    pub fn rename_net(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new == old {
+            return Ok(());
+        }
+        if new.is_empty() {
+            return Err("name cannot be empty".into());
+        }
+        if self.file.nets.contains_key(new) {
+            return Err(format!("a net named {new:?} already exists"));
+        }
+        let width = *self.file.nets.get(old).ok_or("no such net")?;
+        self.checkpoint();
+        self.file.nets.remove(old);
+        self.file.nets.insert(new.to_string(), width);
+        for entry in self.file.parts.values_mut() {
+            for net in entry.pins.values_mut().filter(|n| *n == old) {
+                *net = new.to_string();
+            }
+        }
+        for targets in self.file.params.values_mut() {
+            for t in targets.iter_mut().filter(|t| t.strip_prefix("nets.") == Some(old)) {
+                *t = format!("nets.{new}");
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
     /// Removes nets with fewer than two pins (and the dangling pin
     /// mapping), and nets nothing refers to.
     fn prune_nets(&mut self) {
@@ -1222,6 +1253,24 @@ mod tests {
         assert!(d.file().panel.is_none(), "a panel left empty goes");
         d.undo();
         assert_eq!(d.drawings(true).len(), 1);
+    }
+
+    #[test]
+    fn nets_are_renamed_where_they_are_used() {
+        let (mut d, a, b) = doc_with_gates();
+        d.connect(&PinRef::new(&a, "out"), &PinRef::new(&b, "in0")).unwrap();
+        let net = d.net_of(&PinRef::new(&a, "out")).unwrap().to_string();
+        d.file.params.insert("width".into(), vec![format!("nets.{net}"), format!("{a}.width")]);
+        d.rename_net(&net, " carry ").unwrap();
+        assert_eq!(d.net_of(&PinRef::new(&b, "in0")), Some("carry"));
+        assert!(!d.file().nets.contains_key(&net));
+        assert_eq!(d.file().params["width"], ["nets.carry".to_string(), format!("{a}.width")]);
+        d.connect(&PinRef::new(&a, "in0"), &PinRef::new(&b, "in1")).unwrap();
+        let other = d.net_of(&PinRef::new(&a, "in0")).unwrap().to_string();
+        assert!(d.rename_net(&other, "carry").is_err(), "names are unique");
+        d.undo();
+        d.undo();
+        assert_eq!(d.net_of(&PinRef::new(&b, "in0")), Some(net.as_str()));
     }
 
     #[test]

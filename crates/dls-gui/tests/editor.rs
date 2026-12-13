@@ -1361,3 +1361,26 @@ fn the_front_panel_gets_drawings_of_its_own() {
     drag(&mut h, r, to);
     assert_eq!(h.state().document().drawings(true)[0].pos, (10, 4), "dragged by its side");
 }
+
+#[test]
+fn a_net_is_renamed_from_its_wire() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 4);
+    place(&mut h, "LED", 20, 4);
+    wire(&mut h, ("switch1", "out"), ("led1", "in"));
+    let old = h.state().document().net_of(&PinRef::new("led1", "in")).unwrap().to_string();
+    h.key_press(Key::W);
+    h.run();
+    h.state_mut().run_for(dls_core::US).unwrap();
+    let on_it = h.state_mut().point_on_wire(&PinRef::new("led1", "in")).unwrap();
+    let at = h.state().screen_pos(on_it);
+    click(&mut h, at);
+    h.get_by_label("Add selected").click();
+    h.run();
+    set_field(&mut h, "Net name", "light");
+    let doc = h.state().document();
+    assert_eq!(doc.net_of(&PinRef::new("switch1", "out")), Some("light"));
+    assert!(!doc.file().nets.contains_key(&old));
+    let tracks: Vec<&str> = h.state().waves().tracks().iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(tracks, ["light"], "its waveform follows it");
+}

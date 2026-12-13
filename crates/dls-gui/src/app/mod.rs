@@ -232,6 +232,14 @@ impl EditorApp {
         self.view.grid_to_screen(self.canvas_rect, p)
     }
 
+    /// A grid point on the wire ending at `sink`, as drawn: the middle of
+    /// its longest run (for tests and automation).
+    pub fn point_on_wire(&mut self, sink: &crate::model::PinRef) -> Option<crate::symbol::GridPos> {
+        let points = self.wire_points(sink)?;
+        let run = points.windows(2).max_by_key(|w| (w[1].x - w[0].x).abs() + (w[1].y - w[0].y).abs())?;
+        Some(crate::symbol::GridPos::new((run[0].x + run[1].x) / 2, (run[0].y + run[1].y) / 2))
+    }
+
     /// The live value of a net, if the circuit simulates.
     pub fn net_value(&self, net: &str) -> Option<dls_core::Value> {
         self.session.net_value(net).cloned()
