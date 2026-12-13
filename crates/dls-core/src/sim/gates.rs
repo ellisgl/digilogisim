@@ -236,7 +236,10 @@ impl Gates<'_> {
         d.scheduled = value.clone();
         let n = d.net as usize;
         let net = &sim.nets[n];
-        if net.drivers.1 - net.drivers.0 == 1 && d.strength == Strength::Strong {
+        if net.drivers.1 - net.drivers.0 == 1
+            && d.strength == Strength::Strong
+            && value.width() == net.value.width()
+        {
             // The only driver: the net takes its value.
             d.value = value.clone();
             sim.nets[n].value = value;

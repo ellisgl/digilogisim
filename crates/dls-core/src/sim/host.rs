@@ -45,6 +45,7 @@ impl PartHost {
                 driver_pins.push(i as u32);
                 drivers.push(Driver {
                     net: i as u32,
+                    lo: 0,
                     strength,
                     value: initial.clone(),
                     scheduled: initial,

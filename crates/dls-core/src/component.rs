@@ -44,6 +44,18 @@ pub struct Wire {
     pub width: u32,
 }
 
+/// Two pins of a part that are the same wires: all of pin `field` is bits
+/// `lo ..` of pin `bus`. See [`Component::joins`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Join {
+    /// Index of the wider pin in [`Component::pins`].
+    pub bus: usize,
+    /// First bit of that pin.
+    pub lo: u32,
+    /// Index of the pin that is those bits.
+    pub field: usize,
+}
+
 /// Description of one pin of a part.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PinSpec {
@@ -237,6 +249,15 @@ pub trait Component: Send {
     /// delay and nothing else drives its outputs, the simulator computes
     /// the outputs straight from the inputs and never evaluates the part.
     fn wiring(&self) -> Option<Vec<Vec<Wire>>> {
+        None
+    }
+
+    /// For parts that only join wires, passing signals both ways with no
+    /// delay, such as a two-way bus tap: the pins that are the same wires.
+    /// The simulator then keeps the nets on them as one, each a run of its
+    /// bits, and never evaluates the part, unless it cannot: the nets are
+    /// joined another way round already, or have a switch contact on them.
+    fn joins(&self) -> Option<Vec<Join>> {
         None
     }
 

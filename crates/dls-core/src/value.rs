@@ -361,6 +361,22 @@ impl Value {
         out
     }
 
+    /// This value as bits `lo ..` of a value of `width` bits whose other
+    /// bits are `Z`.
+    #[inline]
+    pub fn placed(&self, lo: u32, width: u32) -> Value {
+        assert!(lo + self.width <= width, "bits {lo}..{} out of range for width {width}", lo + self.width);
+        if width <= 64
+            && let Storage::Inline { val, mask } = self.storage
+        {
+            let rest = last_word_mask(width) & !(last_word_mask(self.width) << lo);
+            return Value { width, storage: Storage::Inline { val: val << lo, mask: mask << lo | rest } };
+        }
+        let mut out = Value::z(width);
+        out.splice(lo, self);
+        out
+    }
+
     /// Overwrites bits `lo .. lo + part.width()` with `part`.
     pub fn splice(&mut self, lo: u32, part: &Value) {
         assert!(
@@ -823,6 +839,20 @@ mod tests {
         assert_eq!(big.slice(0, 60), Value::zero(60));
         assert_eq!(big.slice(160, 40), Value::zero(40));
         assert_eq!(big.slice(64, 64).to_u64(), Some(0xfdea_dbee_f012_3456));
+    }
+
+    #[test]
+    fn placed_among_z() {
+        let v = Value::parse("0b1x0", 3).unwrap();
+        assert_eq!(v.placed(2, 8).to_binary_string(), "zzz1x0zz");
+        assert_eq!(v.placed(0, 3), v);
+        assert_eq!(Value::zero(64).placed(0, 64), Value::zero(64));
+        // Wider than 64 bits.
+        let wide = v.placed(98, 104);
+        assert_eq!(
+            (wide.slice(98, 3), wide.slice(0, 98), wide.slice(101, 3)),
+            (v, Value::z(98), Value::z(3))
+        );
     }
 
     #[test]

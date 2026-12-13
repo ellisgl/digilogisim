@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dls_core::{Component, EvalContext, Logic, PinSpec, Value};
+use dls_core::{Component, EvalContext, Join, Logic, PinSpec, Value};
 
 /// A single- or multi-pole double-throw switch (SPDT, DPDT, ...).
 ///
@@ -138,6 +138,21 @@ impl Component for BusTap {
             lo += w;
         }
         ctx.drive_pass(0, strong, weak, 0);
+    }
+
+    fn joins(&self) -> Option<Vec<Join>> {
+        let mut lo = 0;
+        Some(
+            self.fields
+                .iter()
+                .enumerate()
+                .map(|(i, &w)| {
+                    let join = Join { bus: 0, lo, field: 1 + i };
+                    lo += w;
+                    join
+                })
+                .collect(),
+        )
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -328,6 +343,99 @@ mod tests {
         sim.set_input(dy, Value::from_u64(2, 2)).unwrap();
         settle(&mut sim);
         assert_eq!(value(&sim, "x"), "0b10");
+    }
+
+    /// Evaluations made by setting input `part` to `value` and settling.
+    fn evaluations(sim: &mut Simulator, part: &str, value: Value) -> u64 {
+        let before = sim.stats().evaluations;
+        let part = sim.part(part).unwrap();
+        sim.set_input(part, value).unwrap();
+        settle(sim);
+        sim.stats().evaluations - before
+    }
+
+    #[test]
+    fn the_nets_a_bus_tap_joins_are_kept_as_one() {
+        let mut c = Circuit::new("joined");
+        let bus = c.add_net("bus", 2).unwrap();
+        let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        c.add_part("drv", Box::new(Input::new(Value::z(2))), &[("out", bus)]).unwrap();
+        c.add_part("d0", Box::new(Input::new(Value::z(1))), &[("out", bits[0])]).unwrap();
+        c.add_part("tap", Box::new(BusTap::new(2)), &[("bus", bus), ("f0", bits[0]), ("f1", bits[1])])
+            .unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        // The tap is not evaluated: only the input is.
+        assert_eq!(evaluations(&mut sim, "drv", Value::from_u64(2, 0b10)), 1);
+        assert_eq!((value(&sim, "n0"), value(&sim, "n1")), ("0".into(), "1".into()));
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+        // Two drivers of the same wire, on different nets, still clash.
+        assert_eq!(evaluations(&mut sim, "d0", bit(1)), 1);
+        assert_eq!((value(&sim, "n0"), value(&sim, "bus")), ("X".into(), "0b1X".into()));
+        assert_eq!(sim.diagnostics().len(), 1, "{:?}", sim.diagnostics());
+    }
+
+    #[test]
+    fn a_loop_through_joined_nets_is_still_found() {
+        // An inverter whose output comes back to its input through a tap;
+        // a second one, on the tap's other bit, is in no loop.
+        let mut c = Circuit::new("loop");
+        let bus = c.add_net("bus", 2).unwrap();
+        let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        let out = c.add_net("out", 1).unwrap();
+        c.add_part("tap", Box::new(BusTap::new(2)), &[("bus", bus), ("f0", bits[0]), ("f1", bits[1])])
+            .unwrap();
+        let low = BusTap::with_fields(vec![1, 1]).unwrap();
+        let back = c.add_net("back", 1).unwrap();
+        c.add_part("low", Box::new(low), &[("bus", bus), ("f0", back)]).unwrap();
+        c.add_part("ring", Box::new(crate::Not::new(1)), &[("in", bits[0]), ("out", back)]).unwrap();
+        c.add_part("other", Box::new(crate::Not::new(1)), &[("in", bits[1]), ("out", out)]).unwrap();
+        let sim = Simulator::new(c);
+        let loops = combinational_loops(&sim);
+        assert_eq!(loops, [vec![sim.part("ring").unwrap()]]);
+    }
+
+    #[test]
+    fn taps_with_their_wires_crossed_are_simulated() {
+        // `x` has `a` then `b`, and `y` has `b` then `a`: the second tap's
+        // nets are joined the other way round already.
+        let mut c = Circuit::new("crossed");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
+        c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
+        c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
+        c.add_part("tx", Box::new(BusTap::new(2)), &[("bus", x), ("f0", a), ("f1", b)]).unwrap();
+        c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", b), ("f1", a)]).unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        assert!(evaluations(&mut sim, "dx", Value::from_u64(2, 0b01)) > 1, "a tap is evaluated");
+        assert_eq!(
+            (value(&sim, "a"), value(&sim, "b"), value(&sim, "y")),
+            ("1".into(), "0".into(), "0b10".into())
+        );
+        evaluations(&mut sim, "dx", Value::z(2));
+        evaluations(&mut sim, "dy", Value::from_u64(2, 0b01));
+        assert_eq!(value(&sim, "x"), "0b10");
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+    }
+
+    #[test]
+    fn a_tap_with_a_switch_contact_on_its_nets_is_simulated() {
+        let mut c = Circuit::new("contact");
+        let bus = c.add_net("bus", 2).unwrap();
+        let bits: Vec<_> = (0..2).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        let (low, high) = (c.add_net("low", 1).unwrap(), c.add_net("high", 1).unwrap());
+        c.add_part("zero", Box::new(Input::new(bit(0))), &[("out", low)]).unwrap();
+        c.add_part("one", Box::new(Input::new(bit(1))), &[("out", high)]).unwrap();
+        let contacts = [("c", bits[0]), ("a", low), ("b", high)];
+        c.add_part("sw", Box::new(Throw::new(1, 1, false)), &contacts).unwrap();
+        c.add_part("tap", Box::new(BusTap::new(2)), &[("bus", bus), ("f0", bits[0]), ("f1", bits[1])])
+            .unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        assert_eq!(value(&sim, "bus"), "0bZ0");
+        assert!(evaluations(&mut sim, "sw", bit(1)) > 1, "the tap is evaluated");
+        assert_eq!(value(&sim, "bus"), "0bZ1");
     }
 
     #[test]
