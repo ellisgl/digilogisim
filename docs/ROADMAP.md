@@ -146,7 +146,7 @@ The foundation. No GUI.
 - [x] Documentation, tutorials, example circuits
   - A user guide (`docs/guide`, Help > User guide) with six tutorials, from a half adder to a plugin written in Rust, each checked by a test or by running it, and a parts reference made from the palette. The circuits the tutorials end with are in `examples/tutorial`.
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
-- [ ] Tag and release as 0.6.0 - but we want to say this is the first beta release...
+- [x] Tag and release as 0.6.0 - but we want to say this is the first beta release...
 
 ## M7: Optimization, suggestions and bug fixes:
 
