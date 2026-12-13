@@ -1,0 +1,78 @@
+# Tutorial 4: a front panel
+
+A schematic shows how a circuit works. A **front panel** shows only what someone using it needs: its displays, lights, switches and buttons, laid out like the front of a real machine, with the wiring hidden. The parts on a panel are the same parts as on the schematic. A switch flipped on the panel is flipped on the schematic too.
+
+In this tutorial you give the counter from [tutorial 2](2-counter.md) a reset button and a front panel, play it, and compile it into a program of its own. The panel looks like this:
+
+![The counter's front panel: a title, the count and a red reset button on a navy plate](images/counter_panel.png)
+
+## Add a reset button
+
+Open your `counter.ron` from tutorial 2, and save it as `counter_panel.ron`.
+
+1. Place a **Button**, from Inputs, below the register, and name it `reset`. A button gives 1 while it is held down, and 0 otherwise.
+2. In Properties, set its **Style** to **Lit button** and its **Color** to **red**. A style changes only how a switch or button looks.
+3. Wire the button to the register's `clr` pin. While `clr` is 1, the register holds 0, whatever its clock does.
+
+## Slow it down
+
+The clock ticks a million times a second. That suits a test, but nobody can watch a count that fast. Make it tick twice a second instead:
+
+1. Select the clock, set its **Frequency** to `2Hz`, and press Enter.
+2. In the toolbar, open the speed menu, which shows `10us/s`, and choose **1 s/s (real time)**. Simulated time now passes as fast as real time.
+
+The test from tutorial 2 now fails, because the count no longer reaches 5 in 5 microseconds. That is what tests are for. Press Ctrl+T, click **Run all** to see it fail, then open the test and change `Run("5us")` to `Run("2500ms")`. The clock first rises at a quarter of a second, then every half second, so it rises 5 times in 2.5 seconds. Click **Apply** and **Run all**, and the test passes again.
+
+## Put parts on the panel
+
+1. Press **F** so the whole circuit shows. Then click the `count` probe, and Shift-click the `reset` button, to select both.
+2. Properties says **2 parts selected**. Click **Put on the front panel**.
+3. Press **P**, or click **Front panel** in the toolbar. The panel shows the two parts, side by side.
+
+To put a single part on the panel, or take it off, use the **On the front panel** checkbox in its Properties.
+
+On the panel, drag parts to arrange them. Delete takes a part off the panel, but keeps it in the circuit. P goes back to the schematic.
+
+## Label the parts
+
+Under each part, the panel shows its name. To show something else, select the part on the panel and type into **Panel label** in Properties:
+
+1. Select the probe, set its Panel label to `COUNT`, and press Enter.
+2. Set the button's Panel label to `RESET`.
+
+Clear a Panel label to show nothing under the part.
+
+## Add a plate and a title
+
+On the panel, the palette offers only the **Drawing** group: text and shapes, to make a panel look finished. Drawings take no part in the circuit. The schematic can have its own too, for notes and frames around groups of parts.
+
+1. Click **Rectangle**, then click the canvas above and to the left of the parts.
+2. In Properties, set its **Width** and **Height** so that it frames both parts and their labels: 16 by 11 grid squares does it here. Tick **Filled**, and set its **Color** to **navy**. Drawings are drawn behind parts, so the parts sit on the plate.
+3. Click **Text**, and click near the top left of the plate.
+4. In Properties, replace `Text` with `4-bit counter`, and set its **Size** to 1.5. Size is the height of a line of text, in grid squares.
+
+To change a drawing later, click it: on its outline, or anywhere on text or a filled shape. Drag it to move it, or select it and press Delete.
+
+## Play it
+
+1. Click **Interact** in the toolbar.
+2. Press **Space** to run. The count goes up twice a second.
+3. Hold the **RESET** button down with the mouse. The count goes to 0, and stays there until you let go.
+
+Save the circuit. The finished file is [`examples/tutorial/counter_panel.ron`](../../examples/tutorial/counter_panel.ron). [`examples/front_panel.ron`](../../examples/front_panel.ron) is a bigger panel, in the style of a 1970s minicomputer.
+
+## Compile it into a program
+
+`dls compile` turns a circuit into a Rust program that runs it as fast as it can, or in real time, without the editor. The program's window shows the circuit's front panel. You need [Rust](https://rustup.rs/) installed:
+
+```sh
+dls compile counter_panel.ron --out counter-app --build
+cd counter-app
+cargo run --release
+```
+
+The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
+
+`dls compile` builds the program against Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the releases page, download the source too, and add `--crates` followed by the folder you put it in.
+
+Run the program with a time, such as `cargo run --release -- 10s`, and it runs that much of the circuit as fast as it can, with no window, and reports how many times faster than real time that was.

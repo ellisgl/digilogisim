@@ -1,0 +1,114 @@
+Circuit(
+    format_version: 3,
+    name: "counter",
+    nets: {
+        "clk": 1,
+        "count": 4,
+        "n1": 4,
+        "n2": 4,
+        "n3": 1,
+    },
+    parts: {
+        "adder1": (
+            kind: Adder(
+                width: 4,
+            ),
+            pins: {
+                "a": "count",
+                "b": "n1",
+                "sum": "n2",
+            },
+            pos: (14, 10),
+        ),
+        "clock1": (
+            kind: Clock(
+                frequency: "2Hz",
+            ),
+            pins: {
+                "out": "clk",
+            },
+            pos: (3, 3),
+        ),
+        "const1": (
+            kind: Constant(
+                width: 4,
+                value: "1",
+            ),
+            pins: {
+                "out": "n1",
+            },
+            pos: (3, 13),
+        ),
+        "count": (
+            kind: Probe(
+                width: 4,
+            ),
+            pins: {
+                "in": "count",
+            },
+            pos: (38, 7),
+        ),
+        "reg1": (
+            kind: Register(
+                width: 4,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "clk",
+                "clr": "n3",
+                "d": "n2",
+                "q": "count",
+            },
+            pos: (26, 6),
+        ),
+        "reset": (
+            kind: Button(),
+            pins: {
+                "out": "n3",
+            },
+            pos: (27, 16),
+            style: Lit,
+            color: "red",
+        ),
+    },
+    tests: [
+        Script(
+            name: "counts to 5",
+            steps: [
+                Run("2500ms"),
+                Expect({
+                    "count": "5",
+                }),
+            ],
+        ),
+    ],
+    panel: (
+        parts: {
+            "count": (
+                pos: (2, 2),
+                label: "COUNT",
+            ),
+            "reset": (
+                pos: (9, 2),
+                label: "RESET",
+            ),
+        },
+        drawings: [
+            (
+                shape: Rect(
+                    size: (16, 11),
+                    filled: true,
+                ),
+                pos: (0, -3),
+                color: "navy",
+            ),
+            (
+                shape: Text(
+                    text: "4-bit counter",
+                    size: 1.5,
+                ),
+                pos: (2, -2),
+            ),
+        ],
+    ),
+)

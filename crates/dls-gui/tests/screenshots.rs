@@ -105,6 +105,16 @@ fn screenshots() {
         }
         h.state_mut().fit_on_next_frame();
     });
+    // Tutorial 4's front panel, counting.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("tutorial/counter_panel.ron"));
+    shoot("tutorial_counter_panel", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().run_for(5500 * dls_core::MS).unwrap();
+        h.state_mut().fit_on_next_frame();
+    });
     // Heaviest lines and labels.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("half_adder.ron"));

@@ -376,3 +376,135 @@ fn tutorial_3_a_full_adder_from_half_adders() {
         std::fs::remove_dir_all(&dir).ok();
     }
 }
+
+/// Tutorial 4: a front panel for the counter, with a reset button, a
+/// backdrop and a title, played with the Interact tool.
+#[test]
+fn tutorial_4_a_front_panel() {
+    let mut h = harness();
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    h.state_mut().open_path(&examples.join("tutorial/counter.ron"));
+    h.run();
+
+    // A button that clears the count.
+    place(&mut h, "Button", &[(28, 18)]);
+    rename(&mut h, "button1", "reset");
+    h.get_by_label("Style").click();
+    h.run();
+    h.get_by_label("Lit button").click();
+    h.run();
+    h.get_by_label("Color").click();
+    h.run();
+    h.get_by_label("red").click();
+    h.run();
+    wire(&mut h, ("reset", "out"), ("reg1", "clr"));
+
+    // Slow enough to watch, in real time.
+    click_part(&mut h, "clock1");
+    type_into(&mut h, "Frequency", "2Hz");
+    h.get_by_label("Speed").click();
+    h.run();
+    h.get_by_label("1 s/s (real time)").click();
+    h.run();
+    // Its test, which counted microseconds, fails now; give it seconds.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+    h.get_by_label("Run all").click();
+    h.run();
+    h.get_by_label("FAIL  counts to 5").click();
+    h.run();
+    let definition = "Definition of counts to 5:";
+    h.get_by_label(definition).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.get_by_label(definition)
+        .type_text(r#"Script(name: "counts to 5", steps: [Run("2500ms"), Expect({"count": "5"})])"#);
+    h.run();
+    h.get_by_label("Apply").click();
+    h.run();
+    h.get_by_label("Run all").click();
+    h.run();
+    assert!(h.query_by_label_contains("PASS  counts to 5").is_some(), "the script passes again");
+    h.key_press_modifiers(Modifiers::COMMAND, Key::T);
+    h.run();
+
+    // Both on the panel.
+    h.key_press(Key::F);
+    h.run();
+    click_part(&mut h, "count");
+    let p = {
+        let placed = h.state().document().placed("reset").unwrap();
+        h.state().screen_pos(placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2))
+    };
+    click_with(&mut h, p, Modifiers::SHIFT);
+    h.get_by_label("Put on the front panel").click();
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    assert!(h.state().showing_panel());
+    let on_panel: Vec<String> = h.state().document().layout(true).into_iter().map(|(n, _)| n).collect();
+    assert_eq!(on_panel, ["count", "reset"]);
+    for (part, label) in [("count", "COUNT"), ("reset", "RESET")] {
+        let placed = h.state().document().placed_in(part, true).unwrap();
+        let p = h
+            .state()
+            .screen_pos(placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2));
+        click_with(&mut h, p, Modifiers::NONE);
+        type_into(&mut h, "Panel label", label);
+    }
+
+    // A navy backdrop, then a title on it.
+    place(&mut h, "Rectangle", &[(0, -3)]);
+    h.get_by_label("Width").set_value_accesskit(16.0);
+    h.run();
+    h.get_by_label("Height").set_value_accesskit(11.0);
+    h.run();
+    h.get_by_label("Filled").click();
+    h.run();
+    h.get_by_label("Color").click();
+    h.run();
+    h.get_by_label("navy").click();
+    h.run();
+    place(&mut h, "Text", &[(2, -2)]);
+    h.get_by_role(eframe::egui::accesskit::Role::MultilineTextInput).focus();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.event(Event::Text("4-bit counter".into()));
+    h.run();
+    h.get_by_label("Size").set_value_accesskit(1.5);
+    h.run();
+    let drawings = h.state().document().drawings(true).to_vec();
+    assert_eq!(drawings.len(), 2);
+    assert_eq!(drawings[1].shape, dls_format::Shape::Text { text: "4-bit counter".into(), size: Some(1.5) });
+    for (name, placed) in h.state().document().layout(true) {
+        let ((x0, y0), (x1, y1)) = drawings[0].bounds();
+        let end = placed.pos + placed.symbol.size;
+        assert!(
+            placed.pos.x as f32 >= x0
+                && placed.pos.y as f32 >= y0
+                && end.x as f32 <= x1
+                && end.y as f32 + 2.0 <= y1,
+            "the backdrop frames {name} and its label"
+        );
+    }
+
+    // Play it: run, then hold RESET down.
+    h.get_by_label("Interact").click();
+    h.run();
+    // It rises at 0.25 s, then every half second.
+    h.state_mut().run_for(2500 * dls_core::MS).unwrap();
+    let count = |h: &Harness<'_, EditorApp>| h.state().net_value("count").and_then(|v| v.to_u64());
+    assert_eq!(count(&h), Some(5));
+    let placed = h.state().document().placed_in("reset", true).unwrap();
+    let p =
+        h.state().screen_pos(placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2));
+    press(&mut h, p, true, Modifiers::NONE);
+    h.state_mut().run_for(dls_core::SEC).unwrap();
+    assert_eq!(count(&h), Some(0), "held at 0");
+    press(&mut h, p, false, Modifiers::NONE);
+    h.state_mut().run_for(dls_core::SEC).unwrap();
+    assert_eq!(count(&h), Some(2), "counting again");
+
+    let saved = save(&mut h, "counter_panel");
+    assert!(saved.run_tests().iter().all(|r| r.passed()));
+}
