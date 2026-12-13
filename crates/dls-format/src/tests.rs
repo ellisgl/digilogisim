@@ -841,3 +841,12 @@ fn a_tunnel_hides_its_name_unless_told() {
     assert_eq!(LabelPlace::default_for(&tunnel), LabelPlace::Hidden);
     assert_eq!(LabelPlace::default_for(&PartKind::Led {}), LabelPlace::Above);
 }
+
+#[test]
+fn a_part_kind_is_written_on_one_line() {
+    assert_eq!(PartKind::Input { width: 4, initial: None }.to_ron(), "Input(width: 4)");
+    let chip =
+        PartKind::Chip { name: "555".into(), params: [("mode".to_string(), "astable".to_string())].into() };
+    assert_eq!(chip.to_ron(), r#"Chip(name: "555", params: {"mode": "astable"})"#);
+    assert_eq!(PartKind::Split { fields: vec![4, 4] }.to_ron(), "Split(fields: [4, 4])");
+}

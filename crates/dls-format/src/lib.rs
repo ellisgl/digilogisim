@@ -1092,6 +1092,14 @@ fn flip_flop(
 }
 
 impl PartKind {
+    /// The kind as a circuit file writes it, on one line, such as
+    /// `Input(width: 1)`.
+    pub fn to_ron(&self) -> String {
+        let config =
+            ron::ser::PrettyConfig::new().compact_structs(true).compact_arrays(true).compact_maps(true);
+        ron_options().to_string_pretty(self, config).expect("part kinds always serialize")
+    }
+
     /// The width parameter, for kinds that have one.
     pub fn width_mut(&mut self) -> Option<&mut u32> {
         use PartKind::*;
