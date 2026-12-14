@@ -162,12 +162,14 @@ The foundation. No GUI.
 - [x] Tag and release as 0.7.0 - "Beta 2"
 
 ## M8: More optimizations
-- [ ] Add in an example based on the EPROMINT project computer (https://github.com/majsterkowanieinietylko/EPROMINT).
-- [ ] Look into building out LUTs where possible
+- [ ] Add in an example based on the EPROMINT project computer (https://github.com/majsterkowanieinietylko/EPROMINT)
+- [ ] Add some sort of loading indicator for large files
+  - After selecting a file, the menu drop down shouldn't be visiable
+- [ ] Look into other optimization techniques
 - [ ] Tag and release as 0.8.0 - "Beta 3"
 
 ## M9: UI improvements
-- [ ] Allow for alternate display of items on front panel view vs the schematic version.
+- [ ] Allow for alternate display of items on front panel view vs the schematic version
 
 ## Future versions
 
