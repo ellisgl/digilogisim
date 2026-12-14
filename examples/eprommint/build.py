@@ -375,16 +375,8 @@ def main():
         lib = read_lib(base + "-cache.lib")
         sch = read_sch(base + ".sch")
         read[board] = (lib, sch, *netlist(sch, lib, board))
-    # A signal passes between boards on a connector, so a name that two
-    # boards have on a connector of theirs is the same signal on both.
-    seen_on = defaultdict(set)
-    for board, (_, _, nets, _) in read.items():
-        for raw, pins in nets.items():
-            if any(ref.startswith("J") for ref, _ in pins):
-                seen_on[raw].add(board)
-    BETWEEN_BOARDS.update(
-        (board, raw) for raw, boards in seen_on.items() if len(boards) > 1 for board in boards
-    )
+    # One name for each net that carries several, so that the nets of
+    # every one of those names become one net here.
     names = Union()
     for *_, same in read.values():
         for group in same:
@@ -395,6 +387,19 @@ def main():
         for group in same:
             for name in group:
                 ONE_NAME[name] = names.find(name)
+    # A signal passes between boards on a connector, so a name that two
+    # boards have on a connector of theirs is the same signal on both.
+    # The sequencer calls its microcode outputs both ALU_OP0 and BUS4 and
+    # the ALU board calls them ALU_OP0, so this counts the one name both
+    # of them end up with.
+    seen_on = defaultdict(set)
+    for board, (_, _, nets, _) in read.items():
+        for raw, pins in nets.items():
+            if any(ref.startswith("J") for ref, _ in pins):
+                seen_on[ONE_NAME.get(raw, raw)].add(board)
+    BETWEEN_BOARDS.update(
+        (board, raw) for raw, boards in seen_on.items() if len(boards) > 1 for board in boards
+    )
     for board in BOARDS:
         lib, sch, nets, _ = read[board]
         by_pin = defaultdict(dict)
@@ -525,11 +530,12 @@ def surroundings(circuit, drawings):
     circuit.part("wait_off", 'Constant(value: "1")', {"out": "sequencer_n_WAIT"}, (x, 172))
 
     # The display: a transparent latch on select line 2 (0x8020), which
+    # only the memory board has, so it is one of that board's own names.
     # takes the byte as the write ends, and an OLED on four of its bits.
     circuit.part(
         "display_le",
         'Chip(name: "7402", params: { "family": "HCT" })',
-        {"1A": "n_S2", "1B": "n_WR_M", "1Y": "display_le"},
+        {"1A": "memio_n_S2", "1B": "n_WR_M", "1Y": "display_le"},
         (x + 14, 180),
     )
     latch = {"~OE": gnd, "LE": "display_le"}
