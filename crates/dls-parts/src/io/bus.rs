@@ -2,7 +2,7 @@
 //! register reads and writes timed by the bus clock, chip selects, and
 //! interrupt outputs.
 
-use dls_core::{BitIo, EvalContext, Logic, Value};
+use dls_core::{BitIo, EvalContext, Logic, Time, Value};
 
 /// A chip's pins as its code reads and drives them: four-state in the
 /// simulator ([`EvalContext`]), or two-state in a compiled circuit
@@ -17,6 +17,12 @@ pub(crate) trait Pins {
     /// Drives the `enabled` bits of pin `pin`, `width` bits wide, with
     /// those of `value`, and lets go of the rest.
     fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64);
+    /// The time now.
+    fn now(&self) -> Time;
+    /// Whether this computation is a wake-up the part asked for.
+    fn is_wakeup(&self) -> bool;
+    /// Asks to be computed again `delay` from now.
+    fn wake_after(&mut self, delay: Time);
 }
 
 impl Pins for EvalContext<'_> {
@@ -35,6 +41,18 @@ impl Pins for EvalContext<'_> {
 
     fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64) {
         self.drive(pin, Value::from_planes_u64(width, value & enabled, !enabled));
+    }
+
+    fn now(&self) -> Time {
+        EvalContext::now(self)
+    }
+
+    fn is_wakeup(&self) -> bool {
+        EvalContext::is_wakeup(self)
+    }
+
+    fn wake_after(&mut self, delay: Time) {
+        EvalContext::wake_after(self, delay);
     }
 }
 
@@ -57,6 +75,21 @@ impl Pins for BitIo<'_> {
     #[inline]
     fn put(&mut self, pin: usize, _width: u32, value: u64, enabled: u64) {
         self.drive_enabled(pin, value & enabled, enabled);
+    }
+
+    #[inline]
+    fn now(&self) -> Time {
+        BitIo::now(self)
+    }
+
+    #[inline]
+    fn is_wakeup(&self) -> bool {
+        BitIo::is_wakeup(self)
+    }
+
+    #[inline]
+    fn wake_after(&mut self, delay: Time) {
+        BitIo::wake_after(self, delay);
     }
 }
 

@@ -15,9 +15,9 @@
 //! when an interrupt is pending and is undriven otherwise, so several
 //! chips can share a line with a pull-up.
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, SEC, Time, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec, SEC, Time};
 
-use super::bus::{BusCycle, bus_cycle, drive_bit, drive_irq, high};
+use super::bus::{BusCycle, Pins, bus_cycle, drive_bit, drive_irq, high};
 use super::serial::{Parity, Receiver, RxError, Transmitter, UartConfig};
 
 /// A UART's two halves and the wake-ups they asked for.
@@ -55,7 +55,7 @@ impl Line {
     /// level (a break). Returns a received byte, if one finished.
     fn service(
         &mut self,
-        ctx: &mut EvalContext<'_>,
+        ctx: &mut impl Pins,
         rxd: usize,
         txd: usize,
         hold: bool,
@@ -63,12 +63,12 @@ impl Line {
     ) -> Option<Result<u8, RxError>> {
         let now = ctx.now();
         let woken = ctx.is_wakeup();
-        let (byte, rx_wake) = self.rx.step(ctx.input(rxd).get(0), now, woken);
+        let (byte, rx_wake) = self.rx.step(ctx.level(rxd), now, woken);
         let (level, tx_wake) = if hold && !self.tx.busy() { (None, None) } else { self.tx.step(now) };
         let level = force.or(level.or(self.level)).unwrap_or(true);
         if self.level != Some(level) {
             self.level = Some(level);
-            ctx.drive(txd, Value::from_u64(1, level as u64));
+            ctx.put(txd, 1, level as u64, 1);
         }
         self.wakes.retain(|&t| t > now);
         for t in rx_wake.into_iter().chain(tx_wake) {
@@ -184,7 +184,7 @@ impl Acia6850 {
         !self.in_reset && self.line.tx.queued() == 0 && !cts_high
     }
 
-    fn status(&self, ctx: &EvalContext<'_>) -> u8 {
+    fn status(&self, ctx: &impl Pins) -> u8 {
         let dcd = high(ctx, DCD, false);
         let cts = high(ctx, CTS, false);
         (self.rdrf as u8)
@@ -197,7 +197,7 @@ impl Acia6850 {
             | (self.irq_active(ctx) as u8) << 7
     }
 
-    fn irq_active(&self, ctx: &EvalContext<'_>) -> bool {
+    fn irq_active(&self, ctx: &impl Pins) -> bool {
         let rx = self.control & 0x80 != 0 && (self.rdrf || self.overrun || high(ctx, DCD, false));
         let tx = (self.control >> 5) & 3 == 1 && self.tdre(high(ctx, CTS, false));
         !self.in_reset && (rx || tx)
@@ -220,6 +220,53 @@ impl Acia6850 {
             let config = self.config();
             self.line.configure(config);
         }
+    }
+
+    /// [`Component::init`], four-state or two-state.
+    fn start(&mut self, ctx: &mut impl Pins) {
+        self.prev_e = ctx.level(E6850);
+        ctx.put(D, 8, 0, 0);
+        self.run(ctx);
+    }
+
+    /// [`Component::evaluate`], four-state or two-state.
+    #[inline]
+    fn run(&mut self, ctx: &mut impl Pins) {
+        let selected = high(ctx, CS0, true) && high(ctx, CS1, true) && !high(ctx, CS2, false);
+        let read = high(ctx, RW, true);
+        let rs = high(ctx, RS, false);
+        match bus_cycle(ctx, &mut self.prev_e, E6850, selected, read, D) {
+            BusCycle::ReadStart => {
+                let v = if rs { self.rdr } else { self.status(ctx) };
+                ctx.put(D, 8, v.into(), 0xff);
+            }
+            BusCycle::ReadEnd => {
+                if rs {
+                    (self.rdrf, self.overrun, self.framing, self.parity) = (false, false, false, false);
+                }
+                ctx.put(D, 8, 0, 0);
+            }
+            BusCycle::Write(v) => self.write(rs, v),
+            BusCycle::None => {}
+        }
+        let transmit = (self.control >> 5) & 3;
+        let brk = (!self.in_reset && transmit == 3).then_some(false);
+        let hold = self.in_reset || high(ctx, CTS, false);
+        if let Some(byte) = self.line.service(ctx, RXD, TXD, hold, brk)
+            && !self.in_reset
+        {
+            if self.rdrf {
+                self.overrun = true;
+            } else {
+                self.rdrf = true;
+                self.framing = byte == Err(RxError::Framing);
+                self.parity = byte == Err(RxError::Parity);
+                self.rdr = byte.unwrap_or(0);
+            }
+        }
+        let irq = self.irq_active(ctx);
+        drive_irq(ctx, IRQ, &mut self.irq, irq);
+        drive_bit(ctx, RTS, &mut self.rts, transmit == 2);
     }
 }
 
@@ -251,47 +298,28 @@ impl Component for Acia6850 {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_e = ctx.input(E6850).get(0);
-        ctx.drive(D, Value::z(8));
-        self.evaluate(ctx);
+        self.start(ctx);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let selected = high(ctx, CS0, true) && high(ctx, CS1, true) && !high(ctx, CS2, false);
-        let read = high(ctx, RW, true);
-        let rs = high(ctx, RS, false);
-        match bus_cycle(ctx, &mut self.prev_e, E6850, selected, read, D) {
-            BusCycle::ReadStart => {
-                let v = if rs { self.rdr } else { self.status(ctx) };
-                ctx.drive(D, Value::from_u64(8, v as u64));
-            }
-            BusCycle::ReadEnd => {
-                if rs {
-                    (self.rdrf, self.overrun, self.framing, self.parity) = (false, false, false, false);
-                }
-                ctx.drive(D, Value::z(8));
-            }
-            BusCycle::Write(v) => self.write(rs, v),
-            BusCycle::None => {}
-        }
-        let transmit = (self.control >> 5) & 3;
-        let brk = (!self.in_reset && transmit == 3).then_some(false);
-        let hold = self.in_reset || high(ctx, CTS, false);
-        if let Some(byte) = self.line.service(ctx, RXD, TXD, hold, brk)
-            && !self.in_reset
-        {
-            if self.rdrf {
-                self.overrun = true;
-            } else {
-                self.rdrf = true;
-                self.framing = byte == Err(RxError::Framing);
-                self.parity = byte == Err(RxError::Parity);
-                self.rdr = byte.unwrap_or(0);
-            }
-        }
-        let irq = self.irq_active(ctx);
-        drive_irq(ctx, IRQ, &mut self.irq, irq);
-        drive_bit(ctx, RTS, &mut self.rts, transmit == 2);
+        self.run(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.start(io);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        self.run(io);
+    }
+
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::Acia6850"))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -405,7 +433,7 @@ impl Acia6551 {
         self.w65c51 || self.line.tx.queued() == 0
     }
 
-    fn status(&self, ctx: &EvalContext<'_>) -> u8 {
+    fn status(&self, ctx: &impl Pins) -> u8 {
         (self.parity as u8)
             | (self.framing as u8) << 1
             | (self.overrun as u8) << 2
@@ -446,46 +474,20 @@ impl Acia6551 {
             }
         }
     }
-}
 
-impl Component for Acia6551 {
-    dls_core::snapshot_by_clone!();
-
-    fn type_name(&self) -> &'static str {
-        if self.w65c51 { "w65c51" } else { "6551" }
+    /// [`Component::init`], four-state or two-state.
+    fn start(&mut self, ctx: &mut impl Pins) {
+        self.prev_phi2 = ctx.level(PHI2);
+        ctx.put(D, 8, 0, 0);
+        self.run(ctx);
     }
 
-    fn pins(&self) -> Vec<PinSpec> {
-        let mut pins = bus_pins(2);
-        pins.extend([
-            PinSpec::input("phi2", 1),
-            PinSpec::sampled("cs0", 1),
-            PinSpec::sampled("cs1_n", 1),
-            PinSpec::output("dtr_n", 1),
-            PinSpec::sampled("dsr_n", 1),
-            PinSpec::sampled("dcd_n", 1),
-        ]);
-        pins
-    }
-
-    fn default_delay(&self) -> Delay {
-        Delay::uniform(40 * NS)
-    }
-
-    fn is_sequential(&self) -> bool {
-        true
-    }
-
-    fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_phi2 = ctx.input(PHI2).get(0);
-        ctx.drive(D, Value::z(8));
-        self.evaluate(ctx);
-    }
-
-    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+    /// [`Component::evaluate`], four-state or two-state.
+    #[inline]
+    fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS0_51, true) && !high(ctx, CS1_51, false);
         let read = high(ctx, RW, true);
-        let rs = ctx.input(RS).to_u64().unwrap_or(0) as u8;
+        let rs = ctx.number(RS).unwrap_or(0) as u8;
         match bus_cycle(ctx, &mut self.prev_phi2, PHI2, selected, read, D) {
             BusCycle::ReadStart => {
                 let v = match rs {
@@ -494,7 +496,7 @@ impl Component for Acia6551 {
                     2 => self.command,
                     _ => self.control,
                 };
-                ctx.drive(D, Value::from_u64(8, v as u64));
+                ctx.put(D, 8, v.into(), 0xff);
             }
             BusCycle::ReadEnd => {
                 match rs {
@@ -502,7 +504,7 @@ impl Component for Acia6551 {
                     1 => self.irq_flag = false,
                     _ => {}
                 }
-                ctx.drive(D, Value::z(8));
+                ctx.put(D, 8, 0, 0);
             }
             BusCycle::Write(v) => self.write(rs, v),
             BusCycle::None => {}
@@ -541,6 +543,60 @@ impl Component for Acia6551 {
         drive_bit(ctx, RTS, &mut self.rts, (self.command >> 2) & 3 == 0);
         drive_bit(ctx, DTR, &mut self.dtr, self.command & 1 == 0);
     }
+}
+
+impl Component for Acia6551 {
+    dls_core::snapshot_by_clone!();
+
+    fn type_name(&self) -> &'static str {
+        if self.w65c51 { "w65c51" } else { "6551" }
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let mut pins = bus_pins(2);
+        pins.extend([
+            PinSpec::input("phi2", 1),
+            PinSpec::sampled("cs0", 1),
+            PinSpec::sampled("cs1_n", 1),
+            PinSpec::output("dtr_n", 1),
+            PinSpec::sampled("dsr_n", 1),
+            PinSpec::sampled("dcd_n", 1),
+        ]);
+        pins
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(40 * NS)
+    }
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
+
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.start(ctx);
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        self.run(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.start(io);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        self.run(io);
+    }
+
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::Acia6551"))
+    }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
@@ -556,7 +612,7 @@ mod tests {
     use super::*;
     use crate::Input;
     use crate::io::SerialPort;
-    use dls_core::{Circuit, MS, NullObserver, PartId, Simulator, US};
+    use dls_core::{Circuit, MS, NullObserver, PartId, Simulator, US, Value};
 
     /// An ACIA on a bus driven by inputs, its serial lines looped to a
     /// host serial port at 9600 8N1.
@@ -739,5 +795,135 @@ mod tests {
         rig.write(0, b'2');
         rig.run(3 * MS);
         assert_eq!(rig.host().take_received(), b"2");
+    }
+
+    /// The two-state code drives what the simulation code does through
+    /// random bus cycles, with `txd` looped back into `rxd` so that whole
+    /// frames go out and come back: with every input driven, then with the
+    /// ones that may be left unconnected floating.
+    #[test]
+    fn the_6850s_two_state_code_matches_the_simulation() {
+        for float in [false, true] {
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut random = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let clock = SEC / 153_600;
+            let (mut four, mut two) = (Acia6850::new(clock), Acia6850::new(clock));
+            let (mut reads, mut interrupts, mut frames) = (0, 0, 0);
+            let compared = crate::bench::check_two_state(
+                &mut four,
+                &mut two,
+                40_000,
+                US,
+                |step, values, floating, out| {
+                    values[E6850] = (step & 1) as u64;
+                    reads += (out[D].1 != 0) as u32;
+                    interrupts += (out[IRQ] == (0, 1)) as u32;
+                    // The transmitter's own line back into the receiver,
+                    // counting the start bits that cross it.
+                    let line = if out[TXD].1 & 1 != 0 { out[TXD].0 & 1 } else { 1 };
+                    frames += (values[RXD] == 1 && line == 0) as u32;
+                    values[RXD] = line;
+                    if step & 1 == 0 {
+                        return;
+                    }
+                    (values[CS0], values[CS1], values[CS2]) = (1, 1, 0);
+                    values[DCD] = (random() % 32 == 0) as u64;
+                    values[CTS] = (random() % 32 == 0) as u64;
+                    // A master reset, then 9600 baud and 8N1; after that
+                    // reads and writes of the data register, and writes of
+                    // the control register that keep the frame format.
+                    let (rs, rw, d) = match step {
+                        1 => (0, 0, 0x03),
+                        3 => (0, 0, 0x95),
+                        _ => {
+                            let rs = (random() % 4 != 0) as u64;
+                            let d = if rs == 0 { 0x95 | (random() & 0x60) } else { random() & 0xff };
+                            (rs, random() & 1, d)
+                        }
+                    };
+                    (values[RS], values[RW], values[D], floating[D]) = (rs, rw, d, 0);
+                    if float {
+                        for pin in [CS0, CS1, CS2, DCD, CTS] {
+                            floating[pin] = 1;
+                        }
+                    }
+                },
+            );
+            assert!(compared > 400_000, "{compared} known bits compared");
+            assert!(reads > 2000, "{reads} reads");
+            assert!(interrupts > 100, "{interrupts} interrupts");
+            assert!(frames > 20, "{frames} frames on the line");
+        }
+    }
+
+    /// As the 6850's, with the command and control registers written to
+    /// keep the transmitter and receiver on.
+    #[test]
+    fn the_6551s_two_state_code_matches_the_simulation() {
+        for (w65c51, float) in [(false, false), (true, false), (false, true)] {
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut random = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let xtal = SEC / 1_843_200;
+            let (mut four, mut two) = (Acia6551::new(xtal, w65c51), Acia6551::new(xtal, w65c51));
+            let (mut reads, mut interrupts, mut frames) = (0, 0, 0);
+            let compared = crate::bench::check_two_state(
+                &mut four,
+                &mut two,
+                40_000,
+                US,
+                |step, values, floating, out| {
+                    values[PHI2] = (step & 1) as u64;
+                    reads += (out[D].1 != 0) as u32;
+                    interrupts += (out[IRQ] == (0, 1)) as u32;
+                    let line = if out[TXD].1 & 1 != 0 { out[TXD].0 & 1 } else { 1 };
+                    frames += (values[RXD] == 1 && line == 0) as u32;
+                    values[RXD] = line;
+                    if step & 1 == 0 {
+                        return;
+                    }
+                    (values[CS0_51], values[CS1_51]) = (1, 0);
+                    values[DCD_51] = (random() % 32 == 0) as u64;
+                    values[DSR] = (random() % 32 == 0) as u64;
+                    values[CTS] = (random() % 32 == 0) as u64;
+                    // 19200 baud and 8N1, then the receiver and the
+                    // transmitter on, and after that reads and writes of
+                    // any register: a write of the command or the control
+                    // register puts those same settings back.
+                    let (rs, rw, d) = match step {
+                        1 => (3, 0, 0x1f),
+                        3 => (2, 0, 0x05),
+                        _ => {
+                            let rs = random() & 3;
+                            let d = match rs {
+                                2 => 0x05,
+                                3 => 0x1f,
+                                _ => random() & 0xff,
+                            };
+                            (rs, random() & 1, d)
+                        }
+                    };
+                    (values[RS], values[RW], values[D], floating[D]) = (rs, rw, d, 0);
+                    if float {
+                        for pin in [CS0_51, CS1_51, DCD_51, DSR, CTS] {
+                            floating[pin] = 1;
+                        }
+                    }
+                },
+            );
+            assert!(compared > 400_000, "{compared} known bits compared");
+            assert!(reads > 2000, "{reads} reads");
+            assert!(interrupts > 100, "{interrupts} interrupts");
+            assert!(frames > 20, "{frames} frames on the line");
+        }
     }
 }
