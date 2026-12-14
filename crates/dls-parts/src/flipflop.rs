@@ -168,13 +168,17 @@ impl Component for FlipFlop {
         self.drive_bits(io, self.state == Logic::One, self.state != Logic::One);
     }
 
+    fn rising_clocks(&self) -> u64 {
+        1 << self.data_pins()
+    }
+
     /// An unknown state is 0 here.
     #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
         let n = self.data_pins();
-        let clk = Logic::from(io.input(n) & 1 == 1);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        // The engine tells it of a rising `clk` and notes a falling one
+        // itself (`rising_clocks`).
+        let edge = io.rose(n);
         let (set, reset) = (io.input(n + 1) & 1 == 1, io.input(n + 2) & 1 == 1);
         if set || reset {
             self.state = Logic::from(set && !reset);

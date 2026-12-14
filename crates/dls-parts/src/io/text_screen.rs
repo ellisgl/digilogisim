@@ -156,6 +156,10 @@ impl Component for TextScreen {
         }
     }
 
+    fn rising_clocks(&self) -> u64 {
+        1 << CLK
+    }
+
     fn has_bits(&self) -> bool {
         true
     }
@@ -179,9 +183,9 @@ impl Component for TextScreen {
                 io.wake_after(FRAME_PERIOD - into);
             }
         }
-        let clk = Logic::from(io.input(CLK) & 1 == 1);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        // The engine tells it of a rising `clk` and notes a falling one
+        // itself (`rising_clocks`).
+        let edge = io.rose(CLK);
         let selected = (io.input(CS) | io.floating(CS)) & 1 == 1;
         if edge
             && selected
