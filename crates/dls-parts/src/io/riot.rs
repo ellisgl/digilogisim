@@ -5,9 +5,9 @@
 //! `phi2` falls, so the other inputs never wake the part. See
 //! [`Riot6532`].
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
 
-use super::bus::{BusCycle, bus_cycle, drive_irq, high};
+use super::bus::{BusCycle, Pins, bus_cycle, drive_changed, drive_irq, high};
 
 const PHI2: usize = 0;
 const CS1: usize = 1;
@@ -64,6 +64,9 @@ pub struct Riot6532 {
     prev_pa7: bool,
     prev_phi2: Logic,
     irq: Option<bool>,
+    /// The ports as they were last driven, so that the cycle that drives
+    /// them every time drives only what has changed.
+    shown: [Option<(u64, u64)>; 2],
 }
 
 impl Riot6532 {
@@ -84,6 +87,7 @@ impl Riot6532 {
             prev_pa7: true,
             prev_phi2: Logic::X,
             irq: None,
+            shown: [None; 2],
         }
     }
 
@@ -92,21 +96,16 @@ impl Riot6532 {
         (self.timer_irq, self.pa7_irq, self.pa7_rising) = (false, false, false);
     }
 
-    /// A port's pins: unknown and floating bits read 1.
-    fn pins(ctx: &EvalContext<'_>, pin: usize) -> u8 {
-        let v = ctx.input(pin);
-        (v.val_words()[0] | v.mask_words()[0]) as u8
-    }
-
-    fn read(&mut self, ctx: &EvalContext<'_>, ram: bool, a: u8) -> u8 {
+    fn read(&mut self, ctx: &impl Pins, ram: bool, a: u8) -> u8 {
         if ram {
             return self.ram[a as usize & 0x7f];
         }
         if a & 4 == 0 {
+            // A port's pins: unknown and floating bits read 1.
             return match a & 3 {
-                0 => Riot6532::pins(ctx, PA),
+                0 => ctx.pulled_up(PA) as u8,
                 1 => self.ddra,
-                2 => (self.orb & self.ddrb) | (Riot6532::pins(ctx, PB) & !self.ddrb),
+                2 => (self.orb & self.ddrb) | (ctx.pulled_up(PB) as u8 & !self.ddrb),
                 _ => self.ddrb,
             };
         }
@@ -160,7 +159,7 @@ impl Riot6532 {
     }
 
     /// Once a cycle, as phi2 falls.
-    fn cycle(&mut self, ctx: &EvalContext<'_>, timer_loaded: bool) {
+    fn cycle(&mut self, ctx: &impl Pins, timer_loaded: bool) {
         if !timer_loaded {
             if self.flags & FLAG_TIMER != 0 {
                 self.timer = self.timer.wrapping_sub(1);
@@ -175,20 +174,59 @@ impl Riot6532 {
                 }
             }
         }
-        let pa7 = Riot6532::pins(ctx, PA) & 0x80 != 0;
+        let pa7 = ctx.pulled_up(PA) & 0x80 != 0;
         if pa7 != self.prev_pa7 && pa7 == self.pa7_rising {
             self.flags |= FLAG_PA7;
         }
         self.prev_pa7 = pa7;
     }
 
-    fn drive_outputs(&mut self, ctx: &mut EvalContext<'_>) {
-        let port = super::bus::port;
-        ctx.drive(PA, port(self.ddra, self.ora));
-        ctx.drive(PB, port(self.ddrb, self.orb));
+    /// Drives the ports if they have changed: this runs every cycle, and
+    /// they seldom do.
+    fn drive_outputs(&mut self, ctx: &mut impl Pins) {
+        drive_changed(ctx, PA, 8, &mut self.shown[0], self.ora.into(), self.ddra.into());
+        drive_changed(ctx, PB, 8, &mut self.shown[1], self.orb.into(), self.ddrb.into());
         let irq =
             (self.flags & FLAG_TIMER != 0 && self.timer_irq) || (self.flags & FLAG_PA7 != 0 && self.pa7_irq);
         drive_irq(ctx, IRQ, &mut self.irq, irq);
+    }
+
+    /// [`Component::init`], four-state or two-state.
+    fn start(&mut self, ctx: &mut impl Pins) {
+        self.prev_phi2 = ctx.level(PHI2);
+        ctx.put(D, 8, 0, 0);
+        self.drive_outputs(ctx);
+    }
+
+    /// [`Component::evaluate`], four-state or two-state.
+    #[inline]
+    fn run(&mut self, ctx: &mut impl Pins) {
+        let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
+        let read = high(ctx, RW, true);
+        let ram = !high(ctx, RS, true);
+        let a = ctx.number(A).unwrap_or(0) as u8;
+        let falling = self.prev_phi2 == Logic::One && ctx.level(PHI2) == Logic::Zero;
+        let mut loaded = false;
+        match bus_cycle(ctx, &mut self.prev_phi2, PHI2, selected, read, D) {
+            BusCycle::ReadStart => {
+                let v = self.read(ctx, ram, a);
+                ctx.put(D, 8, v.into(), 0xff);
+            }
+            BusCycle::ReadEnd => {
+                self.read_done(ram, a);
+                ctx.put(D, 8, 0, 0);
+            }
+            BusCycle::Write(v) => loaded = self.write(ram, a, v),
+            BusCycle::None => {}
+        }
+        if !falling {
+            return;
+        }
+        if !high(ctx, RES, true) {
+            self.reset();
+        }
+        self.cycle(ctx, loaded);
+        self.drive_outputs(ctx);
     }
 }
 
@@ -231,38 +269,28 @@ impl Component for Riot6532 {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_phi2 = ctx.input(PHI2).get(0);
-        ctx.drive(D, Value::z(8));
-        self.drive_outputs(ctx);
+        self.start(ctx);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
-        let read = high(ctx, RW, true);
-        let ram = !high(ctx, RS, true);
-        let a = ctx.input(A).to_u64().unwrap_or(0) as u8;
-        let falling = self.prev_phi2 == Logic::One && ctx.input(PHI2).get(0) == Logic::Zero;
-        let mut loaded = false;
-        match bus_cycle(ctx, &mut self.prev_phi2, PHI2, selected, read, D) {
-            BusCycle::ReadStart => {
-                let v = self.read(ctx, ram, a);
-                ctx.drive(D, Value::from_u64(8, v as u64));
-            }
-            BusCycle::ReadEnd => {
-                self.read_done(ram, a);
-                ctx.drive(D, Value::z(8));
-            }
-            BusCycle::Write(v) => loaded = self.write(ram, a, v),
-            BusCycle::None => {}
-        }
-        if !falling {
-            return;
-        }
-        if !high(ctx, RES, true) {
-            self.reset();
-        }
-        self.cycle(ctx, loaded);
-        self.drive_outputs(ctx);
+        self.run(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.start(io);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        self.run(io);
+    }
+
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::Riot6532"))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -278,7 +306,7 @@ impl Component for Riot6532 {
 mod tests {
     use super::*;
     use crate::Input;
-    use dls_core::{Circuit, NullObserver, Simulator, Time};
+    use dls_core::{Circuit, NullObserver, Simulator, Time, Value};
 
     const CYCLE: Time = 1000 * NS;
 
@@ -437,5 +465,66 @@ mod tests {
         rig.set("res_n", Some(1));
         assert_eq!(rig.read(1), 0);
         assert_eq!(rig.cycle(true, true, 9, None), 0x42);
+    }
+
+    /// The two-state code drives what the simulation code does through
+    /// random bus cycles, RAM accesses, port levels and resets: with
+    /// every input driven, then with the ones that may be left
+    /// unconnected floating.
+    #[test]
+    fn two_state_code_matches_the_simulation() {
+        for float in [false, true] {
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut random = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let (mut four, mut two) = (Riot6532::new(), Riot6532::new());
+            let (mut reads, mut interrupts) = (0, 0);
+            let compared = crate::bench::check_two_state(
+                &mut four,
+                &mut two,
+                40_000,
+                0,
+                |step, values, floating, out| {
+                    values[PHI2] = (step & 1) as u64;
+                    reads += (out[D].1 != 0) as u32;
+                    interrupts += (out[IRQ] == (0, 1)) as u32;
+                    if step & 1 == 0 {
+                        return;
+                    }
+                    // A new bus cycle as the clock rises: mostly selected, a
+                    // read or a write of the RAM, a port or the timer.
+                    values[CS1] = (random() % 8 != 0) as u64;
+                    values[CS2] = (random() % 8 == 0) as u64;
+                    values[RS] = (random() % 4 != 0) as u64;
+                    values[RW] = random() & 1;
+                    values[A] = random() & 0x7f;
+                    (values[D], floating[D]) = (random() & 0xff, 0);
+                    if random() % 8 == 0 {
+                        floating[D] = random() & 0xff;
+                    }
+                    values[RES] = (random() % 5000 != 0) as u64;
+                    // The ports change now and then, and some of their bits
+                    // are driven by nothing.
+                    for pin in [PA, PB] {
+                        if random() % 4 == 0 {
+                            values[pin] = random() & 0xff;
+                            floating[pin] = if random() % 4 == 0 { random() & 0xff } else { 0 };
+                        }
+                    }
+                    if float {
+                        for pin in [CS1, CS2, RES] {
+                            floating[pin] = 1;
+                        }
+                    }
+                },
+            );
+            assert!(compared > 200_000, "{compared} known bits compared");
+            assert!(reads > 2000, "{reads} reads");
+            assert!(interrupts > 100, "{interrupts} interrupts");
+        }
     }
 }

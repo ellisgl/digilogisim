@@ -105,12 +105,6 @@ pub(crate) fn high<P: Pins>(pins: &P, pin: usize, default: bool) -> bool {
     }
 }
 
-/// A port's pins as the chip drives them: the bits of `out` that `ddr`
-/// makes outputs, and `Z` for the rest.
-pub(crate) fn port(ddr: u8, out: u8) -> Value {
-    Value::from_planes_u64(8, u64::from(out & ddr), u64::from(!ddr))
-}
-
 /// Drives the `enabled` bits of `pin` with `value` and lets go of the
 /// rest, unless that is how it was last driven (`shown`).
 #[inline]
