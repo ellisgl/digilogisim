@@ -126,6 +126,134 @@ fn resolve_words(va: u64, ma: u64, vb: u64, mb: u64) -> (u64, u64, bool) {
     (v, m, contention)
 }
 
+/// Accumulates what the drivers of one net drive onto it, a driver at a
+/// time and in any order.
+///
+/// Folding drivers pairwise with [`Value::resolve_assign`] costs a `Value`
+/// to hold the running result and a full four-state resolution per driver.
+/// This keeps three bit planes instead — the bits some driver drives to a
+/// known `1`, to a known `0`, and to `X` — so a driver costs three ORs,
+/// and works the four states out once at the end.
+pub struct Resolver {
+    width: u32,
+    planes: Planes,
+}
+
+enum Planes {
+    /// Width <= 64.
+    Inline { ones: u64, zeros: u64, xs: u64 },
+    /// Width > 64: `words` of each plane, in the order above.
+    Heap(Box<[u64]>),
+}
+
+impl Resolver {
+    /// A resolver for a net of `width` bits, which no driver drives yet.
+    pub fn new(width: u32) -> Resolver {
+        assert!(width >= 1, "width must be at least 1");
+        let planes = if width <= 64 {
+            Planes::Inline { ones: 0, zeros: 0, xs: 0 }
+        } else {
+            Planes::Heap(vec![0; 3 * word_count(width)].into_boxed_slice())
+        };
+        Resolver { width, planes }
+    }
+
+    /// Adds a driver of the whole net.
+    #[inline]
+    pub fn add(&mut self, value: &Value) {
+        self.add_at(value, 0);
+    }
+
+    /// Adds a driver of `value.width()` bits starting at bit `lo`. The bits
+    /// it does not cover are left as it found them: this driver has let go
+    /// of those.
+    #[inline]
+    pub fn add_at(&mut self, value: &Value, lo: u32) {
+        assert!(
+            lo + value.width <= self.width,
+            "bits {lo}..{} out of range for width {}",
+            lo + value.width,
+            self.width
+        );
+        if let (Planes::Inline { ones, zeros, xs }, Storage::Inline { val, mask }) = (&mut self.planes, &value.storage)
+        {
+            // A `Value` keeps the bits above its width clear, so only the
+            // known zeros, which are the bits of neither plane, need the
+            // driver's own width masked back in.
+            *ones |= (!mask & val) << lo;
+            *zeros |= ((!mask & !val) & last_word_mask(value.width)) << lo;
+            *xs |= (mask & val) << lo;
+            return;
+        }
+        self.add_at_slow(value, lo);
+    }
+
+    /// `add_at` where either side needs more than one word.
+    fn add_at_slow(&mut self, value: &Value, lo: u32) {
+        let (vals, masks) = (value.val_words(), value.mask_words());
+        let lm = last_word_mask(value.width);
+        let n = word_count(self.width);
+        let (ones, rest) = self.plane_words().split_at_mut(n);
+        let (zeros, xs) = rest.split_at_mut(n);
+        let (w, b) = ((lo / 64) as usize, lo % 64);
+        for i in 0..vals.len() {
+            let (v, m) = (vals[i], masks[i]);
+            let last = if i + 1 == vals.len() { lm } else { !0 };
+            let parts = [!m & v, !m & !v & last, m & v];
+            for (plane, part) in [&mut *ones, &mut *zeros, &mut *xs].into_iter().zip(parts) {
+                plane[w + i] |= part << b;
+                if b != 0 && w + i + 1 < plane.len() {
+                    plane[w + i + 1] |= part >> (64 - b);
+                }
+            }
+        }
+    }
+
+    fn plane_words(&mut self) -> &mut [u64] {
+        match &mut self.planes {
+            // Only reached through `add_at_slow`, which the inline case
+            // never takes: a one-word net is a one-word driver.
+            Planes::Inline { .. } => unreachable!("a net of 64 bits or fewer has inline planes"),
+            Planes::Heap(b) => b,
+        }
+    }
+
+    /// The net's value and whether any bit had one driver on `0` and
+    /// another on `1`. Bits no driver drove come out `Z`.
+    pub fn finish(&self) -> (Value, bool) {
+        if let Planes::Inline { ones, zeros, xs } = self.planes {
+            let lm = last_word_mask(self.width);
+            let (val, mask) = combine(ones, zeros, xs, lm);
+            return (Value { width: self.width, storage: Storage::Inline { val, mask } }, ones & zeros != 0);
+        }
+        let n = word_count(self.width);
+        let words = match &self.planes {
+            Planes::Inline { .. } => unreachable!(),
+            Planes::Heap(b) => b,
+        };
+        let (ones, zeros, xs) = (&words[..n], &words[n..2 * n], &words[2 * n..]);
+        let mut out = Value::z(self.width);
+        let mut contention = false;
+        let (vals, masks) = out.planes_mut();
+        for i in 0..n {
+            let lm = if i + 1 == n { last_word_mask(self.width) } else { !0 };
+            (vals[i], masks[i]) = combine(ones[i], zeros[i], xs[i], lm);
+            contention |= ones[i] & zeros[i] != 0;
+        }
+        (out, contention)
+    }
+}
+
+/// One word of three driver planes turned back into a value plane and an
+/// unknown plane: `X` where a driver drove `X` or two disagreed, `Z` where
+/// none drove, and the agreed value elsewhere.
+#[inline]
+fn combine(ones: u64, zeros: u64, xs: u64, lm: u64) -> (u64, u64) {
+    let x = xs | (ones & zeros);
+    let z = !(ones | zeros | xs);
+    ((ones | x) & lm, (x | z) & lm)
+}
+
 /// Mask of the valid bits in the last word.
 #[inline]
 fn last_word_mask(width: u32) -> u64 {
@@ -788,6 +916,66 @@ mod tests {
     /// Every pair of three-bit values, bit for bit against the one-bit
     /// table: the whole-value shortcuts must agree with resolving each
     /// bit on its own, and so must the mixed values that skip them.
+    #[test]
+    fn resolver_agrees_with_resolving_in_pairs() {
+        // Three drivers of three bits, in every combination of states. The
+        // value must be what folding them pairwise gives, in any order, and
+        // contention must be exactly a bit where one drives 0 and another 1.
+        let of = |n: usize| {
+            let mut v = Value::z(3);
+            for i in 0..3 {
+                v.set(i, ALL[n >> (2 * i) & 3]);
+            }
+            v
+        };
+        for a in 0..64usize {
+            for b in 0..64usize {
+                for c in 0..64usize {
+                    let (x, y, z) = (of(a), of(b), of(c));
+                    let mut fold = x.clone();
+                    fold.resolve_assign(&y);
+                    fold.resolve_assign(&z);
+                    let mut acc = Resolver::new(3);
+                    for v in [&z, &x, &y] {
+                        acc.add(v);
+                    }
+                    let (got, contention) = acc.finish();
+                    assert_eq!(got, fold, "{x} {y} {z}");
+                    let clash = (0..3).any(|i| {
+                        let states = [x.get(i), y.get(i), z.get(i)];
+                        states.contains(&Zero) && states.contains(&One)
+                    });
+                    assert_eq!(contention, clash, "{x} {y} {z}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn resolver_places_drivers_wider_than_a_word() {
+        // Two drivers of a 130-bit net, each covering part of it, against
+        // the same thing done by placing them and resolving in pairs.
+        let a = Value::parse("0bx01z01x1", 8).unwrap();
+        let b = Value::parse("0b1x0z1z01", 8).unwrap();
+        for (lo_a, lo_b) in [(0, 8), (0, 4), (60, 68), (61, 64), (122, 0), (64, 65)] {
+            let mut acc = Resolver::new(130);
+            acc.add_at(&a, lo_a);
+            acc.add_at(&b, lo_b);
+            let mut fold = a.placed(lo_a, 130);
+            let clash = fold.resolve_assign(&b.placed(lo_b, 130));
+            let (got, contention) = acc.finish();
+            assert_eq!(got, fold, "at {lo_a} and {lo_b}");
+            assert_eq!(contention, clash, "at {lo_a} and {lo_b}");
+        }
+    }
+
+    #[test]
+    fn resolver_leaves_a_net_no_one_drives_floating() {
+        for width in [1, 7, 64, 65, 200] {
+            assert_eq!(Resolver::new(width).finish(), (Value::z(width), false));
+        }
+    }
+
     #[test]
     fn resolve_bit_by_bit() {
         let one = |a: Logic, c: Logic| match (a, c) {

@@ -3,7 +3,7 @@
 
 use std::borrow::Cow;
 
-use dls_core::{Component, EvalContext, Join, Logic, PinSpec, Value};
+use dls_core::{Component, EvalContext, Join, Logic, PinSpec, Resolver, Value};
 
 /// A single- or multi-pole double-throw switch (SPDT, DPDT, ...).
 ///
@@ -126,18 +126,16 @@ impl Component for BusTap {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let (bus_strong, bus_weak) = ctx.others(0);
-        let mut strong = Value::z(self.width);
-        let mut weak = Value::z(self.width);
+        let mut strong = Resolver::new(self.width);
+        let mut weak = Resolver::new(self.width);
         let mut lo = 0;
         for (i, &w) in self.fields.iter().enumerate() {
             let pin = 1 + i;
-            let (s, wk) = ctx.others(pin);
-            strong.splice(lo, &s);
-            weak.splice(lo, &wk);
+            ctx.others_into(pin, lo, &mut strong, &mut weak);
             ctx.drive_pass(pin, bus_strong.slice(lo, w), bus_weak.slice(lo, w), 0);
             lo += w;
         }
-        ctx.drive_pass(0, strong, weak, 0);
+        ctx.drive_pass(0, strong.finish().0, weak.finish().0, 0);
     }
 
     fn joins(&self) -> Option<Vec<Join>> {

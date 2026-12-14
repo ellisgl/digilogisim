@@ -30,7 +30,7 @@ use crate::component::{Component, Delay, DelayMode, Device, PinDir, Strength, Wi
 use crate::groups::NetGroups;
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
-use crate::value::Value;
+use crate::value::{Resolver, Value};
 
 /// Limits for oscillation detection.
 #[derive(Clone, Debug)]
@@ -346,29 +346,30 @@ impl EvalContext<'_> {
     /// drivers' (`Z` where none drive). For a pin that is not a pass pin,
     /// all of the net's drivers but this pin's.
     pub fn others(&self, pin: usize) -> (Value, Value) {
+        let width = self.nets[self.pin_nets[pin] as usize].value.width();
+        let (mut strong, mut weak) = (Resolver::new(width), Resolver::new(width));
+        self.others_into(pin, 0, &mut strong, &mut weak);
+        (strong.finish().0, weak.finish().0)
+    }
+
+    /// Adds what everything but pass pin `pin` drives onto its net to
+    /// `strong` and `weak`, at bit `lo` of each. A part with a pin on
+    /// several nets can gather them all into one pair of resolvers this
+    /// way, instead of a value per net to splice together afterwards.
+    pub fn others_into(&self, pin: usize, lo: u32, strong: &mut Resolver, weak: &mut Resolver) {
         let net = &self.nets[self.pin_nets[pin] as usize];
         debug_assert_ne!(net.wired_by, JOINED, "a joined net has no part working out its other drivers");
         let own = self.pin_drivers[pin];
-        let width = net.value.width();
-        let mut strong: Option<Value> = None;
-        let mut weak: Option<Value> = None;
         for &d in &self.net_drivers[net.drivers.0 as usize..net.drivers.1 as usize] {
             if d == own || (d == own.wrapping_add(1) && self.is_pass_twin(own)) {
                 continue;
             }
             let d = &self.sched.drivers[d as usize];
-            let acc = match d.strength {
-                Strength::Strong => &mut strong,
-                Strength::Weak => &mut weak,
-            };
-            match acc {
-                None => *acc = Some(d.value.clone()),
-                Some(v) => {
-                    v.resolve_assign(&d.value);
-                }
+            match d.strength {
+                Strength::Strong => strong.add_at(&d.value, lo + d.lo),
+                Strength::Weak => weak.add_at(&d.value, lo + d.lo),
             }
         }
-        (strong.unwrap_or_else(|| Value::z(width)), weak.unwrap_or_else(|| Value::z(width)))
     }
 
     /// True if driver `d` is the strong driver of a pass pin, so `d + 1`
@@ -1487,43 +1488,23 @@ impl Simulator {
         {
             return (all[*d as usize].value.clone(), false);
         }
-        // What a driver drives on the net: its value, at its place if the
-        // net stands for several joined ones.
-        fn on_net(d: &Driver, width: u32) -> std::borrow::Cow<'_, Value> {
-            if d.value.width() == width {
-                std::borrow::Cow::Borrowed(&d.value)
-            } else {
-                std::borrow::Cow::Owned(d.value.placed(d.lo, width))
-            }
-        }
-        let mut contention = false;
-        let mut strong: Option<Value> = None;
+        let mut strong = Resolver::new(width);
         for &d in drivers {
             let d = &all[d as usize];
             if d.strength == Strength::Strong {
-                match &mut strong {
-                    None => strong = Some(on_net(d, width).into_owned()),
-                    Some(acc) => contention |= acc.resolve_assign(&on_net(d, width)),
-                }
+                strong.add_at(&d.value, d.lo);
             }
         }
-        let mut value = strong.unwrap_or_else(|| Value::z(width));
+        let (mut value, contention) = strong.finish();
         if net.has_weak && value.has_z() {
-            let mut weak: Option<Value> = None;
+            let mut weak = Resolver::new(width);
             for &d in drivers {
                 let d = &all[d as usize];
                 if d.strength == Strength::Weak {
-                    match &mut weak {
-                        None => weak = Some(on_net(d, width).into_owned()),
-                        Some(acc) => {
-                            acc.resolve_assign(&on_net(d, width));
-                        }
-                    }
+                    weak.add_at(&d.value, d.lo);
                 }
             }
-            if let Some(w) = weak {
-                value.fill_z_from(&w);
-            }
+            value.fill_z_from(&weak.finish().0);
         }
         (value, contention)
     }

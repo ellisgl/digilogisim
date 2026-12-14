@@ -24,5 +24,5 @@ pub use sim::{
     Diagnostic, EvalContext, NullObserver, Observer, SimConfig, SimError, SimStats, Simulator, Snapshot,
 };
 pub use time::{MS, NS, PS, SEC, Time, US, format_time, parse_frequency, parse_time};
-pub use value::{Logic, ParseValueError, Value};
+pub use value::{Logic, ParseValueError, Resolver, Value};
 pub use vcd::VcdWriter;
