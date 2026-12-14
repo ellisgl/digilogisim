@@ -872,8 +872,12 @@ mod tests {
             };
             let (mut four, mut two) = (Via6522::new(push_pull), Via6522::new(push_pull));
             let (mut reads, mut interrupts) = (0, 0);
-            let compared =
-                crate::bench::check_two_state(&mut four, &mut two, 40_000, |step, values, floating, out| {
+            let compared = crate::bench::check_two_state(
+                &mut four,
+                &mut two,
+                40_000,
+                0,
+                |step, values, floating, out| {
                     values[PHI2] = (step & 1) as u64;
                     reads += (out[D].1 != 0) as u32;
                     interrupts += (out[IRQ] == (0, 1)) as u32;
@@ -905,7 +909,8 @@ mod tests {
                             floating[pin] = 1;
                         }
                     }
-                });
+                },
+            );
             assert!(compared > 200_000, "{compared} known bits compared");
             assert!(reads > 2000 && interrupts > 100, "{reads} reads, {interrupts} interrupts");
         }

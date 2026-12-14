@@ -8,7 +8,7 @@
 //! busy flag is set and further writes are lost, as on the chip.
 //! Characters 0x20 to 0x7F come from the A00 character ROM.
 
-use dls_core::{Component, EvalContext, Logic, MS, PinSpec, Time, US, Value};
+use dls_core::{BitIo, Codegen, Component, EvalContext, Logic, MS, PinSpec, Time, US, Value};
 
 use super::font5x8::FONT5X8;
 use super::i2c::{I2cDevice, I2cSlave};
@@ -489,6 +489,14 @@ impl CharLcd {
     }
 
     /// Dot and background colors.
+    /// The pin the module drives: its data bus, or `sda`.
+    fn data_pin(&self) -> usize {
+        match self.bus {
+            Bus::Parallel => D,
+            Bus::I2c(_) => SDA,
+        }
+    }
+
     pub fn colors(&self) -> (u32, u32) {
         (self.ink, self.paper)
     }
@@ -558,12 +566,159 @@ impl Component for CharLcd {
         }
     }
 
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        io.drive_enabled(self.data_pin(), 0, 0);
+    }
+
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        let now = io.now();
+        match &mut self.bus {
+            Bus::Parallel => {
+                let bit = |pin| io.input(pin) & 1 != 0;
+                let (rs, rw, e) = (bit(RS), bit(RW), bit(E));
+                // Unconnected or unknown data bits read as low.
+                let byte = io.input(D) as u8;
+                let (value, enabled) = match self.lcd.bus(rs, rw, e, byte, now) {
+                    Some(b) if self.lcd.eight_bit => (b as u64, 0xff),
+                    // On a 4-bit bus only d4 to d7 are driven.
+                    Some(b) => ((b & 0xf0) as u64, 0xf0),
+                    None => (0, 0),
+                };
+                io.drive_enabled(D, value, enabled);
+            }
+            Bus::I2c(b) => {
+                // A line nothing pulls low counts high, as the bus's
+                // pull-ups make it.
+                let level = |pin| {
+                    if (io.input(pin) | io.floating(pin)) & 1 != 0 { Logic::One } else { Logic::Zero }
+                };
+                let (scl, sda) = (level(SCL), level(SDA));
+                let Backpack { slave, port, lcd_out } = &mut **b;
+                let mut expander = Expander { lcd: &mut self.lcd, port, lcd_out, now };
+                let pull = slave.step(scl, sda, &mut expander);
+                io.drive_enabled(SDA, 0, pull as u64);
+            }
+        }
+    }
+
+    /// A compiled circuit calls `eval_bits` as the type's own.
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::CharLcd"))
+    }
+
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod two_state {
+    use super::*;
+
+    fn lcd(address: Option<u8>) -> CharLcd {
+        CharLcd::new(16, 2, address, (0, 0xffffff)).unwrap()
+    }
+
+    /// The two-state code of the parallel module drives what the
+    /// simulation code does, over random bus cycles: writes of any
+    /// register, reads, and the function set that switches to a 4-bit bus.
+    #[test]
+    fn the_parallel_two_state_code_matches_the_simulation() {
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut four, mut two) = (lcd(None), lcd(None));
+        let (mut reads, mut cycles) = (0, 0);
+        // A microsecond a step: an instruction keeps the controller busy
+        // for 37 us, clearing it for 1.52 ms.
+        let compared = crate::bench::check_two_state(&mut four, &mut two, 40_000, US, |step, v, f, out| {
+            reads += (out[D].1 != 0) as u32;
+            match step % 4 {
+                // Address and data, then E high and low: the controller
+                // latches them as E falls.
+                0 => {
+                    cycles += 1;
+                    v[RS] = random() & 1;
+                    v[RW] = random() & 1;
+                    v[E] = 0;
+                    (v[D], f[D]) = if v[RW] == 1 { (0, 0xff) } else { (random() & 0xff, 0) };
+                }
+                1 | 2 => v[E] = 1,
+                _ => v[E] = 0,
+            }
+        });
+        assert!(compared > 300_000, "{compared} known bits compared");
+        assert!(reads > 2000 && cycles > 9000, "{reads} reads in {cycles} cycles");
+        assert_eq!(four.text(), two.text(), "the same characters on the screen");
+        assert!(four.text().concat().trim() != "", "something was written");
+    }
+
+    /// The same of the I2C module, over transfers a controller makes to
+    /// its port expander, which works the LCD's pins.
+    #[test]
+    fn the_i2c_two_state_code_matches_the_simulation() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let (mut four, mut two) = (lcd(Some(0x27)), lcd(Some(0x27)));
+        // What a controller does to the lines, as (scl, sda): four steps
+        // a bit, the clock high for the middle two. The controller is
+        // open-drain, as I2C asks: it pulls a 0 low and lets a 1 go.
+        let mut events: std::collections::VecDeque<(u64, u64)> = Default::default();
+        let (mut acks, mut transfers) = (0, 0);
+        let compared = crate::bench::check_two_state(&mut four, &mut two, 60_000, US, |_, v, f, out| {
+            if events.is_empty() {
+                transfers += 1;
+                // Start: sda falls while scl is high.
+                events.extend([(1, 1), (1, 0), (0, 0), (0, 0)]);
+                // The expander's address, written to, then a byte or
+                // three: the low nibble works rs, rw, e and the
+                // backlight, the high one is the data.
+                let address = 0x27 << 1;
+                for i in 0..=random() % 3 {
+                    let byte = if i == 0 { address } else { random() & 0xff };
+                    for bit in (0..8).rev() {
+                        let b = byte >> bit & 1;
+                        events.extend([(0, b), (1, b), (1, b), (0, b)]);
+                    }
+                    // The acknowledge: the controller lets the line go.
+                    events.extend([(0, 1), (1, 1), (1, 1), (0, 1)]);
+                }
+                // Stop: sda rises while scl is high.
+                events.extend([(0, 0), (1, 0), (1, 1), (1, 1)]);
+            }
+            let (scl, sda) = events.pop_front().unwrap();
+            let pulled = out[SDA] == (0, 1);
+            acks += pulled as u32;
+            v[SCL] = scl;
+            // A wired AND: the device pulling low wins, and a line
+            // nothing drives is pulled up.
+            (v[SDA], f[SDA]) = match (sda, pulled) {
+                (_, true) | (0, false) => (0, 0),
+                // Let go: on a real bus the pull-ups take it high.
+                (_, false) => (0, 1),
+            };
+        });
+        assert!(compared > 55_000, "{compared} known bits compared");
+        assert!(acks > 2000 && transfers > 100, "{acks} acknowledged steps in {transfers} transfers");
+        assert_eq!(four.text(), two.text(), "the same characters on the screen");
+        assert!(four.controller().lost() > 0 || four.dots(0).iter().any(|&d| d), "the LCD was worked");
     }
 }
 

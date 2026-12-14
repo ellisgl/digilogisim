@@ -88,16 +88,17 @@ impl Bench {
 }
 
 /// Runs `four` by its simulation code and `two`, a part made the same
-/// way, by its two-state code, on the same inputs for `steps` steps.
-/// Before each step `stimulus` sets the inputs: each pin's bits and which
-/// of them nothing drives, given the step and what `two` drives so far as
-/// (bits, enabled bits). After each step, every bit `four` drives to a
-/// known level or lets go of must be driven the same by `two`. Returns
-/// the number of such bits compared.
+/// way, by its two-state code, on the same inputs for `steps` steps,
+/// `step_time` apart. Before each step `stimulus` sets the inputs: each
+/// pin's bits and which of them nothing drives, given the step and what
+/// `two` drives so far as (bits, enabled bits). After each step, every
+/// bit `four` drives to a known level or lets go of must be driven the
+/// same by `two`. Returns the number of such bits compared.
 pub fn check_two_state(
     four: &mut dyn Component,
     two: &mut dyn Component,
     steps: usize,
+    step_time: dls_core::Time,
     mut stimulus: impl FnMut(usize, &mut [u64], &mut [u64], &[(u64, u64)]),
 ) -> usize {
     use dls_core::sim::host::PartHost;
@@ -118,10 +119,11 @@ pub fn check_two_state(
             values[i] &= all & !floating[i];
             host.set_input(i, Value::from_planes_u64(p.width, values[i], floating[i]));
         }
-        for (pin, v) in host.evaluate(four, 0, step == 0) {
+        let now = step as dls_core::Time * step_time;
+        for (pin, v) in host.evaluate(four, now, step == 0) {
             driven[*pin as usize] = Some(v.clone());
         }
-        let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+        let mut io = BitIo::new(now, false, &values, &floating, &mut out);
         if step == 0 {
             two.init_bits(&mut io);
         } else {
