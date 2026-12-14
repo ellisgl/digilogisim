@@ -3,12 +3,16 @@
 A recreation of the [EPROMINT CPU](https://github.com/majsterkowanieinietylko/EPROMINT)
 by MINT: a custom 8-bit CISC processor built from 7400-series logic, whose
 ALU, address arithmetic and instruction sequencing are not gates but
-**EPROM lookup tables**. Four boards, about 90 chips, a 16-bit address bus
-and 256 instructions, with multiply, divide, roots, logarithms and
-trigonometry done by table lookup.
+**EPROM lookup tables**. Four boards, a 16-bit address bus and 256
+instructions, with multiply, divide, roots, logarithms and trigonometry
+done by table lookup.
 
-The machine is theirs; this is their design wired up in Digilogisim, with
-one change: the display (see below).
+The machine is theirs. `computer.ron` is their four schematics read chip
+for chip: 57 chips and the eight lookup tables, wired as the boards wire
+them and joined as their connectors join them. `build.py` is what reads
+the schematics; see [Building it](#building-it).
+
+Press `reset`, and the machine starts the demo program out of its EPROM.
 
 ## The EPROM images
 
@@ -43,6 +47,40 @@ byte for byte identical to the five that did survive (`EPROM_D.bin`, both
 ALU images and both address images), which is the check that the compiler
 here behaves as theirs does.
 
+## The memory and the I/O
+
+The memory board carries a 27C040 EPROM below `0x8000` and a 32K SRAM
+above it, with the I/O devices in the first 128 bytes of the top half.
+Two things there are not as they are on the board:
+
+* The EPROM holds half a megabyte, but the board puts its A15 and A16 at
+  ground and its A17 and A18 at the supply, so the machine can only ever
+  read one 32K bank of it. That bank is `roms/demo.bin`, their demo
+  program, and the part here is that bank.
+* The SRAM starts as zeros. A real chip comes up holding whatever it
+  happens to hold, arbitrary but settled; a cell that started unknown here
+  would instead spread *unknown* through the machine the first time the
+  program read one.
+
+The 8255 parallel interface at `0x8000` and the 8259 interrupt controller
+at `0x8010` are not here: Digilogisim has neither chip. Reading them gives
+the pulled-up bus, and nothing asks for an interrupt.
+
+## Building it
+
+The schematics are not kept here. With a checkout of their repository:
+
+```sh
+python3 examples/eprommint/build.py --source <EPROMINT> --out examples/eprommint/computer.ron
+```
+
+KiCad keeps connections in geometry, not in a netlist, so `build.py` reads
+the symbol libraries cached beside each board for where each pin sits, then
+the wires, junctions and labels, and works out what touches what. A name
+counts as a signal between boards only where two boards have it on a
+connector: the ALU board's A0 to A7 are its accumulator, not the address
+bus.
+
 ## The display
 
 EPROMINT drives a 256 x 64 graphic VFD as parallel bytes at `0x8020`
@@ -54,6 +92,10 @@ The OLED is a serial part, so where the real machine writes a byte
 straight at the display, this one writes to a latch on the same select
 line whose bits are the display's SPI pins, and the program shifts the
 byte out. The CPU and every other board are unchanged.
+
+Their demo program does not draw on it: it writes the VFD's own commands,
+which mean nothing to an SSD1306, and it reaches the display through the
+8255 that is not here. The machine runs the demo; the screen stays dark.
 
 ## Credit and licence
 
