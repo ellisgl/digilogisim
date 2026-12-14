@@ -108,11 +108,15 @@ impl Component for Register {
         io.drive(2, q);
     }
 
+    fn rising_clocks(&self) -> u64 {
+        1 << 1
+    }
+
     #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let clk = Logic::from(io.input(1) & 1 == 1);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        // The engine tells it of a rising `clk` and notes a falling one
+        // itself (`rising_clocks`).
+        let edge = io.rose(1);
         let q = if io.input(4) & 1 == 1 {
             0
         } else if edge && (io.input(3) | io.floating(3)) & 1 == 1 {
@@ -254,11 +258,13 @@ impl Component for Counter {
         io.drive(3, (en && q == ones(self.width)) as u64);
     }
 
+    fn rising_clocks(&self) -> u64 {
+        1 << 1
+    }
+
     #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let clk = Logic::from(io.input(1) & 1 == 1);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        let edge = io.rose(1);
         let all = ones(self.width);
         let en = (io.input(5) | io.floating(5)) & 1 == 1;
         let mut q = known_bits(&self.state);

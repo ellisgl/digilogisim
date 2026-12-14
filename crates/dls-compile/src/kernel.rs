@@ -149,6 +149,8 @@ enum Body {
         out: Vec<(u64, u64)>,
         wakeup: bool,
         codegen: Option<String>,
+        /// Its [`Component::rising_clocks`], by pin.
+        clocks: u64,
     },
     /// The part's own simulation code, and each pin as its host last had
     /// it: (value, floating bits).
@@ -205,6 +207,11 @@ pub struct Core<'a> {
     /// Sequential parts to compute, once each.
     pub queued: &'a mut Vec<u32>,
     pub in_queue: &'a mut [bool],
+    /// Each part's clock pins as they were when it was last computed: a
+    /// DIP chip's by pin number, another part's by pin + 1. A clock that
+    /// falls is noted here without computing the part (see
+    /// [`Component::rising_clocks`]).
+    pub seen: &'a mut [u64],
     /// Drives made in a step, applied at its end: (driver, value,
     /// enabled bits).
     pub pending: &'a mut Vec<(u32, u64, u64)>,
@@ -311,7 +318,7 @@ pub fn run_bits<T: Component + 'static>(
     let Some(part) = part.as_any_mut().and_then(|a| a.downcast_mut::<T>()) else {
         panic!("{name}: as_any_mut does not give the {} itself", std::any::type_name::<T>())
     };
-    let mut io = BitIo::new(call.now, call.wakeup, values, floating, out);
+    let mut io = BitIo::new(call.now, call.wakeup, values, floating, out).with_rose(call.rose);
     if call.init {
         part.init_bits(&mut io);
     } else {
@@ -329,6 +336,9 @@ pub struct Call {
     pub wakeup: bool,
     pub init: bool,
     pub hold: bool,
+    /// Its [`Component::rising_clocks`] that have risen since it was last
+    /// computed, by pin.
+    pub rose: u64,
 }
 
 /// No generated code: the kernel keeps its state in vectors and computes
@@ -341,6 +351,7 @@ pub struct Interpreted {
     dirty: Vec<u64>,
     queued: Vec<u32>,
     in_queue: Vec<bool>,
+    seen: Vec<u64>,
     pending: Vec<(u32, u64, u64)>,
     memories: Vec<Vec<u64>>,
 }
@@ -355,6 +366,7 @@ impl Interpreted {
             dirty: vec![0; sizes.words],
             queued: Vec::new(),
             in_queue: vec![false; sizes.parts],
+            seen: vec![0; sizes.parts],
             pending: Vec::new(),
             memories: Vec::new(),
         }
@@ -375,6 +387,7 @@ impl Code for Interpreted {
             dirty: &mut self.dirty,
             queued: &mut self.queued,
             in_queue: &mut self.in_queue,
+            seen: &mut self.seen,
             pending: &mut self.pending,
             memories: &mut self.memories,
         }
@@ -442,9 +455,9 @@ pub struct Kernel<C: Code = Interpreted> {
     dip_ranges: Vec<(u32, u32)>,
     dip_pins: Vec<u64>,
     /// Each DIP part's input pins as they are, kept up to date as nets
-    /// change, and as they were when it was last computed.
+    /// change. How they were when it was last computed is `Core::seen`,
+    /// which generated code keeps too.
     dip_now: Vec<u64>,
-    dip_seen: Vec<u64>,
     /// Each driver's net; true for a weak one; and the bits of the net's
     /// word it drives. A driver's value and enabled bits are those of the
     /// word, not of the pin: a pin above the word's first bit drives
@@ -742,6 +755,15 @@ impl<C: Code> Kernel<C> {
             // The output pin before this one, if its driver can take more
             // bits: (net, weak, driver).
             let mut group: Option<(u32, bool, u32)> = None;
+            // Any other part's clocks that act on their rising edge only
+            // (a DIP chip's are below): the kernel notes a fall without
+            // computing the part, which reads its edges with
+            // `BitIo::rose`.
+            let rising = if p.component.is_sequential() && p.component.has_bits() {
+                p.component.rising_clocks()
+            } else {
+                0
+            };
             // A DIP chip's clocks that act on their rising edge only.
             let clocks: Option<(u64, Vec<u8>)> = p
                 .component
@@ -813,6 +835,17 @@ impl<C: Code> Kernel<C> {
                 } else if spec.is_input() && !spec.sampled {
                     let clock = match &clocks {
                         Some((mask, numbers)) if mask >> numbers[pin] & 1 == 1 => numbers[pin] as u32,
+                        // Its place in `Core::seen` is its pin and one, so
+                        // that nought can mean "not a clock".
+                        _ if rising >> pin & 1 == 1 => {
+                            if spec.width != 1 {
+                                return Err(err(format!(
+                                    "{}: clock pin {} is not one bit wide",
+                                    p.name, spec.name
+                                )));
+                            }
+                            pin as u32 + 1
+                        }
                         _ => 0,
                     };
                     wakes.push((net, (parts.len() as u32 | clock << CLOCK_SHIFT, bits)));
@@ -873,6 +906,7 @@ impl<C: Code> Kernel<C> {
                 }
                 None if p.component.has_bits() => Body::Bits {
                     codegen: p.component.codegen().map(|c| c.path.into_owned()),
+                    clocks: rising,
                     component: p.component,
                     values: vec![0; pins.len()],
                     floating: vec![0; pins.len()],
@@ -1049,7 +1083,6 @@ impl<C: Code> Kernel<C> {
             dip_ranges,
             dip_pins,
             dip_now: vec![0; parts.len()],
-            dip_seen: vec![0; parts.len()],
             driver_net,
             driver_weak,
             driver_mask,
@@ -1160,7 +1193,7 @@ impl<C: Code> Kernel<C> {
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
             if clock != 0 && v & bits == 0 {
                 // A clock falling: the chip only notes it.
-                self.dip_seen[(code & INDEX) as usize] &= !(1 << clock);
+                self.code.core().seen[(code & INDEX) as usize] &= !(1 << clock);
                 continue;
             }
             self.wake_code(code);
@@ -1203,7 +1236,7 @@ impl<C: Code> Kernel<C> {
         if C::GENERATED
             && let Body::Bits { component, out, wakeup, codegen: Some(_), .. } = &mut self.parts[pi].body
         {
-            let call = Call { now: self.now, wakeup: std::mem::take(wakeup), init, hold };
+            let call = Call { now: self.now, wakeup: std::mem::take(wakeup), init, hold, rose: 0 };
             if let Some(t) = self.code.compute_bits(p, component.as_mut(), out, call) {
                 self.timers.push(Reverse((t.max(self.now), p)));
             }
@@ -1354,8 +1387,8 @@ impl<C: Code> Kernel<C> {
             }
             Body::Dip { code, pins, outputs, open_collector, out, enabled, .. } => {
                 let now = self.dip_now[pi];
-                pins.before = if init { now } else { self.dip_seen[pi] };
-                self.dip_seen[pi] = now;
+                pins.before = if init { now } else { core.seen[pi] };
+                core.seen[pi] = now;
                 pins.now = now;
                 (*code)(pins);
                 // Open-collector outputs let go when high.
@@ -1406,12 +1439,29 @@ impl<C: Code> Kernel<C> {
                     if (input(4) | float(4)) & 1 == 1 { (words[addr], mask(part.widths[5])) } else { (0, 0) };
                 put(5, v, en);
             }
-            Body::Bits { component, values: pv, floating: pf, out: po, wakeup, .. } => {
+            Body::Bits { component, values: pv, floating: pf, out: po, wakeup, clocks, .. } => {
                 for (pin, &w) in part.widths.iter().enumerate() {
                     pv[pin] = input(pin) & mask(w);
                     pf[pin] = float(pin) & mask(w);
                 }
-                let mut io = BitIo::new(self.now, std::mem::take(wakeup), pv, pf, po);
+                // Which of its clocks have risen since it was last
+                // computed: their levels are kept as the pin and one, so
+                // that a fall can be noted without computing the part.
+                let rose = if *clocks == 0 {
+                    0
+                } else {
+                    let mut now = 0;
+                    let mut left = *clocks;
+                    while left != 0 {
+                        let pin = left.trailing_zeros() as usize;
+                        left &= left - 1;
+                        now |= (pv[pin] & 1) << (pin + 1);
+                    }
+                    let rose = now & !core.seen[pi] & (*clocks << 1);
+                    core.seen[pi] = now;
+                    rose >> 1
+                };
+                let mut io = BitIo::new(self.now, std::mem::take(wakeup), pv, pf, po).with_rose(rose);
                 if init {
                     component.init_bits(&mut io);
                 } else {

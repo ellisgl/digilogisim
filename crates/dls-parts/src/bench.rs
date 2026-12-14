@@ -108,6 +108,10 @@ pub fn check_two_state(
     let mut host = PartHost::new(&pins);
     let n = pins.len();
     let (mut values, mut floating) = (vec![0u64; n], vec![0u64; n]);
+    // The engine's part: it tells the part which of its rising clocks
+    // have risen, and notes a fall itself.
+    let clocks = two.rising_clocks();
+    let mut seen = 0u64;
     let mut out = vec![(0u64, 0u64); n];
     let mut driven: Vec<Option<Value>> = vec![None; n];
     let mut compared = 0;
@@ -123,7 +127,12 @@ pub fn check_two_state(
         for (pin, v) in host.evaluate(four, now, step == 0) {
             driven[*pin as usize] = Some(v.clone());
         }
-        let mut io = BitIo::new(now, false, &values, &floating, &mut out);
+        let level: u64 = (0..n as u32)
+            .filter(|pin| clocks >> pin & 1 == 1)
+            .fold(0, |m, pin| m | (values[pin as usize] & 1) << pin);
+        let rose = level & !seen;
+        seen = level;
+        let mut io = BitIo::new(now, false, &values, &floating, &mut out).with_rose(rose);
         if step == 0 {
             two.init_bits(&mut io);
         } else {

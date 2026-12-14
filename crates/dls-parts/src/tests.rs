@@ -766,6 +766,10 @@ fn two_state_code_matches_the_simulation() {
         let mut out = vec![(0u64, 0u64); n];
         let mut driven: Vec<Option<Value>> = vec![None; n];
         let mut compared = 0;
+        // The engine's part: the part is told which of its rising clocks
+        // have risen (see `Component::rising_clocks`).
+        let clocks = two.rising_clocks();
+        let mut seen = 0u64;
         for step in 0..2000 {
             for (i, p) in pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
                 if float && optional.contains(&p.name.as_ref()) {
@@ -782,7 +786,12 @@ fn two_state_code_matches_the_simulation() {
             for (pin, v) in host.evaluate(four.as_mut(), 0, step == 0) {
                 driven[*pin as usize] = Some(v.clone());
             }
-            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            let level: u64 = (0..n as u32)
+                .filter(|pin| clocks >> pin & 1 == 1)
+                .fold(0, |m, pin| m | (values[pin as usize] & 1) << pin);
+            let rose = level & !seen;
+            seen = level;
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out).with_rose(rose);
             if step == 0 {
                 two.init_bits(&mut io);
             } else {

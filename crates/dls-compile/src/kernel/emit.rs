@@ -276,6 +276,7 @@ pub struct Code {{
     dirty: [u64; WORDS],
     queued: Vec<u32>,
     in_queue: Box<[bool; PARTS]>,
+    seen: Box<[u64; PARTS]>,
     pending: Vec<(u32, u64, u64)>,
     memories: Vec<Vec<u64>>,
 {fields}}}
@@ -290,6 +291,7 @@ impl Default for Code {{
             dirty: [0; WORDS],
             queued: Vec::new(),
             in_queue: zeroed(),
+            seen: zeroed(),
             pending: Vec::new(),
             memories: Vec::new(),
 {inits}        }}
@@ -309,6 +311,7 @@ impl dls_compile::kernel::Code for Code {{
             dirty: &mut self.dirty[..],
             queued: &mut self.queued,
             in_queue: &mut self.in_queue[..],
+            seen: &mut self.seen[..],
             pending: &mut self.pending,
             memories: &mut self.memories,
         }}
@@ -627,9 +630,29 @@ impl Code {{
         )?;
         writeln!(o, "        let values: [u64; {pins}] = [{}];", values.join(", "))?;
         writeln!(o, "        let floating: [u64; {pins}] = [{}];", floating.join(", "))?;
+        // Its clocks that have risen since it was last computed: their
+        // levels are kept in `seen` as the pin and one, so that a fall
+        // can be noted there without computing the part.
+        let clocks = match &p.body {
+            Body::Bits { clocks, .. } => *clocks,
+            _ => 0,
+        };
+        let call = if clocks == 0 {
+            "call".to_string()
+        } else {
+            let now = (0..64)
+                .filter(|pin| clocks >> pin & 1 == 1)
+                .map(|pin| format!("((values[{pin}] & 1) << {})", pin + 1))
+                .collect::<Vec<_>>()
+                .join(" | ");
+            writeln!(o, "        let now = {now};")?;
+            writeln!(o, "        let rose = (now & !self.seen[{i}]) >> 1;")?;
+            writeln!(o, "        self.seen[{i}] = now;")?;
+            "Call { rose, ..call }".to_string()
+        };
         writeln!(
             o,
-            "        let wake = run_bits::<{path}>(part, &values, &floating, out, call, {:?});",
+            "        let wake = run_bits::<{path}>(part, &values, &floating, out, {call}, {:?});",
             p.name
         )?;
         // As the kernel: a changed drive is made at once, or at the end of
@@ -852,9 +875,14 @@ impl Code {{
             let p = code & INDEX;
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
             let wake = if clock != 0 {
-                format!(
-                    "if v & {read:#x} == 0 {{ self.p{p}.seen &= !(1 << {clock}); }} else {{ self.wake_sequential({p}); }}"
-                )
+                // A clock that falls is noted without computing the part:
+                // a DIP chip's level is kept with its pins, another
+                // part's in `seen`.
+                let note = match self.parts[p as usize].body {
+                    Body::Dip { .. } => format!("self.p{p}.seen &= !(1 << {clock});"),
+                    _ => format!("self.seen[{p}] &= !(1 << {clock});"),
+                };
+                format!("if v & {read:#x} == 0 {{ {note} }} else {{ self.wake_sequential({p}); }}")
             } else {
                 format!("self.wake_sequential({p});")
             };

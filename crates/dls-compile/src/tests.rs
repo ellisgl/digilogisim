@@ -744,6 +744,7 @@ fn kernel_code_for_another_circuit_is_refused() {
     #[derive(Default)]
     struct Stale {
         none: Vec<u64>,
+        seen: Vec<u64>,
         no_parts: Vec<bool>,
         queued: Vec<u32>,
         pending: Vec<(u32, u64, u64)>,
@@ -764,6 +765,7 @@ fn kernel_code_for_another_circuit_is_refused() {
                 dirty: e,
                 queued: &mut self.queued,
                 in_queue: &mut self.no_parts,
+                seen: &mut self.seen,
                 pending: &mut self.pending,
                 memories: &mut self.memories,
             }

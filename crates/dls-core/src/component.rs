@@ -211,6 +211,18 @@ pub trait Component: Send {
     /// `evaluate`; a part is run one way or the other, not both.
     fn eval_bits(&mut self, _io: &mut BitIo<'_>) {}
 
+    /// Input pins (a bit for each, in [`Component::pins`] order) whose
+    /// falling edge changes nothing: an engine that remembers their level
+    /// may leave the part alone when one of them falls, and compute it
+    /// only when it rises. The pins must be one bit wide and not
+    /// [`PinSpec::sampled`], and the part must be
+    /// [`Component::is_sequential`]. A part that names one must read its
+    /// edges with [`BitIo::rose`] rather than by remembering the level
+    /// itself, since it is not told of the fall.
+    fn rising_clocks(&self) -> u64 {
+        0
+    }
+
     /// Two-state [`Component::init`]. Defaults to [`Component::eval_bits`].
     fn init_bits(&mut self, io: &mut BitIo<'_>) {
         self.eval_bits(io);
@@ -350,6 +362,7 @@ impl Codegen {
 pub struct BitIo<'a> {
     now: Time,
     wakeup: bool,
+    rose: u64,
     values: &'a [u64],
     floating: &'a [u64],
     out: &'a mut [(u64, u64)],
@@ -367,7 +380,22 @@ impl<'a> BitIo<'a> {
         floating: &'a [u64],
         out: &'a mut [(u64, u64)],
     ) -> BitIo<'a> {
-        BitIo { now, wakeup, values, floating, out, wake_at: None }
+        BitIo { now, wakeup, rose: 0, values, floating, out, wake_at: None }
+    }
+
+    /// The same, told which of the part's [`Component::rising_clocks`]
+    /// have risen since it was last computed (a bit for each pin).
+    pub fn with_rose(mut self, rose: u64) -> BitIo<'a> {
+        self.rose = rose;
+        self
+    }
+
+    /// True if pin `pin`, one of the part's
+    /// [`Component::rising_clocks`], has risen since the part was last
+    /// computed.
+    #[inline]
+    pub fn rose(&self, pin: usize) -> bool {
+        self.rose >> pin & 1 == 1
     }
 
     /// Current simulation time.
