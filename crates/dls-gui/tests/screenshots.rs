@@ -214,6 +214,36 @@ fn screenshots() {
             h.run();
         }
     });
+    // The 6502 computer, booted and typed on, with its text screen.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("micro6502/computer.ron"));
+    app.run_for(100 * dls_core::MS).unwrap();
+    shoot("micro6502", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        // The picture is above its hint; a click on it takes the typing.
+        let hint = h.get_by_label("Click the picture to type on the circuit's keyboard.").rect();
+        let at = hint.left_top() + eframe::egui::vec2(40.0, -40.0);
+        h.event(eframe::egui::Event::PointerMoved(at));
+        for pressed in [true, false] {
+            h.event(eframe::egui::Event::PointerButton {
+                pos: at,
+                button: eframe::egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            h.step();
+        }
+        h.run();
+        for c in "HELLO, WORLD!".chars() {
+            h.event(eframe::egui::Event::Text(c.to_string()));
+            h.run();
+            h.state_mut().run_for(5 * dls_core::MS).unwrap();
+        }
+        // The pointer out of the picture, and time for the last letters.
+        h.event(eframe::egui::Event::PointerGone);
+        h.state_mut().run_for(20 * dls_core::MS).unwrap();
+        h.run();
+    });
     // A monitor showing a test pattern.
     let mut app = EditorApp::for_tests();
     app.open_path(&example("video/test_pattern.ron"));
