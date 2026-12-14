@@ -10,9 +10,14 @@
 //!   (see [`dls_core::gates`]). [`plan`] sorts the block; [`Interpreter`]
 //!   runs it directly, and [`emit_gates`] writes it out as Rust (`dls
 //!   compile --four-state`).
+//!
+//! [`program`] writes out the whole crate of a program that runs one
+//! circuit, either way: that is what `dls compile` and the editor's File >
+//! Compile do.
 
 mod emit;
 pub mod kernel;
+pub mod program;
 mod verify;
 
 use dls_core::analysis::strongly_connected_components;
@@ -419,6 +424,7 @@ pub fn run(item: usize, op: &Op, state: &mut Gates<'_>) {
 }
 
 pub use emit::{emit_crate, emit_gates};
+pub use program::Mode;
 pub use verify::{Mismatch, Verified, verify};
 
 #[cfg(test)]

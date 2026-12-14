@@ -326,67 +326,19 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
 }
 
 fn compile(args: CompileArgs) -> Result<ExitCode, String> {
-    let circuit = args.file.canonicalize().map_err(|e| format!("{}: {e}", args.file.display()))?;
-    // The files the circuit reads, for the program to build in.
-    let (netlist, read) = dls_format::files::record(|| {
-        let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
-        file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))
-    });
-    let netlist = netlist?;
-    if let Some(p) = dls_compile::plugins_used(&netlist).into_iter().find(|p| p.loaded) {
-        return Err(format!(
-            "{}: the plugin {} was loaded from a WASM module ({}), and a compiled circuit builds its \
-             plugins in from their crates: use a dls built with {}",
-            circuit.display(),
-            p.package,
-            p.path,
-            p.package
-        ));
-    }
-    let crates = match args.crates {
-        Some(dir) => dir,
-        None => PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+    let source = match args.crates {
+        Some(dir) => dls_compile::program::check_source(&dir)
+            .map_err(|e| format!("{e}; give the source directory with --crates"))?,
+        None => dls_compile::program::source_dir(),
     };
-    let crates = crates.canonicalize().map_err(|e| format!("{}: {e}", crates.display()))?;
-    if !crates.join("crates/dls-compile").is_dir() {
-        return Err(format!(
-            "{} has no crates/dls-compile; give the source directory with --crates",
-            crates.display()
-        ));
+    let mode = if args.four_state { dls_compile::Mode::FourState } else { dls_compile::Mode::Kernel };
+    let written = dls_compile::program::write(&args.file, &args.out, &source, mode)?;
+    for warning in &written.warnings {
+        eprintln!("warning: {warning}");
     }
-    let files = if args.four_state {
-        let plan = dls_compile::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;
-        for warning in &plan.warnings {
-            eprintln!("warning: {warning}");
-        }
-        dls_compile::emit_crate(&plan, &circuit, &crates)
-    } else {
-        dls_compile::kernel::emit_program(netlist, &circuit, &read, &crates)
-            .map_err(|e| format!("{}: {e}", circuit.display()))?
-    };
-    for (path, text) in files {
-        let path = args.out.join(path);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        }
-        std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    }
-    let lock = crates.join("Cargo.lock");
-    if lock.is_file() && !args.out.join("Cargo.lock").exists() {
-        // The same dependency versions as Digilogisim itself.
-        std::fs::copy(&lock, args.out.join("Cargo.lock")).map_err(|e| format!("{}: {e}", lock.display()))?;
-    }
-    println!("{}: written to {}", circuit.display(), args.out.display());
+    println!("{}: written to {}", args.file.display(), args.out.display());
     if args.build {
-        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
-        let status = std::process::Command::new(cargo)
-            .args(["build", "--release"])
-            .current_dir(&args.out)
-            .status()
-            .map_err(|e| format!("cannot run cargo: {e}"))?;
-        if !status.success() {
-            return Err("cargo build failed".into());
-        }
+        dls_compile::program::build(&args.out)?;
         if args.four_state {
             println!("built: run it with `cargo run --release -- 1s` in {}", args.out.display());
         } else {

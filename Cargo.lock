@@ -1255,6 +1255,7 @@ name = "dls-gui"
 version = "0.6.2"
 dependencies = [
  "cpal",
+ "dls-compile",
  "dls-core",
  "dls-format",
  "dls-parts",
@@ -1266,6 +1267,7 @@ dependencies = [
  "rfd",
  "serde",
  "svg2pdf",
+ "test-parts",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

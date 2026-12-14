@@ -73,6 +73,8 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
-`dls compile` builds the program against Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the releases page, download the source too, and add `--crates` followed by the folder you put it in.
+The editor does the same: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
+
+`dls compile` builds the program against Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the releases page, download the source too, and add `--crates` followed by the folder you put it in (in the editor, under "Digilogisim source" in the Compile window; it is remembered).
 
 Run the program with a time, such as `cargo run --release -- 10s`, and it runs that much of the circuit as fast as it can, with no window, and reports how many times faster than real time that was.

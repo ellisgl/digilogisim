@@ -1098,6 +1098,37 @@ fn a_midi_keyboard_window_plays_into_the_circuit() {
 }
 
 #[test]
+fn the_circuit_compiles_to_a_rust_program() {
+    let mut h = harness();
+    place(&mut h, "Clock", 4, 4);
+    place(&mut h, "Probe", 16, 8);
+    let dir = std::env::temp_dir().join(format!("dls-editor-compile-{}", std::process::id()));
+    let circuit = dir.join("clock.ron");
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(h.state_mut().save_to(&circuit));
+
+    // File > Compile writes the program's crate.
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Compile...").click();
+    h.run();
+    let out = dir.join("program");
+    let said = h.state_mut().compile_to(&out).expect("the circuit compiles");
+    assert!(said.contains("cargo build --release"), "{said}");
+    for file in ["Cargo.toml", "Cargo.lock", "src/main.rs", "src/code.rs"] {
+        assert!(out.join(file).is_file(), "{file} written");
+    }
+    let main = std::fs::read_to_string(out.join("src/main.rs")).unwrap();
+    assert!(main.contains("clock.ron"), "{main}");
+
+    // Unsaved changes are refused: a program is compiled from the file.
+    place(&mut h, "Probe", 16, 16);
+    let e = h.state_mut().compile_to(&out).unwrap_err();
+    assert!(e.contains("Save the circuit first"), "{e}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn a_screen_has_a_window_that_takes_typing_for_the_keyboard() {
     let mut h = harness();
     h.state_mut().open_text(

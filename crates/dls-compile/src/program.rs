@@ -1,0 +1,122 @@
+//! Writing out the crate of a program that runs one circuit: what `dls
+//! compile` and the editor's File > Compile both do.
+//!
+//! [`write`] reads a circuit file and writes the program's crate to a
+//! directory. The program is built from Digilogisim's own source, so the
+//! source directory must be at hand ([`source_dir`] is the one this crate
+//! was built from).
+
+use std::path::{Path, PathBuf};
+
+use dls_format::CircuitFile;
+
+/// How a circuit is compiled.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Mode {
+    /// The two-state kernel, a gate delay at a time: as fast as it goes.
+    #[default]
+    Kernel,
+    /// Only the gates, into the four-state simulator: slower, but with
+    /// `X` and `Z` and every other part's delays, as in `dls run`.
+    FourState,
+}
+
+/// The Digilogisim source directory (the one with `crates/`) this crate
+/// was built from. A program the compiler writes is built against it, so
+/// it must still be there, or another copy given.
+pub fn source_dir() -> PathBuf {
+    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+}
+
+/// `dir` as the Digilogisim source directory, if it is one.
+pub fn check_source(dir: &Path) -> Result<PathBuf, String> {
+    let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
+    if !dir.join("crates/dls-compile").is_dir() {
+        return Err(format!("{} has no crates/dls-compile", dir.display()));
+    }
+    Ok(dir)
+}
+
+/// What came of compiling a circuit.
+pub struct Written {
+    /// The directory the crate was written to.
+    pub out: PathBuf,
+    /// The files written, by the path they were written at.
+    pub files: Vec<String>,
+    /// What the compiler had to say about the circuit.
+    pub warnings: Vec<String>,
+}
+
+/// Compiles the circuit in `file` and writes its program's crate to `out`,
+/// to be built against the Digilogisim source in `source` (see
+/// [`source_dir`]). Files already there are overwritten; others are left.
+pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Written, String> {
+    let circuit = file.canonicalize().map_err(|e| format!("{}: {e}", file.display()))?;
+    let source = check_source(source)?;
+    // The files the circuit reads, for the program to build in.
+    let (loaded, read) = dls_format::files::record(|| {
+        let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
+        file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))
+    });
+    let netlist = loaded?;
+    if let Some(p) = crate::plugins_used(&netlist).into_iter().find(|p| p.loaded) {
+        return Err(format!(
+            "{}: the plugin {} was loaded from a WASM module ({}), and a compiled circuit builds its \
+             plugins in from their crates: use a {} built with {}",
+            circuit.display(),
+            p.package,
+            p.path,
+            if cfg!(target_arch = "wasm32") { "Digilogisim" } else { "dls" },
+            p.package
+        ));
+    }
+    let mut warnings = Vec::new();
+    let files = match mode {
+        Mode::Kernel => crate::kernel::emit_program(netlist, &circuit, &read, &source)
+            .map_err(|e| format!("{}: {e}", circuit.display()))?,
+        Mode::FourState => {
+            let plan = crate::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;
+            warnings = plan.warnings.clone();
+            crate::emit_crate(&plan, &circuit, &source)
+        }
+    };
+    let mut written = Vec::new();
+    for (path, text) in &files {
+        let at = out.join(path);
+        if let Some(dir) = at.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        }
+        std::fs::write(&at, text).map_err(|e| format!("{}: {e}", at.display()))?;
+        written.push(path.clone());
+    }
+    let lock = source.join("Cargo.lock");
+    if lock.is_file() && !out.join("Cargo.lock").exists() {
+        // The same dependency versions as Digilogisim itself.
+        std::fs::copy(&lock, out.join("Cargo.lock")).map_err(|e| format!("{}: {e}", lock.display()))?;
+        written.push("Cargo.lock".to_string());
+    }
+    Ok(Written { out: out.to_path_buf(), files: written, warnings })
+}
+
+/// Builds the crate in `out` with `cargo build --release`, and gives the
+/// program it built.
+pub fn build(out: &Path) -> Result<PathBuf, String> {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let status = std::process::Command::new(cargo)
+        .args(["build", "--release"])
+        .current_dir(out)
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !status.success() {
+        return Err("cargo build failed".into());
+    }
+    let name = std::fs::read_to_string(out.join("Cargo.toml"))
+        .ok()
+        .and_then(|text| {
+            let line = text.lines().find(|l| l.starts_with("name = "))?;
+            Some(line.trim_start_matches("name = ").trim_matches('"').to_string())
+        })
+        .ok_or_else(|| format!("{}: no crate name in Cargo.toml", out.display()))?;
+    let program = out.join("target/release").join(if cfg!(windows) { name + ".exe" } else { name });
+    Ok(program)
+}

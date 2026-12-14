@@ -3,6 +3,8 @@
 mod breakpoints;
 #[cfg(target_arch = "wasm32")]
 mod browser_files;
+#[cfg(not(target_arch = "wasm32"))]
+mod compile;
 mod controls;
 mod describe;
 mod drawings;
@@ -87,6 +89,9 @@ pub struct EditorApp {
     other_view: Option<View>,
     /// File > Export picture.
     picture: picture::PictureDialog,
+    /// File > Compile.
+    #[cfg(not(target_arch = "wasm32"))]
+    compile: compile::CompileDialog,
     /// Lines and labels on the canvas, heavier than usual by this much.
     weight: f32,
     /// The modules of the plugins loaded, to load when the editor next
@@ -114,6 +119,9 @@ pub struct Settings {
     pub canvas_weight: f32,
     /// Plugins' modules to load at start.
     pub plugins: Vec<PathBuf>,
+    /// The Digilogisim source File > Compile builds against, if one was
+    /// chosen.
+    pub compile_source: Option<PathBuf>,
 }
 
 impl Default for Settings {
@@ -124,6 +132,7 @@ impl Default for Settings {
             speed: 10 * dls_core::US,
             canvas_weight: 1.0,
             plugins: Vec::new(),
+            compile_source: None,
         }
     }
 }
@@ -165,6 +174,8 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            compile: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -174,6 +185,10 @@ impl EditorApp {
         };
         let settings: Settings =
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            app.compile.source = settings.compile_source.clone();
+        }
         app.theme = settings.theme;
         app.session.speed = settings.speed;
         app.weight = settings.canvas_weight.clamp(1.0, 3.0);
@@ -219,6 +234,8 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            compile: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -543,6 +560,14 @@ impl EditorApp {
                 {
                     self.picture.open = true;
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                if ui
+                    .button("Compile...")
+                    .on_hover_text("As a Rust program that runs the circuit as fast as it can")
+                    .clicked()
+                {
+                    self.compile.open = true;
+                }
                 ui.menu_button("Plugins", |ui| self.plugins_menu(ui));
                 // A browser tab closes itself; the page has no window to close.
                 #[cfg(not(target_arch = "wasm32"))]
@@ -842,6 +867,8 @@ impl EditorApp {
         self.midi_windows(&ctx);
         self.control_windows(&ctx);
         self.picture_window(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.compile_window(&ctx);
         self.confirm_dialog(&ctx);
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
@@ -925,6 +952,10 @@ impl EditorApp {
             speed: self.session.speed,
             canvas_weight: self.weight,
             plugins: self.plugins.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            compile_source: self.compile.source.clone(),
+            #[cfg(target_arch = "wasm32")]
+            compile_source: None,
         }
     }
 }

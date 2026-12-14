@@ -1,0 +1,172 @@
+//! File > Compile: the circuit as a Rust program that runs it as fast as
+//! it can, which `dls compile` writes from the command line.
+//!
+//! The crate is written here and now; building it with cargo takes
+//! minutes, so that runs on a thread of its own and the window says how it
+//! went. A compiled program is built from Digilogisim's own source, so the
+//! source directory must be at hand: it is remembered between sessions.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, channel};
+
+use dls_compile::Mode;
+use eframe::egui;
+
+use super::EditorApp;
+
+/// The compile window's settings, and the build running if there is one.
+#[derive(Default)]
+pub(super) struct CompileDialog {
+    pub open: bool,
+    /// Where to write the crate.
+    pub out: Option<PathBuf>,
+    /// The Digilogisim source to build it against; the one the editor was
+    /// built from until another is chosen.
+    pub source: Option<PathBuf>,
+    pub mode: Mode,
+    /// Build the crate with cargo once it is written.
+    pub build: bool,
+    /// A build running, and what it says when it ends.
+    building: Option<Receiver<Result<PathBuf, String>>>,
+    /// What came of the last compile.
+    said: Option<Result<String, String>>,
+}
+
+impl CompileDialog {
+    /// The source directory to use: the chosen one, or the editor's own.
+    fn source(&self) -> PathBuf {
+        self.source.clone().unwrap_or_else(dls_compile::program::source_dir)
+    }
+}
+
+impl EditorApp {
+    /// Compiles the circuit to a program's crate in `out`, as File >
+    /// Compile does (for tests and automation). Returns what it says.
+    pub fn compile_to(&mut self, out: &std::path::Path) -> Result<String, String> {
+        self.compile.out = Some(out.to_path_buf());
+        self.compile_now()
+    }
+
+    /// The compile window, while open.
+    pub(super) fn compile_window(&mut self, ctx: &egui::Context) {
+        if let Some(building) = &self.compile.building {
+            match building.try_recv() {
+                Ok(result) => {
+                    self.compile.building = None;
+                    self.compile.said = Some(match result {
+                        Ok(program) => Ok(format!("Built {}", program.display())),
+                        Err(e) => Err(e),
+                    });
+                }
+                // Its thread holds the other end until it is done.
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint(),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.compile.building = None,
+            }
+        }
+        if !self.compile.open {
+            return;
+        }
+        let mut open = true;
+        let mut compile = false;
+        egui::Window::new("Compile").open(&mut open).resizable(false).show(ctx, |ui| {
+            ui.label("The circuit as a Rust program that runs it as fast as it can.");
+            let busy = self.compile.building.is_some();
+            let settings = &mut self.compile;
+            ui.horizontal(|ui| {
+                ui.label("To");
+                let shown = settings.out.as_ref().map(|p| p.display().to_string());
+                ui.label(shown.unwrap_or_else(|| "no folder chosen".into()));
+                if ui.button("Choose...").clicked()
+                    && let Some(dir) = pick_folder("Where to write the program's crate")
+                {
+                    settings.out = Some(dir);
+                }
+            });
+            ui.horizontal(|ui| {
+                let label = ui.label("How");
+                egui::ComboBox::from_id_salt("compile_mode")
+                    .selected_text(mode_label(settings.mode))
+                    .show_ui(ui, |ui| {
+                        for mode in [Mode::Kernel, Mode::FourState] {
+                            ui.selectable_value(&mut settings.mode, mode, mode_label(mode));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id);
+            });
+            ui.checkbox(&mut settings.build, "Build it with cargo too (minutes)");
+            ui.collapsing("Digilogisim source", |ui| {
+                ui.label("The program is built from Digilogisim's own source.");
+                ui.horizontal(|ui| {
+                    ui.label(settings.source().display().to_string());
+                    if ui.button("Choose...").clicked()
+                        && let Some(dir) = pick_folder("The Digilogisim source (the folder with crates/)")
+                    {
+                        settings.source = Some(dir);
+                    }
+                });
+            });
+            ui.add_space(4.0);
+            ui.horizontal(|ui| {
+                compile = ui.add_enabled(!busy, egui::Button::new("Compile")).clicked();
+                if busy {
+                    ui.spinner();
+                    ui.label("Building...");
+                }
+            });
+            match &settings.said {
+                Some(Ok(said)) => {
+                    ui.label(said);
+                }
+                Some(Err(e)) => {
+                    ui.colored_label(ui.visuals().error_fg_color, e);
+                }
+                None => {}
+            }
+        });
+        self.compile.open = open;
+        if compile {
+            self.compile.said = Some(self.compile_now().map_err(|e| {
+                self.status = Some((format!("Could not compile: {e}"), true));
+                e
+            }));
+        }
+    }
+
+    /// Writes the crate, and starts building it if that was asked for.
+    fn compile_now(&mut self) -> Result<String, String> {
+        let Some(path) = self.path.clone() else {
+            return Err("Save the circuit to a file first".into());
+        };
+        if self.doc.is_dirty() {
+            return Err("Save the circuit first: a program is compiled from the file".into());
+        }
+        let out = self.compile.out.clone().ok_or("Choose a folder to write the program to")?;
+        let source = self.compile.source();
+        let written = dls_compile::program::write(&path, &out, &source, self.compile.mode)?;
+        for warning in &written.warnings {
+            self.set_status(format!("Compiled with a warning: {warning}"));
+        }
+        if !self.compile.build {
+            return Ok(format!("Written to {}: build it with `cargo build --release` there", out.display()));
+        }
+        let (send, receive) = channel();
+        std::thread::spawn(move || {
+            let _ = send.send(dls_compile::program::build(&out));
+        });
+        self.compile.building = Some(receive);
+        Ok("Written; building it with cargo...".to_string())
+    }
+}
+
+fn mode_label(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Kernel => "Fast: two-state, a gate delay at a time",
+        Mode::FourState => "Four-state: with X and Z, and every delay",
+    }
+}
+
+/// Asks for a folder, with `title`. Returns none if the user cancelled.
+fn pick_folder(title: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_title(title).pick_folder()
+}
