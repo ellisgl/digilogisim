@@ -148,14 +148,18 @@ The foundation. No GUI.
 - [x] MacOS: CI tests and release builds (Apple silicon and Intel)
 - [x] Tag and release as 0.6.0 - but we want to say this is the first beta release...
 
-## M7: Optimization, suggestions and bug fixes:
+## M7: Optimization, suggestions and bug fixes: ✅
 
-- [ ] Add compile option in editor.
-- [ ] Pass pins (switch contacts) in plugins loaded as WASM modules
-- [ ] Devices the editor shows or drives (screens, keyboards, ...) in plugins loaded as WASM modules
-- [ ] Stop a plugin's part that never returns (a module that loops forever freezes the editor, as a part built in would)
-- [ ] Add direct calls for other parts that could benifit from it
-- [ ] Tag and release as 0.7.0 - "Beta 2"
+- [x] Add compile option in editor.
+  - File > Compile writes the crate and builds it with cargo on a thread of its own, so the editor goes on while it runs; the Digilogisim source it builds against is remembered between sessions.
+- [x] Pass pins (switch contacts) in plugins loaded as WASM modules
+- [x] Devices the editor shows or drives (screens, keyboards, ...) in plugins loaded as WASM modules
+- [x] Stop a plugin's part that never returns (a module that loops forever freezes the editor, as a part built in would)
+  - The loader writes a budget into the module itself: every function it exports fills the counter and every turn of every loop takes one from it, trapping at zero, so it works in the browser too, where a module cannot be interrupted at all.
+- [x] Add direct calls for other parts that could benifit from it
+  - The 6821 PIA, the 6532 RIOT, the 6850 and 6551 ACIAs and the 6845 CRTC have two-state code and name their type for generated code, and so do the editor's registers, counters, flip-flops, RAM and text screen; each is checked bit for bit against its simulation code. The parts a program works now and then rather than every bus cycle (the 555, the OLED and Nokia panels, the I2C bridge, the serial terminal, the keyboards, joysticks, mice, speakers and lamps) are left hosted: as with the character LCD, there is nothing to gain.
+  - With a chip's pins that share a word driven as one driver, a held drive its driver has already dropped, and a part left alone when a clock it ignores falls: TTL-8 runs at 1.94x real time, SAP-1 at 1.96x, micro6502 at 3.17x and BE-6502-LCD at 2.53x (Intel i3-1125G4), against 1.34x, 1.30x, 2.56x and 2.17x at 0.6.2.
+- [x] Tag and release as 0.7.0 - "Beta 2"
 
 ## M8: More optimizations
 - [ ] Add in an example based on the EPROMINT project computer.
