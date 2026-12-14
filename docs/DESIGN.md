@@ -173,7 +173,7 @@ The kernel computes gates, buffers, constants, clocks, inputs, ROMs and RAMs its
 * **Gates take one step each, and no time.** A clock edge reaches parts through inverters and gates a step at a time, as through real gates, so what happens first at an edge still happens first, but delays in nanoseconds are not kept. A ring oscillator never settles (the kernel stops with an error after 1000 steps), and a pulse made from a delayed copy of a signal may behave differently. The interactive simulator is the reference.
 * Clocks are ordinary parts, so **any number of clock domains** works: their edges are taken in time order.
 
-`dls compile --four-state` writes the earlier program instead: the plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers) are levelized into a **block** of straight-line code that runs inside the event-driven simulator, once per delta cycle when a gate's input has changed, and every other part runs as in the interactive simulator. It keeps `X`, `Z`, contention reports and the other parts' delays, but runs the TTL computer at 0.17x real time, against the kernel's 1.15x.
+`dls compile --four-state` writes the earlier program instead: the plain gates (AND to XNOR, NOT, buffers, tri-state buffers, multiplexers) are levelized into a **block** of straight-line code that runs inside the event-driven simulator, once per delta cycle when a gate's input has changed, and every other part runs as in the interactive simulator. It keeps `X`, `Z`, contention reports and the other parts' delays, but runs the TTL computer at 0.17x real time, against the kernel's 1.94x.
 
 The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 computer (also with its RAM behind two two-way bus taps, and two buses joined by taps with their wires crossed) and the TTL computer both in the kernel and in the interactive simulator, and compare every known bit of every net between clock edges. They also build the generated code for each, and for the example plugin's circuit, check that it leaves every net, and the number of parts computed, exactly as the kernel does, and verify it.
 
@@ -184,7 +184,7 @@ The same compiled program is also how **front panels** ship. `dls compile` lists
 **First target:** a TTL 6502-class system with **60 FPS** video output, in real time.
 
 * In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 500 kHz in the editor on a low-power laptop CPU (Intel i3-1125G4), with the 1 MHz design run at 0.5x.
-* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 1.3x real time compiled on the same CPU, and the 6502 computer at about 2.4x.
+* In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 1.9x real time compiled on the same CPU, and the 6502 computer at about 3.2x.
 * The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
 
 Benchmarks (tracked in CI from the first engine milestone):
