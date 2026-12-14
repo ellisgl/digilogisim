@@ -3,9 +3,9 @@
 //! of each character (`ma`) and the scanline within its row (`ra`), and the
 //! circuit's RAM and character ROM do the rest. See [`Crtc6845`].
 
-use dls_core::{Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
 
-use super::bus::{BusCycle, bus_cycle, high};
+use super::bus::{BusCycle, Pins, bus_cycle, high};
 
 const CLK: usize = 0;
 const E: usize = 1;
@@ -153,19 +153,19 @@ impl Crtc6845 {
         (ma, if self.adjust { self.sl & 0x1f } else { self.sl }, flags)
     }
 
-    fn drive_outputs(&mut self, ctx: &mut EvalContext<'_>) {
+    fn drive_outputs(&mut self, ctx: &mut impl Pins) {
         let now = self.outputs();
         let was = self.shown.replace(now);
         if was.map(|w| w.0) != Some(now.0) {
-            ctx.drive(MA, Value::from_u64(14, now.0 as u64));
+            ctx.put(MA, 14, now.0.into(), 0x3fff);
         }
         if was.map(|w| w.1) != Some(now.1) {
-            ctx.drive(RA, Value::from_u64(5, now.1 as u64));
+            ctx.put(RA, 5, now.1.into(), 0x1f);
         }
         for (i, pin) in [DE, HSYNC, VSYNC, CURSOR].into_iter().enumerate() {
             let bit = now.2 >> i & 1;
             if was.map(|w| w.2 >> i & 1) != Some(bit) {
-                ctx.drive(pin, Value::from_u64(1, bit as u64));
+                ctx.put(pin, 1, bit.into(), 1);
             }
         }
     }
@@ -185,6 +185,43 @@ impl Crtc6845 {
             self.addr = v & 0x1f;
         } else if self.addr < 16 {
             self.regs[self.addr as usize] = v & MASKS[self.addr as usize];
+        }
+    }
+
+    /// [`Component::init`], four-state or two-state.
+    fn start(&mut self, ctx: &mut impl Pins) {
+        self.prev_clk = ctx.level(CLK);
+        self.prev_e = ctx.level(E);
+        ctx.put(D, 8, 0, 0);
+        self.drive_outputs(ctx);
+    }
+
+    /// [`Component::evaluate`], four-state or two-state.
+    #[inline]
+    fn run(&mut self, ctx: &mut impl Pins) {
+        let selected = !high(ctx, CS, false);
+        let read = high(ctx, RW, true);
+        let rs = high(ctx, RS, false);
+        match bus_cycle(ctx, &mut self.prev_e, E, selected, read, D) {
+            BusCycle::ReadStart => {
+                if let Some(v) = self.read(rs) {
+                    ctx.put(D, 8, v.into(), 0xff);
+                }
+            }
+            BusCycle::ReadEnd => ctx.put(D, 8, 0, 0),
+            BusCycle::Write(v) => self.write(rs, v),
+            BusCycle::None => {}
+        }
+        let clk = ctx.level(CLK);
+        let was = std::mem::replace(&mut self.prev_clk, clk);
+        if was == Logic::One && clk == Logic::Zero {
+            if high(ctx, RES, true) {
+                self.step();
+            } else {
+                (self.h, self.sl, self.row, self.adjust, self.line) = (0, 0, 0, false, 0);
+                self.row_start = self.reg16(12);
+            }
+            self.drive_outputs(ctx);
         }
     }
 }
@@ -223,37 +260,28 @@ impl Component for Crtc6845 {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_clk = ctx.input(CLK).get(0);
-        self.prev_e = ctx.input(E).get(0);
-        ctx.drive(D, Value::z(8));
-        self.drive_outputs(ctx);
+        self.start(ctx);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let selected = !high(ctx, CS, false);
-        let read = high(ctx, RW, true);
-        let rs = high(ctx, RS, false);
-        match bus_cycle(ctx, &mut self.prev_e, E, selected, read, D) {
-            BusCycle::ReadStart => {
-                if let Some(v) = self.read(rs) {
-                    ctx.drive(D, Value::from_u64(8, v as u64));
-                }
-            }
-            BusCycle::ReadEnd => ctx.drive(D, Value::z(8)),
-            BusCycle::Write(v) => self.write(rs, v),
-            BusCycle::None => {}
-        }
-        let clk = ctx.input(CLK).get(0);
-        let was = std::mem::replace(&mut self.prev_clk, clk);
-        if was == Logic::One && clk == Logic::Zero {
-            if high(ctx, RES, true) {
-                self.step();
-            } else {
-                (self.h, self.sl, self.row, self.adjust, self.line) = (0, 0, 0, false, 0);
-                self.row_start = self.reg16(12);
-            }
-            self.drive_outputs(ctx);
-        }
+        self.run(ctx);
+    }
+
+    fn has_bits(&self) -> bool {
+        true
+    }
+
+    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+        self.start(io);
+    }
+
+    #[inline]
+    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+        self.run(io);
+    }
+
+    fn codegen(&self) -> Option<Codegen> {
+        Some(Codegen::new("dls_parts::io::Crtc6845"))
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
@@ -269,7 +297,7 @@ impl Component for Crtc6845 {
 mod tests {
     use super::*;
     use crate::Input;
-    use dls_core::{Circuit, NullObserver, Simulator, Time};
+    use dls_core::{Circuit, NullObserver, Simulator, Time, Value};
 
     const TICK: Time = 100 * NS;
 
@@ -457,5 +485,71 @@ mod tests {
         rig.write(true, 0x20); // cursor off
         let f = rig.frame();
         assert!(f.iter().all(|c| !c.cursor));
+    }
+
+    /// The two-state code drives what the simulation code does through a
+    /// small screen's frames and random bus cycles, with every input
+    /// driven and then with the ones that may be left unconnected
+    /// floating.
+    #[test]
+    fn two_state_code_matches_the_simulation() {
+        // A screen of 6 characters by 3 rows of 3 scanlines, in 8 by 13.
+        const SETUP: [u8; 16] = [7, 5, 6, 0x11, 3, 1, 2, 2, 0, 2, 0, 2, 0, 0, 0, 5];
+        for (rockwell, float) in [(false, false), (true, false), (false, true)] {
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut random = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let (mut four, mut two) = (Crtc6845::new(rockwell), Crtc6845::new(rockwell));
+            let (mut reads, mut vsyncs, mut cursors) = (0, 0, 0);
+            let compared = crate::bench::check_two_state(
+                &mut four,
+                &mut two,
+                40_000,
+                0,
+                |step, values, floating, out| {
+                    // The character clock runs at half the bus clock.
+                    values[CLK] = (step >> 1 & 1) as u64;
+                    values[E] = (step & 1) as u64;
+                    reads += (out[D].1 != 0) as u32;
+                    vsyncs += (out[VSYNC] == (1, 1)) as u32;
+                    cursors += (out[CURSOR] == (1, 1)) as u32;
+                    if step & 1 == 0 {
+                        return;
+                    }
+                    values[CS] = 0;
+                    values[RES] = (random() % 2000 != 0) as u64;
+                    // Every register is written first, two bus cycles each;
+                    // after that the cursor registers are written and read
+                    // at random, and the status with them.
+                    let cycle = step / 2;
+                    let (rs, rw, d) = if cycle < 2 * SETUP.len() {
+                        let reg = (cycle / 2) as u64;
+                        if cycle % 2 == 0 { (0, 0, reg) } else { (1, 0, SETUP[reg as usize].into()) }
+                    } else {
+                        match random() % 4 {
+                            0 => (0, 0, 14 + (random() & 3)),
+                            1 => (1, 0, random() & 0xff),
+                            2 => (0, 1, 0),
+                            _ => (1, 1, 0),
+                        }
+                    };
+                    (values[RS], values[RW], values[D], floating[D]) = (rs, rw, d, 0);
+                    if float {
+                        for pin in [CS, RES] {
+                            floating[pin] = 1;
+                        }
+                    }
+                },
+            );
+            assert!(compared > 400_000, "{compared} known bits compared");
+            assert!(reads > 2000, "{reads} reads");
+            // Steps with the line driven high, not pulses of it.
+            assert!(vsyncs > 100, "{vsyncs} steps in vsync");
+            assert!(cursors > 0, "{cursors} steps with the cursor shown");
+        }
     }
 }
