@@ -1127,12 +1127,12 @@ Circuit(
                 label: "E",
             ),
             "button2": (
-                pos: (20, 46),
-                label: "DOWN",
-            ),
-            "button3": (
                 pos: (20, 36),
                 label: "UP",
+            ),
+            "button3": (
+                pos: (20, 46),
+                label: "DOWN",
             ),
             "button4": (
                 pos: (16, 41),
@@ -1144,6 +1144,7 @@ Circuit(
             ),
             "reset": (
                 pos: (2, 35),
+                label: "RESET",
             ),
         },
         drawings: [
