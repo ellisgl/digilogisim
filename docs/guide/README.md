@@ -2,6 +2,24 @@
 
 Digilogisim is a digital logic simulator. You build circuits from gates, flip-flops, memories and whole chips, watch them run, test them, and compile them into programs that run as fast as the real hardware.
 
+## What it looks like
+
+The editor, running the 6502 computer from [`examples/micro6502`](../../examples/micro6502): its text screen is a window of its own, and typing in it goes to the circuit's keyboard.
+
+![The micro6502 example running, its text screen showing a title and typed text over the schematic](../images/micro6502.png)
+
+Debugging: the waveform viewer follows nets of the 8-bit computer from [`examples/sap1`](../../examples/sap1) as it is stepped. Tutorial 2 builds up to this.
+
+![The sap1 computer in the editor with a waveform viewer below it](../images/waveforms.png)
+
+A front panel hides the logic behind switches, lamps and buttons, and can be compiled into a program of its own. Tutorial 4 builds one.
+
+![A minicomputer-style front panel with an accumulator lamp row, switch register and run, load and clear buttons](../images/front_panel.png)
+
+One of the high-contrast themes, with the text and icons a step larger (both under View; `Ctrl +` makes them larger too).
+
+![A counter circuit in the high contrast light theme, drawn larger](../images/high_contrast.png)
+
 ## Tutorials
 
 Each tutorial builds on the one before it. Do them in order. The circuit each one ends with is in [`examples/tutorial`](../../examples/tutorial).
