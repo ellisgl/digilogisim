@@ -16,6 +16,8 @@ Open it and run it: the machine fetches from its EPROM, executes, and
 writes its own name across the display. The front panel has the display
 and the reset button; the schematic has all 145 parts.
 
+![The EPROMINT front panel, its OLED showing the word EPROMINT, with a reset button below](../../docs/images/eprommint.png)
+
 ## The EPROM images
 
 `roms/` holds the lookup tables the CPU runs on, compiled from the sources

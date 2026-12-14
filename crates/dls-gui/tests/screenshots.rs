@@ -53,6 +53,17 @@ fn screenshots() {
         app.open_path(&example(ex));
         shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
     }
+    // The EPROMINT replica, after its program has drawn on the display.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("eprommint/computer.ron"));
+    app.run_for(700 * dls_core::MS).unwrap();
+    shoot("eprommint", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+    });
+
     // A front panel, with its title (a text drawing).
     let mut app = EditorApp::for_tests();
     app.open_path(&example("front_panel.ron"));
