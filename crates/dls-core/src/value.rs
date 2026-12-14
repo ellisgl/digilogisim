@@ -111,6 +111,21 @@ fn word_count(width: u32) -> usize {
     (width as usize).div_ceil(64)
 }
 
+/// A word of two drivers resolved: the value, the unknown bits, and
+/// whether any bit had one driving `0` and the other `1`. `Z` (a mask bit
+/// with its value bit clear) yields to the other side.
+#[inline]
+fn resolve_words(va: u64, ma: u64, vb: u64, mb: u64) -> (u64, u64, bool) {
+    let az = ma & !va;
+    let bz = mb & !vb;
+    let both = !az & !bz;
+    let conflict = both & (ma | mb | (va ^ vb));
+    let contention = both & !ma & !mb & (va ^ vb) != 0;
+    let v = (az & vb) | (bz & !az & va) | (both & (va | conflict));
+    let m = (az & mb) | (bz & !az & ma) | (both & conflict);
+    (v, m, contention)
+}
+
 /// Mask of the valid bits in the last word.
 #[inline]
 fn last_word_mask(width: u32) -> u64 {
@@ -499,15 +514,30 @@ impl Value {
     /// the other `1`.
     #[inline]
     pub fn resolve_assign(&mut self, other: &Value) -> bool {
+        if let (Storage::Inline { val, mask }, Storage::Inline { val: ov, mask: om }) =
+            (&mut self.storage, &other.storage)
+        {
+            assert_eq!(self.width, other.width, "width mismatch");
+            let lm = last_word_mask(self.width);
+            let (az, bz) = (*mask & !*val, *om & !*ov);
+            // A driver that has let go everywhere leaves the other side
+            // as it is, and on a bus all but one of them usually has, so
+            // these two skip the work below.
+            if bz == lm {
+                return false;
+            }
+            if az == lm {
+                (*val, *mask) = (*ov, *om);
+                return false;
+            }
+            let (v, m, contention) = resolve_words(*val, *mask, *ov, *om);
+            (*val, *mask) = (v & lm, m & lm);
+            return contention;
+        }
         let mut contention = false;
         self.zip_assign(other, |va, ma, vb, mb| {
-            let az = ma & !va;
-            let bz = mb & !vb;
-            let both = !az & !bz;
-            let conflict = both & (ma | mb | (va ^ vb));
-            contention |= both & !ma & !mb & (va ^ vb) != 0;
-            let v = (az & vb) | (bz & !az & va) | (both & (va | conflict));
-            let m = (az & mb) | (bz & !az & ma) | (both & conflict);
+            let (v, m, clash) = resolve_words(va, ma, vb, mb);
+            contention |= clash;
             (v, m)
         });
         contention
@@ -751,6 +781,40 @@ mod tests {
                 };
                 assert_eq!(v.get(0), expect, "{a} resolve {c}");
                 assert_eq!(contention, matches!((a, c), (Zero, One) | (One, Zero)));
+            }
+        }
+    }
+
+    /// Every pair of three-bit values, bit for bit against the one-bit
+    /// table: the whole-value shortcuts must agree with resolving each
+    /// bit on its own, and so must the mixed values that skip them.
+    #[test]
+    fn resolve_bit_by_bit() {
+        let one = |a: Logic, c: Logic| match (a, c) {
+            (Z, o) | (o, Z) => o,
+            (p, q) if p == q && p.is_known() => p,
+            _ => X,
+        };
+        for a in 0..64usize {
+            for c in 0..64usize {
+                let bits = |n: usize| [ALL[n % 4], ALL[n / 4 % 4], ALL[n / 16 % 4]];
+                let (left, right) = (bits(a), bits(c));
+                let of = |bits: [Logic; 3]| {
+                    let mut v = Value::z(3);
+                    for (i, &l) in bits.iter().enumerate() {
+                        v.set(i as u32, l);
+                    }
+                    v
+                };
+                let mut v = of(left);
+                let contention = v.resolve_assign(&of(right));
+                for i in 0..3 {
+                    assert_eq!(v.get(i as u32), one(left[i], right[i]), "{left:?} resolve {right:?}");
+                }
+                let expect = (0..3).any(|i| {
+                    matches!((left[i], right[i]), (Zero, One) | (One, Zero))
+                });
+                assert_eq!(contention, expect, "{left:?} resolve {right:?}");
             }
         }
     }
