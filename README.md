@@ -6,6 +6,24 @@ Circuits are built and debugged in an interactive simulator that is slower but f
 
 > **Status:** beta. 0.6.0 was the first beta release; 0.7.0 (Beta 2) is its latest update. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running), M4 (parts library and I/O), M5 (compile to Rust), M6 (web build and polish) and M7 (optimization, suggestions and bug fixes) are done; M8 (more optimizations) is next. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
+## Screenshots
+
+The 6502 computer from [`examples/micro6502`](examples/micro6502), booted and typed on: a behavioral CPU, ROM, RAM, a text screen, a keyboard and a speaker, running at 60 FPS in the editor.
+
+![The micro6502 example running, its text screen showing a title and typed text over the schematic](docs/images/micro6502.png)
+
+Debugging: the waveform viewer, following nets of the 8-bit computer from [`examples/sap1`](examples/sap1) as it is stepped.
+
+![The sap1 computer in the editor with a waveform viewer below it](docs/images/waveforms.png)
+
+A front panel hides the logic behind switches, lamps and buttons, and can be exported as a standalone app.
+
+![A minicomputer-style front panel with an accumulator lamp row, switch register and run, load and clear buttons](docs/images/front_panel.png)
+
+A high-contrast theme at a larger UI scale, one of the accessibility settings.
+
+![A counter circuit in the high contrast light theme, drawn larger](docs/images/high_contrast.png)
+
 ## Getting started
 
 To try it without installing anything, open the editor in a browser: <https://ellisgl.github.io/digilogisim/> (File > Examples has the example circuits).
