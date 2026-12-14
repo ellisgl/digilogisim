@@ -162,7 +162,7 @@ The foundation. No GUI.
 - [x] Tag and release as 0.7.0 - "Beta 2"
 
 ## M8: More optimizations
-- [ ] Add in an example based on the EPROMINT project computer.
+- [ ] Add in an example based on the EPROMINT project computer (https://github.com/majsterkowanieinietylko/EPROMINT).
 - [ ] Look into building out LUTs where possible
 - [ ] Tag and release as 0.8.0 - "Beta 3"
 

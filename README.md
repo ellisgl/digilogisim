@@ -151,3 +151,4 @@ I want something that feels more modern and offers a lot more upfront. There are
 * [Ben Eater's 8-bit breadboard computer](https://eater.net/8bit), a good benchmark circuit
 * [Ben Eater's 65C02 computers](https://eater.net/6502)
 * [Logic Circuit Simulator](https://cs.khanin.info/)
+* [EPROMINT Project CPU](https://github.com/majsterkowanieinietylko/EPROMINT)
