@@ -1525,6 +1525,10 @@ impl<C: Code> Kernel<C> {
         let mut changes = std::mem::take(&mut self.later);
         let mut woken = std::mem::take(&mut self.scratch);
         let mut result = Ok(());
+        // Every caller drives or only wakes, so nothing is waiting: the
+        // step below moves what the sequential parts hold into `changes`
+        // only when it has computed some.
+        debug_assert!(self.code.core().pending.is_empty());
         'rounds: for _ in 0..SETTLE_LIMIT {
             // Steps of one gate delay: every part woken computes from the
             // values of the step before.
@@ -1543,16 +1547,19 @@ impl<C: Code> Kernel<C> {
                     break 'rounds;
                 }
                 // Sequential parts sample first; they drive once the gates
-                // have settled, as a register is slower than a gate.
-                let queued = std::mem::take(self.code.core().queued);
-                for &p in &queued {
-                    self.code.core().in_queue[p as usize] = false;
-                    self.compute(p, false, true);
-                    last = p;
+                // have settled, as a register is slower than a gate. Most
+                // steps have none: only a clock edge queues them.
+                if !self.code.core().queued.is_empty() {
+                    let queued = std::mem::take(self.code.core().queued);
+                    for &p in &queued {
+                        self.code.core().in_queue[p as usize] = false;
+                        self.compute(p, false, true);
+                        last = p;
+                    }
+                    *self.code.core().queued = queued;
+                    self.code.core().queued.clear();
+                    changes.append(self.code.core().pending);
                 }
-                *self.code.core().queued = queued;
-                self.code.core().queued.clear();
-                changes.append(self.code.core().pending);
                 // Then the gates, last rank first: each reads its inputs
                 // before the parts driving them, of lower ranks, change
                 // them. Parts in loops drive at the end of the step.
