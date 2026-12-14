@@ -1447,6 +1447,19 @@ Synchronous decade up / down counter, dual clock.
 |---|---|---|
 | `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
 
+### 74238
+
+3-to-8 line decoder / demultiplexer, active-high outputs.
+
+`Chip(name: "74238")`
+
+* Inputs: `A` (1), `B` (1), `C` (1), `~G2A` (1), `~G2B` (1), `G1` (1)
+* Outputs: `Y7` (1), `Y6` (1), `Y5` (1), `Y4` (1), `Y3` (1), `Y2` (1), `Y1` (1), `Y0` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `family` | `LS` | LS, std, S, ALS, F, HC, HCT, AC or ACT: speed, and whether open inputs float high. |
+
 ### 74240
 
 Octal buffer / line driver, inverting tri-state outputs.

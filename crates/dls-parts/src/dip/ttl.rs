@@ -190,6 +190,18 @@ fn decode(p: &mut Pins, select: Option<u64>, enabled: Option<bool>, outs: &[u8])
     }
 }
 
+/// Like [`decode`], but the picked output goes high and the rest low.
+fn decode_high(p: &mut Pins, select: Option<u64>, enabled: Option<bool>, outs: &[u8]) {
+    for (i, &y) in outs.iter().enumerate() {
+        let level = match (enabled, select) {
+            (Some(false), _) => Logic::Zero,
+            (Some(true), Some(s)) => Logic::from(s == i as u64),
+            _ => Logic::X,
+        };
+        p.set(y, level);
+    }
+}
+
 /// 7-segment patterns (a..g in bits 0..6) for the 7447/7448 inputs 0-15.
 const SEGMENTS: [u8; 16] = [
     0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111100, 0b0000111, 0b1111111,
@@ -873,6 +885,21 @@ pub static TTL: &[DipDef] = &[
             }
             let v = register(p, 0);
             p.set_bus(&[15, 14, 13, 12], v);
+        },
+    },
+    DipDef {
+        name: "74238",
+        description: "3-to-8 line decoder / demultiplexer, active-high outputs",
+        pinout: "A B C ~G2A ~G2B G1 >Y7 GND >Y6 >Y5 >Y4 >Y3 >Y2 >Y1 >Y0 VCC",
+        delay_ns: 21,
+        eval: |p| {
+            let enabled = match (p.level(6), both_low(p, 4, 5)) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            };
+            let select = p.bus(&[1, 2, 3]);
+            decode_high(p, select, enabled, &[15, 14, 13, 12, 11, 10, 9, 7]);
         },
     },
     DipDef {
