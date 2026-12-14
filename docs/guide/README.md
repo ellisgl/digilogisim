@@ -8,6 +8,10 @@ The editor, running the 6502 computer from [`examples/micro6502`](../../examples
 
 ![The micro6502 example running, its text screen showing a title and typed text over the schematic](../images/micro6502.png)
 
+The same kind of circuit compiled and run on its own: `dls compile examples/ttl8/computer.ron --out ttl8 --build` writes a Rust program, and running it opens this window. TTL-8 is an 8-bit computer whose CPU is 7400-series chips; compiled, it keeps to real time, takes what is typed and says how it is doing.
+
+![The compiled TTL-8 program in its own window, its screen showing a title and typed text, with the speed in the status bar](../images/compiled-app.png)
+
 Debugging: the waveform viewer follows nets of the 8-bit computer from [`examples/sap1`](../../examples/sap1) as it is stepped. Tutorial 2 builds up to this.
 
 ![The sap1 computer in the editor with a waveform viewer below it](../images/waveforms.png)
