@@ -11,6 +11,10 @@ use std::path::Path;
 
 use super::*;
 
+/// A part's output pins that share a driver: (driver, each pin's (pin,
+/// bits of the net's word, bit of the net)).
+type BitsDrive = (u32, Vec<(usize, u64, u32)>);
+
 /// FNV-1a: stable across Rust versions.
 fn hash(text: &str) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
@@ -435,7 +439,14 @@ impl Code {{
         // A combinational part not in a loop drives at once; the kernel
         // never holds its drives.
         let direct = !p.sequential && !p.held;
-        let put = |d: u32, v: &str, en: &str| {
+        // A pin's bits sit where its net's word puts them.
+        let shifted = |pin: usize, x: &str| -> String {
+            let s = p.shifts[pin];
+            if s == 0 { x.to_string() } else { format!("({x}) << {s}") }
+        };
+        let put = |pin: usize, v: &str, en: &str| {
+            let d = p.drivers[pin];
+            let (v, en) = (shifted(pin, v), shifted(pin, en));
             if direct { format!("self.d{d}({v}, {en});") } else { format!("self.put({d}, {v}, {en}, hold);") }
         };
         writeln!(o, "    /// {kind} {}", comment(&p.name))?;
@@ -456,39 +467,48 @@ impl Code {{
                     v
                 };
                 writeln!(o, "        let v = {v};")?;
-                writeln!(o, "        {}", put(p.drivers[*inputs], "v", "!0"))?;
+                writeln!(o, "        {}", put(*inputs, "v", "!0"))?;
             }
             Body::Not => {
                 writeln!(o, "        let v = !{};", val(0))?;
-                writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
+                writeln!(o, "        {}", put(1, "v", "!0"))?;
             }
             Body::Buffer => {
                 writeln!(o, "        let v = {};", val(0))?;
-                writeln!(o, "        {}", put(p.drivers[1], "v", "!0"))?;
+                writeln!(o, "        {}", put(1, "v", "!0"))?;
             }
             Body::TriState => {
                 writeln!(o, "        let v = {};", val(0))?;
                 writeln!(o, "        let en = if {} & 1 == 1 {{ !0 }} else {{ 0 }};", val(1))?;
-                writeln!(o, "        {}", put(p.drivers[2], "v", "en"))?;
+                writeln!(o, "        {}", put(2, "v", "en"))?;
             }
             Body::Split(fields) => {
                 writeln!(o, "        let v = {};", val(0))?;
                 if !direct {
                     writeln!(o, "        let from = self.pending.len();")?;
                 }
+                // Fields that share a driver are driven together.
                 let mut lo = 0;
+                let mut groups: Vec<(u32, Vec<String>)> = Vec::new();
                 for (k, &w) in fields.iter().enumerate() {
                     let d = p.drivers[k + 1];
                     let field =
                         if lo >= 64 { "0".to_string() } else { format!("(v >> {lo}) & {:#x}", mask(w)) };
                     lo += w;
-                    writeln!(o, "        let x = {field};")?;
+                    if !groups.last().is_some_and(|g| g.0 == d) {
+                        groups.push((d, Vec::new()));
+                    }
+                    groups.last_mut().unwrap().1.push(shifted(k + 1, &field));
+                }
+                for (d, terms) in groups {
+                    let en = self.driver_mask[d as usize];
+                    writeln!(o, "        let x = {};", terms.join(" | "))?;
                     if direct {
-                        writeln!(o, "        self.d{d}(x, !0);")?;
+                        writeln!(o, "        self.d{d}(x, {en:#x});")?;
                     } else {
                         writeln!(
                             o,
-                            "        if self.driver_value[{d}] != x || self.driver_enable[{d}] != !0 {{ self.pending.push(({d}, x, !0)); }}"
+                            "        if self.driver_value[{d}] != x || self.driver_enable[{d}] != {en:#x} {{ self.pending.push(({d}, x, {en:#x})); }}"
                         )?;
                     }
                 }
@@ -507,7 +527,7 @@ impl Code {{
                 }
                 let v = if terms.is_empty() { "0".to_string() } else { terms.join(" | ") };
                 writeln!(o, "        let v = {v};")?;
-                writeln!(o, "        {}", put(p.drivers[fields.len()], "v", "!0"))?;
+                writeln!(o, "        {}", put(fields.len(), "v", "!0"))?;
             }
             Body::Dip { chip, outputs, open_collector, .. } => {
                 let f = dls_parts::dip::bits::code_fn(chip).expect("a DIP chip with code names its function");
@@ -527,21 +547,28 @@ impl Code {{
                 writeln!(o, "        s.out = s.pins.out;")?;
                 writeln!(o, "        s.enabled = en;")?;
                 writeln!(o, "        let (o, e) = (s.out, en);")?;
-                if direct {
-                    for &(d, n) in outputs {
-                        writeln!(
-                            o,
-                            "        if init || (changed >> {n}) & 1 == 1 {{ self.d{d}((o >> {n}) & 1, (e >> {n}) & 1); }}"
-                        )?;
-                    }
-                } else {
+                if !direct {
                     writeln!(o, "        let from = self.pending.len();")?;
-                    for &(d, n) in outputs {
-                        writeln!(
-                            o,
-                            "        if init || (changed >> {n}) & 1 == 1 {{ self.pending.push(({d}, (o >> {n}) & 1, (e >> {n}) & 1)); }}"
-                        )?;
-                    }
+                }
+                for (d, watch, pins) in outputs {
+                    // The pins of one driver are driven together.
+                    let bit = |x: char, (n, shift): (u8, u32)| {
+                        if shift == 0 {
+                            format!("(({x} >> {n}) & 1)")
+                        } else {
+                            format!("(({x} >> {n}) & 1) << {shift}")
+                        }
+                    };
+                    let join = |x: char| pins.iter().map(|&p| bit(x, p)).collect::<Vec<_>>().join(" | ");
+                    let (v, en) = (join('o'), join('e'));
+                    let drive = if direct {
+                        format!("self.d{d}({v}, {en});")
+                    } else {
+                        format!("self.pending.push(({d}, {v}, {en}));")
+                    };
+                    writeln!(o, "        if init || changed & {watch:#x} != 0 {{ {drive} }}")?;
+                }
+                if !direct {
                     writeln!(o, "        if !hold {{ self.drain(from); }}")?;
                 }
             }
@@ -556,7 +583,7 @@ impl Code {{
                     mask(p.widths[2])
                 )?;
                 writeln!(o, "        }} else {{ (0, 0) }};")?;
-                writeln!(o, "        {}", put(p.drivers[2], "v", "en"))?;
+                writeln!(o, "        {}", put(2, "v", "en"))?;
             }
             Body::Ram { mem, .. } => {
                 let len = self.memory_lens[*mem as usize];
@@ -571,9 +598,10 @@ impl Code {{
                 writeln!(o, "        }} else {{ (0, 0) }};")?;
                 // A sequential part's drives always wait, as in the kernel.
                 let d = p.drivers[5];
+                let (v, en) = (shifted(5, "v"), shifted(5, "en"));
                 writeln!(
                     o,
-                    "        if hold {{ self.pending.push(({d}, v, en)); }} else {{ self.d{d}(v, en); }}"
+                    "        if hold {{ self.pending.push(({d}, {v}, {en})); }} else {{ self.d{d}({v}, {en}); }}"
                 )?;
             }
             _ => unreachable!("only generated parts"),
@@ -607,12 +635,31 @@ impl Code {{
         if !direct {
             writeln!(o, "        let from = self.pending.len();")?;
         }
-        for (k, (&d, &w)) in p.drivers.iter().zip(&p.widths).enumerate() {
+        // Pins that share a driver are driven together.
+        let mut groups: Vec<BitsDrive> = Vec::new();
+        for (k, ((&d, &w), &shift)) in p.drivers.iter().zip(&p.widths).zip(&p.shifts).enumerate() {
             if d == NONE {
                 continue;
             }
-            let m = mask(w);
-            writeln!(o, "        let (v, en) = (out[{k}].0 & {m:#x}, out[{k}].1 & {m:#x});")?;
+            if !groups.last().is_some_and(|g| g.0 == d) {
+                groups.push((d, Vec::new()));
+            }
+            groups.last_mut().unwrap().1.push((k, mask(w) << shift, shift));
+        }
+        for (d, pins) in groups {
+            let join = |which: usize| {
+                pins.iter()
+                    .map(|&(k, m, shift)| {
+                        if shift == 0 {
+                            format!("(out[{k}].{which} & {m:#x})")
+                        } else {
+                            format!("((out[{k}].{which} << {shift}) & {m:#x})")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            };
+            writeln!(o, "        let (v, en) = ({}, {});", join(0), join(1))?;
             if direct {
                 writeln!(
                     o,
@@ -653,7 +700,7 @@ impl Code {{
             // A driver of some bits of a net works those bits out again,
             // and no others.
             _ => {
-                let bits = self.driver_mask[d] << self.driver_shift[d];
+                let bits = self.driver_mask[d];
                 if bits == self.masks[n] {
                     writeln!(o, "        self.r{n}();")?
                 } else {
@@ -674,7 +721,7 @@ impl Code {{
         let m = self.masks[n];
         if !matches!(self.resolve[n], Resolve::Direct) {
             let drivers = &self.net_drivers[s as usize..e as usize];
-            let place = |d: u32| self.driver_mask[d as usize] << self.driver_shift[d as usize];
+            let place = |d: u32| self.driver_mask[d as usize];
             // The whole net, and each run of its bits that a driver of
             // only those bits drives: the net is shared through bus taps
             // or wiring, and such a driver's change is a change of them.
@@ -698,18 +745,18 @@ impl Code {{
                 };
                 // A driver of the whole net as it is; one of some bits,
                 // its bits where they are.
-                let whole = |d: u32| self.driver_shift[d as usize] == 0 && self.driver_mask[d as usize] == m;
+                let whole = |d: u32| self.driver_mask[d as usize] == m;
                 let value = |d: u32| {
-                    let (of, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
+                    let of = self.driver_mask[d as usize];
                     if whole(d) {
                         format!("(dv[{d}] & de[{d}])")
                     } else {
-                        format!("((dv[{d}] & de[{d}] & {of:#x}) << {shift})")
+                        format!("(dv[{d}] & de[{d}] & {of:#x})")
                     }
                 };
                 let enable = |d: u32| {
-                    let (of, shift) = (self.driver_mask[d as usize], self.driver_shift[d as usize]);
-                    if whole(d) { format!("de[{d}]") } else { format!("((de[{d}] & {of:#x}) << {shift})") }
+                    let of = self.driver_mask[d as usize];
+                    if whole(d) { format!("de[{d}]") } else { format!("(de[{d}] & {of:#x})") }
                 };
                 writeln!(o, "    #[inline(always)]")?;
                 if bits == m {

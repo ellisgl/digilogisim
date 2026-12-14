@@ -75,6 +75,10 @@ pub const SETTLE_LIMIT: u32 = 1000;
 /// the kernel computes them all with one copy of its own.
 pub const CODEGEN_PARTS: usize = 16;
 
+/// A DIP chip's output pins that share a driver: (driver, the pins of
+/// its outputs it drives, each pin's (number, bit of the net)).
+type DipDrive = (u32, u64, Vec<(u8, u32)>);
+
 /// What computes a part.
 enum Body {
     /// AND / OR / XOR of the inputs, inverted if `invert`.
@@ -109,15 +113,15 @@ enum Body {
         level: bool,
     },
     /// A DIP chip's two-state code, its pins as bits by pin number: input
-    /// pins' (net, number, bit of the net) and output pins' (driver,
-    /// number), the open-collector pins, and whether floating inputs read
-    /// high.
+    /// pins' (net, number, bit of the net) and output pins by driver:
+    /// (driver, the pins it drives, each pin's (number, bit of the net)),
+    /// the open-collector pins, and whether floating inputs read high.
     Dip {
         chip: &'static str,
         code: BitEval,
         pins: BitPins,
         inputs: Vec<(u32, u8, u32)>,
-        outputs: Vec<(u32, u8)>,
+        outputs: Vec<DipDrive>,
         open_collector: u64,
         ttl: bool,
         /// Outputs as last driven, and their enabled bits.
@@ -163,7 +167,9 @@ struct Part {
     /// kept in, and its first bit there.
     nets: Vec<u32>,
     shifts: Vec<u32>,
-    /// The driver of each pin, or `NONE` for an input.
+    /// The driver of each pin, or `NONE` for an input. Output pins that
+    /// land in one word share a driver, where the part's code drives all
+    /// of them at once; they are then driven together.
     drivers: Vec<u32>,
     widths: Vec<u32>,
     sequential: bool,
@@ -439,12 +445,13 @@ pub struct Kernel<C: Code = Interpreted> {
     /// change, and as they were when it was last computed.
     dip_now: Vec<u64>,
     dip_seen: Vec<u64>,
-    /// Each driver's net; true for a weak one; and its bits, and where
-    /// its first bit is in the net.
+    /// Each driver's net; true for a weak one; and the bits of the net's
+    /// word it drives. A driver's value and enabled bits are those of the
+    /// word, not of the pin: a pin above the word's first bit drives
+    /// shifted up.
     driver_net: Vec<u32>,
     driver_weak: Vec<bool>,
     driver_mask: Vec<u64>,
-    driver_shift: Vec<u32>,
     parts: Vec<Part>,
     part_index: HashMap<String, u32>,
     /// Combinational parts by rank.
@@ -503,13 +510,12 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     })
 }
 
-/// The drivers of a net: their values, enabled bits, bits and places in
-/// the net, and which are weak.
+/// The drivers of a net: their values, enabled bits and bits of the net's
+/// word, and which are weak.
 struct Drivers<'a> {
     value: &'a [u64],
     enable: &'a [u64],
     mask: &'a [u64],
-    shift: &'a [u32],
     weak: &'a [bool],
 }
 
@@ -525,9 +531,9 @@ impl Drivers<'_> {
                 continue;
             }
             let di = d as usize;
-            let en = (self.enable[di] & self.mask[di]) << self.shift[di];
+            let en = self.enable[di] & self.mask[di];
             let k = if self.weak[di] { 2 } else { 0 };
-            o[k] |= (self.value[di] << self.shift[di]) & en;
+            o[k] |= self.value[di] & en;
             o[k + 1] |= en;
         }
         o
@@ -692,7 +698,6 @@ impl<C: Code> Kernel<C> {
         let mut driver_net: Vec<u32> = Vec::new();
         let mut driver_weak: Vec<bool> = Vec::new();
         let mut driver_mask: Vec<u64> = Vec::new();
-        let mut driver_shift: Vec<u32> = Vec::new();
         let mut driver_always: Vec<bool> = Vec::new();
         // Every pin that wakes its part: (net, (wake code, its bits)).
         let mut wakes: Vec<(u32, (u32, u64))> = Vec::new();
@@ -718,6 +723,25 @@ impl<C: Code> Kernel<C> {
                 Some(_) => false,
                 None => true,
             };
+            // A part whose code drives all its output pins at once can
+            // drive the pins that land in one word of a net as one
+            // driver: fewer drivers to resolve, and one update instead
+            // of one a pin. A bus tap drives each side of a pin apart,
+            // and a hosted part only the pins it says changed.
+            let merge = match &body {
+                Some(Body::Split(_)) => true,
+                Some(_) => false,
+                None => {
+                    p.component.has_bits()
+                        || p.component
+                            .as_any()
+                            .and_then(|a| a.downcast_ref::<DipChip>())
+                            .is_some_and(|c| c.bit_code().is_some())
+                }
+            };
+            // The output pin before this one, if its driver can take more
+            // bits: (net, weak, driver).
+            let mut group: Option<(u32, bool, u32)> = None;
             // A DIP chip's clocks that act on their rising edge only.
             let clocks: Option<(u64, Vec<u8>)> = p
                 .component
@@ -745,23 +769,39 @@ impl<C: Code> Kernel<C> {
                 nets.push(net);
                 shifts.push(shift);
                 if spec.is_output() {
-                    // Alone on its net, it is the net only if it drives
-                    // every bit of it.
-                    let whole = shift == 0 && spec.width == widths[net as usize];
-                    drivers.push(driver_net.len() as u32);
-                    driver_net.push(net);
-                    driver_weak.push(spec.strength == Strength::Weak);
-                    driver_mask.push(mask(spec.width));
-                    driver_shift.push(shift);
-                    driver_always.push(!can_let_go && whole && spec.strength == Strength::Strong);
-                    if spec.dir == PinDir::Pass {
-                        // Its weak twin.
-                        driver_net.push(net);
-                        driver_weak.push(true);
-                        driver_mask.push(mask(spec.width));
-                        driver_shift.push(shift);
-                        driver_always.push(false);
-                    }
+                    let weak = spec.strength == Strength::Weak;
+                    // Alone on its net, a driver is the net only if it
+                    // drives every bit of it and never lets go.
+                    let all = mask(widths[net as usize]);
+                    let d = match group {
+                        // The pin before it drives the same word, as
+                        // strongly, and not these bits: one driver does
+                        // both.
+                        Some((n, w, d))
+                            if merge && n == net && w == weak && driver_mask[d as usize] & bits == 0 =>
+                        {
+                            driver_mask[d as usize] |= bits;
+                            driver_always[d as usize] =
+                                !can_let_go && !weak && driver_mask[d as usize] == all;
+                            d
+                        }
+                        _ => {
+                            driver_net.push(net);
+                            driver_weak.push(weak);
+                            driver_mask.push(bits);
+                            driver_always.push(!can_let_go && !weak && bits == all);
+                            if spec.dir == PinDir::Pass {
+                                // Its weak twin.
+                                driver_net.push(net);
+                                driver_weak.push(true);
+                                driver_mask.push(bits);
+                                driver_always.push(false);
+                            }
+                            driver_net.len() as u32 - 1 - (spec.dir == PinDir::Pass) as u32
+                        }
+                    };
+                    group = Some((net, weak, d));
+                    drivers.push(d);
                 } else {
                     drivers.push(NONE);
                 }
@@ -807,7 +847,13 @@ impl<C: Code> Kernel<C> {
                             inputs.push((nets[i], pin.number, shifts[i]));
                         }
                         if pin.kind != DipPinKind::Input {
-                            outputs.push((drivers[i], pin.number));
+                            let d = drivers[i];
+                            if !outputs.last().is_some_and(|g: &DipDrive| g.0 == d) {
+                                outputs.push((d, 0, Vec::new()));
+                            }
+                            let g = outputs.last_mut().unwrap();
+                            g.1 |= 1 << pin.number;
+                            g.2.push((pin.number, shifts[i]));
                         }
                         if pin.kind == DipPinKind::OpenCollector {
                             open_collector |= 1 << pin.number;
@@ -1007,7 +1053,6 @@ impl<C: Code> Kernel<C> {
             driver_net,
             driver_weak,
             driver_mask,
-            driver_shift,
             parts,
             part_index,
             order,
@@ -1042,11 +1087,9 @@ impl<C: Code> Kernel<C> {
         let (s, e) = self.driver_ranges[n];
         let (mut strong, mut strong_en, mut weak, mut weak_en) = (0u64, 0u64, 0u64, 0u64);
         for &d in &self.net_drivers[s as usize..e as usize] {
-            // Its bits, where they are in the net.
             let di = d as usize;
-            let shift = self.driver_shift[di];
-            let en = (core.driver_enable[di] & self.driver_mask[di]) << shift;
-            let v = core.driver_value[di] << shift;
+            let en = core.driver_enable[di] & self.driver_mask[di];
+            let v = core.driver_value[di];
             if self.driver_weak[di] {
                 weak |= v & en;
                 weak_en |= en;
@@ -1166,10 +1209,12 @@ impl<C: Code> Kernel<C> {
             }
             return;
         }
-        let mut out: [(u32, u64, u64); 4] = [(NONE, 0, 0); 4];
+        // The output pins to drive, with what they drive in their own
+        // bits: shifted to the net's word below.
+        let mut out: [(usize, u64, u64); 4] = [(0, 0, 0); 4];
         let mut n_out = 0;
-        let mut put = |d: u32, v: u64, en: u64| {
-            out[n_out] = (d, v, en);
+        let mut put = |pin: usize, v: u64, en: u64| {
+            out[n_out] = (pin, v, en);
             n_out += 1;
         };
         let part = &mut self.parts[pi];
@@ -1194,13 +1239,13 @@ impl<C: Code> Kernel<C> {
                 if matches!(op, GateOp::Nand | GateOp::Nor | GateOp::Xnor) {
                     v = !v;
                 }
-                put(part.drivers[*inputs], v, !0);
+                put(*inputs, v, !0);
             }
-            Body::Not => put(part.drivers[1], !input(0), !0),
-            Body::Buffer => put(part.drivers[1], input(0), !0),
+            Body::Not => put(1, !input(0), !0),
+            Body::Buffer => put(1, input(0), !0),
             Body::TriState => {
                 let en = if input(1) & 1 == 1 { !0 } else { 0 };
-                put(part.drivers[2], input(0), en);
+                put(2, input(0), en);
             }
             Body::Split(fields) => {
                 // Splits can have many fields: the changed ones wait in
@@ -1208,12 +1253,30 @@ impl<C: Code> Kernel<C> {
                 let v = input(0);
                 let from = core.pending.len();
                 let mut lo = 0;
+                // Fields that share a driver are driven together: its
+                // enabled bits are all of its bits, which it always
+                // drives.
+                let (mut at, mut value) = (NONE, 0u64);
                 for (i, &w) in fields.iter().enumerate() {
-                    let field = (v >> lo) & mask(w);
-                    lo += w;
                     let d = part.drivers[i + 1];
-                    if core.driver_value[d as usize] != field || core.driver_enable[d as usize] != !0 {
-                        core.pending.push((d, field, !0));
+                    if d != at {
+                        if at != NONE {
+                            let en = self.driver_mask[at as usize];
+                            if core.driver_value[at as usize] != value
+                                || core.driver_enable[at as usize] != en
+                            {
+                                core.pending.push((at, value, en));
+                            }
+                        }
+                        (at, value) = (d, 0);
+                    }
+                    value |= ((v >> lo) & mask(w)) << part.shifts[i + 1];
+                    lo += w;
+                }
+                if at != NONE {
+                    let en = self.driver_mask[at as usize];
+                    if core.driver_value[at as usize] != value || core.driver_enable[at as usize] != en {
+                        core.pending.push((at, value, en));
                     }
                 }
                 if !hold {
@@ -1230,7 +1293,6 @@ impl<C: Code> Kernel<C> {
                     value: core.driver_value,
                     enable: core.driver_enable,
                     mask: &self.driver_mask,
-                    shift: &self.driver_shift,
                     weak: &self.driver_weak,
                 };
                 let rest = |pin: usize| {
@@ -1249,9 +1311,10 @@ impl<C: Code> Kernel<C> {
                         *u |= (f & m) << lo;
                     }
                     let d = part.drivers[i + 1];
+                    let at = part.shifts[i + 1];
                     let down = [
-                        (d, bus[0] >> lo & m, bus[1] >> lo & m),
-                        (d + 1, bus[2] >> lo & m, bus[3] >> lo & m),
+                        (d, (bus[0] >> lo & m) << at, (bus[1] >> lo & m) << at),
+                        (d + 1, (bus[2] >> lo & m) << at, (bus[3] >> lo & m) << at),
                     ];
                     for (d, v, en) in down {
                         if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
@@ -1260,8 +1323,8 @@ impl<C: Code> Kernel<C> {
                     }
                     lo += w;
                 }
-                let d = part.drivers[0];
-                for (d, v, en) in [(d, up[0], up[1]), (d + 1, up[2], up[3])] {
+                let (d, at) = (part.drivers[0], part.shifts[0]);
+                for (d, v, en) in [(d, up[0] << at, up[1] << at), (d + 1, up[2] << at, up[3] << at)] {
                     if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
                         core.pending.push((d, v, en));
                     }
@@ -1278,16 +1341,16 @@ impl<C: Code> Kernel<C> {
                     v |= (input(i) & mask(w)) << lo;
                     lo += w;
                 }
-                put(part.drivers[fields.len()], v, !0);
+                put(fields.len(), v, !0);
             }
-            Body::Constant(v) | Body::Input(v) => put(part.drivers[0], *v, !0),
+            Body::Constant(v) | Body::Input(v) => put(0, *v, !0),
             Body::Clock { phase, level, .. } => {
                 // Its timer toggles it (see `run_until`).
                 if init {
                     *level = false;
                     self.timers.push(Reverse((self.now + *phase, p)));
                 }
-                put(part.drivers[0], *level as u64, !0);
+                put(0, *level as u64, !0);
             }
             Body::Dip { code, pins, outputs, open_collector, out, enabled, .. } => {
                 let now = self.dip_now[pi];
@@ -1305,10 +1368,16 @@ impl<C: Code> Kernel<C> {
                 *enabled = en;
                 let (o, e) = (*out, *enabled);
                 let from = core.pending.len();
-                for &(d, n) in outputs.iter() {
-                    if init || (changed >> n & 1 == 1) {
-                        core.pending.push((d, o >> n & 1, e >> n & 1));
+                for (d, watch, pins) in outputs.iter() {
+                    if !init && changed & watch == 0 {
+                        continue;
                     }
+                    let (mut v, mut en) = (0u64, 0u64);
+                    for &(n, shift) in pins.iter() {
+                        v |= (o >> n & 1) << shift;
+                        en |= (e >> n & 1) << shift;
+                    }
+                    core.pending.push((*d, v, en));
                 }
                 if !hold {
                     self.drain(from);
@@ -1322,7 +1391,7 @@ impl<C: Code> Kernel<C> {
                 } else {
                     (0, 0)
                 };
-                put(part.drivers[2], v, en);
+                put(2, v, en);
             }
             Body::Ram { mem, clk } => {
                 let now = input(3) & 1 == 1;
@@ -1335,7 +1404,7 @@ impl<C: Code> Kernel<C> {
                 *clk = now;
                 let (v, en) =
                     if (input(4) | float(4)) & 1 == 1 { (words[addr], mask(part.widths[5])) } else { (0, 0) };
-                put(part.drivers[5], v, en);
+                put(5, v, en);
             }
             Body::Bits { component, values: pv, floating: pf, out: po, wakeup, .. } => {
                 for (pin, &w) in part.widths.iter().enumerate() {
@@ -1356,16 +1425,34 @@ impl<C: Code> Kernel<C> {
                 // ahead of it may change that (a register computed twice in
                 // a round).
                 let from = core.pending.len();
-                for ((&d, &w), &(v, en)) in part.drivers.iter().zip(&part.widths).zip(po.iter()) {
+                // Pins that share a driver are driven together.
+                let (mut at, mut value, mut enable) = (NONE, 0u64, 0u64);
+                for (((&d, &w), &shift), &(v, en)) in
+                    part.drivers.iter().zip(&part.widths).zip(&part.shifts).zip(po.iter())
+                {
                     if d == NONE {
                         continue;
                     }
-                    let m = mask(w);
-                    let (v, en) = (v & m, en & m);
-                    let di = d as usize;
-                    if hold || core.driver_value[di] != v || core.driver_enable[di] != en {
-                        core.pending.push((d, v, en));
+                    if d != at {
+                        if at != NONE
+                            && (hold
+                                || core.driver_value[at as usize] != value
+                                || core.driver_enable[at as usize] != enable)
+                        {
+                            core.pending.push((at, value, enable));
+                        }
+                        (at, value, enable) = (d, 0, 0);
                     }
+                    let m = mask(w);
+                    value |= (v & m) << shift;
+                    enable |= (en & m) << shift;
+                }
+                if at != NONE
+                    && (hold
+                        || core.driver_value[at as usize] != value
+                        || core.driver_enable[at as usize] != enable)
+                {
+                    core.pending.push((at, value, enable));
                 }
                 if !hold {
                     self.drain(from);
@@ -1386,7 +1473,8 @@ impl<C: Code> Kernel<C> {
                 let mut drives = std::mem::take(&mut self.hosted);
                 drives.extend(host.evaluate(component.as_mut(), self.now, init).iter().map(|(pin, v)| {
                     let (val, en) = two_state(v);
-                    (part.drivers[*pin as usize], val, en)
+                    let shift = part.shifts[*pin as usize];
+                    (part.drivers[*pin as usize], val << shift, en << shift)
                 }));
                 if let Some(t) = host.next_wake() {
                     self.timers.push(Reverse((t.max(self.now), p)));
@@ -1398,8 +1486,10 @@ impl<C: Code> Kernel<C> {
                 return;
             }
         }
-        for &(d, v, en) in &out[..n_out] {
-            self.drive_or_hold(d, v, en, hold);
+        for &(pin, v, en) in &out[..n_out] {
+            let part = &self.parts[pi];
+            let (d, shift) = (part.drivers[pin], part.shifts[pin]);
+            self.drive_or_hold(d, v << shift, en << shift, hold);
         }
     }
 
