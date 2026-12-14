@@ -1493,12 +1493,19 @@ impl<C: Code> Kernel<C> {
         }
     }
 
-    /// Makes the drives in `pending` from `from` on, in order.
+    /// Makes the drives in `pending` from `from` on, in order. A drive
+    /// its driver has already is dropped here: a held drive waits even
+    /// when it changes nothing (the drives ahead of it may change that),
+    /// and most of them turn out to change nothing, so it is cheaper to
+    /// look before driving than to jump to the driver's code to find out.
     fn drain(&mut self, from: usize) {
         let mut i = from;
         while i < self.code.core().pending.len() {
             let (d, v, en) = self.code.core().pending[i];
-            self.drive(d, v, en);
+            let core = self.code.core();
+            if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
+                self.drive(d, v, en);
+            }
             i += 1;
         }
         self.code.core().pending.truncate(from);
@@ -1567,7 +1574,10 @@ impl<C: Code> Kernel<C> {
                 break;
             }
             for &(d, v, en) in &changes {
-                self.drive(d, v, en);
+                let core = self.code.core();
+                if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
+                    self.drive(d, v, en);
+                }
             }
             changes.clear();
         }

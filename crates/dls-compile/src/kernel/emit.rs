@@ -351,13 +351,16 @@ impl Code {{
     }}
 
     /// As the kernel: makes the drives in `pending` from `from` on, in
-    /// order.
+    /// order, dropping the ones their drivers have already.
     #[inline(never)]
     fn drain(&mut self, from: usize) {{
         let mut i = from;
         while i < self.pending.len() {{
             let (d, v, en) = self.pending[i];
-            self.drive_any(d, v, en);
+            let d = d as usize;
+            if self.driver_value[d] != v || self.driver_enable[d] != en {{
+                self.drive_any(d as u32, v, en);
+            }}
             i += 1;
         }}
         self.pending.truncate(from);
