@@ -256,19 +256,18 @@ impl Component for Ram {
         true
     }
 
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.prev_clk = Logic::from(io.input(3) & 1 == 1);
-        self.eval_bits(io);
+    fn rising_clocks(&self) -> u64 {
+        1 << 3
     }
 
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let clk = Logic::from(io.input(3) & 1 == 1);
-        if self.prev_clk == Logic::Zero && clk == Logic::One && io.input(2) & 1 == 1 {
+        // The engine tells it of a rising `clk` and notes a falling one
+        // itself (`rising_clocks`).
+        if io.rose(3) && io.input(2) & 1 == 1 {
             let addr = io.input(0) as usize;
             self.cells.words[addr] = io.input(1);
             self.cells.unknown[addr / 64] &= !(1 << (addr % 64));
         }
-        self.prev_clk = clk;
         read_bits(&self.cells, io, 0, 4, 5);
     }
 

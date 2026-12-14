@@ -204,35 +204,27 @@ impl<C: Code> Kernel<C> {
     }
 
     fn write_code(&self, o: &mut String) -> std::fmt::Result {
-        // DIP chips' and RAMs' own state, and how DIP chips' inputs start.
+        // DIP chips' own state, and how their inputs start.
         let (mut fields, mut inits, mut start) = (String::new(), String::new(), String::new());
         for (i, p) in self.parts.iter().enumerate() {
-            match &p.body {
-                Body::Dip { chip, inputs, ttl, .. } => {
-                    writeln!(fields, "    /// {chip} {}", comment(&p.name))?;
-                    writeln!(fields, "    p{i}: DipState,")?;
-                    writeln!(inits, "            p{i}: DipState::default(),")?;
-                    let pins: Vec<String> = inputs
-                        .iter()
-                        .map(|&(net, pin, bit)| {
-                            let level = if *ttl {
-                                format!("(self.values[{net}] | self.floating[{net}])")
-                            } else {
-                                format!("self.values[{net}]")
-                            };
-                            let level = if bit == 0 { level } else { format!("({level} >> {bit})") };
-                            format!("(({level} & 1) << {pin})")
-                        })
-                        .collect();
-                    let now = if pins.is_empty() { "0".to_string() } else { pins.join(" | ") };
-                    writeln!(start, "        self.p{i}.now = {now};")?;
-                }
-                Body::Ram { .. } => {
-                    writeln!(fields, "    /// RAM {}: its clock as last computed", comment(&p.name))?;
-                    writeln!(fields, "    p{i}: bool,")?;
-                    writeln!(inits, "            p{i}: false,")?;
-                }
-                _ => {}
+            if let Body::Dip { chip, inputs, ttl, .. } = &p.body {
+                writeln!(fields, "    /// {chip} {}", comment(&p.name))?;
+                writeln!(fields, "    p{i}: DipState,")?;
+                writeln!(inits, "            p{i}: DipState::default(),")?;
+                let pins: Vec<String> = inputs
+                    .iter()
+                    .map(|&(net, pin, bit)| {
+                        let level = if *ttl {
+                            format!("(self.values[{net}] | self.floating[{net}])")
+                        } else {
+                            format!("self.values[{net}]")
+                        };
+                        let level = if bit == 0 { level } else { format!("({level} >> {bit})") };
+                        format!("(({level} & 1) << {pin})")
+                    })
+                    .collect();
+                let now = if pins.is_empty() { "0".to_string() } else { pins.join(" | ") };
+                writeln!(start, "        self.p{i}.now = {now};")?;
             }
         }
         let mut computes = String::new();
@@ -595,10 +587,13 @@ impl Code {{
                 let len = self.memory_lens[*mem as usize];
                 writeln!(o, "        let now = {} & 1 == 1;", val(3))?;
                 writeln!(o, "        let addr = {} as usize & {:#x};", val(0), len - 1)?;
-                writeln!(o, "        if !init && !self.p{i} && now && {} & 1 == 1 {{", val(2))?;
+                // Its clock's level is kept in `seen` as the pin and
+                // one, as the kernel keeps it.
+                writeln!(o, "        let before = self.seen[{i}] & 0x10 != 0;")?;
+                writeln!(o, "        self.seen[{i}] = (now as u64) << 4;")?;
+                writeln!(o, "        if !init && !before && now && {} & 1 == 1 {{", val(2))?;
                 writeln!(o, "            self.memories[{mem}][addr] = {};", val(1))?;
                 writeln!(o, "        }}")?;
-                writeln!(o, "        self.p{i} = now;")?;
                 writeln!(o, "        let (v, en) = if ({} | {}) & 1 == 1 {{", val(4), float(4))?;
                 writeln!(o, "            (self.memories[{mem}][addr], {:#x})", mask(p.widths[5]))?;
                 writeln!(o, "        }} else {{ (0, 0) }};")?;

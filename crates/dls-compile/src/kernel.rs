@@ -132,11 +132,10 @@ enum Body {
     Rom {
         mem: u32,
     },
-    /// A RAM: its words are memory `mem`, and `clk` is its clock as last
-    /// computed. Pins `addr`, `d`, `we`, `clk`, `oe`, `q`.
+    /// A RAM: its words are memory `mem`. Its clock as last computed is
+    /// in `Core::seen`. Pins `addr`, `d`, `we`, `clk`, `oe`, `q`.
     Ram {
         mem: u32,
-        clk: bool,
     },
     /// The part's own two-state code ([`Component::eval_bits`]), with
     /// its pins' words, and what it last drove on each. Generated code
@@ -868,7 +867,7 @@ impl<C: Code> Kernel<C> {
                     let (words, ram) = memory.unwrap();
                     memories.push(words);
                     let mem = memories.len() as u32 - 1;
-                    if ram { Body::Ram { mem, clk: false } } else { Body::Rom { mem } }
+                    if ram { Body::Ram { mem } } else { Body::Rom { mem } }
                 }
                 None if dip.is_some_and(|c| c.bit_code().is_some()) => {
                     let chip = dip.unwrap();
@@ -1426,15 +1425,18 @@ impl<C: Code> Kernel<C> {
                 };
                 put(2, v, en);
             }
-            Body::Ram { mem, clk } => {
+            Body::Ram { mem } => {
+                // Written on the rising edge of `clk` (pin 3), whose level
+                // is kept in `seen` as the pin and one, so that a fall can
+                // be noted there without computing the RAM at all.
                 let now = input(3) & 1 == 1;
+                let before = core.seen[pi] >> 4 & 1 == 1;
+                core.seen[pi] = (now as u64) << 4;
                 let words = &mut core.memories[*mem as usize];
                 let addr = input(0) as usize & (words.len() - 1);
-                // Written on the rising edge of `clk`.
-                if !init && !*clk && now && input(2) & 1 == 1 {
+                if !init && !before && now && input(2) & 1 == 1 {
                     words[addr] = input(1) & mask(part.widths[1]);
                 }
-                *clk = now;
                 let (v, en) =
                     if (input(4) | float(4)) & 1 == 1 { (words[addr], mask(part.widths[5])) } else { (0, 0) };
                 put(5, v, en);
