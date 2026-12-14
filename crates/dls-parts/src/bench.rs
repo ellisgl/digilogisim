@@ -112,6 +112,9 @@ pub fn check_two_state(
     // have risen, and notes a fall itself.
     let clocks = two.rising_clocks();
     let mut seen = 0u64;
+    // The earliest wake-up the four-state part has asked for: both are
+    // told of it, as the engine tells both.
+    let mut wake: Option<dls_core::Time> = None;
     let mut out = vec![(0u64, 0u64); n];
     let mut driven: Vec<Option<Value>> = vec![None; n];
     let mut compared = 0;
@@ -124,15 +127,23 @@ pub fn check_two_state(
             host.set_input(i, Value::from_planes_u64(p.width, values[i], floating[i]));
         }
         let now = step as dls_core::Time * step_time;
+        let woken = wake.is_some_and(|t| t <= now);
+        if woken {
+            wake = None;
+            host.set_wakeup();
+        }
         for (pin, v) in host.evaluate(four, now, step == 0) {
             driven[*pin as usize] = Some(v.clone());
+        }
+        for t in host.wakes() {
+            wake = Some(wake.map_or(t, |w: dls_core::Time| w.min(t)));
         }
         let level: u64 = (0..n as u32)
             .filter(|pin| clocks >> pin & 1 == 1)
             .fold(0, |m, pin| m | (values[pin as usize] & 1) << pin);
         let rose = level & !seen;
         seen = level;
-        let mut io = BitIo::new(now, false, &values, &floating, &mut out).with_rose(rose);
+        let mut io = BitIo::new(now, woken, &values, &floating, &mut out).with_rose(rose);
         if step == 0 {
             two.init_bits(&mut io);
         } else {
