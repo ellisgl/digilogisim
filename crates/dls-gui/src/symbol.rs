@@ -323,6 +323,11 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
     };
     let mut w = body_width(kind).max(2 * bottom.len() as i32 + 1).max(labels);
     let mut h = 2 * left.len().max(right.len()).max(1) as i32;
+    // Names on the bottom edge are written inside the body, so it needs
+    // a row for them below the one the part's own name is on.
+    if !bottom.is_empty() && has_pin_labels(kind) {
+        h = h.max(4);
+    }
     if let Some((min_w, min_h)) = min {
         w = w.max(min_w);
         h = h.max(min_h);
@@ -729,6 +734,28 @@ mod tests {
         let en = s.pin("en").unwrap();
         assert_eq!((en.offset, en.side, en.width), (GridPos::new(1, 2), Side::Bottom, 1));
         assert_eq!(s.pin("out").unwrap().width, 8);
+    }
+
+    /// A ROM has one pin on each side and `oe` underneath. Two rows tall
+    /// it would write `oe` over the `ROM` in the middle, so it is four.
+    #[test]
+    fn a_body_with_a_name_underneath_has_room_for_it() {
+        let s = symbol(
+            &PartKind::Rom {
+                addr_width: 13,
+                data_width: 8,
+                contents: None,
+                image: None,
+                interface: Default::default(),
+                write_time: None,
+            },
+            0,
+        );
+        assert_eq!(s.size.y, 4);
+        assert_eq!(s.pin("addr").unwrap().offset, GridPos::new(0, 2));
+        assert_eq!(s.pin("data").unwrap().offset, GridPos::new(s.size.x, 2));
+        let oe = s.pin("oe").unwrap();
+        assert_eq!((oe.offset.y, oe.side), (4, Side::Bottom));
     }
 
     #[test]
