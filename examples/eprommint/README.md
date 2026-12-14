@@ -12,7 +12,9 @@ for chip: 57 chips and the eight lookup tables, wired as the boards wire
 them and joined as their connectors join them. `build.py` is what reads
 the schematics; see [Building it](#building-it).
 
-Press `reset`, and the machine starts the demo program out of its EPROM.
+Open it and run it: the machine fetches from its EPROM, executes, and
+writes its own name across the display. The front panel has the display
+and the reset button; the schematic has all 145 parts.
 
 ## The EPROM images
 
@@ -55,8 +57,9 @@ Two things there are not as they are on the board:
 
 * The EPROM holds half a megabyte, but the board puts its A15 and A16 at
   ground and its A17 and A18 at the supply, so the machine can only ever
-  read one 32K bank of it. That bank is `roms/demo.bin`, their demo
-  program, and the part here is that bank.
+  read one 32K bank of it. That bank is the part here, and it holds
+  `roms/splash.bin` rather than their demo (see
+  [The program](#the-program)).
 * The SRAM starts as zeros. A real chip comes up holding whatever it
   happens to hold, arbitrary but settled; a cell that started unknown here
   would instead spread *unknown* through the machine the first time the
@@ -93,9 +96,47 @@ straight at the display, this one writes to a latch on the same select
 line whose bits are the display's SPI pins, and the program shifts the
 byte out. The CPU and every other board are unchanged.
 
-Their demo program does not draw on it: it writes the VFD's own commands,
-which mean nothing to an SSD1306, and it reaches the display through the
-8255 that is not here. The machine runs the demo; the screen stays dark.
+## The program
+
+Their demo, `roms/demo.bin`, cannot run here: it writes the VFD's own
+commands, which mean nothing to an SSD1306, and it reaches the display
+through the 8255 that is not here. It touches those two chips and then
+waits forever.
+
+So `programs/splash.asm` takes its place. It initialises the SSD1306,
+blanks the panel and writes `EPROMINT` on it, shifting every byte out of
+the latch a bit at a time: 1109 bytes, 8872 clock edges, a little over
+half a simulated second. `tools/asm.py` assembles it:
+
+```sh
+python3 examples/eprommint/tools/asm.py \
+    examples/eprommint/programs/splash.asm examples/eprommint/roms/splash.bin
+```
+
+The assembler knows the instructions these programs use and no more:
+labels, `.byte`, and `.times N` ... `.end` to repeat lines.
+
+## What does not work yet
+
+The machine executes loads, stores, jumps, the conditional jumps, the
+ALU instructions and I/O correctly; the splash program is written out of
+those. Two things are known broken, and they are why it does not use the
+others:
+
+* **`INC` and `DEC` on a register.** Their microcode makes the 1 by
+  driving it onto the bus out of the sequencer's own lookup table, and
+  that value never reaches the ALU's B input here: `LD A, 7` then
+  `DEC A` leaves A at 7. The strobe order the replica runs does not match
+  what the microcode images decode to, so something in the bus-drive path
+  is still wrong. `INC DP` and the address-board increments are fine; it
+  is the register form that fails. The splash counts with `ADD A, 1`.
+* **The stack, and so `CALL` and `RET`.** `PUSH` and `POP` work and
+  `CALL` jumps and pushes correctly, but `RET` leaves both stack bytes
+  holding the same value. `#WR_M` falls 44 ns after the clock edge while
+  the stack pointer's new address appears at 62 ns, so for 18 ns the
+  write is still asserted at the next address and the RAM here takes it.
+  A real SRAM ignores a pulse that short; Digilogisim's RAM has no
+  minimum write pulse. The splash program uses no subroutines.
 
 ## Credit and licence
 

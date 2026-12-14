@@ -387,7 +387,7 @@ Circuit(
         "memio_U5": (kind: Ram(addr_width: 15, data_width: 8, contents: "32768*00", interface: Bus), pins: { "a": "memio_U5_a", "d": "memio_U5_d", "ce_n": "memio_n_RAM_CS", "oe_n": "n_RD_M", "we_n": "n_WR_M" }, pos: (284, 110)),
         "memio_U5_addr": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: { "f0": "A0", "f1": "A1", "f2": "A2", "f3": "A3", "f4": "A4", "f5": "A5", "f6": "A6", "f7": "A7", "f8": "A8", "f9": "A9", "f10": "A10", "f11": "A11", "f12": "A12", "f13": "A13", "f14": "A14", "bus": "memio_U5_a" }, pos: (278, 110), fan: Left, label: Hidden),
         "memio_U5_data": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: { "f0": "D0", "f1": "D1", "f2": "D2", "f3": "D3", "f4": "D4", "f5": "D5", "f6": "D6", "f7": "D7", "bus": "memio_U5_d" }, pos: (292, 110), fan: Left, label: Hidden),
-        "memio_U6": (kind: Rom(addr_width: 15, data_width: 8, image: "roms/demo.bin", interface: Bus), pins: { "a": "memio_U6_a", "d": "memio_U6_d", "ce_n": "A15", "oe_n": "n_RD_M" }, pos: (284, 136)),
+        "memio_U6": (kind: Rom(addr_width: 15, data_width: 8, image: "roms/splash.bin", interface: Bus), pins: { "a": "memio_U6_a", "d": "memio_U6_d", "ce_n": "A15", "oe_n": "n_RD_M" }, pos: (284, 136)),
         "memio_U6_addr": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: { "f0": "A0", "f1": "A1", "f2": "A2", "f3": "A3", "f4": "A4", "f5": "A5", "f6": "A6", "f7": "A7", "f8": "A8", "f9": "A9", "f10": "A10", "f11": "A11", "f12": "A12", "f13": "A13", "f14": "A14", "bus": "memio_U6_a" }, pos: (278, 136), fan: Left, label: Hidden),
         "memio_U6_data": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: { "f0": "D0", "f1": "D1", "f2": "D2", "f3": "D3", "f4": "D4", "f5": "D5", "f6": "D6", "f7": "D7", "bus": "memio_U6_d" }, pos: (292, 136), fan: Left, label: Hidden),
         "oled": (kind: Chip(name: "oled", params: { "bus": "spi", "width": "128", "height": "64" }), pins: { "cs": "oled_cs", "dc": "oled_dc", "sck": "oled_sck", "mosi": "oled_mosi" }, pos: (40, 180)),
@@ -489,4 +489,15 @@ Circuit(
         (shape: Text(text: "MEMIO", size: 2.0), pos: (284, 0)),
         (shape: Text(text: "CLOCK, RESET AND DISPLAY", size: 2.0), pos: (0, 150)),
     ],
+    panel: (
+        color: "#101418",
+        parts: {
+            "oled": (pos: (3, 5), label: "", label_at: Below),
+            "sequencer_reset": (pos: (3, 23), label: "RESET", label_at: Right),
+        },
+        drawings: [
+            (shape: Text(text: "EPROMINT", size: 2.5), pos: (3, 1)),
+            (shape: Text(text: "an 8-bit CPU made of EPROM lookup tables", size: 1.0), pos: (3, 3)),
+        ],
+    ),
 )
