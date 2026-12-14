@@ -1241,6 +1241,37 @@ fn a_front_panel_shows_its_parts_to_play_and_arrange() {
     assert!(!h.state().showing_panel());
 }
 
+/// A part's label on the panel sits under it, until it is put on
+/// another side.
+#[test]
+fn a_panel_label_sits_on_the_side_it_is_put_on() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/front_panel.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    let side = |h: &Harness<'_, EditorApp>| {
+        h.state().document().file().panel.as_ref().unwrap().parts["carry_light"].label_at
+    };
+    assert_eq!(side(&h), dls_format::LabelAt::Below, "where a label goes by default");
+    let placed = h.state().document().placed_in("carry_light", true).unwrap();
+    let at =
+        h.state().screen_pos(placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2));
+    click(&mut h, at);
+    h.run();
+    h.get_by_label("Label at").click();
+    h.run();
+    h.get_by_label("Right").click();
+    h.run();
+    assert_eq!(side(&h), dls_format::LabelAt::Right);
+    // And it is undone with the rest.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(side(&h), dls_format::LabelAt::Below);
+}
+
 #[test]
 fn a_click_throws_a_double_throw_switch() {
     let mut h = harness();

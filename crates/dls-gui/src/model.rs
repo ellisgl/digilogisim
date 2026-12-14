@@ -392,7 +392,10 @@ impl Document {
             for name in names {
                 let size = symbol_of(&self.file.parts[name]).size;
                 let panel = self.file.panel.get_or_insert_default();
-                panel.parts.insert(name.clone(), dls_format::PanelPart { pos: (x, bottom), label: None });
+                panel.parts.insert(
+                    name.clone(),
+                    dls_format::PanelPart { pos: (x, bottom), label: None, label_at: Default::default() },
+                );
                 x += size.x + 3;
             }
         } else if let Some(panel) = self.file.panel.as_mut() {
@@ -416,6 +419,19 @@ impl Document {
         self.checkpoint();
         if let Some(at) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
             at.label = label;
+        }
+        self.changed();
+    }
+
+    /// Sets which side of a part on the front panel its label is on.
+    pub fn set_panel_label_at(&mut self, name: &str, at: dls_format::LabelAt) {
+        let current = self.file.panel.as_ref().and_then(|p| p.parts.get(name)).map(|p| p.label_at);
+        if current.is_none_or(|c| c == at) {
+            return;
+        }
+        self.checkpoint();
+        if let Some(p) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
+            p.label_at = at;
         }
         self.changed();
     }

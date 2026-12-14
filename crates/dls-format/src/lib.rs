@@ -235,10 +235,27 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 pub struct PanelPart {
     /// Top-left corner, in grid units.
     pub pos: (i32, i32),
-    /// Text under the part, in place of its name. An empty label shows
+    /// Text beside the part, in place of its name. An empty label shows
     /// nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+    /// Which side of the part the label is on.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub label_at: LabelAt,
+}
+
+/// Where a part's label sits on a front panel.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LabelAt {
+    /// Centered under the part.
+    #[default]
+    Below,
+    /// Centered over it.
+    Above,
+    /// To its left, lined up with its middle.
+    Left,
+    /// To its right, lined up with its middle.
+    Right,
 }
 
 /// Text printed on a front panel.

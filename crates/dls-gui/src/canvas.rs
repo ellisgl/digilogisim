@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::{Drawing, PartKind, PortDir, Shape as Drawn, SwitchStyle};
+use dls_format::{Drawing, LabelAt, PartKind, PortDir, Shape as Drawn, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::model::{Document, PinRef};
@@ -309,12 +309,17 @@ impl Scene<'_> {
                 Some(label) => label,
             };
             if !caption.is_empty() {
-                let at = self.view.to_screen(
-                    self.canvas,
-                    placed.pos.x as f32 + placed.symbol.size.x as f32 / 2.0,
-                    (placed.pos.y + placed.symbol.size.y) as f32 + 0.3,
-                );
-                self.caption(painter, at, caption, Align2::CENTER_TOP, 0.75, text);
+                let at = panel.parts.get(name).map(|p| p.label_at).unwrap_or_default();
+                let (x0, y0) = (placed.pos.x as f32, placed.pos.y as f32);
+                let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
+                let (x, y, align) = match at {
+                    LabelAt::Below => (x0 + w / 2.0, y0 + h + 0.3, Align2::CENTER_TOP),
+                    LabelAt::Above => (x0 + w / 2.0, y0 - 0.3, Align2::CENTER_BOTTOM),
+                    LabelAt::Left => (x0 - 0.3, y0 + h / 2.0, Align2::RIGHT_CENTER),
+                    LabelAt::Right => (x0 + w + 0.3, y0 + h / 2.0, Align2::LEFT_CENTER),
+                };
+                let at = self.view.to_screen(self.canvas, x, y);
+                self.caption(painter, at, caption, align, 0.75, text);
             }
         }
     }

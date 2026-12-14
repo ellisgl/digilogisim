@@ -151,6 +151,15 @@ fn front_panels_round_trip_and_name_real_parts() {
         }
     );
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    // A label is below its part unless the file says otherwise, and the
+    // side it is on is written down only when it is not.
+    assert_eq!(panel.parts["lights"].label_at, LabelAt::Below);
+    assert!(!file.to_ron().contains("label_at"));
+    let mut moved = file.clone();
+    moved.panel.as_mut().unwrap().parts.get_mut("lights").unwrap().label_at = LabelAt::Right;
+    let ron = moved.to_ron();
+    assert!(ron.contains("label_at: Right"));
+    assert_eq!(CircuitFile::from_ron(&ron).unwrap(), moved);
     // Labels, from before drawings, become text drawings.
     // (Lines end in CR LF where git checks files out so, as on Windows.)
     let old = example("front_panel.ron").replace("\r\n", "\n").replace(

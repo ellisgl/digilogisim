@@ -40,7 +40,7 @@ Under each part, the panel shows its name. To show something else, select the pa
 1. Select the probe, set its Panel label to `COUNT`, and press Enter.
 2. Set the button's Panel label to `RESET`.
 
-Clear a Panel label to show nothing under the part.
+Clear a Panel label to show nothing under the part. **Label at** puts the label above the part, or to its left or right, instead of under it.
 
 ## Add a plate and a title
 

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{Form, MemoryInterface, PartKind, PortDir};
+use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir};
 use eframe::egui;
 
 use super::EditorApp;
@@ -859,6 +859,39 @@ impl EditorApp {
                     let text = text.trim().to_string();
                     let label = (text != name).then_some(text);
                     self.doc.set_panel_label(&name, label);
+                }
+                let side = ui.label("Label at");
+                let was = self
+                    .doc
+                    .file()
+                    .panel
+                    .as_ref()
+                    .and_then(|p| p.parts.get(&name))
+                    .map_or_else(LabelAt::default, |p| p.label_at);
+                let mut at = was;
+                egui::ComboBox::from_id_salt("panel_label_at")
+                    .selected_text(match at {
+                        LabelAt::Below => "Below",
+                        LabelAt::Above => "Above",
+                        LabelAt::Left => "Left",
+                        LabelAt::Right => "Right",
+                    })
+                    .show_ui(ui, |ui| {
+                        for (v, text) in [
+                            (LabelAt::Below, "Below"),
+                            (LabelAt::Above, "Above"),
+                            (LabelAt::Left, "Left"),
+                            (LabelAt::Right, "Right"),
+                        ] {
+                            ui.selectable_value(&mut at, v, text);
+                        }
+                    })
+                    .response
+                    .labelled_by(side.id)
+                    .on_hover_text("Which side of the part its label is on");
+                ui.end_row();
+                if at != was {
+                    self.doc.set_panel_label_at(&name, at);
                 }
             }
         });
