@@ -531,21 +531,24 @@ impl EditorApp {
         });
     }
 
-    /// Asks for a circuit file and starts placing it as a subcircuit.
-    #[cfg(not(target_arch = "wasm32"))]
-    fn pick_subcircuit(&mut self) {
-        let Some(chosen) = super::pick_open_path() else { return };
-        let base = self.doc.file().base_dir.clone();
-        self.place_subcircuit(&chosen, base.as_deref());
-    }
-
-    /// Asks for a circuit file to use as a subcircuit; the browser answers
+    /// Asks for a circuit file to use as a subcircuit; the dialog answers
     /// later, in [`EditorApp::take_picked_subcircuit`].
-    #[cfg(target_arch = "wasm32")]
     fn pick_subcircuit(&mut self) {
         if let Some(ctx) = self.ctx.clone() {
+            #[cfg(target_arch = "wasm32")]
             super::browser_files::pick_subcircuit(ctx);
+            #[cfg(not(target_arch = "wasm32"))]
+            super::desktop_files::pick_subcircuit(ctx);
         }
+    }
+
+    /// Starts placing the subcircuit the user picked, once the dialog has
+    /// answered.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_picked_subcircuit(&mut self) {
+        let Some(path) = super::desktop_files::take_subcircuit() else { return };
+        let base = self.doc.file().base_dir.clone();
+        self.place_subcircuit(&path, base.as_deref());
     }
 
     /// Starts placing the subcircuit the user picked in the browser. Its

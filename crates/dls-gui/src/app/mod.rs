@@ -7,6 +7,8 @@ mod browser_files;
 mod compile;
 mod controls;
 mod describe;
+#[cfg(not(target_arch = "wasm32"))]
+mod desktop_files;
 mod drawings;
 mod edit;
 mod midi;
@@ -446,15 +448,15 @@ impl EditorApp {
                 self.view = View::default();
                 self.set_status("New circuit");
             }
-            #[cfg(target_arch = "wasm32")]
+            Pending::Open(Some(path)) => self.open_path(&path),
+            // The dialog answers later, so that the window carries on
+            // drawing while it is up: see `desktop_files`.
             Pending::Open(None) => {
                 if let Some(ctx) = self.ctx.clone() {
+                    #[cfg(target_arch = "wasm32")]
                     browser_files::open(ctx);
-                }
-            }
-            Pending::Open(path) => {
-                if let Some(p) = path.or_else(pick_open_path) {
-                    self.open_path(&p);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    desktop_files::open(ctx);
                 }
             }
             Pending::Quit => {
@@ -828,9 +830,12 @@ impl EditorApp {
             Some(Err(e)) => self.set_error(e),
             None => {}
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = desktop_files::take_opened() {
+            self.open_path(&path);
+        }
         #[cfg(target_arch = "wasm32")]
         self.take_loaded_plugin();
-        #[cfg(target_arch = "wasm32")]
         self.take_picked_subcircuit();
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
@@ -978,19 +983,8 @@ fn file_dialog() -> rfd::FileDialog {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn pick_open_path() -> Option<PathBuf> {
-    file_dialog().pick_file()
-}
-
-#[cfg(not(target_arch = "wasm32"))]
 fn pick_save_path(name: &str) -> Option<PathBuf> {
     file_dialog().set_file_name(format!("{name}.ron")).save_file()
-}
-
-/// In the browser a file is picked later ([`browser_files::open`]).
-#[cfg(target_arch = "wasm32")]
-fn pick_open_path() -> Option<PathBuf> {
-    None
 }
 
 #[cfg(test)]

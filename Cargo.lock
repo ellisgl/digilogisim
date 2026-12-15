@@ -1263,6 +1263,7 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "js-sys",
+ "pollster",
  "resvg",
  "rfd",
  "serde",

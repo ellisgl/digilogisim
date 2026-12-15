@@ -22,6 +22,8 @@ svg2pdf = { version = "0.13", default-features = false, features = ["text"] }
 cpal = "0.18"
 # File > Compile: the circuit as a Rust program.
 dls-compile.workspace = true
+# Waits for a file dialog off the UI thread: see `app::desktop_files`.
+pollster = "1"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
