@@ -111,27 +111,12 @@ fn word_count(width: u32) -> usize {
     (width as usize).div_ceil(64)
 }
 
-/// A word of two drivers resolved: the value, the unknown bits, and
-/// whether any bit had one driving `0` and the other `1`. `Z` (a mask bit
-/// with its value bit clear) yields to the other side.
-#[inline]
-fn resolve_words(va: u64, ma: u64, vb: u64, mb: u64) -> (u64, u64, bool) {
-    let az = ma & !va;
-    let bz = mb & !vb;
-    let both = !az & !bz;
-    let conflict = both & (ma | mb | (va ^ vb));
-    let contention = both & !ma & !mb & (va ^ vb) != 0;
-    let v = (az & vb) | (bz & !az & va) | (both & (va | conflict));
-    let m = (az & mb) | (bz & !az & ma) | (both & conflict);
-    (v, m, contention)
-}
-
 /// Accumulates what the drivers of one net drive onto it, a driver at a
 /// time and in any order.
 ///
-/// Folding drivers pairwise with [`Value::resolve_assign`] costs a `Value`
-/// to hold the running result and a full four-state resolution per driver.
-/// This keeps three bit planes instead — the bits some driver drives to a
+/// Folding drivers pairwise would cost a `Value` to hold the running
+/// result and a full four-state resolution per driver. This keeps three
+/// bit planes instead — the bits some driver drives to a
 /// known `1`, to a known `0`, and to `X` — so a driver costs three ORs,
 /// and works the four states out once at the end.
 #[derive(Clone)]
@@ -666,43 +651,6 @@ impl Value {
         });
     }
 
-    /// Resolves two drivers of equal strength on the same net, per bit:
-    /// `Z` yields to the other driver, equal known values agree, anything
-    /// else gives `X`.
-    ///
-    /// Returns true if any bit had *contention*: one driver driving `0` and
-    /// the other `1`.
-    #[inline]
-    pub fn resolve_assign(&mut self, other: &Value) -> bool {
-        if let (Storage::Inline { val, mask }, Storage::Inline { val: ov, mask: om }) =
-            (&mut self.storage, &other.storage)
-        {
-            assert_eq!(self.width, other.width, "width mismatch");
-            let lm = last_word_mask(self.width);
-            let (az, bz) = (*mask & !*val, *om & !*ov);
-            // A driver that has let go everywhere leaves the other side
-            // as it is, and on a bus all but one of them usually has, so
-            // these two skip the work below.
-            if bz == lm {
-                return false;
-            }
-            if az == lm {
-                (*val, *mask) = (*ov, *om);
-                return false;
-            }
-            let (v, m, contention) = resolve_words(*val, *mask, *ov, *om);
-            (*val, *mask) = (v & lm, m & lm);
-            return contention;
-        }
-        let mut contention = false;
-        self.zip_assign(other, |va, ma, vb, mb| {
-            let (v, m, clash) = resolve_words(va, ma, vb, mb);
-            contention |= clash;
-            (v, m)
-        });
-        contention
-    }
-
     /// Replaces every `Z` bit with the corresponding bit of `weak` (used for
     /// pull-up / pull-down resistors).
     #[inline]
@@ -928,31 +876,32 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolve_truth_table() {
-        for &a in &ALL {
-            for &c in &ALL {
-                let mut v = b(a);
-                let contention = v.resolve_assign(&b(c));
-                let expect = match (a, c) {
-                    (Z, o) | (o, Z) => o,
-                    (p, q) if p == q && p.is_known() => p,
-                    _ => X,
-                };
-                assert_eq!(v.get(0), expect, "{a} resolve {c}");
-                assert_eq!(contention, matches!((a, c), (Zero, One) | (One, Zero)));
+    /// What a net does with one bit of any number of drivers: a driver at
+    /// `Z` leaves the bit to the rest, drivers that agree on a known value
+    /// carry it, and anything else is `X`.
+    fn resolved_bit(drivers: &[Logic]) -> Logic {
+        let mut seen = None;
+        for &d in drivers {
+            match (d, seen) {
+                (Z, _) => {}
+                (X, _) => return X,
+                (o, None) => seen = Some(o),
+                (o, Some(p)) if o == p => {}
+                _ => return X,
             }
         }
+        seen.unwrap_or(Z)
     }
 
-    /// Every pair of three-bit values, bit for bit against the one-bit
-    /// table: the whole-value shortcuts must agree with resolving each
-    /// bit on its own, and so must the mixed values that skip them.
+    /// Whether any bit has one driver holding `0` while another holds `1`.
+    fn any_clash(bits: impl Iterator<Item = [Logic; 3]>) -> bool {
+        bits.into_iter().any(|s| s.contains(&Zero) && s.contains(&One))
+    }
+
     #[test]
-    fn resolver_agrees_with_resolving_in_pairs() {
-        // Three drivers of three bits, in every combination of states. The
-        // value must be what folding them pairwise gives, in any order, and
-        // contention must be exactly a bit where one drives 0 and another 1.
+    fn resolver_follows_the_rule_bit_for_bit() {
+        // Three drivers of three bits, in every combination of states, in
+        // an order that is not the order they were added in.
         let of = |n: usize| {
             let mut v = Value::z(3);
             for i in 0..3 {
@@ -964,20 +913,16 @@ mod tests {
             for b in 0..64usize {
                 for c in 0..64usize {
                     let (x, y, z) = (of(a), of(b), of(c));
-                    let mut fold = x.clone();
-                    fold.resolve_assign(&y);
-                    fold.resolve_assign(&z);
                     let mut acc = Resolver::new(3);
                     for v in [&z, &x, &y] {
                         acc.add(v);
                     }
                     let (got, contention) = acc.finish();
-                    assert_eq!(got, fold, "{x} {y} {z}");
-                    let clash = (0..3).any(|i| {
-                        let states = [x.get(i), y.get(i), z.get(i)];
-                        states.contains(&Zero) && states.contains(&One)
-                    });
-                    assert_eq!(contention, clash, "{x} {y} {z}");
+                    let states = |i: u32| [x.get(i), y.get(i), z.get(i)];
+                    for i in 0..3 {
+                        assert_eq!(got.get(i), resolved_bit(&states(i)), "{x} {y} {z}, bit {i}");
+                    }
+                    assert_eq!(contention, any_clash((0..3).map(states)), "{x} {y} {z}");
                 }
             }
         }
@@ -985,19 +930,29 @@ mod tests {
 
     #[test]
     fn resolver_places_drivers_wider_than_a_word() {
-        // Two drivers of a 130-bit net, each covering part of it, against
-        // the same thing done by placing them and resolving in pairs.
+        // Two drivers of a 130-bit net, each covering part of it, some
+        // pairs of offsets overlapping and some not.
         let a = Value::parse("0bx01z01x1", 8).unwrap();
         let b = Value::parse("0b1x0z1z01", 8).unwrap();
+        // A driver's state at bit `i` of the net: `Z` where it does not
+        // reach, since a driver has let go of the bits it does not cover.
+        let at = |v: &Value, lo: u32, i: u32| {
+            if (lo..lo + v.width()).contains(&i) {
+                v.get(i - lo)
+            } else {
+                Z
+            }
+        };
         for (lo_a, lo_b) in [(0, 8), (0, 4), (60, 68), (61, 64), (122, 0), (64, 65)] {
             let mut acc = Resolver::new(130);
             acc.add_at(&a, lo_a);
             acc.add_at(&b, lo_b);
-            let mut fold = a.placed(lo_a, 130);
-            let clash = fold.resolve_assign(&b.placed(lo_b, 130));
             let (got, contention) = acc.finish();
-            assert_eq!(got, fold, "at {lo_a} and {lo_b}");
-            assert_eq!(contention, clash, "at {lo_a} and {lo_b}");
+            let states = |i: u32| [at(&a, lo_a, i), at(&b, lo_b, i), Z];
+            for i in 0..130 {
+                assert_eq!(got.get(i), resolved_bit(&states(i)), "at {lo_a} and {lo_b}, bit {i}");
+            }
+            assert_eq!(contention, any_clash((0..130).map(states)), "at {lo_a} and {lo_b}");
         }
     }
 
@@ -1036,37 +991,6 @@ mod tests {
     fn resolver_leaves_a_net_no_one_drives_floating() {
         for width in [1, 7, 64, 65, 200] {
             assert_eq!(Resolver::new(width).finish(), (Value::z(width), false));
-        }
-    }
-
-    #[test]
-    fn resolve_bit_by_bit() {
-        let one = |a: Logic, c: Logic| match (a, c) {
-            (Z, o) | (o, Z) => o,
-            (p, q) if p == q && p.is_known() => p,
-            _ => X,
-        };
-        for a in 0..64usize {
-            for c in 0..64usize {
-                let bits = |n: usize| [ALL[n % 4], ALL[n / 4 % 4], ALL[n / 16 % 4]];
-                let (left, right) = (bits(a), bits(c));
-                let of = |bits: [Logic; 3]| {
-                    let mut v = Value::z(3);
-                    for (i, &l) in bits.iter().enumerate() {
-                        v.set(i as u32, l);
-                    }
-                    v
-                };
-                let mut v = of(left);
-                let contention = v.resolve_assign(&of(right));
-                for i in 0..3 {
-                    assert_eq!(v.get(i as u32), one(left[i], right[i]), "{left:?} resolve {right:?}");
-                }
-                let expect = (0..3).any(|i| {
-                    matches!((left[i], right[i]), (Zero, One) | (One, Zero))
-                });
-                assert_eq!(contention, expect, "{left:?} resolve {right:?}");
-            }
         }
     }
 

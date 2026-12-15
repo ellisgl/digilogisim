@@ -3,8 +3,8 @@
 //! # Model
 //!
 //! * Every output pin connected to a net is a *driver*. A net's value is
-//!   the resolution of all its drivers (see [`Value::resolve_assign`]);
-//!   weak drivers (pull-ups) only fill bits left at `Z`.
+//!   the resolution of all its drivers (see [`Resolver`]); weak drivers
+//!   (pull-ups) only fill bits left at `Z`.
 //! * A part schedules a driver change with a delay. Pending changes sit in
 //!   a priority queue ordered by time, then by the order they were
 //!   scheduled.
