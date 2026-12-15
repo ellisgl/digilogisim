@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime", "crates/dls-plugin-api", "crates/dls-plugin-host", "crates/dls-web", "examples/plugins/lfsr-noise", "crates/dls-plugin-host/tests/test-parts"]
 
 [workspace.package]
-version = "0.7.1"
+version = "0.8.0"
 edition = "2024"
 license = "BSD-3-Clause"
 
