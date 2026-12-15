@@ -580,6 +580,76 @@ pub fn styled_switch(entry: &PartEntry) -> Option<(dls_format::SwitchStyle, u32)
     Some((entry.style?, bits.min(64)))
 }
 
+/// How a part is drawn on a front panel. The schematic's body box is
+/// there to hold the pin names and give them something to sit in. A
+/// panel draws no pins, so for a part that shows a real thing (a lamp, a
+/// switch, a display) the box is a frame around nothing, and what it
+/// held looks pushed to one side, the face having been drawn clear of
+/// the names. Such a part keeps its face alone; a part that shows a name
+/// or a reading keeps the box, having to print it on something.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PanelLook {
+    /// The body box, as on the schematic.
+    Body,
+    /// The face alone, with nothing drawn around it.
+    Bare,
+    /// The face on a display module's dark front, which a real one has
+    /// and the schematic leaves to the body box.
+    Bezel,
+}
+
+/// How `entry` is drawn on a front panel.
+pub fn panel_look(entry: &PartEntry) -> PanelLook {
+    if styled_switch(entry).is_some() {
+        return PanelLook::Bare;
+    }
+    match &entry.kind {
+        PartKind::Led | PartKind::Button { .. } => PanelLook::Bare,
+        // A one-bit switch is its knob; a wider one reads out its value,
+        // which needs a face to print on.
+        PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width == 1 => {
+            PanelLook::Bare
+        }
+        PartKind::Chip { name, .. } => match name.as_str() {
+            "rgb_led" => PanelLook::Bare,
+            "7seg" | "led_matrix" | "char_lcd" | "oled" | "nokia_lcd" => PanelLook::Bezel,
+            _ => PanelLook::Body,
+        },
+        _ => PanelLook::Body,
+    }
+}
+
+/// The room a part's face takes across its body, before rotation, for a
+/// part that draws its face clear of the pin names: a panel, drawing no
+/// names, puts it back in the middle and sets a bezel around it. `None`
+/// for a face already drawn in the middle, which needs neither.
+pub fn face_span(kind: &PartKind, w: f32) -> Option<(f32, f32)> {
+    let PartKind::Chip { name, params } = kind else { return None };
+    Some(match name.as_str() {
+        "7seg" => match digit_layout(params) {
+            // One digit fills the body; several are laid out in cells.
+            (1, _) => (w * 0.35 - 0.3, w - 0.1),
+            (n, colon) => {
+                let cells = n as f32 * DIGIT_CELL + if colon { COLON_CELL } else { 0.0 };
+                (DIGITS_LEFT + 0.3, DIGITS_LEFT + cells - 0.4)
+            }
+        },
+        "rgb_led" => (w - 3.2, w - 0.8),
+        "led_matrix" => {
+            let (cols, _) = matrix_size(params);
+            (w - cols as f32 - 0.9, w - 1.1)
+        }
+        "char_lcd" | "oled" | "nokia_lcd" => (LCD_LEFT, w - 0.5),
+        _ => return None,
+    })
+}
+
+/// How far left a panel moves a part's face to put it in the middle of
+/// the body the pin names are no longer taking their share of.
+pub fn face_shift(kind: &PartKind, w: f32) -> f32 {
+    face_span(kind, w).map_or(0.0, |(x0, x1)| (w - (x1 - x0)) / 2.0 - x0)
+}
+
 /// Which switch of a styled row is at `x` across the part (before
 /// rotation): the bit it sets.
 pub fn switch_at(bits: u32, x: f32) -> u32 {
@@ -716,6 +786,61 @@ mod tests {
             xs.sort_by(f32::total_cmp);
             assert_eq!((xs[0], xs[3]), (0.0, 25.0), "rotation {rotation}, mirror {mirror}: {local:?}");
         }
+    }
+
+    fn chip(name: &str, params: &[(&str, &str)]) -> PartKind {
+        PartKind::Chip {
+            name: name.to_string(),
+            params: params.iter().map(|&(k, v)| (k.to_string(), v.to_string())).collect(),
+        }
+    }
+
+    /// A panel keeps the box only for a part that prints something on
+    /// it; what a part really looks like stands on its own.
+    #[test]
+    fn a_panel_keeps_the_box_only_where_something_is_printed_on_it() {
+        let look = |kind| panel_look(&PartEntry::new(kind));
+        assert_eq!(look(PartKind::Led), PanelLook::Bare);
+        assert_eq!(look(PartKind::Button { active_low: false }), PanelLook::Bare);
+        assert_eq!(look(PartKind::Input { width: 1, initial: None }), PanelLook::Bare);
+        assert_eq!(look(chip("rgb_led", &[])), PanelLook::Bare);
+        assert_eq!(look(chip("7seg", &[("digits", "4")])), PanelLook::Bezel);
+        assert_eq!(look(chip("char_lcd", &[])), PanelLook::Bezel);
+        // A reading and a name need a face to be printed on.
+        assert_eq!(look(PartKind::Probe { width: 8 }), PanelLook::Body);
+        assert_eq!(look(PartKind::Input { width: 8, initial: None }), PanelLook::Body);
+        assert_eq!(look(chip("74138", &[])), PanelLook::Body);
+        assert_eq!(look(and2()), PanelLook::Body);
+        // A switch drawn in a style is the real thing, whatever it is.
+        let mut dip = PartEntry::new(PartKind::Input { width: 8, initial: None });
+        dip.style = Some(dls_format::SwitchStyle::Dip);
+        assert_eq!(panel_look(&dip), PanelLook::Bare);
+    }
+
+    /// The shift puts as much body to the left of a face as to its
+    /// right, which is what the pin names leave it short of.
+    #[test]
+    fn a_panel_centers_a_face_the_pin_names_pushed_aside() {
+        for kind in [
+            chip("7seg", &[("digits", "1")]),
+            chip("7seg", &[("digits", "4")]),
+            chip("7seg", &[("digits", "clock")]),
+            chip("rgb_led", &[]),
+            chip("led_matrix", &[("cols", "8"), ("rows", "8")]),
+            chip("char_lcd", &[]),
+            chip("oled", &[]),
+        ] {
+            let w = symbol(&kind, 0).size.x as f32;
+            let (x0, x1) = face_span(&kind, w).expect("a face drawn clear of the pin names");
+            let shift = face_shift(&kind, w);
+            assert!(shift < -0.4, "{kind:?}: the face is not pushed aside at all ({shift})");
+            let (left, right) = (x0 + shift, w - (x1 + shift));
+            assert!((left - right).abs() < 0.001, "{kind:?}: {left} left of the face, {right} right");
+            assert!(left > 0.0 && x1 + shift < w, "{kind:?}: the face hangs out of the body");
+        }
+        // A part whose face already fills its body is left where it is.
+        assert_eq!(face_shift(&PartKind::Led, 3.0), 0.0);
+        assert_eq!(face_shift(&chip("74138", &[]), 8.0), 0.0);
     }
 
     #[test]

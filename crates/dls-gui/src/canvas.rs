@@ -9,7 +9,7 @@ use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec
 
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
-use crate::symbol::{GridPos, Placed, Side, has_pin_labels};
+use crate::symbol::{GridPos, PanelLook, Placed, Side, has_pin_labels};
 use crate::theme::Palette;
 
 /// Maps grid coordinates to screen pixels.
@@ -269,11 +269,7 @@ impl Scene<'_> {
             return;
         };
         let plate = panel.color.as_deref().and_then(parse_color).map(rgb);
-        let text = match plate {
-            Some(c) if c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32 > 1300 => Color32::from_gray(20),
-            Some(_) => Color32::from_gray(235),
-            None => self.palette.text,
-        };
+        let text = self.plate_ink();
         if let Some(plate) = plate {
             let mut bounds: Option<Rect> = None;
             let mut add = |r: Rect| bounds = Some(bounds.map_or(r, |b| b.union(r)));
@@ -475,7 +471,16 @@ impl Scene<'_> {
         let p = &self.palette;
         let selected = self.selection.contains(name);
         let stroke = Stroke::new(self.line_width(1.5), if selected { p.selection } else { p.body_stroke });
-        let local = LocalFrame::new(placed, self.view, self.canvas);
+        let mut local = LocalFrame::new(placed, self.view, self.canvas);
+        // On a front panel a part that shows a real thing keeps only
+        // that, in the middle of where the body box was.
+        let look = match self.panel {
+            true => self.doc.file().parts.get(name).map_or(PanelLook::Body, crate::symbol::panel_look),
+            false => PanelLook::Body,
+        };
+        if look != PanelLook::Body {
+            local.shift = crate::symbol::face_shift(kind, local.w);
+        }
         let (w, h) = (local.w, local.h);
 
         let inverted = matches!(
@@ -512,14 +517,30 @@ impl Scene<'_> {
                 }
                 _ => {
                     let pts = vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
-                    self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+                    match look {
+                        PanelLook::Body => {
+                            self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke)
+                        }
+                        PanelLook::Bezel => self.draw_bezel(painter, &local, kind, stroke),
+                        // Nothing around a lamp or a switch; selecting it
+                        // in the editor still has to show, though.
+                        PanelLook::Bare if selected => {
+                            let outline = pts.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
+                            painter.add(Shape::closed_line(outline, stroke));
+                        }
+                        PanelLook::Bare => {}
+                    }
                 }
             }
             if inverted {
                 let c = local.to_screen(w - 0.25, h / 2.0);
                 painter.circle(c, self.px(0.25), p.body_fill, stroke);
             }
-            self.draw_part_face(painter, name, placed, kind, &local, stroke);
+            let ink = match look {
+                PanelLook::Bare => self.plate_ink(),
+                _ => p.text,
+            };
+            self.draw_part_face(painter, name, placed, kind, &local, (stroke, ink));
         }
         // On the schematic, pins and the part's name above it (a panel
         // puts its label below).
@@ -545,7 +566,10 @@ impl Scene<'_> {
         }
     }
 
-    /// The text / glyphs inside box-shaped parts.
+    /// The text / glyphs inside box-shaped parts. `ink` draws the lines
+    /// and lettering of the face itself: the text color, except on a
+    /// panel, where a part with no body box behind it has to tell
+    /// against the plate.
     fn draw_part_face(
         &self,
         painter: &egui::Painter,
@@ -553,7 +577,7 @@ impl Scene<'_> {
         placed: &Placed,
         kind: &PartKind,
         local: &LocalFrame,
-        stroke: Stroke,
+        (stroke, ink): (Stroke, Color32),
     ) {
         let p = &self.palette;
         let center = local.to_screen(local.w / 2.0, local.h / 2.0);
@@ -573,28 +597,28 @@ impl Scene<'_> {
         }
         let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
         match kind {
-            PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, p.text),
+            PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, ink),
             PartKind::Clock { .. } => {
                 let wave = [(0.6, 1.4), (1.1, 1.4), (1.1, 0.6), (1.9, 0.6), (1.9, 1.4), (2.4, 1.4)];
                 let pts: Vec<Pos2> =
                     wave.iter().map(|&(x, y)| local.to_screen(x, y * local.h / 2.0)).collect();
-                painter.add(Shape::line(pts, Stroke::new(stroke.width, p.text)));
+                painter.add(Shape::line(pts, Stroke::new(stroke.width, ink)));
             }
             PartKind::Constant { value: text, .. } => {
-                self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, p.text)
+                self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, ink)
             }
             PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width > 1 => {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
-                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
+                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::Button { active_low } => {
                 // A round cap in a square housing. Pressed, it sits lower
                 // (smaller, in shadow) and is lit, whatever it gives.
                 let pressed = value.as_ref().is_some_and(|v| (v.get(0) == Logic::One) != *active_low);
-                let outline = Stroke::new(stroke.width, p.text);
+                let outline = Stroke::new(stroke.width, ink);
                 let housing = Rect::from_center_size(center, Vec2::splat(self.px(1.7)));
                 painter.rect(housing, self.px(0.25), p.body_fill, outline, egui::StrokeKind::Middle);
-                let cap = if pressed { p.one } else { p.body_fill.lerp_to_gamma(p.text, 0.3) };
+                let cap = if pressed { p.one } else { p.body_fill.lerp_to_gamma(ink, 0.3) };
                 if pressed {
                     painter.circle_filled(center, self.px(0.62), Color32::from_black_alpha(80));
                     painter.circle(center, self.px(0.48), cap, outline);
@@ -613,7 +637,7 @@ impl Scene<'_> {
                     knob,
                     self.px(0.15),
                     fill,
-                    Stroke::new(stroke.width, p.text),
+                    Stroke::new(stroke.width, ink),
                     egui::StrokeKind::Middle,
                 );
                 self.label(
@@ -622,13 +646,13 @@ impl Scene<'_> {
                     if on { "1" } else { "0" },
                     Align2::CENTER_CENTER,
                     0.8,
-                    if on { p.background } else { p.text },
+                    if on { p.background } else { ink },
                 );
             }
             PartKind::Throw { poles, to_b: rest, momentary, .. } => {
                 // Contacts, and a lever from each common pin to its throw.
                 let to_b = lit(&value) == Some(Logic::One);
-                let s = Stroke::new(stroke.width, p.text);
+                let s = Stroke::new(stroke.width, ink);
                 let r = self.px(0.15);
                 let mut levers = Vec::new();
                 for pole in 0..*poles {
@@ -637,9 +661,9 @@ impl Scene<'_> {
                     painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], s);
                     for t in [a, b] {
                         painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], s);
-                        painter.circle_filled(local.to_screen(t.0, t.1), r, p.text);
+                        painter.circle_filled(local.to_screen(t.0, t.1), r, ink);
                     }
-                    painter.circle_filled(local.to_screen(c.0, c.1), r, p.text);
+                    painter.circle_filled(local.to_screen(c.0, c.1), r, ink);
                     let t = if to_b { b } else { a };
                     painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], s);
                     levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
@@ -654,7 +678,7 @@ impl Scene<'_> {
                     let (x, y) = (local.w / 2.0, if to_b != *rest { 0.75 } else { 0.35 });
                     let top = local.to_screen(x, y);
                     painter.extend(Shape::dashed_line(&[lever, top], s, self.px(0.2), self.px(0.2)));
-                    let cap = Stroke::new(stroke.width * 1.6, p.text);
+                    let cap = Stroke::new(stroke.width * 1.6, ink);
                     painter.line_segment([local.to_screen(x - 0.6, y), local.to_screen(x + 0.6, y)], cap);
                 }
             }
@@ -663,14 +687,17 @@ impl Scene<'_> {
                 let on = color.and_then(parse_color).map_or(p.one, rgb);
                 let color = match lit(&value) {
                     Some(Logic::One) => on,
+                    // Off, a lamp on a panel is its own color, dark: a
+                    // lens, where the schematic can leave a plain body.
+                    Some(Logic::Zero) | None if self.panel => on.gamma_multiply(0.3),
                     Some(Logic::Zero) | None => p.body_fill,
                     _ => p.unknown,
                 };
-                painter.circle(center, self.px(0.8), color, Stroke::new(stroke.width, p.text));
+                painter.circle(center, self.px(0.8), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
                 let text = value.map_or("-".to_string(), |v| format_value(&v));
-                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, p.text);
+                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::PullUp { .. } | PartKind::PullDown { .. } => {
                 // "R" with an arrow pointing to the rail it pulls toward.
@@ -681,10 +708,10 @@ impl Scene<'_> {
                     "R",
                     Align2::CENTER_CENTER,
                     0.9,
-                    p.text,
+                    ink,
                 );
                 let (tip, tail) = if up { (0.45, 1.55) } else { (1.55, 0.45) };
-                let s = Stroke::new(stroke.width, p.text);
+                let s = Stroke::new(stroke.width, ink);
                 let ax = 2.1;
                 let dir = if up { 1.0 } else { -1.0 };
                 painter.line_segment([local.to_screen(ax, tail), local.to_screen(ax, tip)], s);
@@ -695,7 +722,7 @@ impl Scene<'_> {
             }
             PartKind::Tunnel { label, .. } => {
                 let at = local.to_screen((local.w + 1.0) / 2.0, local.h / 2.0);
-                self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, p.text);
+                self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::Chip { name: chip, params } if chip == "7seg" => {
                 let (digits, colon) = crate::symbol::digit_layout(params);
@@ -713,8 +740,7 @@ impl Scene<'_> {
                         if d == lit.len() / 2
                             && let Some(on) = colon
                         {
-                            let c =
-                                if on { rgb(color) } else { self.palette.body_stroke.gamma_multiply(0.25) };
+                            let c = if on { rgb(color) } else { self.unlit(rgb(color)) };
                             let r = self.px(0.25);
                             for y in [local.h * 0.35, local.h * 0.6] {
                                 painter.circle_filled(local.to_screen(x + 0.6, y), r, c);
@@ -732,13 +758,15 @@ impl Scene<'_> {
                     _ => 0,
                 };
                 let color = if lit == 0 {
-                    p.body_fill
+                    // Off, on a panel, it is a dark lens rather than a
+                    // hole where the body box used to be.
+                    if self.panel { Color32::from_rgb(0x38, 0x3a, 0x3e) } else { p.body_fill }
                 } else {
                     let c = |bit: u8| if lit >> bit & 1 == 1 { 0xff } else { 0x30 };
                     Color32::from_rgb(c(0), c(1), c(2))
                 };
                 let at = local.to_screen(local.w - 2.0, local.h / 2.0);
-                painter.circle(at, self.px(1.2), color, Stroke::new(stroke.width, p.text));
+                painter.circle(at, self.px(1.2), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
                 let (cols, rows) = crate::symbol::matrix_size(params);
@@ -770,30 +798,25 @@ impl Scene<'_> {
                 self.draw_pixels(painter, local, size, face);
             }
             PartKind::Chip { name, .. } => {
-                self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, p.text);
+                self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, ink);
                 if !placed.symbol.package.is_empty() {
                     self.draw_package(painter, placed, local, stroke);
                 }
             }
             PartKind::Subcircuit { path, .. } => {
                 let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());
-                self.label(
-                    painter,
-                    center,
-                    stem.as_deref().unwrap_or("?"),
-                    Align2::CENTER_CENTER,
-                    0.7,
-                    p.text,
-                );
+                self.label(painter, center, stem.as_deref().unwrap_or("?"), Align2::CENTER_CENTER, 0.7, ink);
             }
             _ => {
                 if let Some(text) = face_text(kind) {
-                    self.label(painter, center, text, Align2::CENTER_CENTER, 0.8, p.text);
+                    self.label(painter, center, text, Align2::CENTER_CENTER, 0.8, ink);
                 }
             }
         }
-        // Clock inputs on box parts get the edge-triggered triangle.
-        if has_pin_labels(kind)
+        // Clock inputs on box parts get the edge-triggered triangle,
+        // which is notation for a schematic to carry, not a panel.
+        if !self.panel
+            && has_pin_labels(kind)
             && let Some(clk) = placed.symbol.pin("clk")
         {
             let (cx, cy) = local.unrotate(clk.offset);
@@ -819,7 +842,7 @@ impl Scene<'_> {
         color: u32,
     ) {
         let on = rgb(color);
-        let off = self.palette.body_stroke.gamma_multiply(0.25);
+        let off = self.unlit(on);
         let (y0, y1) = (1.0, local.h - 1.5);
         let ym = (y0 + y1) / 2.0;
         let t = ((x1 - x0) * 0.12).max(0.2);
@@ -850,7 +873,7 @@ impl Scene<'_> {
         color: u32,
     ) {
         let on = rgb(color);
-        let off = self.palette.body_stroke.gamma_multiply(0.25);
+        let off = self.unlit(on);
         let x0 = local.w - cols as f32 - 0.5;
         let y0 = (local.h - rows as f32) / 2.0 + 0.5;
         for r in 0..rows {
@@ -1166,6 +1189,51 @@ impl Scene<'_> {
         }
     }
 
+    /// What text and lines on the front panel's plate are drawn in:
+    /// dark on a light plate, light on a dark one, and the theme's own
+    /// text color on a panel that sets no color.
+    fn plate_ink(&self) -> Color32 {
+        let plate =
+            self.doc.file().panel.as_ref().and_then(|p| p.color.as_deref()).and_then(parse_color).map(rgb);
+        match plate {
+            Some(c) if c.r() as u32 * 3 + c.g() as u32 * 6 + c.b() as u32 > 1300 => Color32::from_gray(20),
+            Some(_) => Color32::from_gray(235),
+            None => self.palette.text,
+        }
+    }
+
+    /// An unlit segment or dot of a display: faint, as a real one is,
+    /// against the dark front a panel gives the module, where the
+    /// schematic's dim body stroke would be lost.
+    fn unlit(&self, on: Color32) -> Color32 {
+        if self.panel { on.gamma_multiply(0.22) } else { self.palette.body_stroke.gamma_multiply(0.25) }
+    }
+
+    /// The dark front of a display module, in place of the body box: a
+    /// real display is a part in itself, with its glass or its digits set
+    /// in a face of their own, and nothing of the body's width that the
+    /// pin names were taking.
+    fn draw_bezel(&self, painter: &egui::Painter, local: &LocalFrame, kind: &PartKind, stroke: Stroke) {
+        let Some((x0, x1)) = crate::symbol::face_span(kind, local.w) else { return };
+        let r = Rect::from_two_pos(local.to_screen(x0 - 0.7, 0.4), local.to_screen(x1 + 0.7, local.h - 0.4));
+        // Dark, but not as dark as glass: the front stands apart from
+        // the plate behind it and from the display set into it, and its
+        // edge is the shadow of a part sitting proud of the panel.
+        let front = Color32::from_rgb(0x20, 0x22, 0x26);
+        let edge = if stroke.color == self.palette.selection {
+            stroke.color
+        } else {
+            Color32::from_rgb(0x0e, 0x0f, 0x11)
+        };
+        painter.rect(
+            r,
+            self.px(0.4),
+            front,
+            Stroke::new(self.line_width(1.0), edge),
+            egui::StrokeKind::Inside,
+        );
+    }
+
     /// Fills a star-shaped outline (given in unrotated local units) with a
     /// triangle fan from `center`, then strokes it.
     fn fill_and_outline(
@@ -1259,6 +1327,10 @@ impl DotGrid {
 struct LocalFrame {
     w: f32,
     h: f32,
+    /// How far along the body the face is moved before it is mirrored
+    /// and turned: a front panel centers a face the schematic drew clear
+    /// of the pin names (see [`crate::symbol::face_shift`]).
+    shift: f32,
     quarters: u8,
     /// Mirrored left to right before it is turned.
     mirrored: bool,
@@ -1274,6 +1346,7 @@ impl LocalFrame {
         LocalFrame {
             w: w as f32,
             h: h as f32,
+            shift: 0.0,
             quarters: s.quarters,
             mirrored: s.mirrored,
             pos: (placed.pos.x as f32, placed.pos.y as f32),
@@ -1284,6 +1357,7 @@ impl LocalFrame {
 
     fn to_screen(&self, x: f32, y: f32) -> Pos2 {
         let (w, h) = (self.w, self.h);
+        let x = x + self.shift;
         let x = if self.mirrored { w - x } else { x };
         let (rx, ry) = match self.quarters % 4 {
             0 => (x, y),
