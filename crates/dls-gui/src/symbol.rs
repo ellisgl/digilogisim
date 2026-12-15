@@ -149,13 +149,12 @@ fn body_width(kind: &PartKind) -> i32 {
 fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
     let PartKind::Chip { name, params } = kind else { return None };
     match name.as_str() {
-        "7seg" => match digit_layout(params) {
-            (1, _) => Some((7, 16)),
-            (n, colon) => {
-                let w = DIGITS_LEFT + n as f32 * DIGIT_CELL + if colon { COLON_CELL } else { 0.0 };
-                Some((w.ceil() as i32, 16))
-            }
-        },
+        "7seg" => {
+            let (n, colon) = digit_layout(params);
+            let dh = digit_height(params);
+            let w = DIGITS_LEFT + digit_span(n, colon, dh) + 0.5;
+            Some((w.ceil() as i32, (dh + 2.0).ceil() as i32))
+        }
         "rgb_led" => Some((6, 8)),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
@@ -191,11 +190,54 @@ pub fn panel_size(
     }
 }
 
-/// Where a multi-digit display's first digit starts, right of its pin
-/// names, and the room each digit and the colon take, in grid units.
+/// Where a display's first digit starts, right of its pin names, in
+/// grid units.
 pub const DIGITS_LEFT: f32 = 2.5;
-pub const DIGIT_CELL: f32 = 4.5;
-pub const COLON_CELL: f32 = 1.2;
+
+/// How wide a 7-segment digit is for its height. A real display's digit
+/// is a little over half as wide as it is tall; drawn to fill the body,
+/// which is as tall as its eight pins need, it comes out far narrower
+/// than that, which is what makes it look stretched.
+pub const DIGIT_ASPECT: f32 = 0.55;
+
+/// How tall a 7-segment display's digits are, in grid units, from its
+/// `size` parameter: a name, or a number of grid units.
+pub fn digit_height(params: &std::collections::BTreeMap<String, String>) -> f32 {
+    match params.get("size").map(|s| s.trim()) {
+        Some("small") => 6.0,
+        Some("large") => 14.0,
+        Some(other) => other.parse::<f32>().unwrap_or(10.0).clamp(3.0, 40.0),
+        None => 10.0,
+    }
+}
+
+/// How wide a digit `h` tall is.
+pub fn digit_width(h: f32) -> f32 {
+    h * DIGIT_ASPECT
+}
+
+/// How thick a digit's segments are: a stroke, so a digit reaches half
+/// of this beyond its corners.
+pub fn digit_stroke(h: f32) -> f32 {
+    h * 0.11
+}
+
+/// The room one digit takes before the next starts, its gap included.
+pub fn digit_cell(h: f32) -> f32 {
+    digit_width(h) * 1.35
+}
+
+/// The room a colon takes between two digits.
+pub fn colon_cell(h: f32) -> f32 {
+    digit_width(h) * 0.5
+}
+
+/// How far `digits` digits reach across, the last one's decimal point
+/// included, at a digit height of `h`.
+pub fn digit_span(digits: usize, colon: bool, h: f32) -> f32 {
+    let last = digit_width(h) + digit_stroke(h) * 1.2;
+    (digits - 1) as f32 * digit_cell(h) + last + if colon { colon_cell(h) } else { 0.0 }
+}
 
 /// Digits of a 7-segment display chip, and whether it has a colon, from
 /// its parameters.
@@ -619,35 +661,38 @@ pub fn panel_look(entry: &PartEntry) -> PanelLook {
     }
 }
 
-/// The room a part's face takes across its body, before rotation, for a
-/// part that draws its face clear of the pin names: a panel, drawing no
-/// names, puts it back in the middle and sets a bezel around it. `None`
-/// for a face already drawn in the middle, which needs neither.
-pub fn face_span(kind: &PartKind, w: f32) -> Option<(f32, f32)> {
+/// The room a part's face takes inside its body, before rotation, as
+/// `(x0, y0, x1, y1)`, for a part that draws its face clear of the pin
+/// names: a panel, drawing no names, puts it back in the middle and sets
+/// a bezel around it. `None` for a face already drawn in the middle and
+/// filling the body, which needs neither.
+pub fn face_box(kind: &PartKind, w: f32, h: f32) -> Option<(f32, f32, f32, f32)> {
     let PartKind::Chip { name, params } = kind else { return None };
     Some(match name.as_str() {
-        "7seg" => match digit_layout(params) {
-            // One digit fills the body; several are laid out in cells.
-            (1, _) => (w * 0.35 - 0.3, w - 0.1),
-            (n, colon) => {
-                let cells = n as f32 * DIGIT_CELL + if colon { COLON_CELL } else { 0.0 };
-                (DIGITS_LEFT + 0.3, DIGITS_LEFT + cells - 0.4)
-            }
-        },
-        "rgb_led" => (w - 3.2, w - 0.8),
-        "led_matrix" => {
-            let (cols, _) = matrix_size(params);
-            (w - cols as f32 - 0.9, w - 1.1)
+        "7seg" => {
+            let (n, colon) = digit_layout(params);
+            let dh = digit_height(params);
+            // The segments are strokes on the digit's outline, so it
+            // reaches half a stroke beyond the corners.
+            let half = digit_stroke(dh) / 2.0;
+            let y = (h - dh) / 2.0;
+            (DIGITS_LEFT - half, y - half, DIGITS_LEFT + digit_span(n, colon, dh), y + dh + half)
         }
-        "char_lcd" | "oled" | "nokia_lcd" => (LCD_LEFT, w - 0.5),
+        "rgb_led" => (w - 3.2, h / 2.0 - 1.2, w - 0.8, h / 2.0 + 1.2),
+        "led_matrix" => {
+            let (cols, rows) = matrix_size(params);
+            let (x0, y0) = (w - cols as f32 - 0.85, (h - rows as f32) / 2.0 + 0.15);
+            (x0, y0, x0 + cols as f32 - 0.3, y0 + rows as f32 - 0.3)
+        }
+        "char_lcd" | "oled" | "nokia_lcd" => (LCD_LEFT, 0.25, w - 0.5, h - 0.25),
         _ => return None,
     })
 }
 
 /// How far left a panel moves a part's face to put it in the middle of
 /// the body the pin names are no longer taking their share of.
-pub fn face_shift(kind: &PartKind, w: f32) -> f32 {
-    face_span(kind, w).map_or(0.0, |(x0, x1)| (w - (x1 - x0)) / 2.0 - x0)
+pub fn face_shift(kind: &PartKind, w: f32, h: f32) -> f32 {
+    face_box(kind, w, h).map_or(0.0, |(x0, _, x1, _)| (w - (x1 - x0)) / 2.0 - x0)
 }
 
 /// Which switch of a styled row is at `x` across the part (before
@@ -830,17 +875,19 @@ mod tests {
             chip("char_lcd", &[]),
             chip("oled", &[]),
         ] {
-            let w = symbol(&kind, 0).size.x as f32;
-            let (x0, x1) = face_span(&kind, w).expect("a face drawn clear of the pin names");
-            let shift = face_shift(&kind, w);
-            assert!(shift < -0.4, "{kind:?}: the face is not pushed aside at all ({shift})");
+            let s = symbol(&kind, 0).size;
+            let (w, h) = (s.x as f32, s.y as f32);
+            let (x0, y0, x1, y1) = face_box(&kind, w, h).expect("a face drawn clear of the pin names");
+            let shift = face_shift(&kind, w, h);
+            assert!(shift < 0.0, "{kind:?}: the face was not drawn left of the middle ({shift})");
             let (left, right) = (x0 + shift, w - (x1 + shift));
             assert!((left - right).abs() < 0.001, "{kind:?}: {left} left of the face, {right} right");
             assert!(left > 0.0 && x1 + shift < w, "{kind:?}: the face hangs out of the body");
+            assert!(y0 > 0.0 && y1 < h, "{kind:?}: the face is taller than the body");
         }
         // A part whose face already fills its body is left where it is.
-        assert_eq!(face_shift(&PartKind::Led, 3.0), 0.0);
-        assert_eq!(face_shift(&chip("74138", &[]), 8.0), 0.0);
+        assert_eq!(face_shift(&PartKind::Led, 3.0, 4.0), 0.0);
+        assert_eq!(face_shift(&chip("74138", &[]), 8.0, 8.0), 0.0);
     }
 
     #[test]

@@ -477,6 +477,7 @@ Memory-mapped text display: write characters over a bus; draws 60 frames a secon
 | `common` | `cathode` | cathode (segments light high) or anode (low). |
 | `digits` | `1` | 1, 2 or 4 digits sharing segment pins (dig1 .. digN select them), or clock: 4 with a colon between the middle two. |
 | `color` | `red` | red, green, yellow, amber, blue or white. |
+| `size` | `medium` | how tall the digits are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 
 ### rgb_led
 

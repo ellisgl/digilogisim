@@ -269,6 +269,13 @@ static CHIPS: &[ChipInfo] = &[
                 description: "red, green, yellow, amber, blue or white",
                 choices: &["red", "green", "yellow", "amber", "blue", "white"],
             },
+            ParamInfo {
+                name: "size",
+                default: "medium",
+                description: "how tall the digits are drawn: small, medium, large, or a number of \
+                              grid squares. Only the editor reads it",
+                choices: &["small", "medium", "large"],
+            },
         ],
         dip: None,
         build: |p| {

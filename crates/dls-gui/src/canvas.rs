@@ -189,6 +189,21 @@ pub enum Face {
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
 }
 
+/// One segment of a 7-segment digit: a bar `t` thick running from `a`
+/// to `b`, tip to tip, its ends cut back at an angle so that it meets
+/// its neighbours at a mitred corner, as a real display's segments do.
+/// `a` is the left end of a level bar, or the top of an upright one.
+fn segment_shape(a: (f32, f32), b: (f32, f32), t: f32) -> Vec<(f32, f32)> {
+    let h = t / 2.0;
+    if (a.1 - b.1).abs() < (a.0 - b.0).abs() {
+        let y = a.1;
+        vec![(a.0, y), (a.0 + h, y - h), (b.0 - h, y - h), (b.0, y), (b.0 - h, y + h), (a.0 + h, y + h)]
+    } else {
+        let x = a.0;
+        vec![(x, a.1), (x + h, a.1 + h), (x + h, b.1 - h), (x, b.1), (x - h, b.1 - h), (x - h, a.1 + h)]
+    }
+}
+
 /// A color by name or as `#rrggbb`.
 pub fn parse_color(name: &str) -> Option<u32> {
     let name = name.trim();
@@ -479,7 +494,7 @@ impl Scene<'_> {
             false => PanelLook::Body,
         };
         if look != PanelLook::Body {
-            local.shift = crate::symbol::face_shift(kind, local.w);
+            local.shift = crate::symbol::face_shift(kind, local.w, local.h);
         }
         let (w, h) = (local.w, local.h);
 
@@ -730,26 +745,27 @@ impl Scene<'_> {
                     Some(Face::Segments { lit, colon, color }) => (lit, colon, color),
                     _ => (vec![0; digits], colon.then_some(false), crate::symbol::chip_color(params)),
                 };
-                if lit.len() == 1 {
-                    self.draw_digit(painter, local, (local.w * 0.35, local.w - 0.8), lit[0], color);
-                } else {
-                    // A cell of DIGIT_CELL units a digit, the colon between the middle two.
-                    let cell = crate::symbol::DIGIT_CELL;
-                    let mut x = crate::symbol::DIGITS_LEFT;
-                    for (d, &segments) in lit.iter().enumerate() {
-                        if d == lit.len() / 2
-                            && let Some(on) = colon
-                        {
-                            let c = if on { rgb(color) } else { self.unlit(rgb(color)) };
-                            let r = self.px(0.25);
-                            for y in [local.h * 0.35, local.h * 0.6] {
-                                painter.circle_filled(local.to_screen(x + 0.6, y), r, c);
-                            }
-                            x += crate::symbol::COLON_CELL;
+                // Digits of the height the display is set to, in a row
+                // down the middle of the body, the colon between the
+                // middle two.
+                let tall = crate::symbol::digit_height(params);
+                let cell = crate::symbol::digit_cell(tall);
+                let top = (local.h - tall) / 2.0;
+                let mut x = crate::symbol::DIGITS_LEFT;
+                for (d, &segments) in lit.iter().enumerate() {
+                    if d == lit.len() / 2
+                        && let Some(on) = colon
+                    {
+                        let c = if on { rgb(color) } else { self.unlit(rgb(color)) };
+                        let r = self.px(crate::symbol::digit_stroke(tall) * 0.55);
+                        let cx = x + crate::symbol::colon_cell(tall) * 0.45;
+                        for y in [top + tall * 0.3, top + tall * 0.7] {
+                            painter.circle_filled(local.to_screen(cx, y), r, c);
                         }
-                        self.draw_digit(painter, local, (x + 0.6, x + cell - 1.2), segments, color);
-                        x += cell;
+                        x += crate::symbol::colon_cell(tall);
                     }
+                    self.draw_digit(painter, local, (x, top), tall, segments, color);
+                    x += cell;
                 }
             }
             PartKind::Chip { name: chip, .. } if chip == "rgb_led" => {
@@ -831,26 +847,31 @@ impl Scene<'_> {
         }
     }
 
-    /// A 7-segment digit filling the right part of the body.
-    /// A digit from `x0` to `x1` across, in local units.
+    /// A 7-segment digit `tall` grid units high, its top-left corner at
+    /// `(x0, y0)` in local units, as wide for that as a real one is.
     fn draw_digit(
         &self,
         painter: &egui::Painter,
         local: &LocalFrame,
-        (x0, x1): (f32, f32),
+        (x0, y0): (f32, f32),
+        tall: f32,
         lit: u8,
         color: u32,
     ) {
         let on = rgb(color);
         let off = self.unlit(on);
-        let (y0, y1) = (1.0, local.h - 1.5);
+        let (x1, y1) = (x0 + crate::symbol::digit_width(tall), y0 + tall);
         let ym = (y0 + y1) / 2.0;
-        let t = ((x1 - x0) * 0.12).max(0.2);
-        let stroke_of = |i: u8| Stroke::new(self.px(t), if lit >> i & 1 == 1 { on } else { off });
+        let t = crate::symbol::digit_stroke(tall).max(0.2);
+        // Each segment is a bar cut back to a point at both ends, which
+        // is the shape a real display's are, and leaves the small gap at
+        // each corner that a stroke's round cap filled in.
         let seg = |i: u8, a: (f32, f32), b: (f32, f32)| {
-            painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke_of(i));
+            let pts = segment_shape(a, b, t).into_iter().map(|(x, y)| local.to_screen(x, y)).collect();
+            let color = if lit >> i & 1 == 1 { on } else { off };
+            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
         };
-        let g = t * 0.9;
+        let g = t * 0.3;
         seg(0, (x0 + g, y0), (x1 - g, y0));
         seg(1, (x1, y0 + g), (x1, ym - g));
         seg(2, (x1, ym + g), (x1, y1 - g));
@@ -858,8 +879,8 @@ impl Scene<'_> {
         seg(4, (x0, ym + g), (x0, y1 - g));
         seg(5, (x0, y0 + g), (x0, ym - g));
         seg(6, (x0 + g, ym), (x1 - g, ym));
-        let dp = local.to_screen(x1 + 0.4, y1);
-        painter.circle_filled(dp, self.px(t * 0.6), if lit >> 7 & 1 == 1 { on } else { off });
+        let dp = local.to_screen(x1 + t * 0.65, y1);
+        painter.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
     }
 
     /// LEDs on a grid of one unit, inside the body.
@@ -1214,8 +1235,12 @@ impl Scene<'_> {
     /// in a face of their own, and nothing of the body's width that the
     /// pin names were taking.
     fn draw_bezel(&self, painter: &egui::Painter, local: &LocalFrame, kind: &PartKind, stroke: Stroke) {
-        let Some((x0, x1)) = crate::symbol::face_span(kind, local.w) else { return };
-        let r = Rect::from_two_pos(local.to_screen(x0 - 0.7, 0.4), local.to_screen(x1 + 0.7, local.h - 0.4));
+        let Some((x0, y0, x1, y1)) = crate::symbol::face_box(kind, local.w, local.h) else { return };
+        let pad = (0.7_f32).max((y1 - y0) * 0.14);
+        let r = Rect::from_two_pos(
+            local.to_screen(x0 - pad, (y0 - pad).max(0.3)),
+            local.to_screen(x1 + pad, (y1 + pad).min(local.h - 0.3)),
+        );
         // Dark, but not as dark as glass: the front stands apart from
         // the plate behind it and from the display set into it, and its
         // edge is the shadow of a part sitting proud of the panel.
