@@ -134,11 +134,13 @@ fn resolve_words(va: u64, ma: u64, vb: u64, mb: u64) -> (u64, u64, bool) {
 /// This keeps three bit planes instead — the bits some driver drives to a
 /// known `1`, to a known `0`, and to `X` — so a driver costs three ORs,
 /// and works the four states out once at the end.
+#[derive(Clone)]
 pub struct Resolver {
     width: u32,
     planes: Planes,
 }
 
+#[derive(Clone)]
 enum Planes {
     /// Width <= 64.
     Inline { ones: u64, zeros: u64, xs: u64 },
@@ -186,6 +188,36 @@ impl Resolver {
             return;
         }
         self.add_at_slow(value, lo);
+    }
+
+    /// Forgets every driver of bits `lo .. lo + width`, leaving them as
+    /// no driver drives them. The bits outside that range are untouched,
+    /// so one field of a bus can be worked out again on its own.
+    pub fn clear_range(&mut self, lo: u32, width: u32) {
+        assert!(lo + width <= self.width, "bits {lo}..{} out of range for width {}", lo + width, self.width);
+        if width == 0 {
+            return;
+        }
+        if let Planes::Inline { ones, zeros, xs } = &mut self.planes {
+            let keep = !(last_word_mask(width) << lo);
+            *ones &= keep;
+            *zeros &= keep;
+            *xs &= keep;
+            return;
+        }
+        let n = word_count(self.width);
+        let planes = self.plane_words();
+        for i in 0..n {
+            let base = i as u32 * 64;
+            let (from, to) = (lo.saturating_sub(base).min(64), (lo + width).saturating_sub(base).min(64));
+            if from >= to {
+                continue;
+            }
+            let span = if to - from == 64 { !0 } else { ((1u64 << (to - from)) - 1) << from };
+            for plane in 0..3 {
+                planes[plane * n + i] &= !span;
+            }
+        }
     }
 
     /// `add_at` where either side needs more than one word.
@@ -966,6 +998,37 @@ mod tests {
             let (got, contention) = acc.finish();
             assert_eq!(got, fold, "at {lo_a} and {lo_b}");
             assert_eq!(contention, clash, "at {lo_a} and {lo_b}");
+        }
+    }
+
+    #[test]
+    fn resolver_forgets_just_the_bits_it_is_asked_to() {
+        // Clearing a range must leave the same planes as never having
+        // added those bits at all.
+        let a = Value::parse("0bx01z01x1", 8).unwrap();
+        let b = Value::parse("0b1x0z1z01", 8).unwrap();
+        for width in [8, 16, 70, 130] {
+            let pairs = [(0, 0), (0, width - 8), (width / 2 - 4, width / 2 - 4), (width - 8, 0)];
+            for (lo_a, lo_b) in pairs {
+                for (clear, span) in [(lo_a, 8), (lo_b, 8), (0, width), (lo_a, 4), (lo_a + 4, 4)] {
+                    let mut got = Resolver::new(width);
+                    got.add_at(&a, lo_a);
+                    got.add_at(&b, lo_b);
+                    got.clear_range(clear, span);
+                    // The same drivers, with the cleared bits of each left out.
+                    let mut want = Resolver::new(width);
+                    for (v, lo) in [(&a, lo_a), (&b, lo_b)] {
+                        let mut kept = v.clone();
+                        for i in 0..v.width() {
+                            if (clear..clear + span).contains(&(lo + i)) {
+                                kept.set(i, Z);
+                            }
+                        }
+                        want.add_at(&kept, lo);
+                    }
+                    assert_eq!(got.finish(), want.finish(), "width {width}, at {lo_a}/{lo_b}, cleared {clear}..{}", clear + span);
+                }
+            }
         }
     }
 

@@ -191,6 +191,9 @@ struct NetState {
     /// Oscillation window this net's `changes` counter belongs to.
     epoch: u64,
     changes: u32,
+    /// The stamp when this net's value or its drivers last changed, which
+    /// is what [`EvalContext::changed`] compares against.
+    touched: u64,
 }
 
 #[derive(Clone)]
@@ -285,6 +288,10 @@ pub struct EvalContext<'a> {
     net_drivers: &'a [u32],
     pin_nets: &'a [u32],
     pin_drivers: &'a [u32],
+    /// This evaluation's stamp, or zero where no history of the nets is
+    /// kept -- which means a part must take every net as changed. Stamps
+    /// the engine keeps start at one.
+    stamp: u64,
     delay: Delay,
     part: u32,
     wake: bool,
@@ -339,6 +346,23 @@ impl EvalContext<'_> {
         }
         let delay = delay.unwrap_or_else(|| self.delay.for_value(&value));
         self.sched.drive(driver, value, delay, self.delay.mode);
+    }
+
+    /// This evaluation's mark, to keep and hand back to
+    /// [`EvalContext::changed_since`] next time.
+    #[inline]
+    pub fn mark(&self) -> u64 {
+        self.stamp
+    }
+
+    /// Whether anything on `pin`'s net has changed since the evaluation
+    /// `mark` came from: its value, or what its other drivers hold. A part
+    /// with pins on many nets usually has one of them to answer for, and
+    /// can leave the rest as it worked them out last time. Always true
+    /// where no history is kept, and for a mark of zero.
+    #[inline]
+    pub fn changed_since(&self, pin: usize, mark: u64) -> bool {
+        self.stamp == 0 || mark == 0 || self.nets[self.pin_nets[pin] as usize].touched > mark
     }
 
     /// What everything but this pass pin drives onto its net, resolved
@@ -751,6 +775,7 @@ impl Simulator {
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
+                touched: 0,
             });
         }
 
@@ -1297,6 +1322,7 @@ impl Simulator {
             if value == self.nets[n].value {
                 // A driver changed but the net did not: a pass part on it
                 // still sees different "others", so it runs again.
+                self.nets[n].touched = self.stamp;
                 let (p0, p1) = self.nets[n].passes;
                 for i in p0..p1 {
                     self.queue_eval(self.net_passes[i as usize]);
@@ -1306,6 +1332,7 @@ impl Simulator {
             self.stats.net_changes += 1;
             let state = &mut self.nets[n];
             state.value = value;
+            state.touched = self.stamp;
             if state.epoch != self.epoch {
                 state.epoch = self.epoch;
                 state.changes = 0;
@@ -1388,13 +1415,18 @@ impl Simulator {
     fn call_part(&mut self, part: u32, wake: bool, init: bool) {
         let p = &self.parts[part as usize];
         let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
+        let delay = p.delay;
+        // Initializing is the part's first look at its nets, so nothing it
+        // works out then may rest on what it saw before.
+        let stamp = if init { 0 } else { self.stamp };
         let mut ctx = EvalContext {
             sched: &mut self.sched,
             nets: &self.nets,
             net_drivers: &self.net_drivers,
             pin_nets: &self.pin_nets[s..e],
             pin_drivers: &self.pin_drivers[s..e],
-            delay: p.delay,
+            stamp,
+            delay,
             part,
             wake,
             capture: None,
@@ -1416,13 +1448,17 @@ impl Simulator {
         let p = &mut self.parts[part as usize];
         let wake = std::mem::take(&mut p.wake);
         let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
+        let delay = p.delay;
         let mut ctx = EvalContext {
             sched: &mut self.sched,
             nets: &self.nets,
             net_drivers: &self.net_drivers,
             pin_nets: &self.pin_nets[s..e],
             pin_drivers: &self.pin_drivers[s..e],
-            delay: p.delay,
+            // This path hands the drives to a caller that works out the
+            // whole part again, so the part may not lean on last time.
+            stamp: 0,
+            delay,
             part,
             wake,
             capture: Some(out),

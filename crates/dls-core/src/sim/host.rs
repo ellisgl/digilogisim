@@ -93,6 +93,7 @@ impl PartHost {
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
+                touched: 0,
             });
         }
         PartHost {
@@ -153,6 +154,9 @@ impl PartHost {
                 net_drivers: &self.net_drivers,
                 pin_nets: &self.pin_nets,
                 pin_drivers: &self.pin_drivers,
+                // A host keeps no history of its nets, so a part it
+                // evaluates must take all of them as changed.
+                stamp: 0,
                 delay: Delay::ZERO,
                 part: 0,
                 wake: std::mem::take(&mut self.wake),

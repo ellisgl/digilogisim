@@ -90,19 +90,27 @@ impl Component for Throw {
 pub struct BusTap {
     fields: Vec<u32>,
     width: u32,
+    /// What the field nets drive onto the bus, kept from one evaluation to
+    /// the next. A tap is woken whenever any one of its nets moves, and
+    /// usually only one has, so the fields that did not move are left as
+    /// they were worked out last time. `None` before the first evaluation.
+    onto_bus: Option<(Resolver, Resolver)>,
+    /// The evaluation `onto_bus` was worked out at, to ask the engine what
+    /// has moved since.
+    mark: u64,
 }
 
 impl BusTap {
     /// A tap with a one-bit field for each bit of a `width`-bit bus.
     pub fn new(width: u32) -> BusTap {
         let width = width.max(1);
-        BusTap { fields: vec![1; width as usize], width }
+        BusTap { fields: vec![1; width as usize], width, onto_bus: None, mark: 0 }
     }
 
     /// A tap with fields of these widths, low field first.
     pub fn with_fields(fields: Vec<u32>) -> Result<BusTap, String> {
         let width = crate::combinational::check_fields(&fields)?;
-        Ok(BusTap { fields, width })
+        Ok(BusTap { fields, width, onto_bus: None, mark: 0 })
     }
 
     /// The widths of its fields, low field first.
@@ -125,17 +133,56 @@ impl Component for BusTap {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let (bus_strong, bus_weak) = ctx.others(0);
-        let mut strong = Resolver::new(self.width);
-        let mut weak = Resolver::new(self.width);
+        // The fields' side: only a field whose net has moved is worked out
+        // again, in place in the accumulators the last evaluation left.
+        let mark = self.mark;
+        self.mark = ctx.mark();
+        let fresh = self.onto_bus.is_none();
+        let (mut strong, mut weak) = self
+            .onto_bus
+            .take()
+            .unwrap_or_else(|| (Resolver::new(self.width), Resolver::new(self.width)));
+        let mut moved = fresh;
         let mut lo = 0;
         for (i, &w) in self.fields.iter().enumerate() {
             let pin = 1 + i;
-            ctx.others_into(pin, lo, &mut strong, &mut weak);
-            ctx.drive_pass(pin, bus_strong.slice(lo, w), bus_weak.slice(lo, w), 0);
+            if fresh || ctx.changed_since(pin, mark) {
+                strong.clear_range(lo, w);
+                weak.clear_range(lo, w);
+                ctx.others_into(pin, lo, &mut strong, &mut weak);
+                moved = true;
+            }
             lo += w;
         }
-        ctx.drive_pass(0, strong.finish().0, weak.finish().0, 0);
+        // Keeping the fields between evaluations is only sound while the
+        // engine tells the tap about every net of its that moves, so the
+        // tests check it against the whole thing worked out afresh.
+        #[cfg(debug_assertions)]
+        {
+            let (mut want_strong, mut want_weak) = (Resolver::new(self.width), Resolver::new(self.width));
+            let mut lo = 0;
+            for (i, &w) in self.fields.iter().enumerate() {
+                ctx.others_into(1 + i, lo, &mut want_strong, &mut want_weak);
+                lo += w;
+            }
+            assert_eq!(strong.finish(), want_strong.finish(), "a bus tap's kept fields drifted");
+            assert_eq!(weak.finish(), want_weak.finish(), "a bus tap's kept weak fields drifted");
+        }
+        if moved {
+            ctx.drive_pass(0, strong.finish().0, weak.finish().0, 0);
+        }
+        self.onto_bus = Some((strong, weak));
+
+        // The bus's side reaches every field at once, so it is only worked
+        // out again when the bus itself has moved.
+        if fresh || ctx.changed_since(0, mark) {
+            let (bus_strong, bus_weak) = ctx.others(0);
+            let mut lo = 0;
+            for (i, &w) in self.fields.iter().enumerate() {
+                ctx.drive_pass(1 + i, bus_strong.slice(lo, w), bus_weak.slice(lo, w), 0);
+                lo += w;
+            }
+        }
     }
 
     fn joins(&self) -> Option<Vec<Join>> {
