@@ -138,10 +138,8 @@ impl Component for BusTap {
         let mark = self.mark;
         self.mark = ctx.mark();
         let fresh = self.onto_bus.is_none();
-        let (mut strong, mut weak) = self
-            .onto_bus
-            .take()
-            .unwrap_or_else(|| (Resolver::new(self.width), Resolver::new(self.width)));
+        let (mut strong, mut weak) =
+            self.onto_bus.take().unwrap_or_else(|| (Resolver::new(self.width), Resolver::new(self.width)));
         let mut moved = fresh;
         let mut lo = 0;
         for (i, &w) in self.fields.iter().enumerate() {

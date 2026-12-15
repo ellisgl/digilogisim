@@ -162,7 +162,8 @@ impl Resolver {
             lo + value.width,
             self.width
         );
-        if let (Planes::Inline { ones, zeros, xs }, Storage::Inline { val, mask }) = (&mut self.planes, &value.storage)
+        if let (Planes::Inline { ones, zeros, xs }, Storage::Inline { val, mask }) =
+            (&mut self.planes, &value.storage)
         {
             // A `Value` keeps the bits above its width clear, so only the
             // known zeros, which are the bits of neither plane, need the
@@ -937,11 +938,7 @@ mod tests {
         // A driver's state at bit `i` of the net: `Z` where it does not
         // reach, since a driver has let go of the bits it does not cover.
         let at = |v: &Value, lo: u32, i: u32| {
-            if (lo..lo + v.width()).contains(&i) {
-                v.get(i - lo)
-            } else {
-                Z
-            }
+            if (lo..lo + v.width()).contains(&i) { v.get(i - lo) } else { Z }
         };
         for (lo_a, lo_b) in [(0, 8), (0, 4), (60, 68), (61, 64), (122, 0), (64, 65)] {
             let mut acc = Resolver::new(130);
@@ -981,7 +978,12 @@ mod tests {
                         }
                         want.add_at(&kept, lo);
                     }
-                    assert_eq!(got.finish(), want.finish(), "width {width}, at {lo_a}/{lo_b}, cleared {clear}..{}", clear + span);
+                    assert_eq!(
+                        got.finish(),
+                        want.finish(),
+                        "width {width}, at {lo_a}/{lo_b}, cleared {clear}..{}",
+                        clear + span
+                    );
                 }
             }
         }
