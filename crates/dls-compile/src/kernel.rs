@@ -477,6 +477,9 @@ pub struct Kernel<C: Code = Interpreted> {
     timers: BinaryHeap<Reverse<(Time, u32)>>,
     /// Parts computed so far.
     pub evaluations: u64,
+    /// Settle combinational logic in one pass, in dataflow order, instead
+    /// of a gate delay at a time. See [`Kernel::settle_at_once`].
+    at_once: bool,
 }
 
 /// An error building or running a kernel.
@@ -1062,6 +1065,7 @@ impl<C: Code> Kernel<C> {
         let memory_lens = memories.iter().map(|m| m.len()).collect();
         *code.core().memories = memories;
         Ok(Kernel {
+            at_once: false,
             code,
             now: 0,
             slots: slots.iter().zip(&net_widths).map(|(&(word, shift), &w)| (word, shift, mask(w))).collect(),
@@ -1572,6 +1576,49 @@ impl<C: Code> Kernel<C> {
     }
 
     /// Computes everything woken until nothing changes.
+    /// Settles the combinational logic in one pass per round, each part
+    /// reading what the parts driving it have already worked out, instead
+    /// of a step of one gate delay at a time with every part reading the
+    /// step before.
+    ///
+    /// This is faster -- a cone free of loops settles in one pass rather
+    /// than one pass per gate it is deep -- but combinational logic then
+    /// has no delay at all, so a glitch that the gate-delay steps would
+    /// have carried never appears. A circuit that depends on one runs
+    /// differently here than in the simulator.
+    pub fn settle_at_once(&mut self, at_once: bool) {
+        self.at_once = at_once;
+    }
+
+    /// Whether [`Kernel::settle_at_once`] is on.
+    pub fn settles_at_once(&self) -> bool {
+        self.at_once
+    }
+
+    /// Computes every combinational part waiting, each reading what the
+    /// parts driving it worked out in this same pass: lowest rank first,
+    /// taking up parts that computing dirties as it goes. A part dirtied
+    /// behind the one being computed -- the feedback edges of a loop --
+    /// waits for the next pass.
+    fn settle_forwards(&mut self) -> u32 {
+        let mut last = NONE;
+        let words = self.code.core().dirty.len();
+        let mut word = 0;
+        while word < words {
+            let bits = self.code.core().dirty[word];
+            if bits == 0 {
+                word += 1;
+                continue;
+            }
+            let bit = bits.trailing_zeros() as usize;
+            self.code.core().dirty[word] &= !(1 << bit);
+            let entry = self.order[word * 64 + bit];
+            last = entry & !HELD;
+            self.compute(last, false, entry & HELD != 0);
+        }
+        last
+    }
+
     fn settle(&mut self) -> Result<(), KernelError> {
         let mut last = NONE;
         let mut changes = std::mem::take(&mut self.later);
@@ -1612,19 +1659,29 @@ impl<C: Code> Kernel<C> {
                     self.code.core().queued.clear();
                     changes.append(self.code.core().pending);
                 }
-                // Then the gates, last rank first: each reads its inputs
-                // before the parts driving them, of lower ranks, change
-                // them. Parts in loops drive at the end of the step.
-                self.code.core().dirty.swap_with_slice(&mut woken);
-                for word in (0..woken.len()).rev() {
-                    let mut bits = std::mem::take(&mut woken[word]);
-                    while bits != 0 {
-                        let bit = 63 - bits.leading_zeros() as usize;
-                        bits &= !(1 << bit);
-                        let entry = self.order[word * 64 + bit];
-                        let p = entry & !HELD;
-                        self.compute(p, false, entry & HELD != 0);
+                // Then the gates. A step of one gate delay takes them
+                // last rank first: each reads its inputs before the parts
+                // driving them, of lower ranks, change them. Settling at
+                // once takes them the other way instead, so each reads
+                // what drives it as it already is. Parts in loops drive at
+                // the end of the step either way.
+                if self.at_once {
+                    let p = self.settle_forwards();
+                    if p != NONE {
                         last = p;
+                    }
+                } else {
+                    self.code.core().dirty.swap_with_slice(&mut woken);
+                    for word in (0..woken.len()).rev() {
+                        let mut bits = std::mem::take(&mut woken[word]);
+                        while bits != 0 {
+                            let bit = 63 - bits.leading_zeros() as usize;
+                            bits &= !(1 << bit);
+                            let entry = self.order[word * 64 + bit];
+                            let p = entry & !HELD;
+                            self.compute(p, false, entry & HELD != 0);
+                            last = p;
+                        }
                     }
                 }
                 self.drain(0);

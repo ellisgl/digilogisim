@@ -443,6 +443,41 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     compare_kernel_at("crossed taps", crossed, &times, |_| true);
 }
 
+/// Settling at once must reach the same place as stepping a gate delay
+/// at a time, wherever no glitch is what the circuit runs on, and must
+/// never compute more parts to get there.
+#[test]
+fn settling_at_once_lands_where_stepping_does() {
+    for (name, file) in [
+        ("counter.ron", example("counter.ron")),
+        ("gate_counter", gate_counter(16)),
+        ("two_clocks.ron", example("two_clocks.ron")),
+        ("sap1", example("sap1/computer.ron")),
+    ] {
+        let netlist = file.netlist().unwrap();
+        let names: Vec<String> = netlist.nets.iter().map(|n| n.name.clone()).collect();
+        let mut stepped = kernel::Kernel::new(netlist).unwrap();
+        let mut at_once = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+        at_once.settle_at_once(true);
+        assert!(at_once.settles_at_once() && !stepped.settles_at_once());
+        for k in 1..200 {
+            let t = 450 * NS + 500 * NS * k as Time;
+            stepped.run_until(t).unwrap();
+            at_once.run_until(t).unwrap();
+            for n in &names {
+                let (a, b) = (stepped.net(n).unwrap(), at_once.net(n).unwrap());
+                assert_eq!(at_once.value(b), stepped.value(a), "{name}: net {n} at {t} ps");
+            }
+        }
+        assert!(
+            at_once.evaluations <= stepped.evaluations,
+            "{name}: settling at once computed {} parts, stepping {}",
+            at_once.evaluations,
+            stepped.evaluations
+        );
+    }
+}
+
 /// A tap whose nets the block drives must be told they have moved: it
 /// keeps what its fields drive between evaluations, so a net the block
 /// changed behind its back would leave it holding a stale field.
