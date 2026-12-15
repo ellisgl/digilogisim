@@ -161,12 +161,19 @@ The foundation. No GUI.
   - With a chip's pins that share a word driven as one driver, a held drive its driver has already dropped, and a part left alone when a clock it ignores falls: TTL-8 runs at 1.94x real time, SAP-1 at 1.96x, micro6502 at 3.17x and BE-6502-LCD at 2.53x (Intel i3-1125G4), against 1.34x, 1.30x, 2.56x and 2.17x at 0.6.2.
 - [x] Tag and release as 0.7.0 - "Beta 2"
 
-## M8: More optimizations
-- [ ] Add in an example based on the EPROMINT project computer (https://github.com/majsterkowanieinietylko/EPROMINT)
-- [ ] Add some sort of loading indicator for large files
+## M8: More optimizations: ✅
+
+- [x] Add in an example based on the EPROMINT project computer (https://github.com/majsterkowanieinietylko/EPROMINT)
+  - `examples/eprommint`, the largest circuit that ships. Its `INC`/`DEC` and its stack and `RET` do not yet do what the original does; the example's README says which, so the circuit is honest about what it runs.
+- [x] Add some sort of loading indicator for large files
   - After selecting a file, the menu drop down shouldn't be visiable
-- [ ] Look into other optimization techniques
-- [ ] Tag and release as 0.8.0 - "Beta 3"
+  - There is no load to show progress for: the largest circuits parse and build in under 20 ms (TTL-8's 82 KB in under 10, EPROMINT's 44 KB in 20). What looked like a slow load was the file dialog, which blocked the thread that waits on it, and the editor waited on the UI thread: the window stopped drawing, leaving the frame it last drew on screen with the menu the dialog was opened from still on it. Native dialogs are now started on the UI thread, which is where the platforms want them started, and waited for on another, so the window carries on drawing and the file arrives for a later frame, as the browser already had to do it.
+- [x] Look into other optimization techniques
+  - Read for ideas: Digital's one pass over a net's drivers and its per-node version stamp, Verilator's activity gating ("observed 100x slowdown on large designs when turning it off") and cycle breaking, and CXXRTL's unbuffered nets.
+  - A net's drivers are worked out in one pass over three bit planes instead of folded in pairs, which also lets a bus tap gather its fields straight into them, and a part is told which of its nets have moved since it last ran, so a bus tap re-reads only those. Together, on 300 ms simulated: EPROMINT 4.719s to 3.439s (+37.2%), TTL-8 +1.3%, micro6502 +0.8%, SAP-1 -2.0%. Resolving two drivers at a time went with them, nothing asking for it any more.
+  - A compiled circuit settles its gates in one pass where glitches do not matter: TTL-8 1.04x, EPROMINT 1.10x.
+  - Measured and left alone: packing a chip's inputs for locality (IPC is already 2.8 to 3.6 and L1 misses 0 to 4.6%, so there is no locality to win), outlining or inlining the generated parts' bodies (no consistent win either way), and moving the settle walk into the generated code (the dispatch and walk it would remove is 5 to 8% of the run).
+- [x] Tag and release as 0.8.0 - "Beta 3"
 
 ## M9: UI improvements
 - [ ] Allow for alternate display of items on front panel view vs the schematic version
