@@ -589,6 +589,25 @@ impl Document {
         self.changed();
     }
 
+    /// Sets how far apart a styled row of switches sits, and after how
+    /// many of them that room is left. The part keeps its middle, as its
+    /// body grows or shrinks around the row.
+    pub fn set_switch_spacing(&mut self, name: &str, spacing: Option<f32>, group: Option<u32>) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.spacing == spacing && e.group == group {
+            return;
+        }
+        let before = symbol_of(e).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.spacing = spacing;
+        e.group = group;
+        let after = symbol_of(e).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
     /// Deletes parts and their connections.
     pub fn delete_parts(&mut self, names: &BTreeSet<String>) {
         if !names.iter().any(|n| self.file.parts.contains_key(n)) {

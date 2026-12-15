@@ -33,6 +33,8 @@ To put a single part on the panel, or take it off, use the **On the front panel*
 
 On the panel, drag parts to arrange them. Delete takes a part off the panel, but keeps it in the circuit. P goes back to the schematic.
 
+A switch or button with more than one bit is drawn as a row of them, one per bit. **Spacing** in its Properties leaves room between them, in grid squares, and **Group** leaves that room only after every so many, counted from the right: spacing 1.5 and group 3 give the groups of three of an octal front panel, which is how a row of several colors already colors itself.
+
 ## Label the parts
 
 Under each part, the panel shows its name. To show something else, select the part on the panel and type into **Panel label** in Properties:

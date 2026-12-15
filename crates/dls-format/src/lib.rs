@@ -378,6 +378,16 @@ pub struct PartEntry {
     /// from the right, as on octal front panels.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Extra room between the switches of a styled row, in grid units.
+    /// Left out, they sit side by side, as on a DIP switch. Only the
+    /// editor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spacing: Option<f32>,
+    /// Leave that room only after every this many switches, counted from
+    /// the right as the colors are, instead of between every pair: the
+    /// groups of three of an octal front panel. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<u32>,
     /// Where the editor writes the part's name. Left out, above it, or
     /// for a tunnel nowhere: its label already names its net (see
     /// [`LabelPlace::default_for`]).
@@ -504,6 +514,8 @@ impl PartEntry {
             package: false,
             style: None,
             color: None,
+            spacing: None,
+            group: None,
             label: None,
             fan: None,
             msb_first: false,

@@ -501,8 +501,8 @@ fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
         }
         return s;
     }
-    if let Some((_, bits)) = styled_switch(entry) {
-        let w = (bits as i32 * SWITCH_CELL as i32 + 1).max(3);
+    if let Some(row) = SwitchRow::of(entry) {
+        let w = (row.width().ceil() as i32 + 1).max(3);
         return symbol_sized(&entry.kind, entry.rotation, Some((w, 4)));
     }
     symbol(&entry.kind, entry.rotation)
@@ -695,13 +695,62 @@ pub fn face_shift(kind: &PartKind, w: f32, h: f32) -> f32 {
     face_box(kind, w, h).map_or(0.0, |(x0, _, x1, _)| (w - (x1 - x0)) / 2.0 - x0)
 }
 
-/// Which switch of a styled row is at `x` across the part (before
-/// rotation): the bit it sets.
-pub fn switch_at(bits: u32, x: f32) -> u32 {
-    let w = (bits as f32 * SWITCH_CELL + 1.0).max(3.0);
-    let left = (w - bits as f32 * SWITCH_CELL) / 2.0;
-    let i = ((x - left) / SWITCH_CELL).floor().clamp(0.0, bits as f32 - 1.0) as u32;
-    bits - 1 - i
+/// A styled row of switches, one per bit, the top bit on the left: how
+/// much room it takes and where each switch sits in it. The body, the
+/// drawing and the hit test all measure the row through this, so that a
+/// click lands on the switch it looks as though it lands on.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SwitchRow {
+    /// Switches in the row.
+    pub bits: u32,
+    /// Extra room left between two of them.
+    pub gap: f32,
+    /// How many switches go between one gap and the next, counted from
+    /// the right: 1 to leave the gap between every pair.
+    pub group: u32,
+}
+
+impl SwitchRow {
+    /// The row a styled switch or button is drawn as, if it is one.
+    pub fn of(entry: &PartEntry) -> Option<SwitchRow> {
+        let (_, bits) = styled_switch(entry)?;
+        let gap = entry.spacing.unwrap_or(0.0).clamp(0.0, 20.0);
+        let group = entry.group.unwrap_or(1).clamp(1, 64);
+        Some(SwitchRow { bits, gap: if group >= bits { 0.0 } else { gap }, group })
+    }
+
+    /// True where a gap goes to the left of the switch in `place`,
+    /// counting places from the left. There is none before the first
+    /// switch, nor past the last: a row ends on a switch, not on air.
+    fn gapped(&self, place: u32) -> bool {
+        place > 0 && place < self.bits && self.gap > 0.0 && (self.bits - place).is_multiple_of(self.group)
+    }
+
+    /// How far across the row the switch in `place` starts.
+    fn start(&self, place: u32) -> f32 {
+        let gaps = (1..=place).filter(|&i| self.gapped(i)).count() as f32;
+        place as f32 * SWITCH_CELL + gaps * self.gap
+    }
+
+    /// How wide the whole row is.
+    pub fn width(&self) -> f32 {
+        self.start(self.bits)
+    }
+
+    /// Where the middle of the switch for bit `b` sits across a body `w`
+    /// wide, which the row is centered in.
+    pub fn center(&self, w: f32, b: u32) -> f32 {
+        let place = self.bits - 1 - b.min(self.bits - 1);
+        (w - self.width()) / 2.0 + self.start(place) + SWITCH_CELL / 2.0
+    }
+
+    /// Which switch of the row is at `x` across a body `w` wide: the bit
+    /// it sets.
+    pub fn bit_at(&self, w: f32, x: f32) -> u32 {
+        let x = x - (w - self.width()) / 2.0;
+        let place = (0..self.bits).rev().find(|&p| x >= self.start(p)).unwrap_or(0).min(self.bits - 1);
+        self.bits - 1 - place
+    }
 }
 
 /// A DIP package: pin 1 at the top left, numbers running down the left
@@ -815,9 +864,10 @@ mod tests {
         e.style = Some(dls_format::SwitchStyle::Paddle);
         let s = symbol_of(&e);
         assert_eq!(s.size, GridPos::new(25, 4));
-        assert_eq!(switch_at(12, 1.0), 11, "the left switch is the top bit");
-        assert_eq!(switch_at(12, 24.0), 0);
-        assert_eq!(switch_at(12, 3.0), 10);
+        let row = SwitchRow::of(&e).unwrap();
+        assert_eq!(row.bit_at(25.0, 1.0), 11, "the left switch is the top bit");
+        assert_eq!(row.bit_at(25.0, 24.0), 0);
+        assert_eq!(row.bit_at(25.0, 3.0), 10);
         // Every rotation maps a point back to where it is on the part.
         for (rotation, mirror) in [0, 90, 180, 270].into_iter().flat_map(|r| [(r, false), (r, true)]) {
             e.mirror = mirror;
@@ -888,6 +938,39 @@ mod tests {
         // A part whose face already fills its body is left where it is.
         assert_eq!(face_shift(&PartKind::Led, 3.0, 4.0), 0.0);
         assert_eq!(face_shift(&chip("74138", &[]), 8.0, 8.0), 0.0);
+    }
+
+    /// Room between the switches goes where the colors already group
+    /// them, and a click still lands on the switch it looks as though it
+    /// lands on, however they are spread out.
+    #[test]
+    fn room_between_switches_goes_where_the_groups_are() {
+        let mut e = PartEntry::new(PartKind::Input { width: 12, initial: None });
+        e.style = Some(dls_format::SwitchStyle::Paddle);
+        e.spacing = Some(1.0);
+        e.group = Some(3);
+        let row = SwitchRow::of(&e).unwrap();
+        assert_eq!(row.width(), 12.0 * SWITCH_CELL + 3.0, "three gaps between four groups");
+        let w = symbol_of(&e).size.x as f32;
+        // The gap falls between bit 9 and bit 8, where the colors change.
+        let step = |hi: u32, lo: u32| row.center(w, lo) - row.center(w, hi);
+        assert_eq!(step(11, 10), SWITCH_CELL, "no room inside a group");
+        assert_eq!(step(9, 8), SWITCH_CELL + 1.0, "room between groups");
+        assert_eq!(step(6, 5), SWITCH_CELL + 1.0);
+        assert_eq!(step(3, 2), SWITCH_CELL + 1.0);
+        // Whatever the spacing, a click on a switch gives its own bit.
+        for (gap, group) in [(0.0, 1), (1.0, 3), (0.5, 1), (4.0, 4), (2.0, 12)] {
+            e.spacing = Some(gap);
+            e.group = Some(group);
+            let row = SwitchRow::of(&e).unwrap();
+            let w = symbol_of(&e).size.x as f32;
+            for b in 0..12 {
+                let at = row.center(w, b);
+                assert_eq!(row.bit_at(w, at), b, "gap {gap}, group {group}: bit {b} at {at}");
+                assert_eq!(row.bit_at(w, at - 0.9), b, "gap {gap}, group {group}: left of bit {b}");
+                assert_eq!(row.bit_at(w, at + 0.9), b, "gap {gap}, group {group}: right of bit {b}");
+            }
+        }
     }
 
     #[test]

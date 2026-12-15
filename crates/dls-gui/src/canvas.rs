@@ -607,7 +607,9 @@ impl Scene<'_> {
             );
             let on: Vec<bool> =
                 (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One) != low).collect();
-            self.draw_switches(painter, local, style, entry.color.as_deref(), &on);
+            if let Some(row) = crate::symbol::SwitchRow::of(entry) {
+                self.draw_switches(painter, local, style, entry.color.as_deref(), &on, row);
+            }
             return;
         }
         let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
@@ -907,7 +909,7 @@ impl Scene<'_> {
     }
 
     /// A row of styled switches, bit `on[b]` for each, most significant on
-    /// the left.
+    /// the left, spaced out as `row` says.
     fn draw_switches(
         &self,
         painter: &egui::Painter,
@@ -915,10 +917,10 @@ impl Scene<'_> {
         style: SwitchStyle,
         color: Option<&str>,
         on: &[bool],
+        row: crate::symbol::SwitchRow,
     ) {
         use crate::symbol::SWITCH_CELL;
         let bits = on.len();
-        let left = (local.w - bits as f32 * SWITCH_CELL) / 2.0;
         let cy = local.h / 2.0;
         let colors = switch_colors(style, color);
         let rect = |x0: f32, y0: f32, x1: f32, y1: f32| {
@@ -927,13 +929,21 @@ impl Scene<'_> {
         let dark = Color32::from_rgb(0x22, 0x23, 0x26);
         let outline = Stroke::new(self.line_width(1.0), Color32::from_rgb(0x10, 0x10, 0x12));
         if style == SwitchStyle::Dip {
-            // One body for the whole block.
-            let body = rect(left + 0.1, cy - 1.8, left + bits as f32 * SWITCH_CELL - 0.1, cy + 1.8);
-            painter.rect(body, self.px(0.15), rgb(colors[0]), outline, egui::StrokeKind::Middle);
+            // One body behind each group of switches, as a DIP switch
+            // is one package however many are spaced away from it.
+            let mut b = bits as u32;
+            while b > 0 {
+                let last = b - 1;
+                let first = last.saturating_sub(row.group - 1);
+                let (l, r) = (row.center(local.w, last), row.center(local.w, first));
+                let body = rect(l - SWITCH_CELL / 2.0 + 0.1, cy - 1.8, r + SWITCH_CELL / 2.0 - 0.1, cy + 1.8);
+                painter.rect(body, self.px(0.15), rgb(colors[0]), outline, egui::StrokeKind::Middle);
+                b = first;
+            }
         }
-        for (i, b) in (0..bits).rev().enumerate() {
+        for b in (0..bits).rev() {
             let up = on[b];
-            let cx = left + (i as f32 + 0.5) * SWITCH_CELL;
+            let cx = row.center(local.w, b as u32);
             let color = rgb(colors[b / 3 % colors.len()]);
             match style {
                 SwitchStyle::Toggle => {

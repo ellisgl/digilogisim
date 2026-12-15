@@ -734,6 +734,32 @@ impl EditorApp {
                     if color != entry.color {
                         self.doc.set_style(&name, style, color);
                     }
+                    if crate::symbol::SwitchRow::of(&entry).is_some_and(|r| r.bits > 1) {
+                        let label = ui.label("Spacing");
+                        let mut gap = entry.spacing.unwrap_or(0.0);
+                        let changed = ui
+                            .add(egui::DragValue::new(&mut gap).speed(0.1).range(0.0..=20.0))
+                            .labelled_by(label.id)
+                            .on_hover_text("Grid squares of room between the switches")
+                            .changed();
+                        ui.end_row();
+                        let label = ui.label("Group");
+                        let mut group = entry.group.unwrap_or(1);
+                        let changed = ui
+                            .add(egui::DragValue::new(&mut group).speed(0.1).range(1..=64))
+                            .labelled_by(label.id)
+                            .on_hover_text(
+                                "Leave that room only after every this many switches, counted from \
+                                 the right: 3 for the groups of an octal panel",
+                            )
+                            .changed()
+                            || changed;
+                        ui.end_row();
+                        if changed {
+                            let gap = (gap > 0.0).then_some(gap);
+                            self.doc.set_switch_spacing(&name, gap, (group > 1).then_some(group));
+                        }
+                    }
                 }
             }
 

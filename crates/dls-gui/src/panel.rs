@@ -59,13 +59,15 @@ pub fn switch_bit_at(
     panel: bool,
 ) -> Option<u32> {
     let entry = doc.part(name)?;
-    let (_, bits) = crate::symbol::styled_switch(entry)?;
-    if bits < 2 {
+    let row = crate::symbol::SwitchRow::of(entry)?;
+    if row.bits < 2 {
         return None;
     }
     let (x, y) = view.to_grid(canvas, at);
-    let (lx, _) = doc.placed_in(name, panel)?.local(x, y);
-    Some(crate::symbol::switch_at(bits, lx))
+    let placed = doc.placed_in(name, panel)?;
+    let (lx, _) = placed.local(x, y);
+    let w = if placed.symbol.quarters % 2 == 1 { placed.symbol.size.y } else { placed.symbol.size.x };
+    Some(row.bit_at(w as f32, lx))
 }
 
 /// What a click sets a switch of kind `kind` to from `current`: a one-bit
