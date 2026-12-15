@@ -73,11 +73,12 @@ impl EditorApp {
         }
     }
 
-    /// Asks for a module and loads it.
+    /// Asks for a module and loads it; the dialog answers later, in
+    /// [`EditorApp::take_loaded_plugin`].
     fn pick_plugin(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(path) = rfd::FileDialog::new().add_filter("Plugin (WASM module)", &["wasm"]).pick_file() {
-            self.load_plugin_path(&path);
+        if let Some(ctx) = self.ctx.clone() {
+            super::desktop_files::pick_plugin(ctx);
         }
         #[cfg(target_arch = "wasm32")]
         if let Some(ctx) = self.ctx.clone() {
@@ -92,6 +93,14 @@ impl EditorApp {
                 ctx.request_repaint();
             });
         }
+    }
+
+    /// Loads the plugin whose module the user picked, once the dialog
+    /// has answered.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_loaded_plugin(&mut self) {
+        let Some(path) = super::desktop_files::take_plugin() else { return };
+        self.load_plugin_path(&path);
     }
 
     /// Reports a plugin the browser has loaded since the last frame.

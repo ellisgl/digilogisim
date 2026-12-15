@@ -409,19 +409,40 @@ impl EditorApp {
         }
     }
 
+    /// Saves the circuit, and runs `then` once it is saved. A circuit
+    /// with nowhere to go yet is asked about first, and `then` waits for
+    /// the answer ([`desktop_files`]).
     #[cfg(not(target_arch = "wasm32"))]
-    fn save(&mut self) -> bool {
+    fn save_then(&mut self, then: Option<Pending>) {
         match self.path.clone() {
-            Some(p) => self.save_to(&p),
-            None => self.save_as(),
+            Some(p) => {
+                if self.save_to(&p)
+                    && let Some(action) = then
+                {
+                    self.perform(action);
+                }
+            }
+            None => self.save_as_then(then),
         }
     }
 
+    /// Asks where to save the circuit, and runs `then` once it is saved.
     #[cfg(not(target_arch = "wasm32"))]
-    fn save_as(&mut self) -> bool {
-        match pick_save_path(&self.doc.file().name) {
-            Some(p) => self.save_to(&p),
-            None => false,
+    fn save_as_then(&mut self, then: Option<Pending>) {
+        if let Some(ctx) = self.ctx.clone() {
+            desktop_files::save_as(&self.doc.file().name, then, ctx);
+        }
+    }
+
+    /// Saves the circuit where the user has just said to, and runs what
+    /// was waiting on the save.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_save_path(&mut self) {
+        let Some((path, then)) = desktop_files::take_save_path() else { return };
+        if self.save_to(&path)
+            && let Some(action) = then
+        {
+            self.perform(action);
         }
     }
 
@@ -499,9 +520,9 @@ impl EditorApp {
         }
         #[cfg(not(target_arch = "wasm32"))]
         if save_as {
-            self.save_as();
+            self.save_as_then(None);
         } else if save {
-            self.save();
+            self.save_then(None);
         }
         // In the browser both ask for a name (see [`web_save`]).
         #[cfg(target_arch = "wasm32")]
@@ -534,7 +555,7 @@ impl EditorApp {
                         )
                         .clicked()
                     {
-                        self.save();
+                        self.save_then(None);
                     }
                     if ui
                         .add(
@@ -543,7 +564,7 @@ impl EditorApp {
                         )
                         .clicked()
                     {
-                        self.save_as();
+                        self.save_as_then(None);
                     }
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -784,9 +805,7 @@ impl EditorApp {
             Some(1) => {
                 self.pending = None;
                 #[cfg(not(target_arch = "wasm32"))]
-                if self.save() {
-                    self.perform(action);
-                }
+                self.save_then(Some(action));
                 #[cfg(target_arch = "wasm32")]
                 self.ask_save(Some(action));
             }
@@ -834,7 +853,10 @@ impl EditorApp {
         if let Some(path) = desktop_files::take_opened() {
             self.open_path(&path);
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_save_path();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_exported_picture();
         self.take_loaded_plugin();
         self.take_picked_subcircuit();
         self.handle_shortcuts(&ctx);
@@ -975,16 +997,6 @@ impl eframe::App for EditorApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.frame(ui);
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn file_dialog() -> rfd::FileDialog {
-    rfd::FileDialog::new().add_filter("Digilogisim circuit", &["ron"])
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn pick_save_path(name: &str) -> Option<PathBuf> {
-    file_dialog().set_file_name(format!("{name}.ron")).save_file()
 }
 
 #[cfg(test)]

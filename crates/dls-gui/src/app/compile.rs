@@ -13,6 +13,7 @@ use dls_compile::Mode;
 use eframe::egui;
 
 use super::EditorApp;
+use super::desktop_files::{Folder, pick_folder};
 
 /// The compile window's settings, and the build running if there is one.
 #[derive(Default)]
@@ -49,6 +50,14 @@ impl EditorApp {
 
     /// The compile window, while open.
     pub(super) fn compile_window(&mut self, ctx: &egui::Context) {
+        // A folder the user has just chosen, the dialog having answered
+        // after the frame it was put up in (see [`super::desktop_files`]).
+        if let Some((dir, which)) = super::desktop_files::take_folder() {
+            match which {
+                Folder::Out => self.compile.out = Some(dir),
+                Folder::Source => self.compile.source = Some(dir),
+            }
+        }
         if let Some(building) = &self.compile.building {
             match building.try_recv() {
                 Ok(result) => {
@@ -76,10 +85,8 @@ impl EditorApp {
                 ui.label("To");
                 let shown = settings.out.as_ref().map(|p| p.display().to_string());
                 ui.label(shown.unwrap_or_else(|| "no folder chosen".into()));
-                if ui.button("Choose...").clicked()
-                    && let Some(dir) = pick_folder("Where to write the program's crate")
-                {
-                    settings.out = Some(dir);
+                if ui.button("Choose...").clicked() {
+                    pick_folder("Where to write the program's crate", Folder::Out, ctx.clone());
                 }
             });
             ui.horizontal(|ui| {
@@ -99,10 +106,12 @@ impl EditorApp {
                 ui.label("The program is built from Digilogisim's own source.");
                 ui.horizontal(|ui| {
                     ui.label(settings.source().display().to_string());
-                    if ui.button("Choose...").clicked()
-                        && let Some(dir) = pick_folder("The Digilogisim source (the folder with crates/)")
-                    {
-                        settings.source = Some(dir);
+                    if ui.button("Choose...").clicked() {
+                        pick_folder(
+                            "The Digilogisim source (the folder with crates/)",
+                            Folder::Source,
+                            ctx.clone(),
+                        );
                     }
                 });
             });
@@ -164,9 +173,4 @@ fn mode_label(mode: Mode) -> &'static str {
         Mode::Kernel => "Fast: two-state, a gate delay at a time",
         Mode::FourState => "Four-state: with X and Z, and every delay",
     }
-}
-
-/// Asks for a folder, with `title`. Returns none if the user cancelled.
-fn pick_folder(title: &str) -> Option<PathBuf> {
-    rfd::FileDialog::new().set_title(title).pick_folder()
 }

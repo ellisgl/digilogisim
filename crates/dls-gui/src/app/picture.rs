@@ -131,36 +131,45 @@ impl EditorApp {
         });
         self.picture.open = open;
         if export {
-            match self.picture().and_then(|(name, data)| save_picture(&name, &data, self.picture.format)) {
-                Ok(Some(saved)) => {
-                    self.picture.open = false;
-                    self.set_status(format!("Exported {saved}"));
-                }
-                Ok(None) => {}
+            match self.picture() {
+                Ok((name, data)) => self.export_picture(&name, data),
                 Err(e) => self.set_error(format!("Could not export the picture: {e}")),
             }
         }
     }
-}
 
-/// Asks where to save the picture and saves it. Returns where, or None if
-/// the user cancelled.
-#[cfg(not(target_arch = "wasm32"))]
-fn save_picture(name: &str, data: &[u8], format: Format) -> Result<Option<String>, String> {
-    let Some(path) = rfd::FileDialog::new()
-        .add_filter(format.extension().to_uppercase(), &[format.extension()])
-        .set_file_name(name)
-        .save_file()
-    else {
-        return Ok(None);
-    };
-    std::fs::write(&path, data).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(Some(path.display().to_string()))
-}
+    /// Asks where to put the picture, which is written once the dialog
+    /// answers, in [`EditorApp::take_exported_picture`]. The window stays
+    /// open until then, so cancelling leaves it as it was.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn export_picture(&mut self, name: &str, data: Vec<u8>) {
+        if let Some(ctx) = self.ctx.clone() {
+            super::desktop_files::export_picture(name, self.picture.format.extension(), data, ctx);
+        }
+    }
 
-/// In the browser, the picture downloads.
-#[cfg(target_arch = "wasm32")]
-fn save_picture(name: &str, data: &[u8], format: Format) -> Result<Option<String>, String> {
-    super::browser_files::save(name, data, format.mime())?;
-    Ok(Some(format!("{name} as a download")))
+    /// Writes the picture where the user has just said to put it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_exported_picture(&mut self) {
+        let Some((path, data)) = super::desktop_files::take_picture() else { return };
+        match super::desktop_files::write_picture(&path, &data) {
+            Ok(saved) => {
+                self.picture.open = false;
+                self.set_status(format!("Exported {saved}"));
+            }
+            Err(e) => self.set_error(format!("Could not export the picture: {e}")),
+        }
+    }
+
+    /// In the browser, the picture downloads.
+    #[cfg(target_arch = "wasm32")]
+    fn export_picture(&mut self, name: &str, data: Vec<u8>) {
+        match super::browser_files::save(name, &data, self.picture.format.mime()) {
+            Ok(()) => {
+                self.picture.open = false;
+                self.set_status(format!("Exported {name} as a download"));
+            }
+            Err(e) => self.set_error(format!("Could not export the picture: {e}")),
+        }
+    }
 }
