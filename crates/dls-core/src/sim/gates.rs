@@ -243,6 +243,7 @@ impl Gates<'_> {
             // The only driver: the net takes its value.
             d.value = value.clone();
             sim.nets[n].value = value;
+            sim.nets[n].touched = sim.stamp;
         } else {
             d.value = value;
             let (value, contention) = sim.resolve(n);
@@ -254,6 +255,7 @@ impl Gates<'_> {
                 return false;
             }
             sim.nets[n].value = value;
+            sim.nets[n].touched = sim.stamp;
         }
         self.changed(n);
         // Nets derived from this one follow it now.
@@ -273,6 +275,7 @@ impl Gates<'_> {
                 let v = self.sim.derive(dn);
                 if v != self.sim.nets[dn].value {
                     self.sim.nets[dn].value = v;
+                    self.sim.nets[dn].touched = self.sim.stamp;
                     self.changed(dn);
                     stack.push(dn as u32);
                 }

@@ -443,6 +443,17 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     compare_kernel_at("crossed taps", crossed, &times, |_| true);
 }
 
+/// A tap whose nets the block drives must be told they have moved: it
+/// keeps what its fields drive between evaluations, so a net the block
+/// changed behind its back would leave it holding a stale field.
+#[test]
+fn a_block_tells_a_bus_tap_about_the_nets_it_drives() {
+    let crossed = CircuitFile::from_ron(&crossed_taps_text()).unwrap();
+    compare_file("crossed taps in a block", crossed, 450 * NS, 500 * NS, 400);
+    let shared = CircuitFile::from_ron(&shared_wire_text()).unwrap();
+    compare_file("shared wire in a block", shared, 450 * NS, 500 * NS, 400);
+}
+
 /// Two buses with their first wire in common, each driven half the time:
 /// `x` is `a` then `b`, and `y` is `a` then `c`. `b` and `c` are different
 /// wires, and `c` is pulled down.
