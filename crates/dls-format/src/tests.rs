@@ -996,3 +996,42 @@ fn bus_taps_go_the_way_their_nets_are_driven() {
     assert_eq!((value(&sim, "blo"), value(&sim, "bhi")), ("0b1100".into(), "0b1001".into()));
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
+
+/// The COSMAC ELF example, run: the picture its program draws reaches the
+/// television pixel for pixel as memory.bin has it, and nothing on its bus
+/// ever fights.
+#[test]
+fn the_cosmac_elf_draws_its_picture() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/cosmac_elf");
+    let file = CircuitFile::load(format!("{dir}/computer.ron")).unwrap();
+    let mut sim = Simulator::new(file.build().unwrap());
+    let run = sim.part("run_switch").unwrap();
+    sim.set_input(run, dls_core::Value::from_u64(1, 1)).unwrap();
+    // Four fields of 262 lines of 14 machine cycles of 8 clocks.
+    sim.run_for(4 * 262 * 14 * 8 * 567_975, &mut NullObserver).unwrap();
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+
+    let tv = sim.part("tv").unwrap();
+    let monitor = sim.component(tv).unwrap().downcast_ref::<dls_parts::io::monitor::Monitor>().unwrap();
+    let f = monitor.frame();
+    let lit = |x: usize, y: usize| f.pixels[y * f.width + x] != 0;
+
+    // The picture's frame marks its edges: find them, then read each of
+    // its 64 x 128 pixels at the middle of where it falls.
+    let rows: Vec<usize> = (0..f.height).filter(|&y| (0..f.width).any(|x| lit(x, y))).collect();
+    let columns: Vec<usize> = (0..f.width).filter(|&x| (0..f.height).any(|y| lit(x, y))).collect();
+    assert_eq!(rows.len(), 128, "the picture is 128 lines");
+    let (top, left) = (rows[0], columns[0] as f64);
+    let cell = (columns.last().unwrap() + 1 - columns[0]) as f64 / 64.0;
+
+    let memory = std::fs::read(format!("{dir}/memory.bin")).unwrap();
+    for line in 0..128 {
+        let shown: String = (0..64)
+            .map(|px| if lit((left + cell * (px as f64 + 0.5)) as usize, top + line) { '#' } else { '.' })
+            .collect();
+        let stored: String = (0..64)
+            .map(|px| if memory[0x400 + line * 8 + px / 8] >> (7 - px % 8) & 1 == 1 { '#' } else { '.' })
+            .collect();
+        assert_eq!(shown, stored, "line {line}");
+    }
+}

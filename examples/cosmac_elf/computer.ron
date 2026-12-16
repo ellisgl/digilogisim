@@ -1,0 +1,204 @@
+// A COSMAC ELF: the RCA CDP1802 build-it-yourself computer from Popular
+// Electronics (1976), with the CDP1861 "Pixie" graphics the ELF II added.
+// 4 KiB of RAM starts with a demo (memory.bin, made by build.py).
+//
+// Press P for the front panel and use the Interact tool:
+//   RUN up      runs the program: the television shows the picture, the
+//               hex display shows the data switches, and holding IN
+//               lights Q.
+//   RUN down    holds the processor in reset.
+//   LOAD up     (with RUN down) is load mode: set a byte on the data
+//               switches and press IN to store it at the next address,
+//               from 0000. The hex display shows each byte as it goes
+//               in. Put LOAD down, then RUN up, to run what you keyed.
+//   MP up       protects memory: writes are ignored.
+//
+// The processor's address bus is multiplexed: the high byte comes out
+// first, under TPA, and a register catches it as TPA falls. INP 4 reads
+// the switches and OUT 4 writes the display; INP 1 turns the Pixie on and
+// OUT 1 turns it off. The 1861 asks for DMA on each of its 128 picture
+// lines and draws the bytes on an NTSC monitor.
+Circuit(
+    format_version: 4,
+    name: "cosmac_elf",
+    description: "COSMAC ELF: CDP1802 with front panel, hex display and CDP1861 Pixie graphics",
+    nets: {
+        "clk": 1, "one": 1,
+        "switches": 8, "load": 1, "mp": 1, "run": 1, "in_btn": 1, "wait_n": 1,
+        "ma": 8, "ntpa": 1, "hi": 8, "addr": 16, "ram_addr": 12, "addr_top": 4,
+        "bus": 8, "mrd_n": 1, "mwr_n": 1, "mrd": 1, "mwr": 1, "ram_we": 1,
+        "tpa": 1, "tpb": 1, "n": 3, "n1": 1, "n4": 1, "sc": 2, "sc0": 1, "sc1": 1, "q": 1,
+        "ef_n": 4, "ef4_n": 1, "efx_n": 1, "int_n": 1, "dma_in_n": 1, "dmao_n": 1,
+        "loading": 1, "inp4": 1, "inp4_on": 1, "sw_en": 1, "in_req": 1, "in_clear": 1,
+        "show": 1, "ntpb": 1, "disp": 8, "nib_lo": 4, "nib_hi": 4, "seg_lo": 8, "seg_hi": 8,
+        "lo_a": 1, "lo_b": 1, "lo_c": 1, "lo_d": 1, "lo_e": 1, "lo_f": 1, "lo_g": 1, "lo_dp": 1,
+        "hi_a": 1, "hi_b": 1, "hi_c": 1, "hi_d": 1, "hi_e": 1, "hi_f": 1, "hi_g": 1, "hi_dp": 1,
+        "disp_on": 1, "disp_off": 1, "sync_n": 1, "video": 1,
+    },
+    parts: {
+        // The clock: 1.76064 MHz gives the 1861 a 60 Hz field.
+        "clock": (kind: Clock(frequency: "1.76064MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "high": (kind: Constant(value: "1"), pins: { "out": "one" }, pos: (0, 6)),
+
+        // The front panel's switches. RUN high releases CLEAR; LOAD high
+        // pulls WAIT low. Both down is reset, LOAD alone is load mode.
+        "data_switches": (kind: Input(width: 8, initial: "0"), pins: { "out": "switches" }, pos: (0, 12), style: Toggle, spacing: 1.0, group: 4),
+        "load_switch": (kind: Input(), pins: { "out": "load" }, pos: (0, 20), style: Toggle),
+        "mp_switch": (kind: Input(), pins: { "out": "mp" }, pos: (0, 24), style: Toggle),
+        "run_switch": (kind: Input(), pins: { "out": "run" }, pos: (0, 28), style: Toggle),
+        "in_button": (kind: Button, pins: { "out": "in_btn" }, pos: (0, 32), style: Lit, color: "red"),
+        "wait_inv": (kind: Not(), pins: { "in": "load", "out": "wait_n" }, pos: (8, 20)),
+
+        // The processor.
+        "cpu": (kind: Chip(name: "1802"), pins: {
+            "clk": "clk", "ma": "ma", "bus": "bus", "mrd_n": "mrd_n", "mwr_n": "mwr_n",
+            "tpa": "tpa", "tpb": "tpb", "n": "n", "sc": "sc", "q": "q", "ef_n": "ef_n",
+            "int_n": "int_n", "dma_in_n": "dma_in_n", "dma_out_n": "dmao_n",
+            "clear_n": "run", "wait_n": "wait_n",
+        }, pos: (20, 0)),
+
+        // The address: the high byte is caught as TPA falls and joined to
+        // the low byte; the RAM takes the bottom 12 bits.
+        "tpa_inv": (kind: Not(), pins: { "in": "tpa", "out": "ntpa" }, pos: (36, 0)),
+        "addr_latch": (kind: Register(width: 8), pins: { "d": "ma", "clk": "ntpa", "q": "hi" }, pos: (42, 0)),
+        "addr_join": (kind: Tap(fields: [8, 8]), pins: { "f0": "ma", "f1": "hi", "bus": "addr" }, pos: (52, 0), mirror: true),
+        "addr_split": (kind: Tap(fields: [12, 4]), pins: { "bus": "addr", "f0": "ram_addr", "f1": "addr_top" }, pos: (58, 0)),
+
+        // 4 KiB of RAM: MRD enables its output, and it takes a byte as
+        // MWR releases, unless memory protect is on.
+        "mrd_inv": (kind: Not(), pins: { "in": "mrd_n", "out": "mrd" }, pos: (36, 8)),
+        "mwr_inv": (kind: Not(), pins: { "in": "mwr_n", "out": "mwr" }, pos: (36, 12)),
+        "protect": (kind: Not(), pins: { "in": "mp", "out": "ram_we" }, pos: (58, 10)),
+        "ram": (kind: Ram(addr_width: 12, data_width: 8, image: "memory.bin"), pins: {
+            "addr": "ram_addr", "d": "bus", "we": "ram_we", "clk": "mwr_n", "oe": "mrd", "q": "bus",
+        }, pos: (66, 0)),
+
+        // I/O: the N lines say which port, the state code which cycle.
+        "n_decode": (kind: Decoder(select: 3), pins: { "in": "n", "out1": "n1", "out4": "n4" }, pos: (36, 18)),
+        "sc_split": (kind: Tap(fields: [1, 1]), pins: { "bus": "sc", "f0": "sc0", "f1": "sc1" }, pos: (36, 30)),
+
+        // The data switches go on the bus for each DMA cycle of load mode,
+        // and for INP 4 from TPB to the next TPA: late enough that the
+        // memory has let go of the bus, and early enough for the processor
+        // to read them at the end of the cycle. By TPB an OUT 4 has its
+        // read strobe low, so the switches stay off the bus for that.
+        "dma_load": (kind: And(), pins: { "in0": "sc1", "in1": "load", "out": "loading" }, pos: (44, 30)),
+        "inp4_gate": (kind: And(), pins: { "in0": "n4", "in1": "mrd_n", "out": "inp4" }, pos: (44, 22)),
+        "inp4_late": (kind: DFlipFlop(), pins: { "d": "inp4", "clk": "tpb", "reset": "tpa", "q": "inp4_on" }, pos: (48, 18)),
+        "sw_enable": (kind: Or(), pins: { "in0": "inp4_on", "in1": "loading", "out": "sw_en" }, pos: (52, 24)),
+        "sw_buffer": (kind: TriState(width: 8), pins: { "in": "switches", "en": "sw_en", "out": "bus" }, pos: (60, 22)),
+
+        // IN: in load mode a press asks for one DMA-in cycle, the request
+        // cleared as the cycle starts; in run mode it is flag EF4.
+        "in_flop": (kind: DFlipFlop(), pins: { "d": "one", "clk": "in_btn", "reset": "in_clear", "q": "in_req" }, pos: (8, 36)),
+        "in_clear_gate": (kind: Or(), pins: { "in0": "sc1", "in1": "wait_n", "out": "in_clear" }, pos: (0, 40)),
+        "in_req_inv": (kind: Not(), pins: { "in": "in_req", "out": "dma_in_n" }, pos: (16, 36)),
+        "in_inv": (kind: Not(), pins: { "in": "in_btn", "out": "ef4_n" }, pos: (8, 44)),
+        "ef_join": (kind: Tap(fields: [1, 1, 1, 1]), pins: {
+            "f0": "efx_n", "f1": "one", "f2": "one", "f3": "ef4_n", "bus": "ef_n",
+        }, pos: (14, 44), mirror: true),
+
+        // The hex display latches the bus as TPB falls in an INP 4, an
+        // OUT 4 or a load-mode DMA cycle. Each digit's segments come from
+        // a ROM.
+        "show_gate": (kind: Or(), pins: { "in0": "n4", "in1": "loading", "out": "show" }, pos: (44, 36)),
+        "tpb_inv": (kind: Not(), pins: { "in": "tpb", "out": "ntpb" }, pos: (52, 36)),
+        "display_latch": (kind: Register(width: 8), pins: { "d": "bus", "clk": "ntpb", "en": "show", "q": "disp" }, pos: (60, 34)),
+        "disp_split": (kind: Tap(fields: [4, 4]), pins: { "bus": "disp", "f0": "nib_lo", "f1": "nib_hi" }, pos: (68, 34)),
+        "hex_hi": (kind: Rom(addr_width: 4, data_width: 8, contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71"), pins: {
+            "addr": "nib_hi", "data": "seg_hi",
+        }, pos: (74, 30)),
+        "hex_lo": (kind: Rom(addr_width: 4, data_width: 8, contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71"), pins: {
+            "addr": "nib_lo", "data": "seg_lo",
+        }, pos: (74, 38)),
+        "seg_hi_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "bus": "seg_hi", "f0": "hi_a", "f1": "hi_b", "f2": "hi_c", "f3": "hi_d",
+            "f4": "hi_e", "f5": "hi_f", "f6": "hi_g", "f7": "hi_dp",
+        }, pos: (82, 26)),
+        "seg_lo_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "bus": "seg_lo", "f0": "lo_a", "f1": "lo_b", "f2": "lo_c", "f3": "lo_d",
+            "f4": "lo_e", "f5": "lo_f", "f6": "lo_g", "f7": "lo_dp",
+        }, pos: (82, 40)),
+        "digit_hi": (kind: Chip(name: "7seg", params: { "color": "red" }), pins: {
+            "a": "hi_a", "b": "hi_b", "c": "hi_c", "d": "hi_d", "e": "hi_e", "f": "hi_f", "g": "hi_g", "dp": "hi_dp",
+        }, pos: (88, 26)),
+        "digit_lo": (kind: Chip(name: "7seg", params: { "color": "red" }), pins: {
+            "a": "lo_a", "b": "lo_b", "c": "lo_c", "d": "lo_d", "e": "lo_e", "f": "lo_f", "g": "lo_g", "dp": "lo_dp",
+        }, pos: (88, 40)),
+        "q_led": (kind: Led, pins: { "in": "q" }, pos: (36, 40)),
+
+        // The Pixie: INP 1 (N1 with the write strobe) turns it on and
+        // OUT 1 (N1 with the read strobe) off. It is held reset while the
+        // processor is.
+        "disp_on_gate": (kind: And(), pins: { "in0": "n1", "in1": "mwr", "out": "disp_on" }, pos: (44, 12)),
+        "disp_off_gate": (kind: And(), pins: { "in0": "n1", "in1": "mrd", "out": "disp_off" }, pos: (44, 16)),
+        "pixie": (kind: Chip(name: "1861"), pins: {
+            "clk": "clk", "tpa": "tpa", "tpb": "tpb", "sc": "sc", "di": "bus",
+            "disp_on": "disp_on", "disp_off": "disp_off", "reset_n": "run",
+            "dmao_n": "dmao_n", "int_n": "int_n", "efx_n": "efx_n",
+            "comp_sync_n": "sync_n", "video": "video",
+        }, pos: (52, 48)),
+        "tv": (kind: Chip(name: "monitor", params: { "standard": "ntsc" }), pins: {
+            "sync": "sync_n", "video": "video",
+        }, pos: (70, 48)),
+    },
+    panel: (
+        color: "#202020",
+        parts: {
+            "tv": (pos: (2, 4), label: ""),
+            "digit_hi": (pos: (4, 30), label: ""),
+            "digit_lo": (pos: (9, 30), label: ""),
+            "q_led": (pos: (16, 32), label: "Q"),
+            "data_switches": (pos: (2, 38), label: "DATA"),
+            "load_switch": (pos: (4, 44), label: "LOAD"),
+            "mp_switch": (pos: (10, 44), label: "MP"),
+            "run_switch": (pos: (16, 44), label: "RUN"),
+            "in_button": (pos: (22, 44), label: "IN"),
+        },
+        drawings: [
+            (shape: Text(text: "COSMAC ELF", size: 2.0), pos: (2, 0)),
+        ],
+    ),
+    tests: [
+        Script(
+            name: "the demo shows the switches and lights Q while IN is held",
+            steps: [
+                Set({ "data_switches": "0xa5", "run_switch": "1" }),
+                Run("5ms"),
+                Expect({ "disp": "0xa5", "q": "0" }),
+                Set({ "in_button": "1" }),
+                Run("1ms"),
+                Expect({ "q": "1" }),
+                Set({ "in_button": "0" }),
+                Run("1ms"),
+                Expect({ "q": "0" }),
+            ],
+        ),
+        Script(
+            name: "a program keyed in with LOAD and IN runs",
+            steps: [
+                // Load mode, then three bytes: SEQ, BR 01.
+                Set({ "load_switch": "1" }),
+                Run("20us"),
+                Set({ "data_switches": "0x7b" }),
+                Pulse("in_button"),
+                Run("20us"),
+                Expect({ "disp": "0x7b" }),
+                Set({ "data_switches": "0x30" }),
+                Pulse("in_button"),
+                Run("20us"),
+                Expect({ "disp": "0x30" }),
+                Set({ "data_switches": "0x01" }),
+                Pulse("in_button"),
+                Run("20us"),
+                Expect({ "disp": "0x01", "q": "0" }),
+                // Back through reset, which starts at 0000, and run.
+                Set({ "load_switch": "0" }),
+                Run("20us"),
+                Set({ "run_switch": "1" }),
+                Run("100us"),
+                Expect({ "q": "1" }),
+            ],
+        ),
+    ],
+)
