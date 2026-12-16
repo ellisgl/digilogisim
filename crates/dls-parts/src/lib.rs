@@ -44,6 +44,7 @@ mod sequential;
 pub mod timer555;
 
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
+pub use cdp1802::Cdp1802;
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use contact::{BusTap, Throw};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};

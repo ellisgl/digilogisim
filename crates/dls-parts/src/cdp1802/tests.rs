@@ -1,6 +1,7 @@
 //! Tests for the CDP1802 core, written against the instruction set in the
 //! RCA user manual rather than against this implementation's structure.
 
+use super::Cdp1802;
 use super::core::{Access, Bus, Core, State};
 
 /// 64K of memory and eight I/O ports, keeping a log of what the core did.
@@ -109,6 +110,8 @@ fn idl_holds_the_processor_until_something_wakes_it() {
         core.step(&mut mem);
     }
     assert!(core.idle);
+    // An idled processor shows S1 on its state code, not S0.
+    assert_eq!(core.state(), State::Execute);
     // R(P) stepped past the IDL opcode, so the program carries on after it.
     assert_eq!(core.r[0], 1);
     // Every cycle past the fetch shows M(R(0)), which the fetch left at 1.
@@ -567,4 +570,436 @@ fn a_real_program_copies_a_block_and_stops() {
     // One reset cycle, then two cycles for each of 34 instructions: nine
     // to set up, six for each of the four passes, SEQ and IDL.
     assert_eq!(cycles, 1 + 2 * (9 + 6 * 4 + 2));
+}
+
+/// The copy program of [`a_real_program_copies_a_block_and_stops`], which
+/// ends by setting Q and idling.
+#[rustfmt::skip]
+const COPY_PROGRAM: [u8; 21] = [
+    0xf8, 0x00, 0xb4, 0xb5, 0xf8, 0x40, 0xa4, 0xf8, 0x50, 0xa5,
+    0xf8, 0x04, 0xa6, 0x44, 0x55, 0x15, 0x26, 0x86, 0x3a, 0x0d,
+    0x7b,
+];
+
+/// The part in a circuit built the way a COSMAC board is: an eight-bit
+/// register holds the high half of the address, captured as `TPA` falls,
+/// and joins the low half on `ma` to address the RAM. The RAM's output is
+/// enabled by `MRD` and it latches a write as `MWR` releases.
+fn board(memory: &[u8]) -> dls_core::Simulator {
+    use crate::{Clock, Merge, Not, Ram, Register};
+    use dls_core::{Circuit, US};
+
+    let mut c = Circuit::new("elf");
+    let net = |c: &mut Circuit, name: &str, w| c.add_net(name, w).unwrap();
+    let clk = net(&mut c, "clk", 1);
+    let ma = net(&mut c, "ma", 8);
+    let hi = net(&mut c, "hi", 8);
+    let addr = net(&mut c, "addr", 16);
+    let bus = net(&mut c, "bus", 8);
+    let tpa = net(&mut c, "tpa", 1);
+    let ntpa = net(&mut c, "ntpa", 1);
+    let tpb = net(&mut c, "tpb", 1);
+    let mrd = net(&mut c, "mrd_n", 1);
+    let oe = net(&mut c, "oe", 1);
+    let mwr = net(&mut c, "mwr_n", 1);
+    let q = net(&mut c, "q", 1);
+
+    let image: Vec<u64> = memory.iter().map(|&b| b as u64).collect();
+    c.add_part("clock", Box::new(Clock::with_period(US)), &[("out", clk)]).unwrap();
+    c.add_part(
+        "cpu",
+        Box::new(Cdp1802::new()),
+        &[
+            ("clk", clk),
+            ("ma", ma),
+            ("bus", bus),
+            ("mrd_n", mrd),
+            ("mwr_n", mwr),
+            ("tpa", tpa),
+            ("tpb", tpb),
+            ("q", q),
+        ],
+    )
+    .unwrap();
+    // The latch takes the high half of the address as TPA falls.
+    c.add_part("inv_tpa", Box::new(Not::new(1)), &[("in", tpa), ("out", ntpa)]).unwrap();
+    c.add_part("latch", Box::new(Register::new(8, None)), &[("d", ma), ("clk", ntpa), ("q", hi)]).unwrap();
+    c.add_part("join", Box::new(Merge::new(vec![8, 8]).unwrap()), &[("in0", ma), ("in1", hi), ("out", addr)])
+        .unwrap();
+    c.add_part("inv_mrd", Box::new(Not::new(1)), &[("in", mrd), ("out", oe)]).unwrap();
+    c.add_part(
+        "ram",
+        Box::new(Ram::new(16, 8, &image).unwrap()),
+        // MWR's rising edge writes, with the byte still on the bus.
+        &[("addr", addr), ("d", bus), ("clk", mwr), ("oe", oe), ("q", bus)],
+    )
+    .unwrap();
+    dls_core::Simulator::new(c)
+}
+
+#[test]
+fn the_part_puts_the_cores_cycles_on_a_multiplexed_bus() {
+    use dls_core::{NullObserver, US};
+
+    let mut image = vec![0u8; 0x10000];
+    image[..COPY_PROGRAM.len()].copy_from_slice(&COPY_PROGRAM);
+    image[0x0040..0x0044].copy_from_slice(&[0xde, 0xad, 0xbe, 0xef]);
+
+    // What the core on its own does, up to the point it idles.
+    let mut mem = Memory::with(&image);
+    let mut core = Core::new();
+    while !core.idle {
+        core.step(&mut mem);
+    }
+    let cycles = mem.trace.len();
+
+    // The same circuit, sampled while TPB is high: by then the latched
+    // high half and the low half on `ma` make the whole address, and the
+    // strobes have settled.
+    let mut sim = board(&image);
+    let nets: Vec<_> =
+        ["addr", "mrd_n", "mwr_n", "bus", "tpb", "q"].iter().map(|n| sim.net(n).unwrap()).collect();
+    let (addr, mrd, mwr, bus, tpb, q) = (nets[0], nets[1], nets[2], nets[3], nets[4], nets[5]);
+
+    let mut seen = Vec::new();
+    let mut high = false;
+    while seen.len() < cycles {
+        sim.run_for(US / 4, &mut NullObserver).unwrap();
+        let pulse = sim.value(tpb).to_u64() == Some(1);
+        if pulse && !high {
+            seen.push((
+                sim.value(addr).to_u64().unwrap() as u16,
+                sim.value(mrd).to_u64() == Some(0),
+                sim.value(mwr).to_u64() == Some(0),
+                sim.value(bus).to_u64().map(|v| v as u8),
+            ));
+        }
+        high = pulse;
+        assert!(sim.now() < US * 4000, "the program never got far enough");
+    }
+
+    let expected: Vec<_> = mem.trace[..cycles]
+        .iter()
+        .map(|&a| {
+            let byte = match a {
+                Access::Write(_, b) => Some(b),
+                _ => None,
+            };
+            (a.addr(), a.reads_memory(), a.writes_memory(), byte)
+        })
+        .collect();
+    // The written bytes are checked; a read's bus value is the memory's
+    // and is left out of the comparison.
+    let seen_trimmed: Vec<_> = seen
+        .iter()
+        .zip(&expected)
+        .map(|(s, e)| (s.0, s.1, s.2, if e.3.is_some() { s.3 } else { None }))
+        .collect();
+    assert_eq!(seen_trimmed, expected);
+
+    // And the program really did run: Q went high at the end.
+    assert_eq!(sim.value(q).to_u64(), Some(1));
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
+
+/// A little board driven through the two-state code: the processor, a
+/// latch for the high half of the address, and memory. It is the quickest
+/// way to put the control pins where a test wants them.
+struct Panel {
+    part: Cdp1802,
+    values: Vec<u64>,
+    floating: Vec<u64>,
+    out: Vec<(u64, u64)>,
+    bytes: Vec<u8>,
+    /// The latched high half of the address.
+    hi: u8,
+    /// A byte an outside device holds on the bus, as a front panel's
+    /// switches do during a DMA-in cycle.
+    device_byte: Option<u8>,
+    clk: u64,
+    started: bool,
+    /// The machine cycles that have ended, by their state code.
+    states: Vec<u8>,
+}
+
+impl Panel {
+    fn new(program: &[u8]) -> Panel {
+        let part = Cdp1802::new();
+        let n = dls_core::Component::pins(&part).len();
+        let mut bytes = vec![0; 0x10000];
+        bytes[..program.len()].copy_from_slice(program);
+        // Every active-low control pin starts unconnected, which the part
+        // reads as high, so nothing is asserted.
+        let mut floating = vec![0; n];
+        floating[super::EF] = 0xf;
+        for pin in [super::INT, super::DMA_IN, super::DMA_OUT, super::CLEAR, super::WAIT] {
+            floating[pin] = 1;
+        }
+        Panel {
+            part,
+            values: vec![0; n],
+            floating,
+            out: vec![(0, 0); n],
+            bytes,
+            hi: 0,
+            device_byte: None,
+            clk: 0,
+            started: false,
+            states: Vec::new(),
+        }
+    }
+
+    /// Holds an active-low input low, or lets it float high again.
+    fn assert_low(&mut self, pin: usize, held: bool) {
+        self.floating[pin] = !held as u64;
+        self.values[pin] = 0;
+    }
+
+    /// What the part drives on `pin`, or `None` before it has driven
+    /// anything there.
+    fn out(&self, pin: usize) -> u64 {
+        self.out[pin].0
+    }
+
+    /// A one-bit output the part is driving low. Before the part has run,
+    /// nothing is enabled and no strobe counts as asserted.
+    fn driving_low(&self, pin: usize) -> bool {
+        let (bits, enabled) = self.out[pin];
+        enabled & 1 == 1 && bits & 1 == 0
+    }
+
+    fn addr(&self) -> u16 {
+        (self.hi as u16) << 8 | self.out(super::MA) as u16
+    }
+
+    /// One whole clock pulse: low, then high.
+    fn pulse(&mut self) {
+        for _ in 0..2 {
+            self.clk ^= 1;
+            self.values[super::CLK] = self.clk;
+            let reading = self.driving_low(super::MRD);
+            let addr = self.addr();
+            // Memory drives the bus while MRD is low; otherwise whatever
+            // device is holding a byte on it does, and otherwise nobody.
+            let offered = match (reading, self.device_byte) {
+                (true, _) => Some(self.bytes[addr as usize]),
+                (false, byte) => byte,
+            };
+            match offered.filter(|_| self.clk == 1) {
+                Some(byte) => {
+                    self.values[super::BUS] = byte as u64;
+                    self.floating[super::BUS] = 0;
+                }
+                None => {
+                    self.values[super::BUS] = 0;
+                    self.floating[super::BUS] = 0xff;
+                }
+            }
+            let was_write = self.driving_low(super::MWR);
+            let (was_tpa, was_tpb) = (self.out(super::TPA), self.out(super::TPB));
+            use dls_core::Component;
+            let mut io = dls_core::BitIo::new(0, false, &self.values, &self.floating, &mut self.out);
+            if std::mem::replace(&mut self.started, true) {
+                self.part.eval_bits(&mut io);
+            } else {
+                self.part.init_bits(&mut io);
+            }
+            // Memory takes the byte as MWR releases, and the latch takes
+            // the high half of the address as TPA falls.
+            if was_write && self.out(super::MWR) == 1 {
+                // The processor drives the bus for its own writes; on an
+                // INP or a DMA-in the device does.
+                let byte = match self.out[super::BUS].1 & 0xff {
+                    0 => offered.unwrap_or(0),
+                    _ => self.out(super::BUS) as u8,
+                };
+                self.bytes[addr as usize] = byte;
+            }
+            if was_tpa == 1 && self.out(super::TPA) == 0 {
+                self.hi = self.out(super::MA) as u8;
+            }
+            if was_tpb == 1 && self.out(super::TPB) == 0 {
+                self.states.push(self.out(super::SC) as u8);
+            }
+        }
+    }
+
+    fn pulses(&mut self, n: usize) {
+        for _ in 0..n {
+            self.pulse();
+        }
+    }
+}
+
+#[test]
+fn clear_holds_the_processor_and_it_starts_over_when_released() {
+    // SEQ, then IDL: Q goes high once the program runs.
+    let mut panel = Panel::new(&[0x7b, 0x00]);
+    panel.assert_low(super::CLEAR, true);
+    panel.pulses(40);
+    assert_eq!(panel.out(super::QOUT), 0);
+    assert_eq!(panel.part.core().r[0], 0);
+    // Reset drives neither strobe.
+    assert_eq!((panel.out(super::MRD), panel.out(super::MWR)), (1, 1));
+
+    panel.assert_low(super::CLEAR, false);
+    panel.pulses(40);
+    assert_eq!(panel.out(super::QOUT), 1);
+
+    // Pulling CLEAR again puts it all back.
+    panel.assert_low(super::CLEAR, true);
+    panel.pulses(16);
+    assert_eq!(panel.out(super::QOUT), 0);
+    assert_eq!((panel.part.core().p, panel.part.core().x, panel.part.core().r[0]), (0, 0, 0));
+}
+
+#[test]
+fn wait_freezes_the_processor_where_it_stands() {
+    let mut panel = Panel::new(&[0x7b]);
+    panel.pulses(5);
+    let frozen = (panel.out(super::MA), panel.out(super::SC), panel.part.core().r[0]);
+
+    panel.assert_low(super::WAIT, true);
+    panel.pulses(200);
+    assert_eq!((panel.out(super::MA), panel.out(super::SC), panel.part.core().r[0]), frozen);
+    assert_eq!(panel.out(super::QOUT), 0);
+
+    panel.assert_low(super::WAIT, false);
+    panel.pulses(40);
+    assert_eq!(panel.out(super::QOUT), 1);
+}
+
+#[test]
+fn load_mode_puts_bytes_into_memory_a_dma_cycle_at_a_time() {
+    // CLEAR and WAIT both low is Load: the processor runs nothing, but
+    // DMA-in cycles still store through R(0), which is how a front panel
+    // keys a program in.
+    let mut panel = Panel::new(&[]);
+    panel.assert_low(super::CLEAR, true);
+    panel.assert_low(super::WAIT, true);
+    panel.pulses(8);
+
+    // SEQ, then a tight loop: three bytes keyed in a cycle at a time.
+    for byte in [0x7bu8, 0x30, 0x01] {
+        panel.device_byte = Some(byte);
+        panel.assert_low(super::DMA_IN, true);
+        // The request is seen at the end of the cycle it arrives in, and
+        // the DMA cycle itself runs next, with the byte still on the bus.
+        panel.pulses(8);
+        panel.assert_low(super::DMA_IN, false);
+        panel.pulses(8);
+        panel.device_byte = None;
+    }
+    assert_eq!(&panel.bytes[..3], &[0x7b, 0x30, 0x01]);
+    assert_eq!(panel.part.core().r[0], 3);
+    // Every cycle was a DMA cycle: nothing was ever fetched.
+    assert!(panel.states.contains(&2));
+    assert!(!panel.states.contains(&0), "nothing should have been fetched in load mode");
+
+    // Run what was keyed in: Load to Reset, which puts R(0) back to the
+    // start, and then to Run.
+    panel.assert_low(super::WAIT, false);
+    panel.pulses(2);
+    assert_eq!(panel.part.core().r[0], 0);
+    panel.assert_low(super::CLEAR, false);
+    panel.pulses(40);
+    assert_eq!(panel.out(super::QOUT), 1);
+}
+
+#[test]
+fn an_interrupt_is_taken_between_instructions_and_shows_s3() {
+    // A loop at 0x0000, with the handler's SEQ reached through R(1).
+    let mut panel = Panel::new(&[0x30, 0x00]);
+    panel.bytes[0x0001] = 0x00; // BR 00, a tight loop
+    panel.pulses(8 * 6);
+    assert!(!panel.states.contains(&3));
+
+    panel.assert_low(super::INT, true);
+    panel.pulses(8 * 4);
+    panel.assert_low(super::INT, false);
+    panel.pulses(8 * 2);
+
+    assert!(panel.states.contains(&3), "the interrupt cycle never ran");
+    let core = panel.part.core();
+    assert_eq!((core.p, core.x, core.ie), (1, 2, false));
+    assert_eq!(core.t, 0x00);
+}
+
+#[test]
+fn a_dma_request_comes_before_an_interrupt() {
+    let mut panel = Panel::new(&[0x30, 0x00]);
+    panel.pulses(8 * 3);
+    panel.assert_low(super::INT, true);
+    panel.assert_low(super::DMA_OUT, true);
+    panel.pulses(8 * 3);
+    // The first cycle after both were asserted is the DMA one.
+    let first = panel.states.iter().position(|&s| s == 2 || s == 3);
+    assert_eq!(first.map(|i| panel.states[i]), Some(2));
+}
+
+/// The two-state code drives the pins the four-state code does, for
+/// random bytes on the bus and random resets, waits, interrupts, DMA
+/// requests and flag inputs; once with every input driven, once with the
+/// control pins left unconnected.
+#[test]
+fn two_state_code_matches_the_simulation() {
+    use dls_core::sim::host::PartHost;
+    use dls_core::{BitIo, Component, Value};
+
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for float in [false, true] {
+        let (mut four, mut two) = (Cdp1802::new(), Cdp1802::new());
+        let pins = four.pins();
+        let mut host = PartHost::new(&pins);
+        let n = pins.len();
+        let (mut values, mut floating) = (vec![0u64; n], vec![0u64; n]);
+        let mut out = vec![(0u64, 0u64); n];
+        let mut driven: Vec<Option<Value>> = vec![None; n];
+        let (mut cycles, mut writes) = (0u32, 0u32);
+        for step in 0..60_000u64 {
+            values[super::CLK] = (step / 2) & 1;
+            values[super::BUS] = random() & 0xff;
+            floating[super::BUS] = if random() % 16 == 0 { 0x0f } else { 0 };
+            values[super::BUS] &= !floating[super::BUS];
+            let level = |one_in: u64, r: u64| !r.is_multiple_of(one_in) as u64;
+            values[super::EF] = random() & 0xf;
+            values[super::CLEAR] = if step < 8 { 0 } else { level(4000, random()) };
+            values[super::WAIT] = level(3000, random());
+            values[super::INT] = level(200, random());
+            values[super::DMA_IN] = level(500, random());
+            values[super::DMA_OUT] = level(500, random());
+            for (i, p) in pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
+                if float && i >= super::INT {
+                    (values[i], floating[i]) = (0, 1);
+                }
+                let mask = (1u64 << p.width) - 1;
+                host.set_input(i, Value::from_planes_u64(p.width, values[i], floating[i] & mask));
+            }
+            for (pin, v) in host.evaluate(&mut four, 0, step == 0) {
+                driven[*pin as usize] = Some(v.clone());
+            }
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            if step == 0 {
+                two.init_bits(&mut io);
+            } else {
+                two.eval_bits(&mut io);
+            }
+            for (pin, v) in driven.iter().enumerate().filter_map(|(pin, v)| Some((pin, v.as_ref()?))) {
+                let (val, mask) = v.to_planes_u64().unwrap();
+                let all = (1u64 << v.width()) - 1;
+                let (bits, enabled) = (out[pin].0 & all, out[pin].1 & all);
+                assert_eq!(mask & val, 0, "the processor drives no X");
+                assert_eq!((bits & !mask, enabled), (val, all & !mask), "pin {} step {step}", pins[pin].name);
+            }
+            cycles += (step % 2 == 1 && out[super::TPB].0 & 1 == 1) as u32;
+            writes += (step % 2 == 1 && out[super::MWR].0 & 1 == 0) as u32;
+        }
+        assert!(cycles > 1000 && writes > 100, "floating {float}: {cycles} cycles, {writes} writes");
+    }
 }

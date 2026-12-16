@@ -193,10 +193,12 @@ impl Core {
         self.phase = Phase::Init;
     }
 
-    /// The state code this cycle will put on the `SC` pins.
+    /// The state code this cycle will put on the `SC` pins. An idled
+    /// processor shows execute, not fetch: `IDL` repeats its execute
+    /// cycle rather than fetching again.
     pub fn state(&self) -> State {
         match self.phase {
-            Phase::Fetch => State::Fetch,
+            Phase::Fetch if !self.idle => State::Fetch,
             _ => State::Execute,
         }
     }
