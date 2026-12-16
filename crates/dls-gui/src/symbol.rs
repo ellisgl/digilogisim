@@ -158,7 +158,9 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
         "rgb_led" => Some((6, 8)),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
-            Some((cols as i32 + 3, (rows as i32 + 2) / 2 * 2))
+            let pitch = matrix_pitch(params);
+            let (across, down) = (cols as f32 * pitch, rows as f32 * pitch);
+            Some((across.ceil() as i32 + 3, ((down + 0.9) / 2.0).ceil() as i32 * 2))
         }
         "char_lcd" => {
             let (cols, rows) = lcd_size(params);
@@ -203,11 +205,18 @@ pub const DIGIT_ASPECT: f32 = 0.55;
 /// How tall a 7-segment display's digits are, in grid units, from its
 /// `size` parameter: a name, or a number of grid units.
 pub fn digit_height(params: &std::collections::BTreeMap<String, String>) -> f32 {
-    match params.get("size").map(|s| s.trim()) {
-        Some("small") => 6.0,
-        Some("large") => 14.0,
-        Some(other) => other.parse::<f32>().unwrap_or(10.0).clamp(3.0, 40.0),
-        None => 10.0,
+    sized(params.get("size").map(String::as_str), [6.0, 10.0, 14.0], (3.0, 40.0))
+}
+
+/// A `size` setting read as grid units: small, medium or large give the
+/// three of `named`, a number is taken as it is within `range`, and
+/// anything else, or nothing, is medium.
+pub fn sized(size: Option<&str>, named: [f32; 3], (min, max): (f32, f32)) -> f32 {
+    match size.map(str::trim) {
+        Some("small") => named[0],
+        Some("large") => named[2],
+        Some(other) => other.parse::<f32>().map_or(named[1], |v| v.clamp(min, max)),
+        None => named[1],
     }
 }
 
@@ -253,6 +262,24 @@ pub fn digit_layout(params: &std::collections::BTreeMap<String, String>) -> (usi
 pub fn matrix_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
     let get = |k: &str, d: usize| params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(1, 64);
     (get("cols", 8), get("rows", 1))
+}
+
+/// How far apart an LED matrix's LEDs are, in grid units, from its
+/// `size` parameter.
+pub fn matrix_pitch(params: &std::collections::BTreeMap<String, String>) -> f32 {
+    sized(params.get("size").map(String::as_str), [0.6, 1.0, 1.5], (0.3, 4.0))
+}
+
+/// How big an LED matrix's LEDs are, across, for its pitch.
+pub fn matrix_led(pitch: f32) -> f32 {
+    pitch * 0.7
+}
+
+/// Where the middle of an LED matrix's top left LED is, in a body `w`
+/// by `h`: the matrix sits against the right edge, clear of the pin
+/// names, and halfway down.
+pub fn matrix_origin(w: f32, h: f32, cols: usize, rows: usize, pitch: f32) -> (f32, f32) {
+    (w - 1.0 - (cols as f32 - 0.5) * pitch, (h - (rows as f32 - 1.0) * pitch) / 2.0)
 }
 
 /// A character LCD's cell, in grid units: five dots and a gap across,
@@ -681,8 +708,11 @@ pub fn face_box(kind: &PartKind, w: f32, h: f32) -> Option<(f32, f32, f32, f32)>
         "rgb_led" => (w - 3.2, h / 2.0 - 1.2, w - 0.8, h / 2.0 + 1.2),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
-            let (x0, y0) = (w - cols as f32 - 0.85, (h - rows as f32) / 2.0 + 0.15);
-            (x0, y0, x0 + cols as f32 - 0.3, y0 + rows as f32 - 0.3)
+            let pitch = matrix_pitch(params);
+            let (x, y) = matrix_origin(w, h, cols, rows, pitch);
+            let r = matrix_led(pitch) / 2.0;
+            let (x1, y1) = (x + (cols - 1) as f32 * pitch, y + (rows - 1) as f32 * pitch);
+            (x - r, y - r, x1 + r, y1 + r)
         }
         "char_lcd" | "oled" | "nokia_lcd" => (LCD_LEFT, 0.25, w - 0.5, h - 0.25),
         _ => return None,
@@ -912,6 +942,25 @@ mod tests {
         assert_eq!(panel_look(&dip), PanelLook::Bare);
     }
 
+    /// An LED matrix's size spaces its LEDs out or packs them in, and
+    /// the body follows; medium is the size it always was.
+    #[test]
+    fn an_led_matrix_is_as_big_as_its_size() {
+        let size = |extra: &[(&str, &str)]| {
+            let mut params = vec![("cols", "8"), ("rows", "8")];
+            params.extend_from_slice(extra);
+            symbol(&chip("led_matrix", &params), 0).size
+        };
+        assert_eq!(size(&[]), GridPos::new(11, 10), "the size it always was");
+        assert_eq!(size(&[("size", "medium")]), size(&[]));
+        assert_eq!(size(&[("size", "nonsense")]), size(&[]));
+        let (small, large) = (size(&[("size", "small")]), size(&[("size", "large")]));
+        assert!(small.x < 11 && large.x > 11, "{small:?} {large:?}");
+        assert!(large.y > 10, "{large:?}");
+        assert_eq!(matrix_pitch(&[("size".to_string(), "2.5".to_string())].into()), 2.5);
+        assert_eq!(matrix_pitch(&[("size".to_string(), "99".to_string())].into()), 4.0);
+    }
+
     /// The shift puts as much body to the left of a face as to its
     /// right, which is what the pin names leave it short of.
     #[test]
@@ -922,6 +971,10 @@ mod tests {
             chip("7seg", &[("digits", "clock")]),
             chip("rgb_led", &[]),
             chip("led_matrix", &[("cols", "8"), ("rows", "8")]),
+            chip("led_matrix", &[("cols", "8"), ("rows", "8"), ("size", "small")]),
+            chip("led_matrix", &[("cols", "5"), ("rows", "7"), ("size", "large")]),
+            chip("led_matrix", &[("cols", "10"), ("size", "large")]),
+            chip("led_matrix", &[("cols", "16"), ("rows", "3"), ("size", "0.45")]),
             chip("char_lcd", &[]),
             chip("oled", &[]),
         ] {

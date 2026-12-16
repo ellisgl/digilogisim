@@ -516,6 +516,7 @@ Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row
 | `wiring` | `direct` | direct (pin in: one bit per LED) or scanned (row high and col low light an LED). |
 | `order` | `lsb` | lsb (bit 0 at the top left) or msb (the top bit at the top left). |
 | `color` | `red` | red, green, yellow, amber, blue or white. |
+| `size` | `medium` | how far apart the LEDs are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 
 ### char_lcd
 

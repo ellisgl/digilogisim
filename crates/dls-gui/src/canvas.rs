@@ -792,7 +792,8 @@ impl Scene<'_> {
                     Some(Face::Leds { lit, color, .. }) => (lit, color),
                     _ => (vec![false; cols * rows], crate::symbol::chip_color(params)),
                 };
-                self.draw_leds(painter, local, cols, rows, &lit, color);
+                let pitch = crate::symbol::matrix_pitch(params);
+                self.draw_leds(painter, local, (cols, rows, pitch), &lit, color);
             }
             PartKind::Chip { name: chip, params } if chip == "char_lcd" => {
                 let (cols, rows) = crate::symbol::lcd_size(params);
@@ -885,25 +886,25 @@ impl Scene<'_> {
         painter.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
     }
 
-    /// LEDs on a grid of one unit, inside the body.
+    /// LEDs `pitch` grid units apart, `cols` across and `rows` down,
+    /// inside the body.
     fn draw_leds(
         &self,
         painter: &egui::Painter,
         local: &LocalFrame,
-        cols: usize,
-        rows: usize,
+        (cols, rows, pitch): (usize, usize, f32),
         lit: &[bool],
         color: u32,
     ) {
         let on = rgb(color);
         let off = self.unlit(on);
-        let x0 = local.w - cols as f32 - 0.5;
-        let y0 = (local.h - rows as f32) / 2.0 + 0.5;
-        for r in 0..rows {
+        let (x0, y0) = crate::symbol::matrix_origin(local.w, local.h, cols, rows, pitch);
+        let r = self.px(crate::symbol::matrix_led(pitch) / 2.0);
+        for row in 0..rows {
             for c in 0..cols {
-                let at = local.to_screen(x0 + c as f32, y0 + r as f32);
-                let l = lit.get(r * cols + c).copied().unwrap_or(false);
-                painter.circle_filled(at, self.px(0.35), if l { on } else { off });
+                let at = local.to_screen(x0 + c as f32 * pitch, y0 + row as f32 * pitch);
+                let l = lit.get(row * cols + c).copied().unwrap_or(false);
+                painter.circle_filled(at, r, if l { on } else { off });
             }
         }
     }
