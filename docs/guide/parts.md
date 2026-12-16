@@ -679,6 +679,15 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Outputs: `irq_n` (1)
 * Both ways: `d` (8), `pa` (8), `pb` (8)
 
+### 1861
+
+RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.
+
+`Chip(name: "1861")`
+
+* Inputs: `clk` (1), `tpa` (1), `tpb` (1), `sc` (2), `di` (8), `disp_on` (1), `disp_off` (1), `reset_n` (1)
+* Outputs: `dmao_n` (1), `int_n` (1), `efx_n` (1), `comp_sync_n` (1), `video` (1), `clear_n` (1)
+
 ### 6845
 
 MC6845 CRTC: character display timing; ma / ra address the screen RAM and character ROM.

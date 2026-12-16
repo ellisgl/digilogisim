@@ -24,6 +24,14 @@ pub static CDP1802: DipDef = DipDef {
     eval: none,
 };
 
+pub static CDP1861: DipDef = DipDef {
+    name: "1861",
+    description: "RCA CDP1861 Pixie video display controller",
+    pinout: "clk %dmao_n %int_n tpa tpb >comp_sync_n >video reset_n >efx_n disp_on disp_off VSS di0 di1 di2 di3 di4 di5 di6 di7 sc0 sc1 >clear_n VDD",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static W65C02: DipDef = DipDef {
     name: "65C02",
     description: "WDC W65C02S CPU",

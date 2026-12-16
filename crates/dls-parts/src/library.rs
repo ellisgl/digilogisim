@@ -540,6 +540,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Riot6532::new())),
     },
     ChipInfo {
+        name: "1861",
+        category: "Interfaces",
+        description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \
+                      sync and video for an ntsc monitor",
+        params: &[],
+        dip: Some(&dip::bus::CDP1861),
+        build: |_| Ok(Box::new(crate::Cdp1861::new())),
+    },
+    ChipInfo {
         name: "6845",
         category: "Interfaces",
         description: "MC6845 CRTC: character display timing; ma / ra address the screen RAM and character ROM",
