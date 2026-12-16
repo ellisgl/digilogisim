@@ -31,6 +31,7 @@ macro_rules! bits_by_type {
 }
 
 mod bus_memory;
+pub mod cdp1802;
 mod combinational;
 pub mod contact;
 pub mod dip;
