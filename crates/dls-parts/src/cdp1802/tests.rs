@@ -586,8 +586,8 @@ const COPY_PROGRAM: [u8; 21] = [
 /// and joins the low half on `ma` to address the RAM. The RAM's output is
 /// enabled by `MRD` and it latches a write as `MWR` releases.
 fn board(memory: &[u8]) -> dls_core::Simulator {
-    use crate::{Clock, Merge, Not, Ram, Register};
-    use dls_core::{Circuit, US};
+    use crate::{Clock, Input, Merge, Not, Ram, Register};
+    use dls_core::{Circuit, US, Value};
 
     let mut c = Circuit::new("elf");
     let net = |c: &mut Circuit, name: &str, w| c.add_net(name, w).unwrap();
@@ -603,6 +603,7 @@ fn board(memory: &[u8]) -> dls_core::Simulator {
     let oe = net(&mut c, "oe", 1);
     let mwr = net(&mut c, "mwr_n", 1);
     let q = net(&mut c, "q", 1);
+    let we = net(&mut c, "we", 1);
 
     let image: Vec<u64> = memory.iter().map(|&b| b as u64).collect();
     c.add_part("clock", Box::new(Clock::with_period(US)), &[("out", clk)]).unwrap();
@@ -627,11 +628,13 @@ fn board(memory: &[u8]) -> dls_core::Simulator {
     c.add_part("join", Box::new(Merge::new(vec![8, 8]).unwrap()), &[("in0", ma), ("in1", hi), ("out", addr)])
         .unwrap();
     c.add_part("inv_mrd", Box::new(Not::new(1)), &[("in", mrd), ("out", oe)]).unwrap();
+    c.add_part("we", Box::new(Input::new(Value::from_u64(1, 1))), &[("out", we)]).unwrap();
     c.add_part(
         "ram",
         Box::new(Ram::new(16, 8, &image).unwrap()),
-        // MWR's rising edge writes, with the byte still on the bus.
-        &[("addr", addr), ("d", bus), ("clk", mwr), ("oe", oe), ("q", bus)],
+        // MWR's rising edge writes, with the byte still on the bus, as a
+        // static RAM wired to MWR does.
+        &[("addr", addr), ("d", bus), ("we", we), ("clk", mwr), ("oe", oe), ("q", bus)],
     )
     .unwrap();
     dls_core::Simulator::new(c)
@@ -697,9 +700,13 @@ fn the_part_puts_the_cores_cycles_on_a_multiplexed_bus() {
         .collect();
     assert_eq!(seen_trimmed, expected);
 
-    // And the program really did run: Q went high at the end.
+    // And the program really did run: Q went high at the end, and the
+    // block is in the RAM where the program put it.
     assert_eq!(sim.value(q).to_u64(), Some(1));
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+    let ram = sim.part("ram").unwrap();
+    let words = sim.component(ram).unwrap().downcast_ref::<crate::Ram>().unwrap().words();
+    assert_eq!(&words[0x0050..0x0054], &[0xde, 0xad, 0xbe, 0xef]);
 }
 
 /// A little board driven through the two-state code: the processor, a
