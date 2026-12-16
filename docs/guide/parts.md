@@ -424,6 +424,16 @@ CMOS 65C02 processor (WDC W65C02S): the 6502 with new instructions, bit instruct
 * Outputs: `addr` (16), `rw` (1), `sync` (1)
 * Both ways: `data` (8)
 
+### 1802
+
+RCA CDP1802 COSMAC processor: eight clock pulses to a machine cycle, with the multiplexed address bus and timing pulses of the real chip.
+
+`Chip(name: "1802")`
+
+* Inputs: `clk` (1), `ef_n` (4), `int_n` (1), `dma_in_n` (1), `dma_out_n` (1), `clear_n` (1), `wait_n` (1)
+* Outputs: `ma` (8), `mrd_n` (1), `mwr_n` (1), `tpa` (1), `tpb` (1), `n` (3), `sc` (2), `q` (1)
+* Both ways: `bus` (8)
+
 ## Displays
 
 ### monitor
@@ -668,6 +678,15 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Inputs: `phi2` (1), `cs1` (1), `cs2_n` (1), `rs_n` (1), `rw` (1), `a` (7), `res_n` (1)
 * Outputs: `irq_n` (1)
 * Both ways: `d` (8), `pa` (8), `pb` (8)
+
+### 1861
+
+RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.
+
+`Chip(name: "1861")`
+
+* Inputs: `clk` (1), `tpa` (1), `tpb` (1), `sc` (2), `di` (8), `disp_on` (1), `disp_off` (1), `reset_n` (1)
+* Outputs: `dmao_n` (1), `int_n` (1), `efx_n` (1), `comp_sync_n` (1), `video` (1), `clear_n` (1)
 
 ### 6845
 

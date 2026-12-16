@@ -176,7 +176,7 @@ The foundation. No GUI.
 - [x] Tag and release as 0.8.0 - "Beta 3"
 
 ## M9: UI improvements
-- [ ] Allow for alternate display of items on front panel view vs the schematic version
+- [x] Allow for alternate display of items on front panel view vs the schematic version
 
 ## Future versions
 
@@ -198,6 +198,8 @@ Expect behavior differences (delay models, treatment of undefined values). Impor
 - [ ] Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) - See: https://github.com/ellisgl/Am29XXX - There are some outstanding questions around some of the parts that were not figured out from available datasheets.
 - [ ] Z80 CPU
 - [ ] RCA CDP1802 CPU
+- [ ] Button pads - 3x4, 4x4, etc.
+- [ ] Hex-decoding display chips
 
 ### HDL
 

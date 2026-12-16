@@ -159,6 +159,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::Mos6502::cmos())),
     },
     ChipInfo {
+        name: "1802",
+        category: "Processors",
+        description: "RCA CDP1802 COSMAC processor: eight clock pulses to a machine cycle, with the \
+                      multiplexed address bus and timing pulses of the real chip",
+        params: &[],
+        dip: Some(&dip::bus::CDP1802),
+        build: |_| Ok(Box::new(crate::Cdp1802::new())),
+    },
+    ChipInfo {
         name: "monitor",
         category: "Displays",
         description: "CRT / VGA monitor that draws the sync and color signals it is given",
@@ -529,6 +538,15 @@ static CHIPS: &[ChipInfo] = &[
         params: &[],
         dip: Some(&dip::bus::RIOT),
         build: |_| Ok(Box::new(crate::io::Riot6532::new())),
+    },
+    ChipInfo {
+        name: "1861",
+        category: "Interfaces",
+        description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \
+                      sync and video for an ntsc monitor",
+        params: &[],
+        dip: Some(&dip::bus::CDP1861),
+        build: |_| Ok(Box::new(crate::Cdp1861::new())),
     },
     ChipInfo {
         name: "6845",
