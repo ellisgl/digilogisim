@@ -424,6 +424,16 @@ CMOS 65C02 processor (WDC W65C02S): the 6502 with new instructions, bit instruct
 * Outputs: `addr` (16), `rw` (1), `sync` (1)
 * Both ways: `data` (8)
 
+### 1802
+
+RCA CDP1802 COSMAC processor: eight clock pulses to a machine cycle, with the multiplexed address bus and timing pulses of the real chip.
+
+`Chip(name: "1802")`
+
+* Inputs: `clk` (1), `ef_n` (4), `int_n` (1), `dma_in_n` (1), `dma_out_n` (1), `clear_n` (1), `wait_n` (1)
+* Outputs: `ma` (8), `mrd_n` (1), `mwr_n` (1), `tpa` (1), `tpb` (1), `n` (3), `sc` (2), `q` (1)
+* Both ways: `bus` (8)
+
 ## Displays
 
 ### monitor
