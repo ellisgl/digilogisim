@@ -388,6 +388,10 @@ pub struct PartEntry {
     /// groups of three of an octal front panel. Only the editor reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<u32>,
+    /// How big an LED is drawn: `small`, `medium` or `large`, or how many
+    /// grid squares across. Left out, medium. Only the editor reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<String>,
     /// Where the editor writes the part's name. Left out, above it, or
     /// for a tunnel nowhere: its label already names its net (see
     /// [`LabelPlace::default_for`]).
@@ -516,6 +520,7 @@ impl PartEntry {
             color: None,
             spacing: None,
             group: None,
+            size: None,
             label: None,
             fan: None,
             msb_first: false,

@@ -813,6 +813,24 @@ impl EditorApp {
                 if color != entry.color {
                     self.doc.set_style(&name, entry.style, color);
                 }
+                let label = ui.label("Size");
+                let mut size = entry.size.clone();
+                egui::ComboBox::from_id_salt("led size")
+                    .selected_text(size.as_deref().unwrap_or("medium"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut size, Some("small".to_string()), "small");
+                        ui.selectable_value(&mut size, None, "medium");
+                        ui.selectable_value(&mut size, Some("large".to_string()), "large");
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "How big the LED is drawn. In the file, also a number of grid squares across",
+                    );
+                ui.end_row();
+                if size != entry.size {
+                    self.doc.set_size(&name, size);
+                }
             }
 
             let label = ui.label("Name label");

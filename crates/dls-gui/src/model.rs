@@ -608,6 +608,23 @@ impl Document {
         self.changed();
     }
 
+    /// Sets how big an LED is drawn (medium when `None`), keeping its
+    /// center as its body grows or shrinks.
+    pub fn set_size(&mut self, name: &str, size: Option<String>) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if e.size == size {
+            return;
+        }
+        let before = symbol_of(e).size;
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        e.size = size;
+        let after = symbol_of(e).size;
+        let (x, y) = e.pos.unwrap_or_default();
+        e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        self.changed();
+    }
+
     /// Deletes parts and their connections.
     pub fn delete_parts(&mut self, names: &BTreeSet<String>) {
         if !names.iter().any(|n| self.file.parts.contains_key(n)) {

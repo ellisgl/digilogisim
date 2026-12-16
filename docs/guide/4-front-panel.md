@@ -35,6 +35,8 @@ On the panel, drag parts to arrange them. Delete takes a part off the panel, but
 
 A switch or button with more than one bit is drawn as a row of them, one per bit. **Spacing** in its Properties leaves room between them, in grid squares, and **Group** leaves that room only after every so many, counted from the right: spacing 1.5 and group 3 give the groups of three of an octal front panel, which is how a row of several colors already colors itself.
 
+An LED's **Size** draws it small, medium or large; in the file, `size` can also be a number of grid squares across. An LED matrix and a 7-segment display take a `size` too, among their chip settings: it sets how far apart the matrix's LEDs are, and how tall the digits are.
+
 ## Label the parts
 
 Under each part, the panel shows its name. To show something else, select the part on the panel and type into **Panel label** in Properties:

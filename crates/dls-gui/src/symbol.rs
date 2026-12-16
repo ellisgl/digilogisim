@@ -264,6 +264,11 @@ pub fn matrix_size(params: &std::collections::BTreeMap<String, String>) -> (usiz
     (get("cols", 8), get("rows", 1))
 }
 
+/// How big an LED is across, in grid units, from its `size`.
+pub fn led_diameter(entry: &PartEntry) -> f32 {
+    sized(entry.size.as_deref(), [1.0, 1.6, 2.4], (0.6, 8.0))
+}
+
 /// How far apart an LED matrix's LEDs are, in grid units, from its
 /// `size` parameter.
 pub fn matrix_pitch(params: &std::collections::BTreeMap<String, String>) -> f32 {
@@ -527,6 +532,11 @@ fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
             }
         }
         return s;
+    }
+    if matches!(entry.kind, PartKind::Led) {
+        let d = led_diameter(entry);
+        let (w, h) = ((d + 1.4).ceil() as i32, ((d + 0.4) / 2.0).ceil() as i32 * 2);
+        return symbol_sized(&entry.kind, entry.rotation, Some((w, h)));
     }
     if let Some(row) = SwitchRow::of(entry) {
         let w = (row.width().ceil() as i32 + 1).max(3);
@@ -940,6 +950,27 @@ mod tests {
         let mut dip = PartEntry::new(PartKind::Input { width: 8, initial: None });
         dip.style = Some(dls_format::SwitchStyle::Dip);
         assert_eq!(panel_look(&dip), PanelLook::Bare);
+    }
+
+    /// An LED's size makes its body bigger or smaller around it, its pin
+    /// staying halfway down; medium is the size it always was.
+    #[test]
+    fn an_led_is_as_big_as_its_size() {
+        let led = |size: Option<&str>| {
+            let mut e = PartEntry::new(PartKind::Led);
+            e.size = size.map(str::to_string);
+            symbol_of(&e)
+        };
+        assert_eq!(led(None).size, GridPos::new(3, 2), "the size it always was");
+        assert_eq!(led(Some("medium")).size, led(None).size);
+        assert_eq!(led(Some("small")).size, GridPos::new(3, 2));
+        for size in ["large", "5"] {
+            let s = led(Some(size));
+            let d =
+                led_diameter(&PartEntry { size: Some(size.to_string()), ..PartEntry::new(PartKind::Led) });
+            assert!(s.size.x as f32 >= d + 1.4 && s.size.y as f32 >= d, "{size}: {:?}", s.size);
+            assert_eq!(s.pin("in").unwrap().offset, GridPos::new(0, s.size.y / 2), "{size}");
+        }
     }
 
     /// An LED matrix's size spaces its LEDs out or packs them in, and

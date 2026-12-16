@@ -700,7 +700,9 @@ impl Scene<'_> {
                 }
             }
             PartKind::Led => {
-                let color = self.doc.file().parts.get(name).and_then(|e| e.color.as_deref());
+                let entry = self.doc.file().parts.get(name);
+                let color = entry.and_then(|e| e.color.as_deref());
+                let radius = entry.map_or(0.8, |e| crate::symbol::led_diameter(e) / 2.0);
                 let on = color.and_then(parse_color).map_or(p.one, rgb);
                 let color = match lit(&value) {
                     Some(Logic::One) => on,
@@ -710,7 +712,7 @@ impl Scene<'_> {
                     Some(Logic::Zero) | None => p.body_fill,
                     _ => p.unknown,
                 };
-                painter.circle(center, self.px(0.8), color, Stroke::new(stroke.width, ink));
+                painter.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
                 let text = value.map_or("-".to_string(), |v| format_value(&v));
