@@ -67,7 +67,7 @@ Save the circuit. The finished file is [`examples/tutorial/counter_panel.ron`](.
 
 ## Compile it into a program
 
-`dls compile` turns a circuit into a Rust program that runs it as fast as it can, or in real time, without the editor. The program's window shows the circuit's front panel. You need [Rust](https://rustup.rs/) installed:
+`dls compile` turns a circuit into a Rust program that runs it as fast as it can, or in real time, without the editor. The program's window shows the circuit's front panel, its screens, and a terminal for each serial port: click a terminal to type to it. You need [Rust](https://rustup.rs/) installed:
 
 ```sh
 dls compile counter_panel.ron --out counter-app --build

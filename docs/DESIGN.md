@@ -19,7 +19,7 @@ Both modes run the same netlist, and the same circuit must produce the same resu
 | `dls-parts` | Built-in parts library (gates, memory, 7400/4000 series, Am2900, displays, ...) |
 | `dls-format` | RON file format, schema versioning, migrations |
 | `dls-compile` | Netlist to Rust code generator: the two-state kernel and the code it runs |
-| `dls-runtime` | The window a compiled circuit runs in: screens, keyboards, speakers |
+| `dls-runtime` | The window a compiled circuit runs in: screens, serial terminals, keyboards, speakers |
 | `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile |
 | `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
 | `dls-plugin-api` | Stable interface for third-party Rust components |

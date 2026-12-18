@@ -3,7 +3,8 @@
 //! [`run`] takes a [`Kernel`] running the code generated for a circuit and
 //! runs it on a thread of its own, in step with the wall clock (or as
 //! close to it as it can get), while the window shows the circuit's
-//! screens and front panel, sends what is typed to its keyboards, lets its
+//! screens, serial terminals and front panel, sends what is typed to its
+//! keyboards or to a terminal, lets its
 //! switches and buttons be used and plays its speakers.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,11 +18,11 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, PartKind, PortDir};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
-use dls_gui::devices::{face, image, keys_typed};
+use dls_gui::devices::{TextScreen, face, image, keys_typed};
 use dls_gui::model::Document;
 use dls_gui::panel::{flipped, held_input, initial_input, momentary, part_at, poked, switch_bit_at};
 use dls_gui::theme::ThemeChoice;
-use dls_parts::io::{MidiOut, Speaker};
+use dls_parts::io::{MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
 use parking_lot::{Mutex, MutexGuard};
 
@@ -318,6 +319,12 @@ struct Screen {
     aspect: f32,
 }
 
+/// A serial port of the circuit, and the text it has sent.
+struct Terminal {
+    name: String,
+    screen: TextScreen,
+}
+
 struct Window<C: Code + Send + 'static> {
     shared: Arc<Mutex<Shared<C>>>,
     stop: Arc<AtomicBool>,
@@ -325,6 +332,10 @@ struct Window<C: Code + Send + 'static> {
     screens: Vec<Screen>,
     panel: Option<Panel>,
     keyboards: Vec<String>,
+    terminals: Vec<Terminal>,
+    /// The terminal typing goes to; `None` for the keyboards. A click on
+    /// a terminal or a screen moves it.
+    typing_to: Option<usize>,
     speakers: Vec<String>,
     synths: Vec<String>,
     audio: Option<AudioOut>,
@@ -346,6 +357,12 @@ impl<C: Code + Send + 'static> Window<C> {
                 screens.push(Screen { name, texture: None, shown: 0, aspect: 4.0 / 3.0 });
             }
         }
+        let terminals: Vec<Terminal> = kernel
+            .parts_of_type("serial")
+            .into_iter()
+            .map(|name| Terminal { name, screen: TextScreen::default() })
+            .collect();
+        let typing_to = (keyboards.is_empty() && !terminals.is_empty()).then_some(0);
         let speakers = kernel.parts_of_type("speaker");
         let synths = kernel.parts_of_type("midi_out");
         let shared = Arc::new(Mutex::new(Shared { kernel, error: None }));
@@ -361,6 +378,8 @@ impl<C: Code + Send + 'static> Window<C> {
             screens,
             panel: file.panel.is_some().then(|| Panel::new(file)),
             keyboards,
+            terminals,
+            typing_to,
             speakers,
             synths,
             audio: None,
@@ -380,6 +399,59 @@ impl<C: Code + Send + 'static> Window<C> {
             if let Err(e) = s.kernel.wake_part(name) {
                 s.error = Some(e.to_string());
             }
+        }
+    }
+
+    /// Sends `typed` down the serial line of terminal `i`.
+    fn type_to_terminal(&self, s: &mut Shared<C>, i: usize, typed: &[u8]) {
+        let Some(terminal) = self.terminals.get(i) else { return };
+        let part = s.kernel.component_mut(&terminal.name).and_then(|c| c.as_any_mut());
+        if let Some(port) = part.and_then(|p| p.downcast_mut::<SerialPort>()) {
+            port.send(typed);
+        }
+        if let Err(e) = s.kernel.wake_part(&terminal.name) {
+            s.error = Some(e.to_string());
+        }
+    }
+
+    /// Takes what each serial port has received onto its terminal.
+    fn update_terminals(&mut self, s: &mut Shared<C>) {
+        for terminal in &mut self.terminals {
+            let part = s.kernel.component_mut(&terminal.name).and_then(|c| c.as_any_mut());
+            if let Some(port) = part.and_then(|p| p.downcast_mut::<SerialPort>()) {
+                terminal.screen.feed(&port.take_received());
+            }
+        }
+    }
+
+    /// The text of each terminal, in `cells`, one each; a click on one
+    /// sends typing to it.
+    fn draw_terminals(&mut self, ui: &mut egui::Ui, cells: &[Rect]) {
+        for (i, (terminal, &cell)) in self.terminals.iter().zip(cells).enumerate() {
+            let cell = cell.shrink(4.0);
+            let typing = self.typing_to == Some(i);
+            let stroke = if typing {
+                ui.visuals().selection.stroke
+            } else {
+                egui::Stroke::new(1.0, egui::Color32::from_gray(60))
+            };
+            ui.painter().rect_stroke(cell, 2.0, stroke, egui::StrokeKind::Inside);
+            let response =
+                ui.interact(cell, egui::Id::unique(("terminal", &terminal.name)), egui::Sense::click());
+            if response.clicked() {
+                self.typing_to = Some(i);
+            }
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(cell.shrink(6.0)));
+            egui::ScrollArea::vertical()
+                .id_salt(("terminal text", &terminal.name))
+                .stick_to_bottom(true)
+                .auto_shrink([false, false])
+                .show(&mut inner, |ui| {
+                    let text = egui::RichText::new(terminal.screen.text())
+                        .monospace()
+                        .color(egui::Color32::from_rgb(0x9f, 0xef, 0x9f));
+                    ui.add(egui::Label::new(text).extend());
+                });
         }
     }
 
@@ -437,15 +509,10 @@ impl<C: Code + Send + 'static> Window<C> {
         audio.push(&mixed);
     }
 
-    /// Each screen, side by side in `area`, as large as fits.
-    fn draw_screens(&self, ui: &egui::Ui, area: Rect) {
-        let width = area.width() / self.screens.len() as f32;
-        for (i, screen) in self.screens.iter().enumerate() {
+    /// Each screen's picture, in `cells`, one each, as large as fits.
+    fn draw_screens(&self, ui: &egui::Ui, cells: &[Rect]) {
+        for (screen, &cell) in self.screens.iter().zip(cells) {
             let Some(texture) = &screen.texture else { continue };
-            let cell = egui::Rect::from_min_size(
-                area.min + egui::vec2(width * i as f32, 0.0),
-                egui::vec2(width, area.height()),
-            );
             let size = if cell.width() / cell.height() > screen.aspect {
                 egui::vec2(cell.height() * screen.aspect, cell.height())
             } else {
@@ -461,14 +528,22 @@ impl<C: Code + Send + 'static> Window<C> {
 impl<C: Code + Send + 'static> eframe::App for Window<C> {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        let typed = if self.keyboards.is_empty() { Vec::new() } else { ctx.input(|i| keys_typed(&i.events)) };
+        let typed = if self.keyboards.is_empty() && self.terminals.is_empty() {
+            Vec::new()
+        } else {
+            ctx.input(|i| keys_typed(&i.events))
+        };
         let (now, error) = {
             let shared = Arc::clone(&self.shared);
             let mut s = shared.lock();
             if !typed.is_empty() {
-                self.type_keys(&mut s, &typed);
+                match self.typing_to {
+                    Some(i) => self.type_to_terminal(&mut s, i, &typed),
+                    None => self.type_keys(&mut s, &typed),
+                }
             }
             self.update_screens(&ctx, &mut s);
+            self.update_terminals(&mut s);
             self.play(&mut s);
             if let Some(panel) = &mut self.panel {
                 panel.read(&s.kernel);
@@ -482,6 +557,8 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
                 ui.label(format!("{:.1} s: {}", now as f64 / SEC as f64, self.rate.text()));
                 if let Some(e) = error.as_ref().or(self.audio_error.as_ref()) {
                     ui.colored_label(ui.visuals().error_fg_color, e);
+                } else if let Some(t) = self.typing_to.and_then(|i| self.terminals.get(i)) {
+                    ui.weak(format!("Typing goes to serial port {}.", t.name));
                 } else if !self.keyboards.is_empty() {
                     ui.weak("Typing goes to the circuit's keyboard.");
                 } else if self.panel.is_some() {
@@ -491,7 +568,8 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
         });
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
             let area = ui.max_rect();
-            let (screens, panel) = match (self.screens.is_empty(), self.panel.is_some()) {
+            let shows = self.screens.len() + self.terminals.len();
+            let (screens, panel) = match (shows == 0, self.panel.is_some()) {
                 (true, false) => {
                     ui.centered_and_justified(|ui| ui.weak("This circuit has no screen or front panel."));
                     return;
@@ -505,8 +583,28 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
                     (top, Some(bottom))
                 }
             };
-            if !self.screens.is_empty() {
-                self.draw_screens(ui, screens);
+            // Pictures, then terminals, side by side, a cell each.
+            if shows > 0 {
+                let width = screens.width() / shows as f32;
+                let cells: Vec<Rect> = (0..shows)
+                    .map(|i| {
+                        Rect::from_min_size(
+                            screens.min + egui::vec2(width * i as f32, 0.0),
+                            egui::vec2(width, screens.height()),
+                        )
+                    })
+                    .collect();
+                let (pictures, terminals) = cells.split_at(self.screens.len());
+                self.draw_screens(ui, pictures);
+                self.draw_terminals(ui, terminals);
+                // A click on a picture sends typing back to the keyboards.
+                if !self.keyboards.is_empty()
+                    && pictures.iter().enumerate().any(|(i, &r)| {
+                        ui.interact(r, egui::Id::unique(("picture", i)), egui::Sense::click()).clicked()
+                    })
+                {
+                    self.typing_to = None;
+                }
             }
             if let Some(rect) = panel {
                 let response =
@@ -541,6 +639,36 @@ impl<C: Code + Send + 'static> Drop for Window<C> {
 mod tests {
     use super::*;
     use dls_core::MS;
+
+    /// What is typed at a serial port's terminal goes down its line, and
+    /// what comes back shows on it: here, the line loops back to itself.
+    #[test]
+    fn a_terminal_types_to_its_serial_port_and_shows_what_comes_back() {
+        let file = CircuitFile::from_ron(
+            r#"Circuit(
+                format_version: 5,
+                name: "loop",
+                nets: { "line": 1 },
+                parts: {
+                    "port": (kind: Chip(name: "serial", params: { "baud": "115200" }),
+                        pins: { "rx": "line", "tx": "line" }),
+                },
+            )"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut window = Window::new(kernel, file);
+        assert_eq!(window.terminals.len(), 1);
+        assert_eq!(window.typing_to, Some(0), "with no keyboard, typing goes to the terminal");
+        let shared = Arc::clone(&window.shared);
+        window.type_to_terminal(&mut shared.lock(), 0, b"hi\r");
+        let start = Instant::now();
+        while window.terminals[0].screen.text() != "hi\n" && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(5));
+            window.update_terminals(&mut shared.lock());
+        }
+        assert_eq!(window.terminals[0].screen.text(), "hi\n");
+    }
 
     #[test]
     fn time_is_due_as_the_wall_clock_runs() {
