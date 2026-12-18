@@ -168,6 +168,41 @@ fn box_select_copy_paste() {
     assert_eq!(doc.file().nets.len(), 2, "the pasted pair keeps its own wire");
 }
 
+/// A paste lands where the pointer is, the copy's middle under it; with
+/// the pointer off the canvas, in the middle of the view.
+#[test]
+fn paste_goes_to_the_pointer_or_the_middle_of_the_view() {
+    let mut h = harness();
+    place(&mut h, "LED", 10, 10);
+    let led = pos_of(&h, "led1");
+    let on_led = screen(&h, led.0 + 1, led.1 + 1);
+    click(&mut h, on_led);
+    h.event(Event::Copy);
+    h.run();
+
+    // An LED is 3 by 2: its middle is 1.5 right of and 1 below its corner.
+    let at = screen(&h, 30, 20);
+    h.event(Event::PointerMoved(at));
+    h.run();
+    h.event(Event::Paste(String::new()));
+    h.run();
+    let pasted = h.state().selection().next().unwrap().to_string();
+    let (x, y) = pos_of(&h, &pasted);
+    assert!((x + 1 - 30).abs() <= 1 && y + 1 == 20, "pasted at ({x}, {y}), not around (30, 20)");
+
+    h.event(Event::PointerGone);
+    h.run();
+    h.event(Event::Paste(String::new()));
+    h.run();
+    let pasted = h.state().selection().next().unwrap().to_string();
+    let (x, y) = pos_of(&h, &pasted);
+    let middle = h.state().canvas_middle();
+    assert!(
+        (x + 1 - middle.x).abs() <= 1 && y + 1 == middle.y,
+        "pasted at ({x}, {y}), not around {middle:?}"
+    );
+}
+
 #[test]
 fn delete_selected_wire() {
     let mut h = harness();

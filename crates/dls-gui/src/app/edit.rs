@@ -1079,7 +1079,14 @@ impl EditorApp {
         if !self.can_edit() {
             return;
         }
-        let (added, drawn) = self.doc.paste_into(&frag, GridPos::new(2, 2), self.panel);
+        // The copy goes where the pointer is, or in the middle of the
+        // view when the pointer is off the canvas (on the Edit menu, say).
+        let at = self.edit.pointer_grid.unwrap_or_else(|| view_center(&self.view, self.canvas_rect));
+        let offset = match fragment_middle(&frag, self.panel) {
+            Some(middle) => GridPos::new(at.x - middle.x, at.y - middle.y),
+            None => GridPos::new(2, 2),
+        };
+        let (added, drawn) = self.doc.paste_into(&frag, offset, self.panel);
         self.set_status(format!("Pasted {}", count(added.len(), drawn.len())));
         self.edit.selection = added;
         self.edit.drawings = drawn;
@@ -1223,6 +1230,22 @@ fn count(parts: usize, drawings: usize) -> String {
 }
 
 /// The grid point at the center of the visible canvas.
+/// The middle of what a clipboard fragment shows in the view it is
+/// pasted into, on the grid: its parts and drawings on the schematic, its
+/// drawings on the front panel (which shows no pasted part). `None` if it
+/// shows nothing there.
+fn fragment_middle(frag: &dls_format::CircuitFile, panel: bool) -> Option<GridPos> {
+    let parts = frag.parts.values().filter(|_| !panel).map(|e| {
+        let (x, y) = e.pos.unwrap_or_default();
+        let size = crate::symbol::symbol_of(e).size;
+        ((x as f32, y as f32), ((x + size.x) as f32, (y + size.y) as f32))
+    });
+    let (min, max) = parts
+        .chain(frag.drawings.iter().map(|d| d.bounds()))
+        .reduce(|(a0, a1), (b0, b1)| ((a0.0.min(b0.0), a0.1.min(b0.1)), (a1.0.max(b1.0), a1.1.max(b1.1))))?;
+    Some(GridPos::new(((min.0 + max.0) / 2.0).round() as i32, ((min.1 + max.1) / 2.0).round() as i32))
+}
+
 fn view_center(view: &View, canvas: Rect) -> GridPos {
     view.snap(canvas, canvas.center())
 }

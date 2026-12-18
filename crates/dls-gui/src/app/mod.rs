@@ -253,6 +253,12 @@ impl EditorApp {
         self.view.grid_to_screen(self.canvas_rect, p)
     }
 
+    /// The grid point in the middle of the canvas in the last drawn
+    /// frame (for tests and automation).
+    pub fn canvas_middle(&self) -> crate::symbol::GridPos {
+        self.view.snap(self.canvas_rect, self.canvas_rect.center())
+    }
+
     /// A grid point on the wire ending at `sink`, as drawn: the middle of
     /// its longest run (for tests and automation).
     pub fn point_on_wire(&mut self, sink: &crate::model::PinRef) -> Option<crate::symbol::GridPos> {
