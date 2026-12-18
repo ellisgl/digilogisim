@@ -92,7 +92,7 @@ impl EditorApp {
                             escape: true,
                         };
                         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-                        typed.extend(ui.input(|i| keys_typed(&i.events)));
+                        typed.extend(ui.input(|i| keys_typed(&i.events, i.modifiers)));
                         ui.painter().rect_stroke(
                             response.rect,
                             0.0,
@@ -134,7 +134,7 @@ impl EditorApp {
                         escape: true,
                     };
                     ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-                    typed.extend(ui.input(|i| keys_typed(&i.events)));
+                    typed.extend(ui.input(|i| keys_typed(&i.events, i.modifiers)));
                 }
             });
         }

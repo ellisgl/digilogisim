@@ -70,13 +70,27 @@ pub fn face(part: &dyn Any, now: Time, window: Time) -> Option<Face> {
     None
 }
 
-/// ASCII codes for the keys in `events`: text, Enter, Backspace, Tab,
-/// Escape, Delete, and Ctrl with a letter for control codes.
-pub fn keys_typed(events: &[egui::Event]) -> Vec<u8> {
+/// ASCII codes for the keys in `events`, `modifiers` held: text, Enter,
+/// Backspace, Tab, Escape, Delete, and Ctrl with a letter for control
+/// codes. Pasted text is typed too, its line ends as Enter.
+///
+/// Ctrl+C and Ctrl+X come as Copy and Cut events rather than as keys
+/// (on a Mac, Cmd+C and Cmd+X do, and Ctrl+C comes as a key), so with
+/// Ctrl held those are the control codes too: Ctrl+C stops a BASIC
+/// program.
+pub fn keys_typed(events: &[egui::Event], modifiers: egui::Modifiers) -> Vec<u8> {
     let mut out = Vec::new();
     for event in events {
         match event {
             egui::Event::Text(text) => out.extend(text.chars().filter(char::is_ascii).map(|c| c as u8)),
+            egui::Event::Copy if modifiers.ctrl => out.push(0x03),
+            egui::Event::Cut if modifiers.ctrl => out.push(0x18),
+            egui::Event::Paste(text) => out.extend(
+                text.replace("\r\n", "\r")
+                    .chars()
+                    .filter(char::is_ascii)
+                    .map(|c| if c == '\n' { 0x0d } else { c as u8 }),
+            ),
             egui::Event::Key { key, pressed: true, modifiers, .. } => {
                 let code = match key {
                     egui::Key::Enter => Some(0x0d),
@@ -179,7 +193,15 @@ mod tests {
             repeat: false,
             modifiers: egui::Modifiers { ctrl, ..Default::default() },
         };
-        let events = [egui::Event::Text("Hi!".into()), key(egui::Key::Enter, false), key(egui::Key::C, true)];
-        assert_eq!(keys_typed(&events), b"Hi!\r\x03");
+        let none = egui::Modifiers::default();
+        let events = [egui::Event::Text("Hi!".into()), key(egui::Key::Enter, false), key(egui::Key::D, true)];
+        assert_eq!(keys_typed(&events, none), b"Hi!\r\x04");
+        // Ctrl+C and Ctrl+X, which arrive as Copy and Cut.
+        let ctrl = egui::Modifiers { ctrl: true, ..Default::default() };
+        assert_eq!(keys_typed(&[egui::Event::Copy, egui::Event::Cut], ctrl), b"\x03\x18");
+        // Cmd+C on a Mac is a copy, not a control code.
+        assert_eq!(keys_typed(&[egui::Event::Copy], egui::Modifiers::MAC_CMD), b"");
+        let paste = egui::Event::Paste("10 PRINT 1\n20 GOTO 10\r\n".into());
+        assert_eq!(keys_typed(&[paste], ctrl), b"10 PRINT 1\r20 GOTO 10\r");
     }
 }

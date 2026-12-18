@@ -531,7 +531,7 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
         let typed = if self.keyboards.is_empty() && self.terminals.is_empty() {
             Vec::new()
         } else {
-            ctx.input(|i| keys_typed(&i.events))
+            ctx.input(|i| keys_typed(&i.events, i.modifiers))
         };
         let (now, error) = {
             let shared = Arc::clone(&self.shared);
