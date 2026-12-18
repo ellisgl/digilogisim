@@ -17,9 +17,7 @@ use dls_parts::io::SerialPort;
 use eframe::egui;
 
 use super::EditorApp;
-
-/// Lines kept in a terminal window.
-const MAX_LINES: usize = 2000;
+use crate::devices::TextScreen;
 
 /// Terminal windows and bridges, by part name.
 #[derive(Default)]
@@ -29,57 +27,9 @@ pub(super) struct Terminals {
 
 #[derive(Default)]
 struct Terminal {
-    screen: Screen,
+    screen: TextScreen,
     open: bool,
     bridge: Option<Bridge>,
-}
-
-/// The text a terminal shows: a glass teletype, with carriage return,
-/// line feed, backspace and tab.
-#[derive(Default)]
-pub(super) struct Screen {
-    lines: Vec<String>,
-    /// The last byte was a carriage return (so a line feed after it adds
-    /// no second line).
-    after_cr: bool,
-}
-
-impl Screen {
-    pub(super) fn feed(&mut self, bytes: &[u8]) {
-        if self.lines.is_empty() {
-            self.lines.push(String::new());
-        }
-        for &b in bytes {
-            // Some machines set bit 7 on every character.
-            let b = b & 0x7f;
-            let after_cr = std::mem::take(&mut self.after_cr);
-            match b {
-                b'\r' => {
-                    self.lines.push(String::new());
-                    self.after_cr = true;
-                }
-                b'\n' if after_cr => {}
-                b'\n' => self.lines.push(String::new()),
-                0x08 | 0x7f => {
-                    self.lines.last_mut().unwrap().pop();
-                }
-                b'\t' => {
-                    let line = self.lines.last_mut().unwrap();
-                    let n = 8 - line.chars().count() % 8;
-                    line.extend(std::iter::repeat_n(' ', n));
-                }
-                0x20..=0x7e => self.lines.last_mut().unwrap().push(b as char),
-                _ => {}
-            }
-        }
-        if self.lines.len() > MAX_LINES {
-            self.lines.drain(..self.lines.len() - MAX_LINES);
-        }
-    }
-
-    pub(super) fn text(&self) -> String {
-        self.lines.join("\n")
-    }
 }
 
 /// A TCP listener and its client, speaking just enough telnet.
@@ -349,15 +299,6 @@ impl EditorApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_screen_handles_line_endings_and_backspace() {
-        let mut s = Screen::default();
-        s.feed(b"\\\r\nHELLX\x08O\rA\n\nB\tC");
-        assert_eq!(s.text(), "\\\nHELLO\nA\n\nB       C");
-        s.feed(&[0xc1, 0xc2]);
-        assert!(s.text().ends_with("CAB"), "bit 7 is dropped");
-    }
 
     #[test]
     fn telnet_commands_are_stripped() {
