@@ -168,6 +168,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::Cdp1802::new())),
     },
     ChipInfo {
+        name: "i4004",
+        category: "Processors",
+        description: "Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a \
+                      4-bit multiplexed bus, for the 4001 ROM and 4002 RAM",
+        params: &[],
+        dip: Some(&dip::bus::I4004),
+        build: |_| Ok(Box::new(crate::I4004::new())),
+    },
+    ChipInfo {
         name: "monitor",
         category: "Displays",
         description: "CRT / VGA monitor that draws the sync and color signals it is given",
@@ -628,6 +637,58 @@ static CHIPS: &[ChipInfo] = &[
             let rom = crate::BusRom::new(15, 8, &p.image(8)?, Some(p.time("write_time")?))?;
             Ok(Box::new(rom.with_access(150 * dls_core::NS)))
         },
+    },
+    ChipInfo {
+        name: "i4001",
+        category: "Memory",
+        description: "Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip number",
+        params: &[
+            ParamInfo { name: "chip", default: "0", description: "chip number, 0 to 15", choices: &[] },
+            ParamInfo {
+                name: "inputs",
+                default: "0000",
+                description: "which port lines are inputs, io3 to io0 (1: input, 0: output)",
+                choices: &[],
+            },
+            CONTENTS,
+            IMAGE,
+        ],
+        dip: Some(&dip::bus::I4001),
+        build: |p| {
+            let chip = p.number("chip")?;
+            let chip = u8::try_from(chip).map_err(|_| format!("chip: {chip} is not 0 to 15"))?;
+            let text = p.get("inputs");
+            let inputs = u8::from_str_radix(text, 2)
+                .ok()
+                .filter(|&v| text.len() == 4 && v < 16)
+                .ok_or_else(|| format!("inputs: expected four 0s and 1s, as 1100, got {text:?}"))?;
+            Ok(Box::new(crate::I4001::new(chip, inputs, &p.image(8)?)?))
+        },
+    },
+    ChipInfo {
+        name: "i4002",
+        category: "Memory",
+        description: "Intel 4002 RAM for the 4004: four registers of 20 characters and a 4-line output port",
+        params: &[ParamInfo {
+            name: "variant",
+            default: "1",
+            description: "4002-1 (chips 0 and 1) or 4002-2 (chips 2 and 3); p0 picks between the two",
+            choices: &["1", "2"],
+        }],
+        dip: Some(&dip::bus::I4002),
+        build: |p| {
+            let variant = p.number("variant")?;
+            Ok(Box::new(crate::I4002::new(u8::try_from(variant).unwrap_or(0))?))
+        },
+    },
+    ChipInfo {
+        name: "i4003",
+        category: "Interfaces",
+        description: "Intel 4003 shift register: 10 bits, serial in, parallel and serial out, to widen the \
+                      4004's ports",
+        params: &[],
+        dip: Some(&dip::bus::I4003),
+        build: |_| Ok(Box::new(crate::I4003::new())),
     },
     ChipInfo {
         name: "midi_out",

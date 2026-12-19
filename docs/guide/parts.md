@@ -256,6 +256,36 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | `image` | none | image file, relative to the circuit (.bin for raw bytes). |
 | `write_time` | `10ms` | how long writing a page takes (0: at once). |
 
+### i4001
+
+Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip number.
+
+`Chip(name: "i4001")`
+
+* Inputs: `phi1` (1), `phi2` (1), `sync` (1), `cl` (1), `cm` (1), `reset` (1)
+* Both ways: `d` (4), `io` (4)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `chip` | `0` | chip number, 0 to 15. |
+| `inputs` | `0000` | which port lines are inputs, io3 to io0 (1: input, 0: output). |
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+
+### i4002
+
+Intel 4002 RAM for the 4004: four registers of 20 characters and a 4-line output port.
+
+`Chip(name: "i4002")`
+
+* Inputs: `phi1` (1), `phi2` (1), `sync` (1), `p0` (1), `cm` (1), `reset` (1)
+* Outputs: `o` (4)
+* Both ways: `d` (4)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `variant` | `1` | 4002-1 (chips 0 and 1) or 4002-2 (chips 2 and 3); p0 picks between the two. |
+
 ## Selection
 
 ### Multiplexer
@@ -433,6 +463,16 @@ RCA CDP1802 COSMAC processor: eight clock pulses to a machine cycle, with the mu
 * Inputs: `clk` (1), `ef_n` (4), `int_n` (1), `dma_in_n` (1), `dma_out_n` (1), `clear_n` (1), `wait_n` (1)
 * Outputs: `ma` (8), `mrd_n` (1), `mwr_n` (1), `tpa` (1), `tpb` (1), `n` (3), `sc` (2), `q` (1)
 * Both ways: `bus` (8)
+
+### i4004
+
+Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a 4-bit multiplexed bus, for the 4001 ROM and 4002 RAM.
+
+`Chip(name: "i4004")`
+
+* Inputs: `phi1` (1), `phi2` (1), `test` (1), `reset` (1)
+* Outputs: `sync` (1), `cm_rom` (1), `cm_ram` (4)
+* Both ways: `d` (4)
 
 ## Displays
 
@@ -768,6 +808,15 @@ WDC W65C51N ACIA: a 6551 whose TDRE always reads 1, so software waits a characte
 | Parameter | Default | What it sets |
 |---|---|---|
 | `xtal` | `1.8432MHz` | crystal frequency. |
+
+### i4003
+
+Intel 4003 shift register: 10 bits, serial in, parallel and serial out, to widen the 4004's ports.
+
+`Chip(name: "i4003")`
+
+* Inputs: `cp` (1), `data_in` (1), `e` (1)
+* Outputs: `q` (10), `serial_out` (1)
 
 ## Sound
 
