@@ -32,6 +32,38 @@ pub static CDP1861: DipDef = DipDef {
     eval: none,
 };
 
+pub static I4004: DipDef = DipDef {
+    name: "i4004",
+    description: "Intel 4004 4-bit CPU",
+    pinout: "=d0 =d1 =d2 =d3 VSS phi1 phi2 >sync reset test >cm_rom VDD >cm_ram3 >cm_ram2 >cm_ram1 >cm_ram0",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static I4001: DipDef = DipDef {
+    name: "i4001",
+    description: "Intel 4001 256 x 8 ROM with a 4-line I/O port",
+    pinout: "=d0 =d1 =d2 =d3 VSS phi1 phi2 sync reset cl cm VDD =io3 =io2 =io1 =io0",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static I4002: DipDef = DipDef {
+    name: "i4002",
+    description: "Intel 4002 320-bit RAM with a 4-line output port",
+    pinout: "=d0 =d1 =d2 =d3 VSS phi1 phi2 sync reset p0 cm VDD >o3 >o2 >o1 >o0",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static I4003: DipDef = DipDef {
+    name: "i4003",
+    description: "Intel 4003 10-bit shift register",
+    pinout: "cp data_in >q0 >q1 VSS >q2 >q3 >q4 >q5 >q6 >q7 >q8 >q9 VDD >serial_out e",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static W65C02: DipDef = DipDef {
     name: "65C02",
     description: "WDC W65C02S CPU",
