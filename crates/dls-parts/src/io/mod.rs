@@ -3,7 +3,7 @@
 //! [`dls_core::Simulator::component`].
 
 pub mod acia;
-mod bus;
+pub(crate) mod bus;
 pub mod char_lcd;
 pub mod crtc;
 mod font5x8;
