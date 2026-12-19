@@ -83,8 +83,10 @@ impl Action {
                 if let Some(c) = sim.component_mut(*part) {
                     change(c);
                 }
+                // Seen at once, as a switch is, even while paused: a key
+                // held down on a keypad shows on its pins.
                 sim.wake(*part);
-                Ok(())
+                sim.run_until(sim.now(), obs)
             }
             Action::Keys { part, codes } => {
                 if let Some(device) = sim.device(*part) {
