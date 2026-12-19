@@ -1,0 +1,165 @@
+// An Intel 8008 board, in the style of Intel's SIM8-01: the 8008, the
+// first 8-bit single-chip processor (1972), with 4 KiB of RAM, an input
+// port and two output ports, glued together with TTL and a decode PROM.
+// The RAM starts with a program (program.bin), and the PROM's contents
+// are decode.bin; build.py makes both.
+//
+// Press P for the front panel and use the Interact tool: the hex digits
+// show the data switches, and a light runs along the LEDs. RESTART
+// starts the program again.
+//
+// The clock makes the two phases, φ1 and φ2, from 2 MHz divided by four:
+// the 8008's 500 kHz. The processor sends each cycle's address on its
+// data bus, the low byte at T1 and the high bits at T2 with the kind of
+// cycle in D7 D6, and the state lines say which state it is: registers
+// catch the two bytes. In T3 the decode PROM, given the T2 byte, enables
+// the RAM, a port, or a write. An I/O cycle sends the accumulator at T1,
+// so the output ports take it from the low-byte register.
+//
+// The 8008 has no reset: it comes up stopped and is started by an
+// interrupt. The INT flip-flop is set at power-on and by RESTART, and
+// cleared on φ2 once the processor answers with a T1I cycle, in whose T3
+// the board puts an RST 0 on the bus in place of the RAM.
+Circuit(
+    format_version: 4,
+    name: "i8008",
+    description: "Intel 8008 board: 4 KiB of RAM, data switches, LEDs and hex digits, with TTL glue",
+    nets: {
+        "clk": 1, "phase": 2, "phi1": 1, "phi2": 1,
+        "d": 8, "sync": 1, "s": 3, "int": 1, "int_next": 1, "not_t1i": 1, "restart": 1,
+        "t1": 1, "t1i": 1, "t2": 1, "t3": 1, "stopped": 1, "t1_any": 1,
+        "late": 1, "t3_window": 1,
+        "lo": 8, "hi": 8, "hi_addr": 4, "hi_rest": 4, "ram_addr": 12, "interrupted": 1,
+        "dec_addr": 10, "dec": 8,
+        "mem_oe": 1, "mem_we": 1, "in0": 1, "out8": 1, "out9": 1, "jam": 1, "dec_rest": 2,
+        "rst0": 8, "switches": 8, "leds": 8, "digits": 8,
+        "nib_lo": 4, "nib_hi": 4, "seg_lo": 8, "seg_hi": 8,
+        "lo_a": 1, "lo_b": 1, "lo_c": 1, "lo_d": 1, "lo_e": 1, "lo_f": 1, "lo_g": 1, "lo_dp": 1,
+        "hi_a": 1, "hi_b": 1, "hi_c": 1, "hi_d": 1, "hi_e": 1, "hi_f": 1, "hi_g": 1, "hi_dp": 1,
+    },
+    parts: {
+        // φ1 in the first quarter of each 2 µs, φ2 in the third.
+        "clock": (kind: Clock(frequency: "2MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "phase_count": (kind: Counter(width: 2, initial: "0"), pins: { "clk": "clk", "q": "phase" }, pos: (6, 0)),
+        "phases": (kind: Decoder(select: 2), pins: { "in": "phase", "out0": "phi1", "out2": "phi2" }, pos: (14, 0)),
+        
+        // Started by an interrupt at power-on, and by RESTART.
+        "restart_button": (kind: Button, pins: { "out": "restart" }, pos: (0, 14), style: Lit, color: "red"),
+        // It holds itself until a φ2 in the T1I cycle that answers it.
+        "int_flop": (kind: DFlipFlop(initial: "1"), pins: { "d": "int_next", "clk": "phi2", "set": "restart", "q": "int" }, pos: (10, 12)),
+        "t1i_inv": (kind: Not(), pins: { "in": "t1i", "out": "not_t1i" }, pos: (0, 20)),
+        "int_hold": (kind: And(), pins: { "in0": "int", "in1": "not_t1i", "out": "int_next" }, pos: (4, 20)),
+
+        "cpu": (kind: Chip(name: "i8008"), pins: {
+            "d": "d", "phi1": "phi1", "phi2": "phi2", "sync": "sync", "s": "s", "interrupt": "int",
+        }, pos: (22, 0)),
+
+        // The states, from S0 to S2.
+        "states": (kind: Decoder(select: 3), pins: {
+            "in": "s", "out1": "t3", "out2": "t1", "out3": "stopped", "out4": "t2", "out6": "t1i",
+        }, pos: (34, 10)),
+        "t1_gate": (kind: Or(), pins: { "in0": "t1", "in1": "t1i", "out": "t1_any" }, pos: (42, 14)),
+        // T3's window for the board to drive the bus: from the first φ2 to
+        // the end of the second, when the processor reads it, and off
+        // before the processor drives the bus again.
+        "late_gate": (kind: Or(), pins: { "in0": "sync", "in1": "phi2", "out": "late" }, pos: (42, 20)),
+        "window_gate": (kind: And(), pins: { "in0": "t3", "in1": "late", "out": "t3_window" }, pos: (48, 20)),
+
+        // The address, caught on φ2: the low byte in T1, the high in T2.
+        "lo_latch": (kind: Register(width: 8, initial: "0"), pins: { "d": "d", "clk": "phi2", "en": "t1_any", "q": "lo" }, pos: (50, 0)),
+        "hi_latch": (kind: Register(width: 8, initial: "0"), pins: { "d": "d", "clk": "phi2", "en": "t2", "q": "hi" }, pos: (50, 8)),
+        "int_latch": (kind: Register(width: 1, initial: "0"), pins: { "d": "t1i", "clk": "phi2", "en": "t1_any", "q": "interrupted" }, pos: (50, 14)),
+        "hi_split": (kind: Tap(fields: [4, 4]), pins: { "bus": "hi", "f0": "hi_addr", "f1": "hi_rest" }, pos: (58, 8)),
+        "addr_join": (kind: Tap(fields: [8, 4]), pins: { "f0": "lo", "f1": "hi_addr", "bus": "ram_addr" }, pos: (64, 2), mirror: true),
+
+        // The decode PROM: the T2 byte, the T3 window and the interrupt.
+        "dec_join": (kind: Tap(fields: [8, 1, 1]), pins: { "f0": "hi", "f1": "t3_window", "f2": "interrupted", "bus": "dec_addr" }, pos: (58, 18), mirror: true),
+        "decode": (kind: Rom(addr_width: 10, data_width: 8, image: "decode.bin"), pins: { "addr": "dec_addr", "data": "dec" }, pos: (64, 18)),
+        "dec_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 2]), pins: {
+            "bus": "dec", "f0": "mem_oe", "f1": "mem_we", "f2": "in0", "f3": "out8", "f4": "out9", "f5": "jam", "f6": "dec_rest",
+        }, pos: (72, 16)),
+
+        // 4 KiB of RAM. It takes a write on φ2 in a PCW's T3.
+        "ram": (kind: Ram(addr_width: 12, data_width: 8, image: "program.bin"), pins: {
+            "addr": "ram_addr", "d": "d", "we": "mem_we", "clk": "phi2", "oe": "mem_oe", "q": "d",
+        }, pos: (78, 0)),
+
+        // RST 0, put on the bus in a T1I cycle.
+        "rst0_code": (kind: Constant(width: 8, value: "0x05"), pins: { "out": "rst0" }, pos: (72, 30)),
+        "jam_buffer": (kind: TriState(width: 8), pins: { "in": "rst0", "en": "jam", "out": "d" }, pos: (78, 30)),
+
+        // Input port 0: the data switches.
+        "data_switches": (kind: Input(width: 8, initial: "0"), pins: { "out": "switches" }, pos: (66, 38), style: Toggle, spacing: 1.0, group: 4),
+        "in_buffer": (kind: TriState(width: 8), pins: { "in": "switches", "en": "in0", "out": "d" }, pos: (78, 38)),
+
+        // Output ports 8 and 9 take the accumulator, sent at T1.
+        "port8": (kind: Register(width: 8, initial: "0"), pins: { "d": "lo", "clk": "phi2", "en": "out8", "q": "leds" }, pos: (90, 16)),
+        "port9": (kind: Register(width: 8, initial: "0"), pins: { "d": "lo", "clk": "phi2", "en": "out9", "q": "digits" }, pos: (90, 24)),
+        "lights": (kind: Chip(name: "led_matrix", params: { "cols": "8", "color": "red", "order": "msb", "size": "large" }), pins: { "in": "leds" }, pos: (100, 16)),
+        "digit_split": (kind: Tap(fields: [4, 4]), pins: { "bus": "digits", "f0": "nib_lo", "f1": "nib_hi" }, pos: (98, 26)),
+        "hex_hi": (kind: Rom(addr_width: 4, data_width: 8, contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71"), pins: {
+            "addr": "nib_hi", "data": "seg_hi",
+        }, pos: (104, 24)),
+        "hex_lo": (kind: Rom(addr_width: 4, data_width: 8, contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71"), pins: {
+            "addr": "nib_lo", "data": "seg_lo",
+        }, pos: (104, 38)),
+        "seg_hi_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "bus": "seg_hi", "f0": "hi_a", "f1": "hi_b", "f2": "hi_c", "f3": "hi_d",
+            "f4": "hi_e", "f5": "hi_f", "f6": "hi_g", "f7": "hi_dp",
+        }, pos: (112, 22)),
+        "seg_lo_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "bus": "seg_lo", "f0": "lo_a", "f1": "lo_b", "f2": "lo_c", "f3": "lo_d",
+            "f4": "lo_e", "f5": "lo_f", "f6": "lo_g", "f7": "lo_dp",
+        }, pos: (112, 40)),
+        "digit_hi": (kind: Chip(name: "7seg", params: { "color": "red", "size": "small" }), pins: {
+            "a": "hi_a", "b": "hi_b", "c": "hi_c", "d": "hi_d", "e": "hi_e", "f": "hi_f", "g": "hi_g", "dp": "hi_dp",
+        }, pos: (118, 22)),
+        "digit_lo": (kind: Chip(name: "7seg", params: { "color": "red", "size": "small" }), pins: {
+            "a": "lo_a", "b": "lo_b", "c": "lo_c", "d": "lo_d", "e": "lo_e", "f": "lo_f", "g": "lo_g", "dp": "lo_dp",
+        }, pos: (118, 40)),
+        "stopped_led": (kind: Led, pins: { "in": "stopped" }, pos: (42, 26)),
+    },
+    panel: (
+        color: "#202428",
+        parts: {
+            "digit_hi": (pos: (2, 3), label: ""),
+            "digit_lo": (pos: (8, 3), label: ""),
+            "lights": (pos: (16, 6), label: "PORT 8"),
+            "stopped_led": (pos: (36, 6), label: "STOP"),
+            "data_switches": (pos: (2, 16), label: "DATA"),
+            "restart_button": (pos: (30, 16), label: "RESTART"),
+        },
+        drawings: [
+            (shape: Text(text: "INTEL 8008", size: 2.0), pos: (2, 0)),
+        ],
+    ),
+    tests: [
+        Script(
+            name: "the hex digits show the switches",
+            steps: [
+                Set({ "data_switches": "0xa5" }),
+                Until(name: "digits", value: "0xa5", within: "300ms"),
+                Set({ "data_switches": "0x3c" }),
+                Until(name: "digits", value: "0x3c", within: "300ms"),
+            ],
+        ),
+        Script(
+            name: "the light runs along the LEDs",
+            steps: [
+                Until(name: "leds", value: "0x01", within: "50ms"),
+                Until(name: "leds", value: "0x02", within: "300ms"),
+                Until(name: "leds", value: "0x04", within: "300ms"),
+                Expect({ "stopped": "0" }),
+            ],
+        ),
+        Script(
+            name: "restart starts the program again",
+            steps: [
+                Until(name: "leds", value: "0x04", within: "400ms"),
+                Pulse("restart_button"),
+                Until(name: "leds", value: "0x01", within: "300ms"),
+                Until(name: "leds", value: "0x02", within: "300ms"),
+            ],
+        ),
+    ],
+)

@@ -464,6 +464,16 @@ RCA CDP1802 COSMAC processor: eight clock pulses to a machine cycle, with the mu
 * Outputs: `ma` (8), `mrd_n` (1), `mwr_n` (1), `tpa` (1), `tpb` (1), `n` (3), `sc` (2), `q` (1)
 * Both ways: `bus` (8)
 
+### i8008
+
+Intel 8008 processor: 8 bits, its address, data and I/O multiplexed on one bus in cycles of up to five states, told by its state lines.
+
+`Chip(name: "i8008")`
+
+* Inputs: `phi1` (1), `phi2` (1), `ready` (1), `interrupt` (1)
+* Outputs: `sync` (1), `s` (3)
+* Both ways: `d` (8)
+
 ### i4004
 
 Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a 4-bit multiplexed bus, for the 4001 ROM and 4002 RAM.

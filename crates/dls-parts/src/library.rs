@@ -168,6 +168,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::Cdp1802::new())),
     },
     ChipInfo {
+        name: "i8008",
+        category: "Processors",
+        description: "Intel 8008 processor: 8 bits, its address, data and I/O multiplexed on one bus in \
+                      cycles of up to five states, told by its state lines",
+        params: &[],
+        dip: Some(&dip::bus::I8008),
+        build: |_| Ok(Box::new(crate::I8008::new())),
+    },
+    ChipInfo {
         name: "i4004",
         category: "Processors",
         description: "Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a \
