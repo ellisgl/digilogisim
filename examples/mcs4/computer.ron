@@ -1,0 +1,143 @@
+// An Intel MCS-4 trainer: the 4004, the first single-chip processor
+// (1971), with two 4001 ROMs, a 4002 RAM and a 4003 shift register.
+// ROM 0 holds the program (program.bin, made by build.py).
+//
+// Press P for the front panel and use the Interact tool: press a key on
+// the hex keypad, and the digit shows it while the bar graph fills to it,
+// one LED for 1 up to all ten for 10 and over. RESET starts again.
+//
+// The clock makes the 4004's two phases, φ1 and φ2, from a 2.96 MHz
+// clock divided by four: one clock period of 1.35 µs, as the real chip's
+// 740 kHz. An instruction takes eight of them. The keypad's encoder puts
+// the last key on ROM 0's port, four input lines, and TEST is 1 while a
+// key is held. RAM 0's output port drives the digit. ROM 1's port, four
+// output lines, clocks bits into the 4003 on io0 with the data on io1.
+Circuit(
+    format_version: 4,
+    name: "mcs4",
+    description: "Intel MCS-4 trainer: 4004, 4001 ROMs, 4002 RAM and 4003 shift register, with a hex keypad",
+    nets: {
+        "clk": 1, "phase": 2, "phi1": 1, "phi2": 1, "reset": 1,
+        "d": 4, "sync": 1, "cm_rom": 1, "cm_ram": 4, "cm_ram0": 1,
+        "key": 4, "test": 1, "port1": 4, "sr_clk": 1, "sr_data": 1, "bar": 10,
+        "shown": 4, "seg": 8,
+        "a": 1, "b": 1, "c": 1, "e": 1, "f": 1, "g": 1, "dp": 1, "seg_d": 1,
+    },
+    parts: {
+        // φ1 in the first quarter of each clock period, φ2 in the third.
+        "clock": (kind: Clock(frequency: "2.96MHz"), pins: { "out": "clk" }, pos: (0, 0)),
+        "phase_count": (kind: Counter(width: 2, initial: "0"), pins: { "clk": "clk", "q": "phase" }, pos: (6, 0)),
+        "phases": (kind: Decoder(select: 2), pins: { "in": "phase", "out0": "phi1", "out2": "phi2" }, pos: (14, 0)),
+        "reset_button": (kind: Button, pins: { "out": "reset" }, pos: (0, 10), style: Lit, color: "red"),
+
+        // The processor. Only CM-RAM0's bank of RAMs is fitted.
+        "cpu": (kind: Chip(name: "i4004"), pins: {
+            "d": "d", "phi1": "phi1", "phi2": "phi2", "sync": "sync", "reset": "reset",
+            "test": "test", "cm_rom": "cm_rom", "cm_ram": "cm_ram",
+        }, pos: (24, 0)),
+        "cm_split": (kind: Tap(fields: [1, 3]), pins: { "bus": "cm_ram", "f0": "cm_ram0" }, pos: (36, 12)),
+
+        // ROM 0: the program, and the keypad on its port.
+        "rom0": (kind: Chip(name: "i4001", params: { "chip": "0", "inputs": "1111", "image": "program.bin" }), pins: {
+            "d": "d", "phi1": "phi1", "phi2": "phi2", "sync": "sync", "reset": "reset",
+            "cm": "cm_rom", "io": "key",
+        }, pos: (44, 0)),
+        "keypad": (kind: Chip(name: "keypad", params: { "cols": "4", "rows": "4", "wiring": "encoded", "codes": "labels" }), pins: {
+            "code": "key", "pressed": "test",
+        }, pos: (42, 24)),
+
+        // ROM 1: no program, only its port, feeding the shift register.
+        "rom1": (kind: Chip(name: "i4001", params: { "chip": "1" }), pins: {
+            "d": "d", "phi1": "phi1", "phi2": "phi2", "sync": "sync", "reset": "reset",
+            "cm": "cm_rom", "io": "port1",
+        }, pos: (60, 0)),
+        "port1_split": (kind: Tap(fields: [1, 1, 2]), pins: { "bus": "port1", "f0": "sr_clk", "f1": "sr_data" }, pos: (72, 2)),
+        "shifter": (kind: Chip(name: "i4003"), pins: { "cp": "sr_clk", "data_in": "sr_data", "q": "bar" }, pos: (78, 0)),
+        "bar_graph": (kind: Chip(name: "led_matrix", params: { "cols": "10", "color": "green", "size": "large" }), pins: { "in": "bar" }, pos: (90, 2)),
+
+        // RAM 0, chip 0, its output port showing a hex digit.
+        "ram0": (kind: Chip(name: "i4002", params: { "variant": "1" }), pins: {
+            "d": "d", "phi1": "phi1", "phi2": "phi2", "sync": "sync", "reset": "reset",
+            "cm": "cm_ram0", "o": "shown",
+        }, pos: (60, 14)),
+        "hex": (kind: Rom(addr_width: 4, data_width: 8, contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71"), pins: {
+            "addr": "shown", "data": "seg",
+        }, pos: (72, 16)),
+        "seg_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1]), pins: {
+            "bus": "seg", "f0": "a", "f1": "b", "f2": "c", "f3": "seg_d",
+            "f4": "e", "f5": "f", "f6": "g", "f7": "dp",
+        }, pos: (80, 12)),
+        "digit": (kind: Chip(name: "7seg", params: { "color": "red", "size": "small" }), pins: {
+            "a": "a", "b": "b", "c": "c", "d": "seg_d", "e": "e", "f": "f", "g": "g", "dp": "dp",
+        }, pos: (86, 12)),
+    },
+    panel: (
+        color: "#1c2a1c",
+        parts: {
+            "digit": (pos: (2, 4), label: ""),
+            "bar_graph": (pos: (12, 9), label: ""),
+            "keypad": (pos: (2, 18), label: ""),
+            "reset_button": (pos: (21, 24), label: "RESET"),
+        },
+        drawings: [
+            (shape: Text(text: "MCS-4", size: 2.0), pos: (2, 0)),
+        ],
+    ),
+    tests: [
+        Script(
+            name: "a key shows on the digit and fills the bar to it",
+            steps: [
+                // The keypad is a trainer's: C D E F / 8 9 A B / 4 5 6 7 /
+                // 0 1 2 3. A key is held by its place plus 1.
+                Run("1ms"),
+                Expect({ "shown": "0x0", "bar": "0b0000000000" }),
+                Set({ "keypad": "12" }), // 7
+                Run("3ms"),
+                Expect({ "shown": "0x7", "bar": "0b0001111111" }),
+                Set({ "keypad": "0" }),
+                Run("1ms"),
+                Set({ "keypad": "4" }), // F
+                Run("3ms"),
+                Expect({ "shown": "0xf", "bar": "0b1111111111" }),
+                Set({ "keypad": "0" }),
+                Run("1ms"),
+                Set({ "keypad": "15" }), // 2
+                Run("3ms"),
+                Expect({ "shown": "0x2", "bar": "0b0000000011" }),
+            ],
+        ),
+        Script(
+            name: "while a key is held the program waits",
+            steps: [
+                Set({ "keypad": "16" }), // 3
+                Run("3ms"),
+                Expect({ "shown": "0x3", "bar": "0b0000000111" }),
+                // The same key, still held: nothing more happens.
+                Run("3ms"),
+                Expect({ "shown": "0x3", "bar": "0b0000000111" }),
+                Set({ "keypad": "0" }),
+                Run("1ms"),
+                Set({ "keypad": "13" }), // 0
+                Run("3ms"),
+                Expect({ "shown": "0x0", "bar": "0b0000000000" }),
+            ],
+        ),
+        Script(
+            name: "reset clears the digit and starts the program again",
+            steps: [
+                Set({ "keypad": "11" }), // 6
+                Run("3ms"),
+                Set({ "keypad": "0" }),
+                Expect({ "shown": "0x6" }),
+                Set({ "reset_button": "1" }),
+                Run("100us"),
+                Set({ "reset_button": "0" }),
+                Run("1ms"),
+                Expect({ "shown": "0x0" }),
+                Set({ "keypad": "9" }), // 4
+                Run("3ms"),
+                Expect({ "shown": "0x4" }),
+            ],
+        ),
+    ],
+)

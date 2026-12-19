@@ -929,6 +929,30 @@ fn keys_typed_into_the_kernel_reach_the_screen() {
     assert!(picture.frames > 0 && picture.pixels.len() == picture.width * picture.height);
 }
 
+/// The MCS-4 trainer runs in the kernel by its chips' two-state code, as
+/// in the simulator: alike at every clock edge, and a key held on the
+/// keypad shows on the digit and the bar.
+#[test]
+fn the_mcs4_trainer_runs_in_the_kernel() {
+    let file = example("mcs4/computer.ron");
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    for chip in ["i4004", "i4001", "i4002", "i4003"] {
+        assert!(!k.parts_of_type(chip).is_empty(), "{chip} runs by its own code");
+    }
+    let verified = verify(&file, &mut k, 200 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 400, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    k.run_until(dls_core::MS).unwrap();
+    // The key 7, the twelfth on a trainer's keypad.
+    k.component_mut("keypad").unwrap().set_external(&dls_core::Value::from_u64(5, 12));
+    k.wake_part("keypad").unwrap();
+    k.run_until(4 * dls_core::MS).unwrap();
+    assert_eq!(k.value(k.net("shown").unwrap()), 7);
+    assert_eq!(k.value(k.net("bar").unwrap()), 0b0001111111);
+}
+
 /// Verification finds the kernel and the simulator alike at every rising
 /// clock edge, with one clock and with two.
 #[test]
