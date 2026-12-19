@@ -953,6 +953,26 @@ fn the_mcs4_trainer_runs_in_the_kernel() {
     assert_eq!(k.value(k.net("bar").unwrap()), 0b0001111111);
 }
 
+/// The 8008 board runs in the kernel as in the simulator: alike at every
+/// clock edge, through its start-up interrupt, and its program reads the
+/// switches and runs its light.
+#[test]
+fn the_8008_board_runs_in_the_kernel() {
+    let file = example("i8008/computer.ron");
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("i8008"), ["cpu"]);
+    let verified = verify(&file, &mut k, 400 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 500, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    k.set_input("data_switches", 0x5a).unwrap();
+    k.run_until(250 * dls_core::MS).unwrap();
+    assert_eq!(k.value(k.net("digits").unwrap()), 0x5a);
+    let leds = k.value(k.net("leds").unwrap());
+    assert!([0x02, 0x04, 0x08].contains(&leds), "the light moved on: {leds:#x}");
+}
+
 /// Verification finds the kernel and the simulator alike at every rising
 /// clock edge, with one clock and with two.
 #[test]
