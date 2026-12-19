@@ -32,6 +32,14 @@ pub static CDP1861: DipDef = DipDef {
     eval: none,
 };
 
+pub static I8008: DipDef = DipDef {
+    name: "i8008",
+    description: "Intel 8008 8-bit CPU",
+    pinout: "VDD =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 VCC >s2 >s1 >s0 >sync phi2 phi1 ready interrupt",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static I4004: DipDef = DipDef {
     name: "i4004",
     description: "Intel 4004 4-bit CPU",
