@@ -12,7 +12,9 @@
 //!   `code`, the last key pressed (held after it is let go), and
 //!   `pressed`, 1 while a key is held.
 //!
-//! One key is held at a time, as the pointer holds it.
+//! One key is held at a time, as the pointer holds it. A test script
+//! holds one by setting the keypad to the key's place plus 1, counting
+//! from 0 at the top left, and lets go with 0.
 
 use dls_core::{Component, EvalContext, Logic, PinSpec, Value};
 
@@ -128,6 +130,15 @@ impl Component for Keypad {
         }
     }
 
+    /// The key held, for a test script: its place plus 1, or 0 for none.
+    fn external_width(&self) -> Option<u32> {
+        Some(64 - (self.labels.len() as u64).leading_zeros())
+    }
+
+    fn set_external(&mut self, value: &Value) {
+        self.hold(value.to_u64().and_then(|v| (v as usize).checked_sub(1)));
+    }
+
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
         self.evaluate(ctx);
     }
@@ -209,6 +220,21 @@ mod tests {
         assert_eq!(b.get("code"), "0000");
         hold(&mut b, Some(3));
         assert_eq!(b.get("code"), "1111");
+    }
+
+    #[test]
+    fn a_test_script_holds_a_key_by_its_place_plus_one() {
+        let pad = Keypad::new(4, 4, None, Wiring::Encoded, false).unwrap();
+        let mut b = Bench::new(pad, &[]);
+        let id = b.sim.part("dut").unwrap();
+        // Sixteen keys and none: five bits.
+        assert_eq!(b.sim.input_width(id), Some(5));
+        b.sim.set_input(id, Value::from_u64(5, 14)).unwrap();
+        b.run(dls_core::US);
+        assert_eq!((b.get("code"), b.get("pressed")), ("1101".into(), "1".into()));
+        b.sim.set_input(id, Value::from_u64(5, 0)).unwrap();
+        b.run(dls_core::US);
+        assert_eq!(b.get("pressed"), "0");
     }
 
     #[test]
