@@ -1,5 +1,6 @@
 //! Drives the editor through simulated mouse and keyboard input.
 
+use dls_format::PartKind;
 use dls_gui::app::EditorApp;
 use dls_gui::model::PinRef;
 use dls_gui::symbol::GridPos;
@@ -1585,4 +1586,60 @@ fn help_opens_the_user_guide() {
         _ => None,
     });
     assert!(opened.is_some_and(|u| u.url.ends_with("docs/guide/README.md")));
+}
+
+/// With the Interact tool, a keypad's key is held down while the button
+/// is, on the schematic and on the front panel.
+#[test]
+fn interact_tool_holds_a_keypad_key() {
+    let mut h = harness();
+    h.state_mut().open_text(
+        "keypad.ron",
+        r#"Circuit(
+            format_version: 5,
+            name: "keypad",
+            nets: { "code": 4, "pressed": 1 },
+            parts: {
+                "pad": (kind: Chip(name: "keypad", params: { "wiring": "encoded" }),
+                    pins: { "code": "code", "pressed": "pressed" }, pos: (10, 4)),
+            },
+            panel: (parts: { "pad": (pos: (4, 4)) }),
+        )"#,
+    );
+    h.run();
+    h.key_press(Key::I);
+    h.run();
+    let value = |h: &Harness<'_, EditorApp>, net: &str| h.state().net_value(net).and_then(|v| v.to_u64());
+    let PartKind::Chip { params, .. } = h.state().document().part("pad").unwrap().kind.clone() else {
+        unreachable!()
+    };
+    let size = dls_gui::symbol::symbol_of(h.state().document().part("pad").unwrap()).size;
+    let (w, ht) = (size.x as f32, size.y as f32);
+    let (x0, y0, _, _) = dls_gui::symbol::keypad_keys(&params, w, ht);
+    let pitch = dls_gui::symbol::keypad_pitch(&params);
+    for (x, y, panel) in [(10, 4, false), (4, 4, true)] {
+        // The middle of the "5" key: the second row, the middle column;
+        // on the panel, with the keys moved to the middle of the body.
+        let shift = if panel {
+            dls_gui::symbol::face_shift(
+                &PartKind::Chip { name: "keypad".into(), params: params.clone() },
+                w,
+                ht,
+            )
+        } else {
+            0.0
+        };
+        let (kx, ky) = (x as f32 + x0 + 1.5 * pitch + shift, y as f32 + y0 + 1.5 * pitch);
+        let origin = h.state().screen_pos(GridPos::new(0, 0));
+        let unit = h.state().screen_pos(GridPos::new(1, 0)).x - origin.x;
+        let five = origin + eframe::egui::vec2(kx, ky) * unit;
+        press(&mut h, five, true);
+        h.run();
+        assert_eq!((value(&h, "pressed"), value(&h, "code")), (Some(1), Some(4)), "held, at ({x}, {y})");
+        press(&mut h, five, false);
+        h.run();
+        assert_eq!((value(&h, "pressed"), value(&h, "code")), (Some(0), Some(4)), "let go, at ({x}, {y})");
+        h.key_press(Key::P);
+        h.run();
+    }
 }

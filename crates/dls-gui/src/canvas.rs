@@ -1,6 +1,6 @@
 //! Drawing the schematic: the view transform, grid, part symbols and wires.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
@@ -187,6 +187,8 @@ pub enum Face {
     /// A graphic panel: pixels row by row, true for lit (or dark), the
     /// color of each row's pixels, and the panel's.
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
+    /// A keypad: the key held down, if any, row by row from the top left.
+    Keys { held: Option<usize> },
 }
 
 /// One segment of a 7-segment digit: a bar `t` thick running from `a`
@@ -788,6 +790,13 @@ impl Scene<'_> {
                 let at = local.to_screen(local.w - 2.0, local.h / 2.0);
                 painter.circle(at, self.px(1.2), color, Stroke::new(stroke.width, ink));
             }
+            PartKind::Chip { name: chip, params } if chip == "keypad" => {
+                let held = match (self.part_face)(name) {
+                    Some(Face::Keys { held }) => held,
+                    _ => None,
+                };
+                self.draw_keys(painter, local, params, held);
+            }
             PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
                 let (cols, rows) = crate::symbol::matrix_size(params);
                 let (lit, color) = match (self.part_face)(name) {
@@ -886,6 +895,58 @@ impl Scene<'_> {
         seg(6, (x0 + g, ym), (x1 - g, ym));
         let dp = local.to_screen(x1 + t * 0.65, y1);
         painter.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
+    }
+
+    /// A keypad's keys, the one `held` pushed in, each with its label.
+    fn draw_keys(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        params: &BTreeMap<String, String>,
+        held: Option<usize>,
+    ) {
+        let (cols, rows) = crate::symbol::keypad_size(params);
+        let pitch = crate::symbol::keypad_pitch(params);
+        let labels = crate::symbol::keypad_labels(params);
+        let (x0, y0, _, _) = crate::symbol::keypad_keys(params, local.w, local.h);
+        let gap = pitch * 0.12;
+        for r in 0..rows {
+            for c in 0..cols {
+                let k = r * cols + c;
+                let (x, y) = (x0 + c as f32 * pitch, y0 + r as f32 * pitch);
+                let down = held == Some(k);
+                // A key held down sits lower and lighter, lit from above.
+                let sink = if down { pitch * 0.05 } else { 0.0 };
+                let rect = Rect::from_two_pos(
+                    local.to_screen(x + gap, y + gap + sink),
+                    local.to_screen(x + pitch - gap, y + pitch - gap + sink),
+                );
+                let fill = if down {
+                    Color32::from_rgb(0x6c, 0x71, 0x7a)
+                } else {
+                    Color32::from_rgb(0x3a, 0x3d, 0x43)
+                };
+                let edge = Color32::from_rgb(0x15, 0x16, 0x18);
+                painter.rect(
+                    rect,
+                    self.px(pitch * 0.12),
+                    fill,
+                    Stroke::new(self.px(0.08), edge),
+                    egui::StrokeKind::Inside,
+                );
+                if let Some(text) = labels.get(k) {
+                    let size = pitch * if text.chars().count() > 2 { 0.3 } else { 0.42 };
+                    self.label(
+                        painter,
+                        rect.center(),
+                        text,
+                        Align2::CENTER_CENTER,
+                        size,
+                        Color32::from_gray(0xee),
+                    );
+                }
+            }
+        }
     }
 
     /// LEDs `pitch` grid units apart, `cols` across and `rows` down,

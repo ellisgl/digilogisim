@@ -20,9 +20,11 @@ use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::devices::{TextScreen, face, image, keys_typed};
 use dls_gui::model::Document;
-use dls_gui::panel::{flipped, held_input, initial_input, momentary, part_at, poked, switch_bit_at};
+use dls_gui::panel::{
+    flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
+};
 use dls_gui::theme::ThemeChoice;
-use dls_parts::io::{MidiOut, SerialPort, Speaker};
+use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
 use parking_lot::{Mutex, MutexGuard};
 
@@ -236,6 +238,13 @@ impl Panel {
             self.held = Some(name);
             return;
         }
+        if is_keypad(&kind) {
+            if let Some(key) = keypad_key_at(&self.doc, &self.view, rect, at, &name, true) {
+                hold_key(s, &name, Some(key));
+                self.held = Some(name);
+            }
+            return;
+        }
         let current = self.value(&name).unwrap_or_else(|| initial_input(&kind));
         let next = match switch_bit_at(&self.doc, &self.view, rect, at, &name, true) {
             Some(bit) => Some(flipped(&current, bit)),
@@ -249,6 +258,10 @@ impl Panel {
     /// Lets go of the button held down, if any.
     fn release<C: Code>(&mut self, s: &mut Shared<C>) {
         if let Some(name) = self.held.take() {
+            if self.doc.part(&name).is_some_and(|e| is_keypad(&e.kind)) {
+                hold_key(s, &name, None);
+                return;
+            }
             let rest = initial_input(&self.doc.part(&name).map_or(PartKind::Led, |e| e.kind.clone()));
             self.set(s, &name, rest);
         }
@@ -306,6 +319,17 @@ impl Panel {
             weight: 1.0,
         };
         scene.draw(painter);
+    }
+}
+
+/// Holds key `key` of keypad `name` down, or lets go with `None`.
+fn hold_key<C: Code>(s: &mut Shared<C>, name: &str, key: Option<usize>) {
+    let part = s.kernel.component_mut(name).and_then(|c| c.as_any_mut());
+    if let Some(pad) = part.and_then(|p| p.downcast_mut::<Keypad>()) {
+        pad.hold(key);
+    }
+    if let Err(e) = s.kernel.wake_part(name) {
+        s.error = Some(e.to_string());
     }
 }
 

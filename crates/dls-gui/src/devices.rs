@@ -29,6 +29,9 @@ pub fn image(picture: &Picture<'_>) -> egui::ColorImage {
 /// What a display part shows at `now`, with the light of the last
 /// `window` of simulated time blended as the eye blends it.
 pub fn face(part: &dyn Any, now: Time, window: Time) -> Option<Face> {
+    if let Some(k) = part.downcast_ref::<dls_parts::io::Keypad>() {
+        return Some(Face::Keys { held: k.held() });
+    }
     if let Some(d) = part.downcast_ref::<SevenSegment>() {
         return Some(Face::Segments {
             lit: d.digits_lit(now, window),

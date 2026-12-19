@@ -663,6 +663,13 @@ impl EditorApp {
         }
     }
 
+    /// Holds key `key` of keypad `name` down, or lets go with `None`.
+    pub(super) fn hold_key(&mut self, name: &str, key: Option<usize>) {
+        let Some(id) = self.session.sim().and_then(|sim| sim.part(name)) else { return };
+        self.session.held = key.map(|_| name.to_string());
+        self.session.operate(id, move |pad: &mut dls_parts::io::Keypad| pad.hold(key));
+    }
+
     /// Canvas pointer handling for the Interact tool.
     pub(super) fn interact_input(&mut self, ui: &egui::Ui, response: &egui::Response, canvas: egui::Rect) {
         let pressed = ui.input(|i| i.pointer.primary_pressed());
@@ -674,6 +681,13 @@ impl EditorApp {
         {
             match self.doc.part(&name).map(|e| &e.kind) {
                 Some(kind) if crate::panel::momentary(kind) => self.press_button(&name, true),
+                Some(kind) if crate::panel::is_keypad(kind) => {
+                    let key =
+                        crate::panel::keypad_key_at(&self.doc, &self.view, canvas, p, &name, self.panel);
+                    if key.is_some() {
+                        self.hold_key(&name, key);
+                    }
+                }
                 Some(
                     PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
                 ) => match self.switch_clicked(canvas, p, &name) {
@@ -684,7 +698,11 @@ impl EditorApp {
             }
         }
         if released && let Some(name) = self.session.held.clone() {
-            self.press_button(&name, false);
+            if self.doc.part(&name).is_some_and(|e| crate::panel::is_keypad(&e.kind)) {
+                self.hold_key(&name, None);
+            } else {
+                self.press_button(&name, false);
+            }
         }
     }
 

@@ -602,6 +602,24 @@ Mouse: quadrature (Amiga, Atari ST, Macintosh) or Microsoft serial; move it in i
 |---|---|---|
 | `protocol` | `quadrature` | quadrature (xa, xb, ya, yb and buttons) or serial (tx, 1200 baud 7N1). |
 
+### keypad
+
+Keypad: a grid of push buttons, as on trainer boards, wired as a matrix to scan or through an encoder; press its keys with the pointer.
+
+`Chip(name: "keypad")`
+
+* Inputs: `row` (4)
+* Outputs: `col` (3)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `cols` | `3` | keys across. |
+| `rows` | `4` | keys down. |
+| `labels` | none | the keys' labels, separated by spaces, row by row from the top left. Left out: a telephone's for 3 by 4 and 4 by 4 (with A to D), else hex digits; with codes=labels, hex digits, a 4 by 4 laid out as a trainer's (0 at the bottom left). |
+| `wiring` | `matrix` | matrix (a held key joins row to col; scan the rows, read the columns, which float otherwise) or encoded (code: the last key; pressed: 1 while one is held). |
+| `codes` | `place` | encoded, the code each key gives: place (counting from 0 at the top left) or labels (each label read as a hex number). |
+| `size` | `medium` | how big the keys are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
+
 ### joystick
 
 Joystick or controller: Atari-style digital, analog, NES or SNES; play it in its window.

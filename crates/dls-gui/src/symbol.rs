@@ -156,6 +156,11 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
             Some((w.ceil() as i32, (dh + 2.0).ceil() as i32))
         }
         "rgb_led" => Some((6, 8)),
+        "keypad" => {
+            let (_, _, x1, y1) = keypad_keys(params, 0.0, 0.0);
+            let right = if params.get("wiring").map(|w| w.trim()) == Some("encoded") { 4.5 } else { 2.5 };
+            Some(((x1 + right).ceil() as i32, ((y1 + 1.0) / 2.0).ceil() as i32 * 2))
+        }
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
             let pitch = matrix_pitch(params);
@@ -267,6 +272,68 @@ pub fn matrix_size(params: &std::collections::BTreeMap<String, String>) -> (usiz
 /// How big an LED is across, in grid units, from its `size`.
 pub fn led_diameter(entry: &PartEntry) -> f32 {
     sized(entry.size.as_deref(), [1.0, 1.6, 2.4], (0.6, 8.0))
+}
+
+/// Keys across and down of a keypad chip, from its parameters.
+pub fn keypad_size(params: &std::collections::BTreeMap<String, String>) -> (usize, usize) {
+    let get = |k: &str, d: usize| params.get(k).and_then(|v| v.trim().parse().ok()).unwrap_or(d).clamp(1, 16);
+    (get("cols", 3), get("rows", 4))
+}
+
+/// How big a keypad's keys are, gap included, in grid units, from its
+/// `size` parameter.
+pub fn keypad_pitch(params: &std::collections::BTreeMap<String, String>) -> f32 {
+    sized(params.get("size").map(String::as_str), [2.0, 2.5, 3.5], (1.5, 8.0))
+}
+
+/// A keypad's labels, row by row from the top left: its `labels`
+/// parameter, or the part's own.
+pub fn keypad_labels(params: &std::collections::BTreeMap<String, String>) -> Vec<String> {
+    let given: Vec<String> =
+        params.get("labels").map(|l| l.split_whitespace().map(str::to_string).collect()).unwrap_or_default();
+    if given.is_empty() {
+        let (cols, rows) = keypad_size(params);
+        let hex = params.get("codes").map(|c| c.trim()) == Some("labels");
+        dls_parts::io::keypad::default_labels(cols, rows, hex)
+    } else {
+        given
+    }
+}
+
+/// Where a keypad's keys are in a body `w` by `h` (0 by 0 for the body
+/// they need), as `(x0, y0, x1, y1)`: right of the pin names, halfway
+/// down.
+pub fn keypad_keys(
+    params: &std::collections::BTreeMap<String, String>,
+    _w: f32,
+    h: f32,
+) -> (f32, f32, f32, f32) {
+    let (cols, rows) = keypad_size(params);
+    let pitch = keypad_pitch(params);
+    let (across, down) = (cols as f32 * pitch, rows as f32 * pitch);
+    let top = if h > 0.0 { (h - down) / 2.0 } else { 1.0 };
+    (KEYS_LEFT, top, KEYS_LEFT + across, top + down)
+}
+
+/// Where a keypad's keys start, right of its pin names.
+pub const KEYS_LEFT: f32 = 2.5;
+
+/// The key of a keypad under `(x, y)` in its body `w` by `h` (as drawn,
+/// before any shift a panel gives its face), if any.
+pub fn keypad_key_at(
+    params: &std::collections::BTreeMap<String, String>,
+    w: f32,
+    h: f32,
+    x: f32,
+    y: f32,
+) -> Option<usize> {
+    let (x0, y0, x1, y1) = keypad_keys(params, w, h);
+    if x < x0 || y < y0 || x >= x1 || y >= y1 {
+        return None;
+    }
+    let (cols, _) = keypad_size(params);
+    let pitch = keypad_pitch(params);
+    Some(((y - y0) / pitch) as usize * cols + ((x - x0) / pitch) as usize)
 }
 
 /// How far apart an LED matrix's LEDs are, in grid units, from its
@@ -691,7 +758,7 @@ pub fn panel_look(entry: &PartEntry) -> PanelLook {
         }
         PartKind::Chip { name, .. } => match name.as_str() {
             "rgb_led" => PanelLook::Bare,
-            "7seg" | "led_matrix" | "char_lcd" | "oled" | "nokia_lcd" => PanelLook::Bezel,
+            "7seg" | "led_matrix" | "keypad" | "char_lcd" | "oled" | "nokia_lcd" => PanelLook::Bezel,
             _ => PanelLook::Body,
         },
         _ => PanelLook::Body,
@@ -716,6 +783,7 @@ pub fn face_box(kind: &PartKind, w: f32, h: f32) -> Option<(f32, f32, f32, f32)>
             (DIGITS_LEFT - half, y - half, DIGITS_LEFT + digit_span(n, colon, dh), y + dh + half)
         }
         "rgb_led" => (w - 3.2, h / 2.0 - 1.2, w - 0.8, h / 2.0 + 1.2),
+        "keypad" => keypad_keys(params, w, h),
         "led_matrix" => {
             let (cols, rows) = matrix_size(params);
             let pitch = matrix_pitch(params);

@@ -679,6 +679,65 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "keypad",
+        category: "Input devices",
+        description: "Keypad: a grid of push buttons, as on trainer boards, wired as a matrix to scan or \
+                      through an encoder; press its keys with the pointer",
+        params: &[
+            ParamInfo { name: "cols", default: "3", description: "keys across", choices: &[] },
+            ParamInfo { name: "rows", default: "4", description: "keys down", choices: &[] },
+            ParamInfo {
+                name: "labels",
+                default: "",
+                description: "the keys' labels, separated by spaces, row by row from the top left. Left \
+                              out: a telephone's for 3 by 4 and 4 by 4 (with A to D), else hex digits; \
+                              with codes=labels, hex digits, a 4 by 4 laid out as a trainer's (0 at the \
+                              bottom left)",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "wiring",
+                default: "matrix",
+                description: "matrix (a held key joins row to col; scan the rows, read the columns, \
+                              which float otherwise) or encoded (code: the last key; pressed: 1 while one \
+                              is held)",
+                choices: &["matrix", "encoded"],
+            },
+            ParamInfo {
+                name: "codes",
+                default: "place",
+                description: "encoded, the code each key gives: place (counting from 0 at the top left) \
+                              or labels (each label read as a hex number)",
+                choices: &["place", "labels"],
+            },
+            ParamInfo {
+                name: "size",
+                default: "medium",
+                description: "how big the keys are drawn: small, medium, large, or a number of grid \
+                              squares. Only the editor reads it",
+                choices: &["small", "medium", "large"],
+            },
+        ],
+        dip: None,
+        build: |p| {
+            use crate::io::keypad::Wiring;
+            let wiring = match p.get("wiring") {
+                "matrix" => Wiring::Matrix,
+                "encoded" => Wiring::Encoded,
+                other => return Err(format!("wiring: {other:?} is not matrix or encoded")),
+            };
+            let label_codes = match p.get("codes") {
+                "place" => false,
+                "labels" => true,
+                other => return Err(format!("codes: {other:?} is not place or labels")),
+            };
+            let labels = p.get("labels").split_whitespace().map(str::to_string).collect::<Vec<_>>();
+            let labels = (!labels.is_empty()).then_some(labels);
+            let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
+            Ok(Box::new(crate::io::Keypad::new(cols, rows, labels, wiring, label_codes)?))
+        },
+    },
+    ChipInfo {
         name: "joystick",
         category: "Input devices",
         description: "Joystick or controller: Atari-style digital, analog, NES or SNES; play it in its window",

@@ -70,6 +70,36 @@ pub fn switch_bit_at(
     Some(row.bit_at(w as f32, lx))
 }
 
+/// The key under `at` of part `name`, if it is a keypad; `panel` for the
+/// part as placed on the front panel, which moves its keys to the middle.
+pub fn keypad_key_at(
+    doc: &Document,
+    view: &View,
+    canvas: Rect,
+    at: Pos2,
+    name: &str,
+    panel: bool,
+) -> Option<usize> {
+    let entry = doc.part(name)?;
+    let PartKind::Chip { name: chip, params } = &entry.kind else { return None };
+    if chip != "keypad" {
+        return None;
+    }
+    let (x, y) = view.to_grid(canvas, at);
+    let placed = doc.placed_in(name, panel)?;
+    let (lx, ly) = placed.local(x, y);
+    let s = placed.symbol.size;
+    let (w, h) = if placed.symbol.quarters % 2 == 1 { (s.y, s.x) } else { (s.x, s.y) };
+    let (w, h) = (w as f32, h as f32);
+    let shift = if panel { crate::symbol::face_shift(&entry.kind, w, h) } else { 0.0 };
+    crate::symbol::keypad_key_at(params, w, h, lx - shift, ly)
+}
+
+/// True for a keypad.
+pub fn is_keypad(kind: &PartKind) -> bool {
+    matches!(kind, PartKind::Chip { name, .. } if name == "keypad")
+}
+
 /// What a click sets a switch of kind `kind` to from `current`: a one-bit
 /// switch flips, a wider one counts up. None for a part that is no switch.
 pub fn poked(kind: &PartKind, current: &Value) -> Option<Value> {
