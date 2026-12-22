@@ -178,6 +178,97 @@ pub fn xor(a: Logic, b: Logic) -> Logic {
     }
 }
 
+/// A flip-flop's held value when it is not known; 0 and 1 are known.
+const FF_UNKNOWN: u64 = 2;
+
+/// The values an input may have: both when it is unknown.
+fn possible(level: Option<bool>) -> &'static [bool] {
+    match level {
+        Some(false) => &[false],
+        Some(true) => &[true],
+        None => &[false, true],
+    }
+}
+
+/// Two possible flip-flop values as one: unknown unless they agree.
+fn ff_merge(a: Option<u64>, b: u64) -> u64 {
+    match a {
+        Some(a) if a != b => FF_UNKNOWN,
+        _ => b,
+    }
+}
+
+/// Two possible levels as one: X unless they agree.
+fn level_merge(a: Option<Logic>, b: Logic) -> Logic {
+    match a {
+        Some(a) if a != b => Logic::X,
+        _ => b,
+    }
+}
+
+/// Q and Q-bar for a flip-flop value.
+fn ff_levels(value: u64) -> (Logic, Logic) {
+    match value {
+        0 => (Logic::Zero, Logic::One),
+        1 => (Logic::One, Logic::Zero),
+        _ => (Logic::X, Logic::X),
+    }
+}
+
+/// Settles a flip-flop kept in `state[slot]` and drives its outputs.
+/// `pre` and `clr` are its asynchronous preset and clear, `Some(true)` when
+/// asserted and `None` when unknown; `clocked` is the value its clock and
+/// data give it when neither is asserted. An unknown preset or clear may be
+/// asserting, so each case is worked out, and where they disagree the
+/// result is unknown.
+fn ff_settle(
+    p: &mut Pins,
+    slot: usize,
+    pre: Option<bool>,
+    clr: Option<bool>,
+    clocked: u64,
+    [q, nq]: [u8; 2],
+) {
+    let held = p.state[slot];
+    let (mut value, mut q_level, mut nq_level) = (None, None, None);
+    for &pre_on in possible(pre) {
+        for &clr_on in possible(clr) {
+            let (v, levels) = match (pre_on, clr_on) {
+                // Both asserted: both outputs high (not a stable state).
+                (true, true) => (held, (Logic::One, Logic::One)),
+                (true, false) => (1, ff_levels(1)),
+                (false, true) => (0, ff_levels(0)),
+                (false, false) => (clocked, ff_levels(clocked)),
+            };
+            value = Some(ff_merge(value, v));
+            q_level = Some(level_merge(q_level, levels.0));
+            nq_level = Some(level_merge(nq_level, levels.1));
+        }
+    }
+    p.state[slot] = value.unwrap_or(held);
+    p.set(q, q_level.unwrap_or(Logic::X));
+    p.set(nq, nq_level.unwrap_or(Logic::X));
+}
+
+/// A J-K flip-flop's value after a clock edge, from its value before and
+/// its J and K inputs (`None` when unknown).
+fn jk_next(held: u64, j: Option<bool>, k: Option<bool>) -> u64 {
+    let mut next = None;
+    for &j_on in possible(j) {
+        for &k_on in possible(k) {
+            let v = match (j_on, k_on) {
+                (false, false) => held,
+                (false, true) => 0,
+                (true, false) => 1,
+                (true, true) if held == FF_UNKNOWN => FF_UNKNOWN,
+                (true, true) => held ^ 1,
+            };
+            next = Some(ff_merge(next, v));
+        }
+    }
+    next.unwrap_or(held)
+}
+
 /// A chip: name, pinout and function.
 pub struct DipDef {
     /// Number without a family, such as `"7400"` or `"4011"`.

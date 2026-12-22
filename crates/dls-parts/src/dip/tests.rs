@@ -337,6 +337,77 @@ fn jk_flip_flops() {
     table("7476", &["~1CLR=1 ~1PRE=0 => 1Q=1", "~2CLR=0 ~2PRE=1 => 2Q=0 ~2Q=1"]);
 }
 
+#[test]
+fn a_d_flip_flop_remembers_clocking_in_an_unknown_value() {
+    table(
+        "7474",
+        &[
+            "~1PRE=1 ~1CLR=1 1D=1 ^1CLK => 1Q=1",
+            "1D=x ^1CLK => 1Q=x ~1Q=x",
+            // The falling edge used to bring back the old value.
+            "1CLK=0 => 1Q=x ~1Q=x",
+            "1D=1 => 1Q=x",
+            "^1CLK => 1Q=1 ~1Q=0",
+        ],
+    );
+    // The 4013 used to read an unknown D as 0.
+    table("4013", &["1D=x ^1CLK => 1Q=x ~1Q=x", "1CLK=0 => 1Q=x", "1D=0 ^1CLK => 1Q=0 ~1Q=1"]);
+}
+
+#[test]
+fn an_unknown_preset_or_clear_may_be_asserting() {
+    table(
+        "7474",
+        &[
+            // Q=0: a preset that may be asserting leaves Q unknown, and it
+            // stays unknown once the preset is released.
+            "~1PRE=1 ~1CLR=0 => 1Q=0",
+            "~1CLR=1 ~1PRE=x => 1Q=x ~1Q=x",
+            "~1PRE=1 => 1Q=x",
+            // Q=1: the preset would only set it again.
+            "~1PRE=0 => 1Q=1",
+            "~1PRE=x => 1Q=1 ~1Q=0",
+            // Clear asserted: Q is low either way; Q-bar is high either way
+            // (both asserted drives both outputs high).
+            "~1PRE=1 ~1CLR=0 ~1PRE=x => 1Q=x ~1Q=1",
+            // Q=0: a clear that may be asserting changes nothing.
+            "~1PRE=1 ~1CLR=x => 1Q=0 ~1Q=1",
+            // Q=1: it leaves Q unknown.
+            "~1PRE=0 ~1CLR=1 ~1PRE=1 => 1Q=1",
+            "~1CLR=x => 1Q=x ~1Q=x",
+            "~1CLR=1 => 1Q=x",
+            "~1CLR=0 => 1Q=0 ~1Q=1",
+        ],
+    );
+    table("4013", &["1RESET=1 => 1Q=0", "1RESET=0 1SET=x => 1Q=x ~1Q=x", "1SET=0 => 1Q=x"]);
+    table("74112", &["~1PRE=1 ~1CLR=0 => 1Q=0", "~1CLR=x => 1Q=0 ~1Q=1", "~1PRE=x => 1Q=x ~1Q=x"]);
+}
+
+#[test]
+fn a_jk_flip_flop_keeps_an_unknown_state_unknown() {
+    let rows = [
+        "~1PRE=1 ~1CLR=0 => 1Q=0",
+        "~1CLR=1 1J=1 1K=0 1CLK=1 1J=x v1CLK => 1Q=x",
+        // Hold, toggle and the rising edge all keep it unknown.
+        "1J=0 1K=0 v1CLK => 1Q=x",
+        "1J=1 1K=1 v1CLK => 1Q=x ~1Q=x",
+        "^1CLK => 1Q=x",
+        // Set or reset makes it known again.
+        "1J=1 1K=0 v1CLK => 1Q=1",
+        // An unknown K with J high: set or toggle from 1 is 1 or 0.
+        "1K=x v1CLK => 1Q=x",
+        "1J=0 1K=1 v1CLK => 1Q=0",
+        // An unknown J with K low from 0: hold or set.
+        "1J=x 1K=0 v1CLK => 1Q=x",
+        "1J=0 1K=1 v1CLK => 1Q=0",
+        // An unknown K with J low from 0: hold or reset, 0 either way.
+        "1J=0 1K=x v1CLK => 1Q=0 ~1Q=1",
+    ];
+    table("7476", &rows);
+    table("74112", &rows);
+    table("4027", &["1J=x 1K=0 ^1CLK => 1Q=x", "1J=0 1K=0 ^1CLK => 1Q=x", "1J=0 1K=1 ^1CLK => 1Q=0"]);
+}
+
 // ---- Registers and latches ----------------------------------------------
 
 #[test]
