@@ -48,7 +48,7 @@ use dls_parts::{GateOp, Ram, Rom};
 
 mod emit;
 
-pub use emit::{emit_code, emit_program};
+pub use emit::{WEB_BUILD, WEB_MODULE, emit_code, emit_program, emit_web_program};
 
 const NONE: u32 = u32::MAX;
 

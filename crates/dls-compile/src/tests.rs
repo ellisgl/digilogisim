@@ -754,6 +754,57 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
     assert!(!files.iter().any(|(_, text)| text.contains("lfsr") || text.contains("library::install")));
 }
 
+/// A circuit compiled for a browser is a crate that builds to WebAssembly
+/// and runs on the page written with it, with every file it reads built
+/// in.
+#[test]
+fn a_circuit_compiles_to_a_page_for_a_browser() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let circuit = workspace.join("examples/mcs4/computer.ron").canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("dls-web-{}", std::process::id()));
+    let written = crate::program::write(&circuit, &dir, &workspace, crate::Mode::Web).unwrap();
+    for file in ["Cargo.toml", "src/lib.rs", "src/code.rs", "index.html", "Cargo.lock"] {
+        assert!(written.files.iter().any(|f| f == file), "{file} in {:?}", written.files);
+    }
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).unwrap();
+    let cargo = read("Cargo.toml");
+    assert!(cargo.contains("crate-type = [\"cdylib\"]"), "{cargo}");
+    assert!(cargo.contains("wasm-bindgen = "), "{cargo}");
+    assert!(cargo.contains("dls-runtime = "), "{cargo}");
+    let lib = read("src/lib.rs");
+    assert!(lib.contains("#[wasm_bindgen(start)]"), "{lib}");
+    assert!(lib.contains("dls_runtime::start_web"), "{lib}");
+    // The circuit and its ROM's image are built in, as there is no disk.
+    let image = circuit.with_file_name("program.bin");
+    assert!(lib.contains(&format!("include_bytes!({:?})", image.display().to_string())), "{lib}");
+    assert!(lib.contains(&format!("include_bytes!({:?})", circuit.display().to_string())), "{lib}");
+    let page = read("index.html");
+    assert!(page.contains(&format!("import(\"./pkg/{}.js\")", kernel::WEB_MODULE)), "{page}");
+    assert!(page.contains(&format!("<canvas id=\"{}\">", "digilogisim")), "{page}");
+    assert!(kernel::WEB_BUILD.ends_with(&format!("--out-dir pkg --out-name {}", kernel::WEB_MODULE)));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The page's title is the circuit's name, as text.
+#[test]
+fn a_pages_title_escapes_the_circuits_name() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 5, name: "A<b> & \"c\"", nets: { "a": 1 },
+            parts: { "s": (kind: Input(width: 1), pins: { "out": "a" }) })"#,
+    )
+    .unwrap();
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let files = kernel::emit_web_program(
+        file.netlist().unwrap(),
+        std::path::Path::new("/c/a.ron"),
+        &dls_format::files::Recorded::default(),
+        &workspace,
+    )
+    .unwrap();
+    let page = &files.iter().find(|(path, _)| path == "index.html").unwrap().1;
+    assert!(page.contains("<title>A&lt;b&gt; &amp; &quot;c&quot;</title>"), "{page}");
+}
+
 /// Generated code calls a part's own code by its type, with code written
 /// for its pins, for a few parts of the type; more, the kernel computes as
 /// it does any part with two-state code.

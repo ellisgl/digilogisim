@@ -179,6 +179,8 @@ The compiler's tests run the counter, two clock domains, the SAP-1, the 6502 com
 
 The same compiled program is also how **front panels** ship. `dls compile` lists the files the circuit reads while it loads it (its own, its subcircuits', its memories' images), and the program builds them in: it runs as one file where they are not, showing only the circuit's screens and front panel.
 
+`dls compile --web` (File > Compile's Web) writes the program for a **browser** instead (`kernel::emit_web_program`): a `cdylib` crate whose `#[wasm_bindgen(start)]` function loads the circuit, from the files built in, and runs it in `dls_runtime::start_web` on the canvas of the `index.html` written with it; `--build` runs wasm-pack (`kernel::WEB_BUILD`), after which the directory is a static site. A page has no threads to spare, so there the runtime runs the kernel between pictures instead of on a thread of its own: before each, a slice of simulated time at a go toward the time due by the wall clock, for at most 12 ms, and the run falls behind real time when that is not enough, as on the desktop. The paths of the built-in files are written with `/`, for a browser's `Path`, whatever system compiled them. The MCS-4 trainer builds to a 7.8 MB module.
+
 ## Performance target
 
 **First target:** a TTL 6502-class system with **60 FPS** video output, in real time.

@@ -2,7 +2,8 @@
 //! compile` and the editor's File > Compile both do.
 //!
 //! [`write`] reads a circuit file and writes the program's crate to a
-//! directory. The program is built from Digilogisim's own source, so the
+//! directory: a program to run natively, or ([`Mode::Web`]) one for a
+//! browser, with the page it runs on. The program is built from Digilogisim's own source, so the
 //! source directory must be at hand ([`source_dir`] is the one this crate
 //! was built from).
 
@@ -19,6 +20,10 @@ pub enum Mode {
     /// Only the gates, into the four-state simulator: slower, but with
     /// `X` and `Z` and every other part's delays, as in `dls run`.
     FourState,
+    /// The two-state kernel, as [`Mode::Kernel`], built for WebAssembly
+    /// to run in a browser, with `index.html` to run it on: see
+    /// [`build_web`].
+    Web,
 }
 
 /// The Digilogisim source directory (the one with `crates/`) this crate
@@ -74,6 +79,8 @@ pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Writt
     let files = match mode {
         Mode::Kernel => crate::kernel::emit_program(netlist, &circuit, &read, &source)
             .map_err(|e| format!("{}: {e}", circuit.display()))?,
+        Mode::Web => crate::kernel::emit_web_program(netlist, &circuit, &read, &source)
+            .map_err(|e| format!("{}: {e}", circuit.display()))?,
         Mode::FourState => {
             let plan = crate::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;
             warnings = plan.warnings.clone();
@@ -119,4 +126,27 @@ pub fn build(out: &Path) -> Result<PathBuf, String> {
         .ok_or_else(|| format!("{}: no crate name in Cargo.toml", out.display()))?;
     let program = out.join("target/release").join(if cfg!(windows) { name + ".exe" } else { name });
     Ok(program)
+}
+
+/// Builds the crate in `out` that [`Mode::Web`] wrote, with wasm-pack
+/// ([`crate::kernel::WEB_BUILD`]), and gives the page that runs it: `out`
+/// is then a site to serve.
+pub fn build_web(out: &Path) -> Result<PathBuf, String> {
+    let mut words = crate::kernel::WEB_BUILD.split(' ');
+    let program = words.next().unwrap_or("wasm-pack");
+    let status = std::process::Command::new(program).args(words).current_dir(out).status().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "building for a browser needs wasm-pack: install it with `cargo install wasm-pack`, \
+             and Rust's WebAssembly target with `rustup target add wasm32-unknown-unknown`"
+                .to_string()
+        } else {
+            format!("cannot run wasm-pack: {e}")
+        }
+    })?;
+    if !status.success() {
+        return Err(
+            "wasm-pack build failed (is the target there? `rustup target add wasm32-unknown-unknown`)".into(),
+        );
+    }
+    Ok(out.join("index.html"))
 }

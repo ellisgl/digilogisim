@@ -79,6 +79,18 @@ The first build takes a few minutes. The program can then be copied and run anyw
 
 The editor does the same: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
 
+### For a browser
+
+With `--web`, `dls compile` writes the circuit as a web page instead: the same fast program, built to WebAssembly, and an `index.html` that runs it. Building it needs [wasm-pack](https://github.com/wasm-bindgen/wasm-pack) and Rust's WebAssembly target as well:
+
+```sh
+cargo install wasm-pack
+rustup target add wasm32-unknown-unknown
+dls compile counter_panel.ron --out counter-web --web --build
+```
+
+The `counter-web` folder is then a small website: `index.html` and the program in `pkg/`. Put it on any web server, or try it on your own computer with `python3 -m http.server` in the folder and <http://localhost:8000>. A browser will not run it opened as a file. The page shows the front panel, screens and terminals as the program's window does, and keeps to real time where the browser is fast enough. In the editor, pick **Web** under **How** in **File > Compile...**.
+
 `dls compile` builds the program against Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the releases page, download the source too, and add `--crates` followed by the folder you put it in (in the editor, under "Digilogisim source" in the Compile window; it is remembered).
 
 Run the program with a time, such as `cargo run --release -- 10s`, and it runs that much of the circuit as fast as it can, with no window, and reports how many times faster than real time that was.
