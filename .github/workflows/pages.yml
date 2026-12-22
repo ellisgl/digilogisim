@@ -5,6 +5,8 @@ name: Web
 on:
   push:
     branches: [main]
+    # The page holds the editor only; documentation changes don't affect it.
+    paths-ignore: ["**/*.md"]
   workflow_dispatch:
 
 permissions:

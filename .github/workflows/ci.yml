@@ -10,13 +10,43 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # Changes that touch only Markdown files skip the jobs below. The last job,
+  # "CI passed", still reports, so branch protection does not wait on it.
+  changes:
+    name: Look for changes beyond Markdown
+    runs-on: ubuntu-latest
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+        run: |
+          # No usable base (a new branch, a forced push): run everything.
+          if [ -z "$BASE_SHA" ] || ! git cat-file -e "$BASE_SHA^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git diff --name-only "$BASE_SHA...$HEAD_SHA" | grep -qv '\.md$'; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
     name: Test (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
       - name: Install the ALSA headers (for sound)
@@ -34,6 +64,8 @@ jobs:
 
   lint:
     name: Format and clippy
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -49,6 +81,8 @@ jobs:
 
   wasm:
     name: WASM build
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -62,6 +96,8 @@ jobs:
 
   bench:
     name: Benchmarks (small scale)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -75,3 +111,42 @@ jobs:
       - run: cargo bench -p dls-format --bench circuits
         env:
           DLS_BENCH_SCALE: "0.1"
+
+  # macOS runs on its own, outside "CI passed": hosted Mac runners are often
+  # unavailable, and a job GitHub could not start should not block a merge.
+  test-macos:
+    name: Test (macos-latest)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          # dls-plugin-host's tests build a plugin as a WASM module.
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace
+      - name: Circuit tests
+        shell: bash
+        run: cargo run -q -p dls-cli -- test examples/*.ron examples/*/*.ron
+
+  # The one check branch protection requires. Skipped jobs (a change to
+  # Markdown only) count as passing; failed or cancelled ones do not.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [changes, test, lint, wasm, bench]
+    runs-on: ubuntu-latest
+    steps:
+      - shell: bash
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "a job did not pass: $result" >&2; exit 1 ;;
+            esac
+          done
