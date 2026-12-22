@@ -1,0 +1,1617 @@
+Circuit(
+    format_version: 5,
+    name: "computer",
+    nets: {
+        "n1": 1,
+        "n10": 1,
+        "n100": 1,
+        "n101": 1,
+        "n102": 1,
+        "n103": 1,
+        "n104": 1,
+        "n105": 1,
+        "n106": 1,
+        "n107": 1,
+        "n108": 1,
+        "n109": 1,
+        "n11": 1,
+        "n110": 1,
+        "n111": 1,
+        "n112": 1,
+        "n113": 1,
+        "n114": 1,
+        "n115": 1,
+        "n116": 1,
+        "n117": 1,
+        "n118": 1,
+        "n119": 1,
+        "n12": 1,
+        "n120": 1,
+        "n121": 1,
+        "n122": 1,
+        "n123": 1,
+        "n124": 1,
+        "n125": 1,
+        "n126": 1,
+        "n127": 1,
+        "n128": 1,
+        "n129": 8,
+        "n13": 1,
+        "n130": 1,
+        "n131": 1,
+        "n132": 1,
+        "n133": 1,
+        "n14": 1,
+        "n15": 1,
+        "n16": 1,
+        "n17": 1,
+        "n18": 1,
+        "n19": 1,
+        "n2": 1,
+        "n20": 1,
+        "n21": 1,
+        "n22": 1,
+        "n23": 1,
+        "n24": 1,
+        "n25": 1,
+        "n26": 1,
+        "n27": 1,
+        "n28": 1,
+        "n29": 1,
+        "n3": 1,
+        "n30": 1,
+        "n31": 1,
+        "n32": 1,
+        "n33": 1,
+        "n34": 1,
+        "n35": 1,
+        "n36": 1,
+        "n37": 1,
+        "n38": 1,
+        "n39": 1,
+        "n4": 1,
+        "n40": 1,
+        "n41": 1,
+        "n42": 1,
+        "n43": 1,
+        "n44": 1,
+        "n45": 1,
+        "n46": 1,
+        "n47": 1,
+        "n48": 1,
+        "n49": 1,
+        "n5": 1,
+        "n50": 1,
+        "n51": 1,
+        "n52": 1,
+        "n53": 1,
+        "n54": 1,
+        "n55": 1,
+        "n56": 1,
+        "n57": 1,
+        "n58": 1,
+        "n59": 1,
+        "n6": 1,
+        "n60": 1,
+        "n61": 1,
+        "n62": 1,
+        "n63": 1,
+        "n64": 1,
+        "n65": 1,
+        "n66": 1,
+        "n67": 1,
+        "n68": 1,
+        "n69": 1,
+        "n7": 1,
+        "n70": 1,
+        "n71": 1,
+        "n72": 1,
+        "n73": 1,
+        "n74": 1,
+        "n75": 1,
+        "n76": 1,
+        "n77": 1,
+        "n78": 1,
+        "n79": 1,
+        "n8": 1,
+        "n80": 1,
+        "n81": 1,
+        "n82": 1,
+        "n83": 1,
+        "n84": 1,
+        "n85": 1,
+        "n86": 1,
+        "n87": 1,
+        "n88": 1,
+        "n89": 1,
+        "n9": 1,
+        "n90": 1,
+        "n91": 1,
+        "n92": 1,
+        "n93": 1,
+        "n94": 1,
+        "n95": 1,
+        "n96": 1,
+        "n97": 1,
+        "n98": 1,
+        "n99": 1,
+    },
+    parts: {
+        "button1": (
+            kind: Button(
+                active_low: true,
+            ),
+            pins: {
+                "out": "n19",
+            },
+            pos: (22, -22),
+        ),
+        "chip1": (
+            kind: Chip(
+                name: "65C02",
+            ),
+            pins: {
+                "addr0": "n24",
+                "addr1": "n25",
+                "addr10": "n33",
+                "addr11": "n32",
+                "addr12": "n39",
+                "addr13": "n38",
+                "addr14": "n37",
+                "addr15": "n36",
+                "addr2": "n26",
+                "addr3": "n27",
+                "addr4": "n28",
+                "addr5": "n29",
+                "addr6": "n30",
+                "addr7": "n31",
+                "addr8": "n35",
+                "addr9": "n34",
+                "clk": "n40",
+                "data0": "n49",
+                "data1": "n48",
+                "data2": "n47",
+                "data3": "n46",
+                "data4": "n45",
+                "data5": "n44",
+                "data6": "n43",
+                "data7": "n42",
+                "irq_n": "n22",
+                "nmi_n": "n23",
+                "rdy": "n21",
+                "reset_n": "n20",
+                "rw": "n41",
+            },
+            pos: (22, 2),
+            package: true,
+        ),
+        "chip2": (
+            kind: Chip(
+                name: "62256",
+            ),
+            pins: {
+                "a0": "n91",
+                "a1": "n90",
+                "a10": "n102",
+                "a11": "n103",
+                "a12": "n83",
+                "a13": "n106",
+                "a14": "n82",
+                "a2": "n89",
+                "a3": "n88",
+                "a4": "n87",
+                "a5": "n86",
+                "a6": "n85",
+                "a7": "n84",
+                "a8": "n105",
+                "a9": "n104",
+                "ce_n": "n100",
+                "d0": "n92",
+                "d1": "n93",
+                "d2": "n94",
+                "d3": "n95",
+                "d4": "n96",
+                "d5": "n97",
+                "d6": "n98",
+                "d7": "n99",
+                "oe_n": "n101",
+                "we_n": "n107",
+            },
+            pos: (103, 12),
+            package: true,
+        ),
+        "chip3": (
+            kind: Chip(
+                name: "6551",
+            ),
+            pins: {
+                "cs0": "n14",
+                "cs1_n": "n13",
+                "d0": "n1",
+                "d1": "n2",
+                "d2": "n3",
+                "d3": "n4",
+                "d4": "n5",
+                "d5": "n6",
+                "d6": "n7",
+                "d7": "n8",
+                "irq_n": "n9",
+                "phi2": "n10",
+                "rs0": "n16",
+                "rs1": "n15",
+                "rw": "n11",
+                "rxd": "n108",
+                "txd": "n17",
+            },
+            pos: (70, -39),
+            rotation: 180,
+            package: true,
+        ),
+        "chip4": (
+            kind: Chip(
+                name: "W65C22",
+            ),
+            pins: {
+                "cs1": "n112",
+                "cs2_n": "n111",
+                "d0": "n121",
+                "d1": "n120",
+                "d2": "n119",
+                "d3": "n118",
+                "d4": "n117",
+                "d5": "n116",
+                "d6": "n115",
+                "d7": "n114",
+                "irq_n": "n109",
+                "pb0": "n133",
+                "pb1": "n132",
+                "pb2": "n131",
+                "pb3": "n130",
+                "pb4": "n12",
+                "pb5": "n128",
+                "pb6": "n127",
+                "phi2": "n113",
+                "res_n": "n122",
+                "rs0": "n123",
+                "rs1": "n124",
+                "rs2": "n125",
+                "rs3": "n126",
+                "rw": "n110",
+            },
+            pos: (128, 1),
+            rotation: 180,
+            package: true,
+        ),
+        "chip5": (
+            kind: Chip(
+                name: "28C256",
+                params: {
+                    "image": "basic.bin",
+                },
+            ),
+            pins: {
+                "a0": "n67",
+                "a1": "n66",
+                "a10": "n71",
+                "a11": "n70",
+                "a12": "n59",
+                "a13": "n72",
+                "a14": "n58",
+                "a2": "n65",
+                "a3": "n64",
+                "a4": "n63",
+                "a5": "n62",
+                "a6": "n61",
+                "a7": "n60",
+                "a8": "n68",
+                "a9": "n69",
+                "ce_n": "n79",
+                "d0": "n50",
+                "d1": "n51",
+                "d2": "n52",
+                "d3": "n53",
+                "d4": "n54",
+                "d5": "n55",
+                "d6": "n56",
+                "d7": "n57",
+                "oe_n": "n80",
+                "we_n": "n81",
+            },
+            pos: (72, 12),
+            package: true,
+        ),
+        "chip6": (
+            kind: Chip(
+                name: "serial",
+                params: {
+                    "baud": "9600",
+                },
+            ),
+            pins: {
+                "rx": "n17",
+                "tx": "n108",
+            },
+            pos: (87, -31),
+        ),
+        "chip7": (
+            kind: Chip(
+                name: "char_lcd",
+            ),
+            pins: {
+                "d": "n129",
+                "e": "n127",
+                "rs": "n12",
+                "rw": "n128",
+            },
+            pos: (155, -3),
+        ),
+        "clock1": (
+            kind: Clock(
+                frequency: "1MHz",
+            ),
+            pins: {
+                "out": "n18",
+            },
+            pos: (22, -26),
+        ),
+        "const1": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "n21",
+            },
+            pos: (13, 4),
+        ),
+        "const2": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "n23",
+            },
+            pos: (13, 12),
+        ),
+        "const3": (
+            kind: Constant(
+                value: "0",
+            ),
+            pins: {
+                "out": "n80",
+            },
+            pos: (86, 24),
+            rotation: 180,
+            label: Right,
+        ),
+        "const4": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "n81",
+            },
+            pos: (86, 14),
+            rotation: 180,
+            label: Right,
+        ),
+        "nand1": (
+            kind: Nand(),
+            pins: {
+                "in0": "n75",
+                "in1": "n74",
+                "out": "n77",
+            },
+            pos: (29, 52),
+        ),
+        "nand2": (
+            kind: Nand(),
+            pins: {
+                "in0": "n76",
+                "in1": "n74",
+                "out": "n78",
+            },
+            pos: (41, 54),
+        ),
+        "not1": (
+            kind: Not(),
+            pins: {
+                "in": "n73",
+                "out": "n74",
+            },
+            pos: (18, 54),
+        ),
+        "tap1": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "n129",
+                "f4": "n133",
+                "f5": "n132",
+                "f6": "n131",
+                "f7": "n130",
+            },
+            pos: (181, 13),
+            rotation: 180,
+            fan: Right,
+        ),
+        "tunnel1": (
+            kind: Tunnel(
+                label: "a1",
+            ),
+            pins: {
+                "p": "n15",
+            },
+            pos: (86, -39),
+        ),
+        "tunnel10": (
+            kind: Tunnel(
+                label: "d5",
+            ),
+            pins: {
+                "p": "n6",
+            },
+            pos: (65, -23),
+            rotation: 180,
+        ),
+        "tunnel100": (
+            kind: Tunnel(
+                label: "a14",
+            ),
+            pins: {
+                "p": "n101",
+            },
+            pos: (114, 24),
+        ),
+        "tunnel101": (
+            kind: Tunnel(
+                label: "rw",
+            ),
+            pins: {
+                "p": "n107",
+            },
+            pos: (114, 14),
+        ),
+        "tunnel103": (
+            kind: Tunnel(
+                label: "irq_n",
+            ),
+            pins: {
+                "p": "n109",
+            },
+            pos: (121, 1),
+            rotation: 180,
+        ),
+        "tunnel104": (
+            kind: Tunnel(
+                label: "rw",
+            ),
+            pins: {
+                "p": "n110",
+            },
+            pos: (122, 3),
+            rotation: 180,
+        ),
+        "tunnel105": (
+            kind: Tunnel(
+                label: "cs2",
+            ),
+            pins: {
+                "p": "n111",
+            },
+            pos: (122, 5),
+            rotation: 180,
+        ),
+        "tunnel106": (
+            kind: Tunnel(
+                label: "a13",
+            ),
+            pins: {
+                "p": "n112",
+            },
+            pos: (122, 7),
+            rotation: 180,
+        ),
+        "tunnel107": (
+            kind: Tunnel(
+                label: "clk",
+            ),
+            pins: {
+                "p": "n113",
+            },
+            pos: (122, 9),
+            rotation: 180,
+        ),
+        "tunnel108": (
+            kind: Tunnel(
+                label: "d4",
+            ),
+            pins: {
+                "p": "n117",
+            },
+            pos: (122, 17),
+            rotation: 180,
+        ),
+        "tunnel109": (
+            kind: Tunnel(
+                label: "d5",
+            ),
+            pins: {
+                "p": "n116",
+            },
+            pos: (122, 15),
+            rotation: 180,
+        ),
+        "tunnel11": (
+            kind: Tunnel(
+                label: "d6",
+            ),
+            pins: {
+                "p": "n7",
+            },
+            pos: (65, -21),
+            rotation: 180,
+        ),
+        "tunnel110": (
+            kind: Tunnel(
+                label: "d6",
+            ),
+            pins: {
+                "p": "n115",
+            },
+            pos: (122, 13),
+            rotation: 180,
+        ),
+        "tunnel111": (
+            kind: Tunnel(
+                label: "d7",
+            ),
+            pins: {
+                "p": "n114",
+            },
+            pos: (122, 11),
+            rotation: 180,
+        ),
+        "tunnel112": (
+            kind: Tunnel(
+                label: "d3",
+            ),
+            pins: {
+                "p": "n118",
+            },
+            pos: (122, 19),
+            rotation: 180,
+        ),
+        "tunnel113": (
+            kind: Tunnel(
+                label: "d2",
+            ),
+            pins: {
+                "p": "n119",
+            },
+            pos: (122, 21),
+            rotation: 180,
+        ),
+        "tunnel114": (
+            kind: Tunnel(
+                label: "d1",
+            ),
+            pins: {
+                "p": "n120",
+            },
+            pos: (122, 23),
+            rotation: 180,
+        ),
+        "tunnel115": (
+            kind: Tunnel(
+                label: "d0",
+            ),
+            pins: {
+                "p": "n121",
+            },
+            pos: (122, 25),
+            rotation: 180,
+        ),
+        "tunnel116": (
+            kind: Tunnel(
+                label: "rst_n",
+            ),
+            pins: {
+                "p": "n122",
+            },
+            pos: (121, 27),
+            rotation: 180,
+        ),
+        "tunnel117": (
+            kind: Tunnel(
+                label: "a0",
+            ),
+            pins: {
+                "p": "n123",
+            },
+            pos: (122, 35),
+            rotation: 180,
+        ),
+        "tunnel118": (
+            kind: Tunnel(
+                label: "a1",
+            ),
+            pins: {
+                "p": "n124",
+            },
+            pos: (122, 33),
+            rotation: 180,
+        ),
+        "tunnel119": (
+            kind: Tunnel(
+                label: "a2",
+            ),
+            pins: {
+                "p": "n125",
+            },
+            pos: (122, 31),
+            rotation: 180,
+        ),
+        "tunnel12": (
+            kind: Tunnel(
+                label: "d7",
+            ),
+            pins: {
+                "p": "n8",
+            },
+            pos: (65, -19),
+            rotation: 180,
+        ),
+        "tunnel120": (
+            kind: Tunnel(
+                label: "a3",
+            ),
+            pins: {
+                "p": "n126",
+            },
+            pos: (122, 29),
+            rotation: 180,
+        ),
+        "tunnel13": (
+            kind: Tunnel(
+                label: "irq_n",
+            ),
+            pins: {
+                "p": "n9",
+            },
+            pos: (64, -17),
+            rotation: 180,
+        ),
+        "tunnel14": (
+            kind: Tunnel(
+                label: "clk",
+            ),
+            pins: {
+                "p": "n10",
+            },
+            pos: (65, -15),
+            rotation: 180,
+        ),
+        "tunnel15": (
+            kind: Tunnel(
+                label: "rw",
+            ),
+            pins: {
+                "p": "n11",
+            },
+            pos: (65, -13),
+            rotation: 180,
+        ),
+        "tunnel16": (
+            kind: Tunnel(
+                label: "clk",
+            ),
+            pins: {
+                "p": "n18",
+            },
+            pos: (28, -26),
+        ),
+        "tunnel17": (
+            kind: Tunnel(
+                label: "rst_n",
+            ),
+            pins: {
+                "p": "n19",
+            },
+            pos: (28, -22),
+        ),
+        "tunnel18": (
+            kind: Tunnel(
+                label: "rst_n",
+            ),
+            pins: {
+                "p": "n20",
+            },
+            pos: (38, 2),
+        ),
+        "tunnel19": (
+            kind: Tunnel(
+                label: "irq_n",
+            ),
+            pins: {
+                "p": "n22",
+            },
+            pos: (12, 8),
+            rotation: 180,
+        ),
+        "tunnel2": (
+            kind: Tunnel(
+                label: "cs2",
+            ),
+            pins: {
+                "p": "n13",
+            },
+            pos: (86, -17),
+        ),
+        "tunnel20": (
+            kind: Tunnel(
+                label: "a0",
+            ),
+            pins: {
+                "p": "n24",
+            },
+            pos: (13, 18),
+            rotation: 180,
+        ),
+        "tunnel21": (
+            kind: Tunnel(
+                label: "a1",
+            ),
+            pins: {
+                "p": "n25",
+            },
+            pos: (13, 20),
+            rotation: 180,
+        ),
+        "tunnel22": (
+            kind: Tunnel(
+                label: "a2",
+            ),
+            pins: {
+                "p": "n26",
+            },
+            pos: (13, 22),
+            rotation: 180,
+        ),
+        "tunnel23": (
+            kind: Tunnel(
+                label: "a3",
+            ),
+            pins: {
+                "p": "n27",
+            },
+            pos: (13, 24),
+            rotation: 180,
+        ),
+        "tunnel24": (
+            kind: Tunnel(
+                label: "a4",
+            ),
+            pins: {
+                "p": "n28",
+            },
+            pos: (13, 26),
+            rotation: 180,
+        ),
+        "tunnel25": (
+            kind: Tunnel(
+                label: "a5",
+            ),
+            pins: {
+                "p": "n29",
+            },
+            pos: (13, 28),
+            rotation: 180,
+        ),
+        "tunnel26": (
+            kind: Tunnel(
+                label: "a6",
+            ),
+            pins: {
+                "p": "n30",
+            },
+            pos: (13, 30),
+            rotation: 180,
+        ),
+        "tunnel27": (
+            kind: Tunnel(
+                label: "a7",
+            ),
+            pins: {
+                "p": "n31",
+            },
+            pos: (13, 32),
+            rotation: 180,
+        ),
+        "tunnel28": (
+            kind: Tunnel(
+                label: "a8",
+            ),
+            pins: {
+                "p": "n35",
+            },
+            pos: (13, 34),
+            rotation: 180,
+        ),
+        "tunnel29": (
+            kind: Tunnel(
+                label: "a9",
+            ),
+            pins: {
+                "p": "n34",
+            },
+            pos: (13, 36),
+            rotation: 180,
+        ),
+        "tunnel3": (
+            kind: Tunnel(
+                label: "a0",
+            ),
+            pins: {
+                "p": "n16",
+            },
+            pos: (86, -37),
+        ),
+        "tunnel30": (
+            kind: Tunnel(
+                label: "a10",
+            ),
+            pins: {
+                "p": "n33",
+            },
+            pos: (13, 38),
+            rotation: 180,
+        ),
+        "tunnel31": (
+            kind: Tunnel(
+                label: "a11",
+            ),
+            pins: {
+                "p": "n32",
+            },
+            pos: (13, 40),
+            rotation: 180,
+        ),
+        "tunnel32": (
+            kind: Tunnel(
+                label: "a12",
+            ),
+            pins: {
+                "p": "n39",
+            },
+            pos: (38, 38),
+        ),
+        "tunnel33": (
+            kind: Tunnel(
+                label: "a13",
+            ),
+            pins: {
+                "p": "n38",
+            },
+            pos: (38, 36),
+        ),
+        "tunnel34": (
+            kind: Tunnel(
+                label: "a14",
+            ),
+            pins: {
+                "p": "n37",
+            },
+            pos: (38, 34),
+        ),
+        "tunnel35": (
+            kind: Tunnel(
+                label: "a15",
+            ),
+            pins: {
+                "p": "n36",
+            },
+            pos: (38, 32),
+        ),
+        "tunnel36": (
+            kind: Tunnel(
+                label: "clk",
+            ),
+            pins: {
+                "p": "n40",
+            },
+            pos: (38, 8),
+        ),
+        "tunnel37": (
+            kind: Tunnel(
+                label: "rw",
+            ),
+            pins: {
+                "p": "n41",
+            },
+            pos: (38, 14),
+        ),
+        "tunnel38": (
+            kind: Tunnel(
+                label: "d0",
+            ),
+            pins: {
+                "p": "n49",
+            },
+            pos: (38, 16),
+        ),
+        "tunnel39": (
+            kind: Tunnel(
+                label: "d1",
+            ),
+            pins: {
+                "p": "n48",
+            },
+            pos: (38, 18),
+        ),
+        "tunnel4": (
+            kind: Tunnel(
+                label: "a12",
+            ),
+            pins: {
+                "p": "n14",
+            },
+            pos: (86, -15),
+        ),
+        "tunnel40": (
+            kind: Tunnel(
+                label: "d2",
+            ),
+            pins: {
+                "p": "n47",
+            },
+            pos: (38, 20),
+        ),
+        "tunnel41": (
+            kind: Tunnel(
+                label: "d3",
+            ),
+            pins: {
+                "p": "n46",
+            },
+            pos: (38, 22),
+        ),
+        "tunnel42": (
+            kind: Tunnel(
+                label: "d4",
+            ),
+            pins: {
+                "p": "n45",
+            },
+            pos: (38, 24),
+        ),
+        "tunnel43": (
+            kind: Tunnel(
+                label: "d5",
+            ),
+            pins: {
+                "p": "n44",
+            },
+            pos: (38, 26),
+        ),
+        "tunnel44": (
+            kind: Tunnel(
+                label: "d6",
+            ),
+            pins: {
+                "p": "n43",
+            },
+            pos: (38, 28),
+        ),
+        "tunnel45": (
+            kind: Tunnel(
+                label: "d7",
+            ),
+            pins: {
+                "p": "n42",
+            },
+            pos: (38, 30),
+        ),
+        "tunnel46": (
+            kind: Tunnel(
+                label: "d0",
+            ),
+            pins: {
+                "p": "n50",
+            },
+            pos: (63, 32),
+            rotation: 180,
+        ),
+        "tunnel47": (
+            kind: Tunnel(
+                label: "d1",
+            ),
+            pins: {
+                "p": "n51",
+            },
+            pos: (63, 34),
+            rotation: 180,
+        ),
+        "tunnel48": (
+            kind: Tunnel(
+                label: "d2",
+            ),
+            pins: {
+                "p": "n52",
+            },
+            pos: (63, 36),
+            rotation: 180,
+        ),
+        "tunnel49": (
+            kind: Tunnel(
+                label: "d4",
+            ),
+            pins: {
+                "p": "n54",
+            },
+            pos: (86, 36),
+        ),
+        "tunnel5": (
+            kind: Tunnel(
+                label: "d0",
+            ),
+            pins: {
+                "p": "n1",
+            },
+            pos: (65, -33),
+            rotation: 180,
+        ),
+        "tunnel50": (
+            kind: Tunnel(
+                label: "d5",
+            ),
+            pins: {
+                "p": "n55",
+            },
+            pos: (86, 34),
+        ),
+        "tunnel51": (
+            kind: Tunnel(
+                label: "d6",
+            ),
+            pins: {
+                "p": "n56",
+            },
+            pos: (86, 32),
+        ),
+        "tunnel52": (
+            kind: Tunnel(
+                label: "d7",
+            ),
+            pins: {
+                "p": "n57",
+            },
+            pos: (86, 30),
+        ),
+        "tunnel53": (
+            kind: Tunnel(
+                label: "d3",
+            ),
+            pins: {
+                "p": "n53",
+            },
+            pos: (86, 38),
+        ),
+        "tunnel54": (
+            kind: Tunnel(
+                label: "a0",
+            ),
+            pins: {
+                "p": "n67",
+            },
+            pos: (63, 30),
+            rotation: 180,
+        ),
+        "tunnel55": (
+            kind: Tunnel(
+                label: "a1",
+            ),
+            pins: {
+                "p": "n66",
+            },
+            pos: (63, 28),
+            rotation: 180,
+        ),
+        "tunnel56": (
+            kind: Tunnel(
+                label: "a2",
+            ),
+            pins: {
+                "p": "n65",
+            },
+            pos: (63, 26),
+            rotation: 180,
+        ),
+        "tunnel57": (
+            kind: Tunnel(
+                label: "a3",
+            ),
+            pins: {
+                "p": "n64",
+            },
+            pos: (63, 24),
+            rotation: 180,
+        ),
+        "tunnel58": (
+            kind: Tunnel(
+                label: "a4",
+            ),
+            pins: {
+                "p": "n63",
+            },
+            pos: (63, 22),
+            rotation: 180,
+        ),
+        "tunnel59": (
+            kind: Tunnel(
+                label: "a5",
+            ),
+            pins: {
+                "p": "n62",
+            },
+            pos: (63, 20),
+            rotation: 180,
+        ),
+        "tunnel6": (
+            kind: Tunnel(
+                label: "d1",
+            ),
+            pins: {
+                "p": "n2",
+            },
+            pos: (65, -31),
+            rotation: 180,
+        ),
+        "tunnel60": (
+            kind: Tunnel(
+                label: "a6",
+            ),
+            pins: {
+                "p": "n61",
+            },
+            pos: (63, 18),
+            rotation: 180,
+        ),
+        "tunnel61": (
+            kind: Tunnel(
+                label: "a7",
+            ),
+            pins: {
+                "p": "n60",
+            },
+            pos: (63, 16),
+            rotation: 180,
+        ),
+        "tunnel62": (
+            kind: Tunnel(
+                label: "a8",
+            ),
+            pins: {
+                "p": "n68",
+            },
+            pos: (86, 18),
+        ),
+        "tunnel63": (
+            kind: Tunnel(
+                label: "a9",
+            ),
+            pins: {
+                "p": "n69",
+            },
+            pos: (86, 20),
+        ),
+        "tunnel64": (
+            kind: Tunnel(
+                label: "a10",
+            ),
+            pins: {
+                "p": "n71",
+            },
+            pos: (86, 26),
+        ),
+        "tunnel65": (
+            kind: Tunnel(
+                label: "a11",
+            ),
+            pins: {
+                "p": "n70",
+            },
+            pos: (86, 22),
+        ),
+        "tunnel66": (
+            kind: Tunnel(
+                label: "a12",
+            ),
+            pins: {
+                "p": "n59",
+            },
+            pos: (63, 14),
+            rotation: 180,
+        ),
+        "tunnel67": (
+            kind: Tunnel(
+                label: "a14",
+            ),
+            pins: {
+                "p": "n58",
+            },
+            pos: (63, 12),
+            rotation: 180,
+        ),
+        "tunnel68": (
+            kind: Tunnel(
+                label: "a13",
+            ),
+            pins: {
+                "p": "n72",
+            },
+            pos: (86, 16),
+        ),
+        "tunnel69": (
+            kind: Tunnel(
+                label: "a15",
+            ),
+            pins: {
+                "p": "n73",
+            },
+            pos: (13, 54),
+            rotation: 180,
+        ),
+        "tunnel7": (
+            kind: Tunnel(
+                label: "d2",
+            ),
+            pins: {
+                "p": "n3",
+            },
+            pos: (65, -29),
+            rotation: 180,
+        ),
+        "tunnel70": (
+            kind: Tunnel(
+                label: "clk",
+            ),
+            pins: {
+                "p": "n75",
+            },
+            pos: (25, 52),
+            rotation: 180,
+        ),
+        "tunnel71": (
+            kind: Tunnel(
+                label: "a14",
+            ),
+            pins: {
+                "p": "n76",
+            },
+            pos: (37, 54),
+            rotation: 180,
+        ),
+        "tunnel72": (
+            kind: Tunnel(
+                label: "cs0",
+            ),
+            pins: {
+                "p": "n74",
+            },
+            pos: (25, 48),
+        ),
+        "tunnel73": (
+            kind: Tunnel(
+                label: "cs1",
+            ),
+            pins: {
+                "p": "n77",
+            },
+            pos: (37, 47),
+        ),
+        "tunnel74": (
+            kind: Tunnel(
+                label: "cs2",
+            ),
+            pins: {
+                "p": "n78",
+            },
+            pos: (48, 55),
+        ),
+        "tunnel75": (
+            kind: Tunnel(
+                label: "cs0",
+            ),
+            pins: {
+                "p": "n79",
+            },
+            pos: (86, 28),
+        ),
+        "tunnel76": (
+            kind: Tunnel(
+                label: "a14",
+            ),
+            pins: {
+                "p": "n82",
+            },
+            pos: (98, 12),
+            rotation: 180,
+        ),
+        "tunnel77": (
+            kind: Tunnel(
+                label: "d0",
+            ),
+            pins: {
+                "p": "n92",
+            },
+            pos: (98, 32),
+            rotation: 180,
+        ),
+        "tunnel78": (
+            kind: Tunnel(
+                label: "d1",
+            ),
+            pins: {
+                "p": "n93",
+            },
+            pos: (98, 34),
+            rotation: 180,
+        ),
+        "tunnel79": (
+            kind: Tunnel(
+                label: "d2",
+            ),
+            pins: {
+                "p": "n94",
+            },
+            pos: (98, 36),
+            rotation: 180,
+        ),
+        "tunnel8": (
+            kind: Tunnel(
+                label: "d3",
+            ),
+            pins: {
+                "p": "n4",
+            },
+            pos: (65, -27),
+            rotation: 180,
+        ),
+        "tunnel80": (
+            kind: Tunnel(
+                label: "a0",
+            ),
+            pins: {
+                "p": "n91",
+            },
+            pos: (98, 30),
+            rotation: 180,
+        ),
+        "tunnel81": (
+            kind: Tunnel(
+                label: "a1",
+            ),
+            pins: {
+                "p": "n90",
+            },
+            pos: (98, 28),
+            rotation: 180,
+        ),
+        "tunnel82": (
+            kind: Tunnel(
+                label: "a2",
+            ),
+            pins: {
+                "p": "n89",
+            },
+            pos: (98, 26),
+            rotation: 180,
+        ),
+        "tunnel83": (
+            kind: Tunnel(
+                label: "a3",
+            ),
+            pins: {
+                "p": "n88",
+            },
+            pos: (98, 24),
+            rotation: 180,
+        ),
+        "tunnel84": (
+            kind: Tunnel(
+                label: "a4",
+            ),
+            pins: {
+                "p": "n87",
+            },
+            pos: (98, 22),
+            rotation: 180,
+        ),
+        "tunnel85": (
+            kind: Tunnel(
+                label: "a5",
+            ),
+            pins: {
+                "p": "n86",
+            },
+            pos: (98, 20),
+            rotation: 180,
+        ),
+        "tunnel86": (
+            kind: Tunnel(
+                label: "a6",
+            ),
+            pins: {
+                "p": "n85",
+            },
+            pos: (98, 18),
+            rotation: 180,
+        ),
+        "tunnel87": (
+            kind: Tunnel(
+                label: "a7",
+            ),
+            pins: {
+                "p": "n84",
+            },
+            pos: (98, 16),
+            rotation: 180,
+        ),
+        "tunnel88": (
+            kind: Tunnel(
+                label: "a12",
+            ),
+            pins: {
+                "p": "n83",
+            },
+            pos: (98, 14),
+            rotation: 180,
+        ),
+        "tunnel89": (
+            kind: Tunnel(
+                label: "d4",
+            ),
+            pins: {
+                "p": "n96",
+            },
+            pos: (114, 36),
+        ),
+        "tunnel9": (
+            kind: Tunnel(
+                label: "d4",
+            ),
+            pins: {
+                "p": "n5",
+            },
+            pos: (65, -25),
+            rotation: 180,
+        ),
+        "tunnel90": (
+            kind: Tunnel(
+                label: "d5",
+            ),
+            pins: {
+                "p": "n97",
+            },
+            pos: (114, 34),
+        ),
+        "tunnel91": (
+            kind: Tunnel(
+                label: "d6",
+            ),
+            pins: {
+                "p": "n98",
+            },
+            pos: (114, 32),
+        ),
+        "tunnel92": (
+            kind: Tunnel(
+                label: "d7",
+            ),
+            pins: {
+                "p": "n99",
+            },
+            pos: (114, 30),
+        ),
+        "tunnel93": (
+            kind: Tunnel(
+                label: "a8",
+            ),
+            pins: {
+                "p": "n105",
+            },
+            pos: (114, 18),
+        ),
+        "tunnel94": (
+            kind: Tunnel(
+                label: "a9",
+            ),
+            pins: {
+                "p": "n104",
+            },
+            pos: (114, 20),
+        ),
+        "tunnel95": (
+            kind: Tunnel(
+                label: "a10",
+            ),
+            pins: {
+                "p": "n102",
+            },
+            pos: (114, 26),
+        ),
+        "tunnel96": (
+            kind: Tunnel(
+                label: "a11",
+            ),
+            pins: {
+                "p": "n103",
+            },
+            pos: (114, 22),
+        ),
+        "tunnel97": (
+            kind: Tunnel(
+                label: "a13",
+            ),
+            pins: {
+                "p": "n106",
+            },
+            pos: (114, 16),
+        ),
+        "tunnel98": (
+            kind: Tunnel(
+                label: "cs1",
+            ),
+            pins: {
+                "p": "n100",
+            },
+            pos: (114, 28),
+        ),
+        "tunnel99": (
+            kind: Tunnel(
+                label: "d3",
+            ),
+            pins: {
+                "p": "n95",
+            },
+            pos: (114, 38),
+        ),
+    },
+    panel: (
+        parts: {
+            "chip6": (
+                pos: (2, 2),
+            ),
+        },
+    ),
+    wires: {
+        "chip7.rs": (
+            via: [
+                (143, 14),
+                (143, -1),
+            ],
+        ),
+        "chip7.rw": (
+            via: [
+                (144, 12),
+                (144, 1),
+            ],
+        ),
+        "nand2.in1": (
+            via: [
+                (23, 55),
+                (23, 57),
+            ],
+        ),
+    },
+)
