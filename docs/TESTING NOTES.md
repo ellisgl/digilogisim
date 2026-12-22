@@ -88,6 +88,8 @@ has room for the steps that cause it.
   - micro6502 (`examples/micro6502`):
   - TTL-8 (`examples/ttl8`):
   - Displays and video (`examples/displays`, `examples/video`):
+  - BE-6502-LCD (`examples/BE-6502-LCD`):
+  - BE-6502-SER (`examples/BE-6502-SER`):
 
 ## Parts
 
