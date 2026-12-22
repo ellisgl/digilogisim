@@ -3,7 +3,7 @@
 
 use dls_core::Logic;
 
-use super::{DipDef, Pins, and, not, or, xor};
+use super::{DipDef, FF_UNKNOWN, Pins, and, ff_settle, jk_next, not, or, xor};
 
 /// Gates of the common quad 2-input pinout: (A, B, Y) pin numbers.
 const QUAD2: [(u8, u8, u8); 4] = [(1, 2, 3), (4, 5, 6), (9, 10, 8), (12, 13, 11)];
@@ -67,71 +67,19 @@ fn dual4(p: &mut Pins, invert: bool) {
     }
 }
 
-/// Q and Q-bar of a flip-flop kept in `state[slot]` (0 or 1).
-fn ff_out(p: &mut Pins, slot: usize, q: u8, nq: u8) {
-    let v = p.state[slot] & 1 == 1;
-    p.set_bool(q, v);
-    p.set_bool(nq, !v);
-}
-
 /// One D flip-flop with asynchronous active-low preset and clear (7474).
 fn d_ff(p: &mut Pins, slot: usize, [clr, d, clk, pre, q, nq]: [u8; 6]) {
-    match (p.low(pre), p.low(clr)) {
-        (true, true) => {
-            // Both asserted: both outputs high (not a stable state).
-            p.set(q, Logic::One);
-            p.set(nq, Logic::One);
-            return;
-        }
-        (true, false) => p.state[slot] = 1,
-        (false, true) => p.state[slot] = 0,
-        (false, false) => {
-            if p.rose(clk) {
-                match p.level(d) {
-                    Some(v) => p.state[slot] = v as u64,
-                    None => {
-                        p.set(q, Logic::X);
-                        p.set(nq, Logic::X);
-                        return;
-                    }
-                }
-            }
-        }
-    }
-    ff_out(p, slot, q, nq);
+    let clocked = if p.rose(clk) { p.level(d).map_or(FF_UNKNOWN, u64::from) } else { p.state[slot] };
+    ff_settle(p, slot, active_low(p, pre), active_low(p, clr), clocked, [q, nq]);
 }
 
 /// One J-K flip-flop clocked on the falling edge, with asynchronous
 /// active-low preset and clear (0 for a pin the chip lacks).
 fn jk_ff(p: &mut Pins, slot: usize, [j, k, clk, pre, clr, q, nq]: [u8; 7]) {
-    let pre_on = pre != 0 && p.low(pre);
-    let clr_on = clr != 0 && p.low(clr);
-    match (pre_on, clr_on) {
-        (true, true) => {
-            p.set(q, Logic::One);
-            p.set(nq, Logic::One);
-            return;
-        }
-        (true, false) => p.state[slot] = 1,
-        (false, true) => p.state[slot] = 0,
-        (false, false) => {
-            if p.fell(clk) {
-                let q_now = p.state[slot] & 1;
-                p.state[slot] = match (p.level(j), p.level(k)) {
-                    (Some(false), Some(false)) => q_now,
-                    (Some(false), Some(true)) => 0,
-                    (Some(true), Some(false)) => 1,
-                    (Some(true), Some(true)) => q_now ^ 1,
-                    _ => {
-                        p.set(q, Logic::X);
-                        p.set(nq, Logic::X);
-                        return;
-                    }
-                };
-            }
-        }
-    }
-    ff_out(p, slot, q, nq);
+    let clocked = if p.fell(clk) { jk_next(p.state[slot], p.level(j), p.level(k)) } else { p.state[slot] };
+    let async_pin = |n: u8| if n == 0 { Some(false) } else { active_low(p, n) };
+    let (pre_on, clr_on) = (async_pin(pre), async_pin(clr));
+    ff_settle(p, slot, pre_on, clr_on, clocked, [q, nq]);
 }
 
 /// Loads `d` into `state[slot]` on a rising edge of `clk` when `load`.

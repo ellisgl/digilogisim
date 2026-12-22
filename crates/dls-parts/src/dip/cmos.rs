@@ -3,7 +3,7 @@
 
 use dls_core::Logic;
 
-use super::{DipDef, Pins, and, not, or, xor};
+use super::{DipDef, FF_UNKNOWN, Pins, and, ff_settle, jk_next, not, or, xor};
 
 /// The quad 2-input pinout of the 4001 / 4011 / 4070 / 4071 / 4077 / 4081
 /// / 4093: (A, B, Y) pin numbers.
@@ -31,35 +31,6 @@ fn dual4(p: &mut Pins, invert: bool) {
         let v = and(&inputs.map(|n| p.get(n)));
         p.set(y, if invert { not(v) } else { v });
     }
-}
-
-/// A flip-flop with active-high set and reset (4013 / 4027): returns true
-/// if set or reset decided the outputs.
-fn set_reset(p: &mut Pins, slot: usize, set: u8, reset: u8, q: u8, nq: u8) -> bool {
-    match (p.high(set), p.high(reset)) {
-        (true, true) => {
-            p.set(q, Logic::One);
-            p.set(nq, Logic::One);
-            true
-        }
-        (true, false) => {
-            p.state[slot] = 1;
-            ff_out(p, slot, q, nq);
-            true
-        }
-        (false, true) => {
-            p.state[slot] = 0;
-            ff_out(p, slot, q, nq);
-            true
-        }
-        (false, false) => false,
-    }
-}
-
-fn ff_out(p: &mut Pins, slot: usize, q: u8, nq: u8) {
-    let v = p.state[slot] & 1 == 1;
-    p.set_bool(q, v);
-    p.set_bool(nq, !v);
 }
 
 /// Ripple counter outputs: `pins[i]` shows bit `bits[i]` of the count.
@@ -170,13 +141,10 @@ pub static CMOS: &[DipDef] = &[
         eval: |p| {
             for (slot, [q, nq, clk, reset, d, set]) in [(0, [1, 2, 3, 4, 5, 6]), (1, [13, 12, 11, 10, 9, 8])]
             {
-                if set_reset(p, slot, set, reset, q, nq) {
-                    continue;
-                }
-                if p.rose(clk) {
-                    p.state[slot] = p.level(d).unwrap_or(false) as u64;
-                }
-                ff_out(p, slot, q, nq);
+                let clocked =
+                    if p.rose(clk) { p.level(d).map_or(FF_UNKNOWN, u64::from) } else { p.state[slot] };
+                let (set_on, reset_on) = (p.level(set), p.level(reset));
+                ff_settle(p, slot, set_on, reset_on, clocked, [q, nq]);
             }
         },
     },
@@ -277,19 +245,10 @@ pub static CMOS: &[DipDef] = &[
             for (slot, [q, nq, clk, reset, k, j, set]) in
                 [(0, [15, 14, 13, 12, 11, 10, 9]), (1, [1, 2, 3, 4, 5, 6, 7])]
             {
-                if set_reset(p, slot, set, reset, q, nq) {
-                    continue;
-                }
-                if p.rose(clk) {
-                    let q_now = p.state[slot] & 1;
-                    p.state[slot] = match (p.high(j), p.high(k)) {
-                        (false, false) => q_now,
-                        (false, true) => 0,
-                        (true, false) => 1,
-                        (true, true) => q_now ^ 1,
-                    };
-                }
-                ff_out(p, slot, q, nq);
+                let clocked =
+                    if p.rose(clk) { jk_next(p.state[slot], p.level(j), p.level(k)) } else { p.state[slot] };
+                let (set_on, reset_on) = (p.level(set), p.level(reset));
+                ff_settle(p, slot, set_on, reset_on, clocked, [q, nq]);
             }
         },
     },
