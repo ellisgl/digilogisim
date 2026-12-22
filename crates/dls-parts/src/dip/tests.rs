@@ -880,7 +880,7 @@ fn chips_with_two_state_code_name_its_function() {
             with_code += 1;
         }
     }
-    assert!(with_code >= 26);
+    assert!(with_code >= 31);
 }
 
 /// Every chip's two-state code drives what its simulation code does, for
