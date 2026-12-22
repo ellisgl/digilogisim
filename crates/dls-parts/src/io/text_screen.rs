@@ -160,6 +160,15 @@ impl Component for TextScreen {
         1 << CLK
     }
 
+    fn clocks_fell(&mut self, _pins: u64) -> bool {
+        // Its one rising clock: a clean fall from 1 changes nothing.
+        if self.prev_clk != Logic::One {
+            return false;
+        }
+        self.prev_clk = Logic::Zero;
+        true
+    }
+
     fn has_bits(&self) -> bool {
         true
     }

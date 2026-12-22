@@ -757,22 +757,20 @@ impl<C: Code> Kernel<C> {
             // The output pin before this one, if its driver can take more
             // bits: (net, weak, driver).
             let mut group: Option<(u32, bool, u32)> = None;
+            let dip = p.component.as_any().and_then(|a| a.downcast_ref::<DipChip>());
             // Any other part's clocks that act on their rising edge only
-            // (a DIP chip's are below): the kernel notes a fall without
-            // computing the part, which reads its edges with
-            // `BitIo::rose`.
-            let rising = if p.component.is_sequential() && p.component.has_bits() {
+            // (a DIP chip's are below: its two-state code finds its own
+            // edges): the kernel notes a fall without computing the part,
+            // which reads its edges with `BitIo::rose`.
+            let rising = if dip.is_none() && p.component.is_sequential() && p.component.has_bits() {
                 p.component.rising_clocks()
             } else {
                 0
             };
             // A DIP chip's clocks that act on their rising edge only.
-            let clocks: Option<(u64, Vec<u8>)> = p
-                .component
-                .as_any()
-                .and_then(|a| a.downcast_ref::<DipChip>())
+            let clocks: Option<(u64, Vec<u8>)> = dip
                 .filter(|c| c.bit_code().is_some() && c.is_sequential())
-                .map(|c| (c.rising_clocks(), c.package_pins().iter().map(|p| p.number).collect()));
+                .map(|c| (c.rising_clock_numbers(), c.package_pins().iter().map(|p| p.number).collect()));
             for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));

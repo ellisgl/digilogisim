@@ -437,9 +437,10 @@ impl DipChip {
         self.bits
     }
 
-    /// Clock pins whose falling edge changes nothing (see
-    /// [`bits::rising_clocks`]).
-    pub fn rising_clocks(&self) -> u64 {
+    /// Clock pins whose falling edge changes nothing, as bits by pin
+    /// number (see [`bits::rising_clocks`]); [`Component::rising_clocks`]
+    /// gives them by index in [`Component::pins`].
+    pub fn rising_clock_numbers(&self) -> u64 {
         bits::rising_clocks(self.def.name)
     }
 
@@ -529,6 +530,35 @@ impl Component for DipChip {
                 ctx.drive(i as usize, Value::bit(level));
             }
         }
+    }
+
+    fn rising_clocks(&self) -> u64 {
+        let clocks = self.rising_clock_numbers();
+        self.pins
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| clocks >> p.number & 1 == 1)
+            .fold(0, |m, (i, _)| m | 1 << i)
+    }
+
+    fn clocks_fell(&mut self, pins: u64) -> bool {
+        // A clean fall from 1 on a rising clock changes nothing; the chip
+        // only has to see the clock low before its next rise.
+        let number = |rest: u64| self.pins[rest.trailing_zeros() as usize].number as usize;
+        let mut rest = pins;
+        while rest != 0 {
+            if self.state.now[number(rest)] != Logic::One {
+                return false;
+            }
+            rest &= rest - 1;
+        }
+        let mut rest = pins;
+        while rest != 0 {
+            let n = number(rest);
+            self.state.now[n] = Logic::Zero;
+            rest &= rest - 1;
+        }
+        true
     }
 
     fn has_bits(&self) -> bool {

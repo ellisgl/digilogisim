@@ -949,7 +949,7 @@ fn a_falling_clock_changes_nothing() {
     use dls_core::BitIo;
     for def in all() {
         let chip = DipChip::new(def, &TTL_FAMILIES[0]);
-        let clocks = chip.rising_clocks();
+        let clocks = chip.rising_clock_numbers();
         if clocks == 0 {
             continue;
         }
@@ -978,4 +978,27 @@ fn a_falling_clock_changes_nothing() {
             assert_eq!(out, before, "{}", def.name);
         }
     }
+}
+
+/// The interactive simulator leaves a chip alone when only a rising-edge
+/// clock falls, but not when another input changes at the same time.
+#[test]
+fn a_clock_fall_alone_is_skipped() {
+    let mut dut = Dut::new("7474", &TTL_FAMILIES[0]);
+    dut.row("~1PRE=1 ~1CLR=1 1D=0 ^1CLK => 1Q=0");
+    let skipped = |dut: &Dut| dut.sim.stats().falls_skipped;
+    let before = skipped(&dut);
+    dut.row("1CLK=0 => 1Q=0");
+    assert_eq!(skipped(&dut), before + 1, "a fall alone is skipped");
+    // The next rise is still seen.
+    dut.row("1D=1 ^1CLK => 1Q=1");
+    // A fall together with the preset: the chip is computed.
+    dut.row("1D=0 ^1CLK => 1Q=0");
+    let before = skipped(&dut);
+    let (clk, pre) = (dut.inputs["1CLK"], dut.inputs["~1PRE"]);
+    dut.sim.set_input(clk, bit("0")).unwrap();
+    dut.sim.set_input(pre, bit("0")).unwrap();
+    dut.sim.run_for(10 * US, &mut NullObserver).unwrap();
+    assert_eq!(skipped(&dut), before);
+    assert_eq!(dut.get("1Q"), '1');
 }
