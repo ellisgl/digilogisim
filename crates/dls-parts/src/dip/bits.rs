@@ -136,6 +136,14 @@ fn decode(p: &mut BitPins, select: u64, enabled: bool, outs: &[u8]) {
     }
 }
 
+/// Decoder outputs `outs`: the selected one high when enabled, the rest low.
+#[inline]
+fn decode_high(p: &mut BitPins, select: u64, enabled: bool, outs: &[u8]) {
+    for (i, &y) in outs.iter().enumerate() {
+        p.set(y, enabled && select == i as u64);
+    }
+}
+
 /// 74160 .. 74163: the Logic version is `ttl::sync_counter`.
 #[inline]
 fn sync_counter(p: &mut BitPins, decade: bool, sync_clear: bool) {
@@ -217,12 +225,15 @@ chips! {
     "7400" => chip_7400,
     "7402" => chip_7402,
     "7404" => chip_7404,
+    "7414" => chip_7414,
     "7408" => chip_7408,
     "7432" => chip_7432,
     "7486" => chip_7486,
     "7474" => chip_7474,
     "74138" => chip_74138,
     "74139" => chip_74139,
+    "74151" => chip_74151,
+    "74153" => chip_74153,
     "74154" => chip_74154,
     "74157" => chip_74157,
     "74160" => chip_74160,
@@ -231,6 +242,7 @@ chips! {
     "74163" => chip_74163,
     "74173" => chip_74173,
     "74181" => chip_74181,
+    "74238" => chip_74238,
     "74244" => chip_74244,
     "74245" => chip_74245,
     "74273" => chip_74273,
@@ -238,6 +250,7 @@ chips! {
     "74374" => chip_74374,
     "74377" => chip_74377,
     "74541" => chip_74541,
+    "74573" => chip_74573,
     "74574" => chip_74574,
     "74688" => chip_74688,
 }
@@ -257,6 +270,12 @@ pub fn chip_7404(p: &mut BitPins) {
     for (a, y) in HEX {
         p.set(y, p.low(a));
     }
+}
+
+/// A Schmitt-trigger inverter: with only two levels, a 7404.
+#[inline]
+pub fn chip_7414(p: &mut BitPins) {
+    chip_7404(p);
 }
 
 #[inline]
@@ -293,6 +312,22 @@ pub fn chip_74139(p: &mut BitPins) {
     decode(p, s1, e1, &[4, 5, 6, 7]);
     let (s2, e2) = (p.bus(&[14, 13]), p.low(15));
     decode(p, s2, e2, &[12, 11, 10, 9]);
+}
+
+#[inline]
+pub fn chip_74151(p: &mut BitPins) {
+    const D: [u8; 8] = [4, 3, 2, 1, 15, 14, 13, 12];
+    let y = p.low(7) && p.high(D[p.bus(&[11, 10, 9]) as usize]);
+    p.set(5, y);
+    p.set(6, !y);
+}
+
+#[inline]
+pub fn chip_74153(p: &mut BitPins) {
+    let s = p.bus(&[14, 2]) as usize;
+    for (g, data, y) in [(1, [6, 5, 4, 3], 7), (15, [10, 11, 12, 13], 9)] {
+        p.set(y, p.low(g) && p.high(data[s]));
+    }
 }
 
 #[inline]
@@ -344,6 +379,13 @@ pub fn chip_74173(p: &mut BitPins) {
 #[inline]
 pub fn chip_74181(p: &mut BitPins) {
     alu_74181(p);
+}
+
+#[inline]
+pub fn chip_74238(p: &mut BitPins) {
+    let enabled = p.high(6) && p.low(4) && p.low(5);
+    let select = p.bus(&[1, 2, 3]);
+    decode_high(p, select, enabled, &[15, 14, 13, 12, 11, 10, 9, 7]);
 }
 
 #[inline]
@@ -409,6 +451,15 @@ pub fn chip_74377(p: &mut BitPins) {
 pub fn chip_74541(p: &mut BitPins) {
     let v = p.bus(&[2, 3, 4, 5, 6, 7, 8, 9]);
     p.set_bus_if(&[18, 17, 16, 15, 14, 13, 12, 11], v, p.low(1) && p.low(19));
+}
+
+/// A transparent latch: follows D while LE is high.
+#[inline]
+pub fn chip_74573(p: &mut BitPins) {
+    if p.high(11) {
+        p.state[0] = p.bus(&FLOW_D);
+    }
+    p.set_bus_if(&FLOW_Q, p.state[0], p.low(1));
 }
 
 #[inline]
