@@ -1,5 +1,5 @@
 use super::*;
-use dls_core::{MS, NullObserver, Simulator, US};
+use dls_core::{MS, NetId, NullObserver, Simulator, US};
 
 fn example(name: &str) -> String {
     let path = format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"));
@@ -1034,4 +1034,41 @@ fn the_cosmac_elf_draws_its_picture() {
             .collect();
         assert_eq!(shown, stored, "line {line}");
     }
+}
+
+/// Leaving a part alone when only a rising-edge clock of its fell
+/// (`SimConfig::skip_falls`) changes nothing: every net of every example
+/// is the same as when every part is computed on both edges.
+#[test]
+fn skipping_falling_clocks_changes_no_example() {
+    let mut skipped = 0;
+    for path in example_files() {
+        let mut file = CircuitFile::load(&path).unwrap();
+        file.resolve_subcircuits();
+        let mut sims = [true, false].map(|skip| {
+            let mut sim = Simulator::new(file.build().unwrap());
+            sim.config_mut().skip_falls = skip;
+            sim
+        });
+        let nets: Vec<NetId> = sims[0].nets().collect();
+        for step in 1..=100 {
+            let t = step * 10 * US;
+            for sim in &mut sims {
+                sim.run_until(t, &mut NullObserver).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+            for &net in &nets {
+                let name = sims[0].net_name(net);
+                let other = sims[1].net(name).unwrap();
+                assert_eq!(
+                    sims[0].value(net),
+                    sims[1].value(other),
+                    "{}: net {name} at {t} ps",
+                    path.display()
+                );
+            }
+        }
+        assert_eq!(sims[1].stats().falls_skipped, 0);
+        skipped += sims[0].stats().falls_skipped;
+    }
+    assert!(skipped > 0, "some example skips a falling clock");
 }

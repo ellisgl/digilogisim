@@ -218,9 +218,21 @@ pub trait Component: Send {
     /// [`PinSpec::sampled`], and the part must be
     /// [`Component::is_sequential`]. A part that names one must read its
     /// edges with [`BitIo::rose`] rather than by remembering the level
-    /// itself, since it is not told of the fall.
+    /// itself, since it is not told of the fall. (The interactive simulator
+    /// does tell it, through [`Component::clocks_fell`].)
     fn rising_clocks(&self) -> u64 {
         0
+    }
+
+    /// For the interactive simulator: `pins`, some of the part's
+    /// [`Component::rising_clocks`] (a bit for each), have changed to 0,
+    /// and no other input that wakes the part has changed. Return true if
+    /// each was 1 when the part was last evaluated, having noted that it
+    /// is now 0, and the part is then not evaluated, since a fall changes
+    /// nothing. Return false (the default) to be evaluated as usual, as
+    /// for a change from X or Z.
+    fn clocks_fell(&mut self, _pins: u64) -> bool {
+        false
     }
 
     /// Two-state [`Component::init`]. Defaults to [`Component::eval_bits`].

@@ -32,7 +32,7 @@ use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::{Resolver, Value};
 
-/// Limits for oscillation detection.
+/// Limits for oscillation detection, and how parts are run.
 #[derive(Clone, Debug)]
 pub struct SimConfig {
     /// Maximum delta cycles in a single timestep.
@@ -41,11 +41,15 @@ pub struct SimConfig {
     /// between. `None` disables the check (for circuits with intentional
     /// free-running oscillators).
     pub oscillation_limit: Option<u32>,
+    /// Leave a part alone when only a clock whose fall changes nothing
+    /// fell ([`Component::clocks_fell`]). On by default; off computes
+    /// every part on both edges, for comparison.
+    pub skip_falls: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> SimConfig {
-        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000) }
+        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true }
     }
 }
 
@@ -131,6 +135,9 @@ pub struct SimStats {
     pub net_changes: u64,
     /// Calls to [`Component::evaluate`].
     pub evaluations: u64,
+    /// Evaluations left out because only a clock whose fall changes
+    /// nothing fell ([`Component::clocks_fell`]).
+    pub falls_skipped: u64,
     /// Timesteps processed.
     pub timesteps: u64,
     /// Passes through a compiled block.
@@ -225,6 +232,11 @@ struct PartState {
     wired: bool,
     /// The part's item in the compiled block, or `NONE`.
     block_item: u32,
+    /// Its [`Component::rising_clocks`], by pin, or 0 when it has none
+    /// or more than 64 pins.
+    clocks: u64,
+    /// Its input pins that wake it (not [`PinSpec::sampled`]), by pin.
+    inputs: u64,
 }
 
 /// In `NetState::wired_by`: the net is joined with others by parts that
@@ -571,7 +583,11 @@ impl Simulator {
             {
                 wiring_parts.push((pi as u32, wiring));
             }
-            for (pin, conn) in def.pins.iter().zip(&def.connections) {
+            let (mut inputs, n_pins) = (0u64, def.pins.len());
+            for (k, (pin, conn)) in def.pins.iter().zip(&def.connections).enumerate() {
+                if pin.is_input() && !pin.sampled && k < 64 {
+                    inputs |= 1 << k;
+                }
                 let net = match conn {
                     Some(n) => n.0,
                     None => {
@@ -623,6 +639,7 @@ impl Simulator {
                     pin_drivers.push(NONE);
                 }
             }
+            let clocks = if n_pins <= 64 { def.component.rising_clocks() & inputs } else { 0 };
             parts.push(PartState {
                 pins: (start, pin_nets.len() as u32),
                 delay: def.delay,
@@ -630,6 +647,8 @@ impl Simulator {
                 wake: false,
                 wired: false,
                 block_item: NONE,
+                clocks,
+                inputs,
             });
             components.push(def.component);
             part_names.push(def.name);
@@ -1416,6 +1435,13 @@ impl Simulator {
         let p = &self.parts[part as usize];
         let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
         let delay = p.delay;
+        if p.clocks != 0 && !wake && !init && self.config.skip_falls {
+            let fell = self.clocks_only_fell(p.clocks, p.inputs, s);
+            if fell != 0 && self.components[part as usize].clocks_fell(fell) {
+                self.stats.falls_skipped += 1;
+                return;
+            }
+        }
         // Initializing is the part's first look at its nets, so nothing it
         // works out then may rest on what it saw before.
         let stamp = if init { 0 } else { self.stamp };
@@ -1440,6 +1466,28 @@ impl Simulator {
             self.stats.evaluations += 1;
             component.evaluate(&mut ctx);
         }
+    }
+
+    /// The rising clocks among `clocks` (pins from `first` in
+    /// `pin_nets`) that changed to 0 in this delta, if they are the only
+    /// inputs in `inputs` that changed; otherwise 0. Whether each was 1
+    /// before is for the part to say ([`Component::clocks_fell`]).
+    fn clocks_only_fell(&self, clocks: u64, inputs: u64, first: usize) -> u64 {
+        let mut fell = 0;
+        let mut rest = inputs;
+        while rest != 0 {
+            let k = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            let net = &self.nets[self.pin_nets[first + k] as usize];
+            if net.touched != self.stamp {
+                continue;
+            }
+            if clocks >> k & 1 == 0 || net.value.width() != 1 || net.value.get(0) != crate::Logic::Zero {
+                return 0;
+            }
+            fell |= 1 << k;
+        }
+        fell
     }
 
     /// Evaluates (or with `init`, initializes) `part`, adding its drives
