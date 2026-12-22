@@ -6,12 +6,19 @@
 //! screens, serial terminals and front panel, sends what is typed to its
 //! keyboards or to a terminal, lets its
 //! switches and buttons be used and plays its speakers.
+//!
+//! In a browser, built for WebAssembly, [`start_web`] does the same on a
+//! page's canvas. There are no threads there: the kernel runs a slice at
+//! a time between the window's pictures instead.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+
+use web_time::{Duration, Instant};
 
 use dls_compile::kernel::{Code, Kernel};
 use dls_core::{SEC, Time, Value};
@@ -26,7 +33,9 @@ use dls_gui::panel::{
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
-use parking_lot::{Mutex, MutexGuard};
+use parking_lot::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
+use parking_lot::MutexGuard;
 
 /// Simulated time run at a go: between two, the window may look at the
 /// circuit.
@@ -44,8 +53,15 @@ const RATE_WINDOW: Duration = Duration::from_millis(500);
 /// second, where nothing else (a display's refresh) holds it to that.
 const REPAINT: Duration = Duration::from_millis(15);
 
+/// In a browser, the wall time each picture may spend running the kernel:
+/// what is left of a frame at 60 a second goes to drawing. A run that
+/// needs more falls behind and runs slower than real time.
+#[cfg(target_arch = "wasm32")]
+const FRAME_BUDGET: Duration = Duration::from_millis(12);
+
 /// Runs `kernel`, built from `file`, in a window until the window is
 /// closed.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run<C: Code + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> eframe::Result {
     let title = file.name.clone();
     let options = eframe::NativeOptions {
@@ -95,8 +111,57 @@ struct Shared<C: Code> {
     error: Option<String>,
 }
 
+/// The page's canvas a circuit runs on in a browser.
+#[cfg(target_arch = "wasm32")]
+pub const CANVAS: &str = "digilogisim";
+
+/// Runs `kernel`, built from `file`, on the page's canvas (the one with
+/// id [`CANVAS`]), or shows `Err`'s reason on the page if the circuit
+/// could not be built. An element with id `loading` is taken away once
+/// it runs, or shows why it could not start.
+#[cfg(target_arch = "wasm32")]
+pub async fn start_web<C: Code + Send + 'static>(
+    circuit: Result<(Kernel<C>, CircuitFile), String>,
+) -> Result<(), wasm_bindgen::JsValue> {
+    use wasm_bindgen::JsCast;
+    let document = web_sys::window().and_then(|w| w.document()).ok_or("no document")?;
+    let say = |text: &str| {
+        if let Some(loading) = document.get_element_by_id("loading") {
+            loading.set_text_content(Some(text));
+        }
+    };
+    let (kernel, file) = match circuit {
+        Ok(circuit) => circuit,
+        Err(e) => {
+            say(&format!("The circuit could not start: {e}"));
+            return Err(e.into());
+        }
+    };
+    let canvas = document
+        .get_element_by_id(CANVAS)
+        .ok_or("the page has no canvas called digilogisim")?
+        .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    let started = eframe::WebRunner::new()
+        .start(
+            canvas,
+            eframe::WebOptions::default(),
+            Box::new(move |_| Ok(Box::new(Window::new(kernel, file)))),
+        )
+        .await;
+    match &started {
+        Ok(()) => {
+            if let Some(loading) = document.get_element_by_id("loading") {
+                loading.remove();
+            }
+        }
+        Err(e) => say(&format!("The circuit could not start: {e:?}")),
+    }
+    started
+}
+
 /// Runs the kernel in step with the wall clock until `stop` is set or it
 /// fails.
+#[cfg(not(target_arch = "wasm32"))]
 fn drive<C: Code>(shared: &Mutex<Shared<C>>, stop: &AtomicBool) {
     let mut pace = Pace::new(Instant::now(), shared.lock().kernel.now());
     while !stop.load(Ordering::Relaxed) {
@@ -349,10 +414,75 @@ struct Terminal {
     screen: TextScreen,
 }
 
-struct Window<C: Code + Send + 'static> {
-    shared: Arc<Mutex<Shared<C>>>,
+/// What runs the kernel: a thread of its own, or, in a browser, the
+/// window between its pictures.
+#[cfg(not(target_arch = "wasm32"))]
+struct Runner {
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
+}
+
+#[cfg(target_arch = "wasm32")]
+struct Runner {
+    pace: Option<Pace>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Runner {
+    fn start<C: Code + Send + 'static>(shared: &Arc<Mutex<Shared<C>>>) -> Runner {
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = {
+            let (shared, stop) = (Arc::clone(shared), Arc::clone(&stop));
+            std::thread::spawn(move || drive(&shared, &stop))
+        };
+        Runner { stop, thread: Some(thread) }
+    }
+
+    /// Nothing to do: the thread runs the kernel.
+    fn frame<C: Code>(&mut self, _: &mut Shared<C>) {}
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Runner {
+    fn start<C: Code>(_: &Arc<Mutex<Shared<C>>>) -> Runner {
+        Runner { pace: None }
+    }
+
+    /// Runs the kernel toward the time due, a slice at a time, for at
+    /// most [`FRAME_BUDGET`] of wall time.
+    fn frame<C: Code>(&mut self, s: &mut Shared<C>) {
+        if s.error.is_some() {
+            return;
+        }
+        let start = Instant::now();
+        let pace = self.pace.get_or_insert_with(|| Pace::new(start, s.kernel.now()));
+        loop {
+            let now = s.kernel.now();
+            let due = pace.due(Instant::now(), now);
+            if due <= now || start.elapsed() >= FRAME_BUDGET {
+                return;
+            }
+            if let Err(e) = s.kernel.run_until(due.min(now + SLICE)) {
+                s.error = Some(e.to_string());
+                return;
+            }
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for Runner {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+struct Window<C: Code + Send + 'static> {
+    shared: Arc<Mutex<Shared<C>>>,
+    runner: Runner,
     screens: Vec<Screen>,
     panel: Option<Panel>,
     keyboards: Vec<String>,
@@ -390,15 +520,10 @@ impl<C: Code + Send + 'static> Window<C> {
         let speakers = kernel.parts_of_type("speaker");
         let synths = kernel.parts_of_type("midi_out");
         let shared = Arc::new(Mutex::new(Shared { kernel, error: None }));
-        let stop = Arc::new(AtomicBool::new(false));
-        let thread = {
-            let (shared, stop) = (Arc::clone(&shared), Arc::clone(&stop));
-            std::thread::spawn(move || drive(&shared, &stop))
-        };
+        let runner = Runner::start(&shared);
         Window {
             shared,
-            stop,
-            thread: Some(thread),
+            runner,
             screens,
             panel: file.panel.is_some().then(|| Panel::new(file)),
             keyboards,
@@ -560,6 +685,7 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
         let (now, error) = {
             let shared = Arc::clone(&self.shared);
             let mut s = shared.lock();
+            self.runner.frame(&mut s);
             if !typed.is_empty() {
                 match self.typing_to {
                     Some(i) => self.type_to_terminal(&mut s, i, &typed),
@@ -646,15 +772,6 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
         });
         if error.is_none() {
             ctx.request_repaint_after(REPAINT);
-        }
-    }
-}
-
-impl<C: Code + Send + 'static> Drop for Window<C> {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
         }
     }
 }

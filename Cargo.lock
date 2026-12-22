@@ -1318,6 +1318,9 @@ dependencies = [
  "dls-parts",
  "eframe",
  "parking_lot",
+ "wasm-bindgen",
+ "web-sys",
+ "web-time",
 ]
 
 [[package]]
