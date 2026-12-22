@@ -48,6 +48,73 @@ fn crate_name(name: &str) -> String {
     s
 }
 
+/// What a program for one circuit is made of, whether it runs natively or
+/// in a browser.
+struct Program {
+    /// The crate's name.
+    name: String,
+    title: String,
+    /// The `[dependencies]` lines for the Digilogisim crates and plugins.
+    dependencies: String,
+    /// The code that installs the plugins, for the start of `main`.
+    installs: String,
+    /// The generated code, for `src/code.rs`.
+    code: String,
+    /// The entries of the `FILES` and `CANONICAL` tables.
+    files: String,
+    canonical: String,
+}
+
+impl Program {
+    /// The program for circuit `netlist` (see [`emit_program`]). In a
+    /// program for a `browser`, which has no disk, the paths of the files
+    /// built in are written with `/` between their parts whatever the
+    /// system, for `Path` there to take them apart.
+    fn new(
+        netlist: Netlist,
+        read: &dls_format::files::Recorded,
+        workspace: &Path,
+        browser: bool,
+    ) -> Result<Program, KernelError> {
+        let name = crate_name(&netlist.name);
+        let title = netlist.name.clone();
+        let plugins = crate::plugins_used(&netlist);
+        let code = emit_code(netlist)?;
+        let files: String = read
+            .files
+            .iter()
+            .map(|p| format!("    ({}, include_bytes!({})),\n", path_text(p, browser), path_text(p, false)))
+            .collect();
+        let canonical: String = read
+            .canonical
+            .iter()
+            .map(|(from, to)| format!("    ({}, {}),\n", path_text(from, browser), path_text(to, browser)))
+            .collect();
+        let dep = |name: &str| {
+            let path = workspace.join("crates").join(name);
+            format!("{name} = {{ path = {:?} }}\n", path.display().to_string())
+        };
+        let dependencies = format!(
+            "{}{}{}{}{}{}",
+            dep("dls-core"),
+            dep("dls-parts"),
+            dep("dls-format"),
+            dep("dls-compile"),
+            dep("dls-runtime"),
+            crate::plugin_dependencies(&plugins),
+        );
+        let installs = crate::plugin_installs(&plugins);
+        Ok(Program { name, title, dependencies, installs, code, files, canonical })
+    }
+}
+
+/// A path as a Rust string literal; for a browser, with `/` between its
+/// parts.
+fn path_text(path: &Path, browser: bool) -> String {
+    let text = path.display().to_string();
+    format!("{:?}", if browser { text.replace('\\', "/") } else { text })
+}
+
 /// The files of a crate whose program runs circuit `netlist` with its
 /// generated code: `(path, contents)`. The program loads the circuit from
 /// `circuit` when it starts, with the files it reads (`read`, as
@@ -60,29 +127,12 @@ pub fn emit_program(
     read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
-    let name = crate_name(&netlist.name);
-    let title = netlist.name.clone();
-    let plugins = crate::plugins_used(&netlist);
-    let code = emit_code(netlist)?;
-    let text = |p: &Path| format!("{:?}", p.display().to_string());
-    let files: String =
-        read.files.iter().map(|p| format!("    ({}, include_bytes!({})),\n", text(p), text(p))).collect();
-    let canonical: String =
-        read.canonical.iter().map(|(from, to)| format!("    ({}, {}),\n", text(from), text(to))).collect();
-    let dep = |name: &str| {
-        let path = workspace.join("crates").join(name);
-        format!("{name} = {{ path = {:?} }}\n", path.display().to_string())
-    };
+    let Program { name, title, dependencies, installs, code, files, canonical } =
+        Program::new(netlist, read, workspace, false)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{}{}{}{}{}{}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         [dependencies]\n{dependencies}\n# Not part of any workspace around it.\n[workspace]\n\n\
          [profile.release]\ncodegen-units = 1\n",
-        dep("dls-core"),
-        dep("dls-parts"),
-        dep("dls-format"),
-        dep("dls-compile"),
-        dep("dls-runtime"),
-        crate::plugin_dependencies(&plugins),
     );
     let main = format!(
         r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify]
@@ -171,9 +221,144 @@ fn main() {{
 }}
 "#,
         circuit = circuit.display().to_string(),
-        installs = crate::plugin_installs(&plugins),
     );
     Ok(vec![("Cargo.toml".into(), cargo), ("src/main.rs".into(), main), ("src/code.rs".into(), code)])
+}
+
+/// The name of the JavaScript module (and, with `_bg.wasm`, of the
+/// WebAssembly) that [`WEB_BUILD`] writes to `pkg/`, for `index.html` to load.
+pub const WEB_MODULE: &str = "circuit";
+
+/// The command that builds a crate [`emit_web_program`] wrote, run in its
+/// directory: the program goes to `pkg/`, beside `index.html`.
+pub const WEB_BUILD: &str =
+    "wasm-pack build --release --target web --no-typescript --no-pack --out-dir pkg --out-name circuit";
+
+/// The files of a crate that runs circuit `netlist` in a browser, built
+/// for WebAssembly, as [`emit_program`]'s does natively: `(path,
+/// contents)`. With them is `index.html`, the page it runs on; built with
+/// [`WEB_BUILD`], the directory is a site to serve. Every file the circuit
+/// reads is built in: a browser has no disk.
+pub fn emit_web_program(
+    netlist: Netlist,
+    circuit: &Path,
+    read: &dls_format::files::Recorded,
+    workspace: &Path,
+) -> Result<Vec<(String, String)>, KernelError> {
+    let Program { name, title, dependencies, installs, code, files, canonical } =
+        Program::new(netlist, read, workspace, true)?;
+    let cargo = format!(
+        "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
+         [lib]\ncrate-type = [\"cdylib\"]\n\n\
+         [target.'cfg(target_arch = \"wasm32\")'.dependencies]\n{dependencies}\
+         wasm-bindgen = \"0.2\"\nwasm-bindgen-futures = \"0.4\"\n\n\
+         # Not part of any workspace around it.\n[workspace]\n\n\
+         [profile.release]\ncodegen-units = 1\n",
+    );
+    let lib = format!(
+        r#"//! {title:?}, compiled by dls-compile to run in a browser.
+//!
+//! Build it with
+//!
+//!     {WEB_BUILD}
+//!
+//! (`cargo install wasm-pack` and `rustup target add wasm32-unknown-unknown`
+//! first, if they are not there), then serve this directory, `pkg/` and
+//! `index.html` with it, from any web server, and open the page: for one
+//! on this computer, `python3 -m http.server` here, then
+//! http://localhost:8000. A browser will not load it from a file.
+
+#![cfg(target_arch = "wasm32")]
+
+mod code;
+
+use dls_compile::kernel::Kernel;
+use wasm_bindgen::prelude::*;
+
+const CIRCUIT: &str = {circuit};
+
+/// The files the circuit reads, built in, as there is no disk to read
+/// them from: (path, contents), and (path, canonical path).
+static FILES: &[(&str, &[u8])] = &[
+{files}];
+static CANONICAL: &[(&str, &str)] = &[
+{canonical}];
+
+/// Runs the circuit on the page's canvas, once the module loads.
+#[wasm_bindgen(start)]
+pub async fn start() -> Result<(), JsValue> {{
+    dls_format::files::build_in(FILES, CANONICAL);
+{installs}    let circuit = (|| -> Result<_, String> {{
+        let file = dls_format::CircuitFile::load(CIRCUIT).map_err(|e| e.to_string())?;
+        let netlist = file.netlist().map_err(|e| e.to_string())?;
+        let kernel = Kernel::with_code(netlist, code::Code::default()).map_err(|e| e.to_string())?;
+        Ok((kernel, file))
+    }})();
+    dls_runtime::start_web(circuit).await
+}}
+"#,
+        circuit = path_text(circuit, true),
+    );
+    let html = format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{page_title}</title>
+    <style>
+        html, body {{ margin: 0; padding: 0; height: 100%; overflow: hidden; background: #000; }}
+        canvas {{ display: block; width: 100%; height: 100%; }}
+        #loading {{
+            position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            max-width: 80%; color: #ccc; font: 16px sans-serif; text-align: center;
+        }}
+    </style>
+</head>
+<body>
+    <!-- Compiled by Digilogisim. Built with wasm-pack, as src/lib.rs
+         says, this directory is a site: serve it, and open this page. -->
+    <canvas id="digilogisim"></canvas>
+    <p id="loading">Loading {page_title}…</p>
+    <noscript><p>This page needs JavaScript.</p></noscript>
+    <script type="module">
+        import init from "./pkg/{WEB_MODULE}.js";
+        init().catch((e) => {{
+            const loading = document.getElementById("loading");
+            if (loading) {{
+                loading.textContent = location.protocol === "file:"
+                    ? "Serve this folder from a web server to run it: a browser will not load it from a file. "
+                        + "For one on this computer, run `python3 -m http.server` in the folder, then open http://localhost:8000."
+                    : "The circuit could not load: " + e;
+            }}
+        }});
+    </script>
+</body>
+</html>
+"#,
+        page_title = html_text(&title),
+    );
+    Ok(vec![
+        ("Cargo.toml".into(), cargo),
+        ("src/lib.rs".into(), lib),
+        ("src/code.rs".into(), code),
+        ("index.html".into(), html),
+    ])
+}
+
+/// Text for an HTML page, with its markup characters escaped.
+fn html_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 impl<C: Code> Kernel<C> {

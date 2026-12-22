@@ -1,5 +1,6 @@
 //! File > Compile: the circuit as a Rust program that runs it as fast as
-//! it can, which `dls compile` writes from the command line.
+//! it can, natively or in a browser, which `dls compile` writes from the
+//! command line.
 //!
 //! The crate is written here and now; building it with cargo takes
 //! minutes, so that runs on a thread of its own and the window says how it
@@ -63,6 +64,10 @@ impl EditorApp {
                 Ok(result) => {
                     self.compile.building = None;
                     self.compile.said = Some(match result {
+                        Ok(program) if program.extension().is_some_and(|e| e == "html") => Ok(format!(
+                            "Built {}: serve its folder from a web server and open it",
+                            program.display()
+                        )),
                         Ok(program) => Ok(format!("Built {}", program.display())),
                         Err(e) => Err(e),
                     });
@@ -94,14 +99,15 @@ impl EditorApp {
                 egui::ComboBox::from_id_salt("compile_mode")
                     .selected_text(mode_label(settings.mode))
                     .show_ui(ui, |ui| {
-                        for mode in [Mode::Kernel, Mode::FourState] {
+                        for mode in [Mode::Kernel, Mode::FourState, Mode::Web] {
                             ui.selectable_value(&mut settings.mode, mode, mode_label(mode));
                         }
                     })
                     .response
                     .labelled_by(label.id);
             });
-            ui.checkbox(&mut settings.build, "Build it with cargo too (minutes)");
+            let builder = if settings.mode == Mode::Web { "wasm-pack" } else { "cargo" };
+            ui.checkbox(&mut settings.build, format!("Build it with {builder} too (minutes)"));
             ui.collapsing("Digilogisim source", |ui| {
                 ui.label("The program is built from Digilogisim's own source.");
                 ui.horizontal(|ui| {
@@ -156,15 +162,19 @@ impl EditorApp {
         for warning in &written.warnings {
             self.set_status(format!("Compiled with a warning: {warning}"));
         }
+        let web = self.compile.mode == Mode::Web;
         if !self.compile.build {
-            return Ok(format!("Written to {}: build it with `cargo build --release` there", out.display()));
+            let how = if web { dls_compile::kernel::WEB_BUILD } else { "cargo build --release" };
+            return Ok(format!("Written to {}: build it with `{how}` there", out.display()));
         }
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let _ = send.send(dls_compile::program::build(&out));
+            let built =
+                if web { dls_compile::program::build_web(&out) } else { dls_compile::program::build(&out) };
+            let _ = send.send(built);
         });
         self.compile.building = Some(receive);
-        Ok("Written; building it with cargo...".to_string())
+        Ok(format!("Written; building it with {}...", if web { "wasm-pack" } else { "cargo" }))
     }
 }
 
@@ -172,5 +182,6 @@ fn mode_label(mode: Mode) -> &'static str {
     match mode {
         Mode::Kernel => "Fast: two-state, a gate delay at a time",
         Mode::FourState => "Four-state: with X and Z, and every delay",
+        Mode::Web => "Web: fast, as a page for a browser (HTML and WebAssembly)",
     }
 }
