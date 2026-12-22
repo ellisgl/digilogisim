@@ -232,6 +232,25 @@ impl Document {
         Some(Placed::of(&entry))
     }
 
+    /// What part `name` shows on the front panel, as `(x0, y0, x1, y1)`
+    /// in grid units (see [`Placed::panel_box`]); `None` for a part not
+    /// on the panel.
+    pub fn panel_box(&self, name: &str) -> Option<(f32, f32, f32, f32)> {
+        Some(self.placed_in(name, true)?.panel_box(self.part(name)?))
+    }
+
+    /// Where part `name` is drawn, as `(x0, y0, x1, y1)` in grid units:
+    /// on the front panel, what it shows there; on the schematic, its
+    /// body.
+    pub fn shown_box(&self, name: &str, panel: bool) -> Option<(f32, f32, f32, f32)> {
+        if panel {
+            return self.panel_box(name);
+        }
+        let p = self.placed(name)?;
+        let (x, y) = (p.pos.x as f32, p.pos.y as f32);
+        Some((x, y, x + p.symbol.size.x as f32, y + p.symbol.size.y as f32))
+    }
+
     /// The parts drawn on the schematic, or on the front panel, with
     /// where they are.
     pub fn layout(&self, panel: bool) -> Vec<(String, Placed)> {

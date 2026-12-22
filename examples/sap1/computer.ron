@@ -1,338 +1,2668 @@
-// An 8-bit computer after Ben Eater's breadboard design (https://eater.net/8bit):
-// an 8-bit bus, A and B registers, an adder / subtracter with carry and zero
-// flags, 16 bytes of RAM, a 4-bit program counter, and microcode in a ROM
-// (microcode.hex) driven by a step counter on the falling clock edge.
-//
-// Instructions (opcode in the high nibble, address or value in the low one):
-//   0 NOP   1 LDA a   2 ADD a   3 SUB a   4 STA a   5 LDI n   6 JMP a
-//   7 JC a  8 JZ a    E OUT     F HLT
-//
-// The RAM holds a program that outputs the Fibonacci numbers up to 144, then
-// starts again when an addition carries. To enter another program: set prog
-// to 1 (this stops the clock), then for each byte set addr_sw and data_sw and
-// press write; press reset, and set prog back to 0.
-//
-// Modules connect through labelled tunnels, as on the real board: BUS, CLK,
-// and one per control signal (AI, AO, ... in the microcode's bit order).
 Circuit(
-    format_version: 4,
+    format_version: 5,
     name: "computer",
-    description: "8-bit microcoded computer with 16 bytes of RAM",
+    description: "8-bit microcoded computer with 16 bytes of RAM and a front panel",
     nets: {
         "a": 8,
+        "a_clk": 1,
+        "a_d": 8,
+        "a_en": 1,
+        "a_out": 8,
         "a_out_en": 1,
-        "a_out_out": 8,
-        "a_reg_clk": 1,
-        "a_reg_d": 8,
-        "a_reg_en": 1,
-        "addr_mux_sel": 1,
+        "addr_bit0": 1,
+        "addr_bit1": 1,
+        "addr_bit2": 1,
+        "addr_bit3": 1,
+        "addr_sel": 1,
         "addr_sw": 4,
-        "alu_carry": 1,
         "alu_op": 3,
-        "alu_op_in0": 1,
-        "alu_op_zero": 2,
+        "alu_op_high": 2,
+        "alu_out": 8,
         "alu_out_en": 1,
-        "alu_out_out": 8,
-        "alu_zero": 1,
+        "auto": 1,
         "b": 8,
-        "b_reg_clk": 1,
-        "b_reg_d": 8,
-        "b_reg_en": 1,
+        "b_clk": 1,
+        "b_d": 8,
+        "b_en": 1,
+        "bus_in": 8,
         "bus_pull_out": 8,
-        "bus_value_in": 8,
+        "bus_value": 8,
+        "carry": 1,
+        "carry_in": 1,
+        "cf": 1,
         "clk": 1,
-        "clock_inv_out": 1,
+        "clock_source": 1,
+        "clr": 1,
         "control": 16,
-        "control_split_out0": 1,
-        "control_split_out1": 1,
-        "control_split_out10": 1,
-        "control_split_out11": 1,
-        "control_split_out12": 1,
-        "control_split_out13": 1,
-        "control_split_out14": 1,
-        "control_split_out15": 1,
-        "control_split_out2": 1,
-        "control_split_out3": 1,
-        "control_split_out4": 1,
-        "control_split_out5": 1,
-        "control_split_out6": 1,
-        "control_split_out7": 1,
-        "control_split_out8": 1,
-        "control_split_out9": 1,
-        "data_mux_in0": 8,
-        "data_mux_sel": 1,
+        "control_ai": 1,
+        "control_ao": 1,
+        "control_bi": 1,
+        "control_ce": 1,
+        "control_co": 1,
+        "control_eo": 1,
+        "control_fi": 1,
+        "control_hlt": 1,
+        "control_ii": 1,
+        "control_io": 1,
+        "control_j": 1,
+        "control_mi": 1,
+        "control_oi": 1,
+        "control_ri": 1,
+        "control_ro": 1,
+        "control_su": 1,
+        "data_bit0": 1,
+        "data_bit1": 1,
+        "data_bit2": 1,
+        "data_bit3": 1,
+        "data_bit4": 1,
+        "data_bit5": 1,
+        "data_bit6": 1,
+        "data_bit7": 1,
+        "data_sel": 1,
         "data_sw": 8,
-        "flag_bits_in0": 1,
-        "flag_bits_in1": 1,
-        "flag_split_out0": 1,
-        "flag_split_out1": 1,
+        "fast": 1,
         "flags": 2,
         "flags_clk": 1,
         "flags_clr": 1,
         "flags_en": 1,
         "flags_in": 2,
-        "halted_in": 1,
+        "go": 1,
+        "halted": 1,
+        "high_a": 1,
+        "high_b": 1,
+        "high_c": 1,
+        "high_d": 1,
+        "high_dp": 1,
+        "high_e": 1,
+        "high_f": 1,
+        "high_g": 1,
+        "high_segments": 8,
+        "hlt_in": 1,
         "ir": 8,
         "ir_clk": 1,
         "ir_clr": 1,
         "ir_d": 8,
         "ir_en": 1,
+        "ir_out": 8,
         "ir_out_en": 1,
-        "ir_out_out": 8,
-        "ir_split_out1": 4,
+        "load": 1,
+        "low_a": 1,
+        "low_b": 1,
+        "low_c": 1,
+        "low_d": 1,
+        "low_dp": 1,
+        "low_e": 1,
+        "low_f": 1,
+        "low_g": 1,
+        "low_segments": 8,
+        "manual": 1,
         "mar": 4,
-        "mar_bus_in": 8,
         "mar_clk": 1,
         "mar_d": 4,
         "mar_en": 1,
-        "nhlt": 1,
-        "not_hlt_in": 1,
-        "not_prog_in": 1,
-        "nprog": 1,
+        "mar_from_bus": 8,
+        "may_run": 1,
+        "n1": 1,
+        "nclk_in": 1,
+        "not_hlt": 1,
         "one": 1,
+        "one_run": 1,
+        "opcode": 4,
         "operand": 4,
         "operand8": 8,
-        "operand_zero": 4,
+        "operand_high": 4,
         "osc": 1,
         "out": 8,
-        "out_reg_clk": 1,
-        "out_reg_d": 8,
-        "out_reg_en": 1,
+        "out_clk": 1,
+        "out_d": 8,
+        "out_en": 1,
+        "out_high": 4,
+        "out_low": 4,
         "pc": 4,
         "pc8": 8,
-        "pc_bus_in": 8,
         "pc_clk": 1,
         "pc_clr": 1,
         "pc_d": 4,
         "pc_en": 1,
+        "pc_from_bus": 8,
+        "pc_high": 4,
         "pc_load": 1,
+        "pc_out": 8,
         "pc_out_en": 1,
-        "pc_out_out": 8,
-        "pc_zero": 4,
         "prog_out": 1,
         "ram_addr": 4,
         "ram_clk": 1,
-        "ram_clk_mux_in0": 1,
-        "ram_clk_mux_sel": 1,
+        "ram_clk_cpu": 1,
+        "ram_clk_sel": 1,
         "ram_in": 8,
         "ram_oe": 1,
+        "ram_out": 8,
         "ram_q": 8,
         "ram_we": 1,
-        "ram_we_mux_in0": 1,
-        "ram_we_mux_sel": 1,
-        "reset_out": 1,
+        "ram_we_sel": 1,
+        "ri": 1,
+        "run": 1,
+        "slow": 1,
+        "speed": 1,
         "step": 3,
         "step5": 1,
-        "step_clear_in1": 1,
+        "step_button": 1,
         "step_clk": 1,
         "step_clr": 1,
+        "step_reset": 1,
+        "su": 1,
         "sum": 8,
         "uaddr": 9,
-        "uaddr_in1": 4,
-        "uaddr_in2": 1,
-        "uaddr_in3": 1,
-        "write": 1,
+        "ucf": 1,
+        "uop": 4,
+        "uzf": 1,
+        "zero": 1,
+        "zero_flag": 1,
+        "zero_in": 1,
+        "zf": 1,
     },
     parts: {
-
-        // Clock, stopped by HLT and while programming.
-        "osc": (kind: Clock(frequency: "1MHz"), pins: { "out": "osc" }, pos: (0, 0)),
-        "hlt_tunnel1": (kind: Tunnel(label: "HLT"), pins: { "p": "not_hlt_in" }, pos: (-4, 4), rotation: 180),
-        "not_hlt": (kind: Not(), pins: { "in": "not_hlt_in", "out": "nhlt" }, pos: (1, 4)),
-        "prog_tunnel1": (kind: Tunnel(label: "PROG"), pins: { "p": "not_prog_in" }, pos: (-5, 8), rotation: 180),
-        "not_prog": (kind: Not(), pins: { "in": "not_prog_in", "out": "nprog" }, pos: (1, 8)),
-        "clock_gate": (kind: And(inputs: 3), pins: { "in0": "osc", "in1": "nhlt", "in2": "nprog", "out": "clk" }, pos: (8, 0)),
-        "nclk_tunnel1": (kind: Tunnel(label: "NCLK"), pins: { "p": "clock_inv_out" }, pos: (21, 6)),
-        "clock_inv": (kind: Not(), pins: { "in": "clk", "out": "clock_inv_out" }, pos: (16, 6)),
-        "clk_out": (kind: Tunnel(label: "CLK"), pins: { "p": "clk" }, pos: (16, 2)),
-        "hlt_tunnel2": (kind: Tunnel(label: "HLT"), pins: { "p": "halted_in" }, pos: (15, 9), rotation: 180),
-        "halted": (kind: Led, pins: { "in": "halted_in" }, pos: (20, 9)),
-        "bus_tunnel1": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "bus_pull_out" }, pos: (39, 0)),
-
-        // The bus reads 0 when nothing drives it.
-        "bus_pull": (kind: PullDown(width: 8), pins: { "out": "bus_pull_out" }, pos: (34, 0)),
-        "bus_tunnel2": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "bus_value_in" }, pos: (29, 4), rotation: 180),
-        "bus_value": (kind: Probe(width: 8), pins: { "in": "bus_value_in" }, pos: (34, 4)),
-        "clk_tunnel1": (kind: Tunnel(label: "CLK"), pins: { "p": "pc_clk" }, pos: (1, 18), rotation: 180),
-        "j_tunnel1": (kind: Tunnel(label: "J"), pins: { "p": "pc_load" }, pos: (8, 24)),
-        "ce_tunnel1": (kind: Tunnel(label: "CE"), pins: { "p": "pc_en" }, pos: (10, 22)),
-        "reset_tunnel1": (kind: Tunnel(label: "RESET"), pins: { "p": "pc_clr" }, pos: (12, 20)),
-
-        // Program counter.
-        "pc": (kind: Counter(width: 4, initial: "0"), pins: { "d": "pc_d", "clk": "pc_clk", "q": "pc", "load": "pc_load", "en": "pc_en", "clr": "pc_clr" }, pos: (6, 16)),
-        "bus_tunnel3": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "pc_bus_in" }, pos: (-13, 16), rotation: 180),
-        "pc_bus": (kind: Tap(fields: [4, 4]), pins: { "bus": "pc_bus_in", "f0": "pc_d" }, pos: (-8, 15)),
-        "pc_wide": (kind: Tap(fields: [4, 4]), pins: { "f0": "pc", "f1": "pc_zero", "bus": "pc8" }, pos: (16, 16), mirror: true),
-        "pc_zero": (kind: Constant(width: 4, value: "0"), pins: { "out": "pc_zero" }, pos: (9, 28)),
-        "co_tunnel1": (kind: Tunnel(label: "CO"), pins: { "p": "pc_out_en" }, pos: (26, 19)),
-        "bus_tunnel4": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "pc_out_out" }, pos: (29, 17)),
-        "pc_out": (kind: TriState(width: 8), pins: { "in": "pc8", "en": "pc_out_en", "out": "pc_out_out" }, pos: (24, 17)),
-        "pc_value": (kind: Probe(width: 4), pins: { "in": "pc" }, pos: (16, 12)),
-        "clk_tunnel2": (kind: Tunnel(label: "CLK"), pins: { "p": "mar_clk" }, pos: (1, 34), rotation: 180),
-        "mi_tunnel1": (kind: Tunnel(label: "MI"), pins: { "p": "mar_en" }, pos: (8, 36)),
-
-        // Memory address register and RAM, with the switches used to program it.
-        "mar": (kind: Register(width: 4, initial: "0"), pins: { "d": "mar_d", "clk": "mar_clk", "q": "mar", "en": "mar_en" }, pos: (6, 32)),
-        "bus_tunnel5": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "mar_bus_in" }, pos: (-13, 32), rotation: 180),
-        "mar_bus": (kind: Tap(fields: [4, 4]), pins: { "bus": "mar_bus_in", "f0": "mar_d" }, pos: (-8, 31)),
-        "addr_sw": (kind: Input(width: 4), pins: { "out": "addr_sw" }, pos: (6, 41)),
-        "prog_tunnel2": (kind: Tunnel(label: "PROG"), pins: { "p": "addr_mux_sel" }, pos: (19, 36)),
-        "addr_mux": (kind: Mux(width: 4), pins: { "in0": "mar", "in1": "addr_sw", "sel": "addr_mux_sel", "out": "ram_addr" }, pos: (16, 32)),
-        "data_sw": (kind: Input(width: 8), pins: { "out": "data_sw" }, pos: (16, 44)),
-        "bus_tunnel6": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "data_mux_in0" }, pos: (17, 42), rotation: 180),
-        "prog_tunnel3": (kind: Tunnel(label: "PROG"), pins: { "p": "data_mux_sel" }, pos: (25, 46)),
-        "data_mux": (kind: Mux(width: 8), pins: { "in0": "data_mux_in0", "in1": "data_sw", "sel": "data_mux_sel", "out": "ram_in" }, pos: (22, 42)),
-        "write": (kind: Button, pins: { "out": "write" }, pos: (16, 52)),
-        "clk_tunnel3": (kind: Tunnel(label: "CLK"), pins: { "p": "ram_clk_mux_in0" }, pos: (17, 50), rotation: 180),
-        "prog_tunnel4": (kind: Tunnel(label: "PROG"), pins: { "p": "ram_clk_mux_sel" }, pos: (25, 54)),
-        "ram_clk_mux": (kind: Mux(), pins: { "in0": "ram_clk_mux_in0", "in1": "write", "sel": "ram_clk_mux_sel", "out": "ram_clk" }, pos: (22, 50)),
-        "one": (kind: Constant(value: "1"), pins: { "out": "one" }, pos: (16, 60)),
-        "ri_tunnel1": (kind: Tunnel(label: "RI"), pins: { "p": "ram_we_mux_in0" }, pos: (17, 58), rotation: 180),
-        "prog_tunnel5": (kind: Tunnel(label: "PROG"), pins: { "p": "ram_we_mux_sel" }, pos: (25, 62)),
-        "ram_we_mux": (kind: Mux(), pins: { "in0": "ram_we_mux_in0", "in1": "one", "sel": "ram_we_mux_sel", "out": "ram_we" }, pos: (22, 58)),
-        "ro_tunnel1": (kind: Tunnel(label: "RO"), pins: { "p": "ram_oe" }, pos: (36, 38)),
-        "bus_tunnel7": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "ram_q" }, pos: (39, 34)),
-        "ram": (kind: Ram(addr_width: 4, data_width: 8, contents: "51 4E 50 E0 2E 4F 1E 4D 1F 4E 1D 70 63 00 00 00"), pins: { "addr": "ram_addr", "d": "ram_in", "clk": "ram_clk", "we": "ram_we", "oe": "ram_oe", "q": "ram_q" }, pos: (32, 32)),
-        "prog_tunnel6": (kind: Tunnel(label: "PROG"), pins: { "p": "prog_out" }, pos: (3, 56)),
-        "prog": (kind: Input(), pins: { "out": "prog_out" }, pos: (-2, 56)),
-        "reset_tunnel2": (kind: Tunnel(label: "RESET"), pins: { "p": "reset_out" }, pos: (3, 62)),
-        "reset": (kind: Button, pins: { "out": "reset_out" }, pos: (-2, 62)),
-        "bus_tunnel8": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "ir_d" }, pos: (1, 70), rotation: 180),
-        "clk_tunnel4": (kind: Tunnel(label: "CLK"), pins: { "p": "ir_clk" }, pos: (1, 72), rotation: 180),
-        "ii_tunnel1": (kind: Tunnel(label: "II"), pins: { "p": "ir_en" }, pos: (8, 76)),
-        "reset_tunnel3": (kind: Tunnel(label: "RESET"), pins: { "p": "ir_clr" }, pos: (10, 74)),
-
-        // Instruction register: the opcode goes to the microcode, the operand to the bus.
-        "ir": (kind: Register(width: 8, initial: "0"), pins: { "d": "ir_d", "clk": "ir_clk", "q": "ir", "en": "ir_en", "clr": "ir_clr" }, pos: (6, 70)),
-        "opcode_tunnel1": (kind: Tunnel(label: "OPCODE", width: 4), pins: { "p": "ir_split_out1" }, pos: (23, 72)),
-        "ir_split": (kind: Tap(fields: [4, 4]), pins: { "bus": "ir", "f0": "operand", "f1": "ir_split_out1" }, pos: (16, 70)),
-        "operand_zero": (kind: Constant(width: 4, value: "0"), pins: { "out": "operand_zero" }, pos: (16, 77)),
-        "operand_wide": (kind: Tap(fields: [4, 4]), pins: { "f0": "operand", "f1": "operand_zero", "bus": "operand8" }, pos: (26, 70), mirror: true),
-        "io_tunnel1": (kind: Tunnel(label: "IO"), pins: { "p": "ir_out_en" }, pos: (36, 73)),
-        "bus_tunnel9": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "ir_out_out" }, pos: (39, 71)),
-        "ir_out": (kind: TriState(width: 8), pins: { "in": "operand8", "en": "ir_out_en", "out": "ir_out_out" }, pos: (34, 71)),
-        "bus_tunnel10": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "a_reg_d" }, pos: (53, 6), rotation: 180),
-        "clk_tunnel5": (kind: Tunnel(label: "CLK"), pins: { "p": "a_reg_clk" }, pos: (53, 8), rotation: 180),
-        "ai_tunnel1": (kind: Tunnel(label: "AI"), pins: { "p": "a_reg_en" }, pos: (60, 10)),
-
-        // A and B registers and the ALU.
-        "a_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "a_reg_d", "clk": "a_reg_clk", "q": "a", "en": "a_reg_en" }, pos: (58, 6)),
-        "a_value": (kind: Probe(width: 8), pins: { "in": "a" }, pos: (68, 2)),
-        "ao_tunnel1": (kind: Tunnel(label: "AO"), pins: { "p": "a_out_en" }, pos: (70, 9)),
-        "bus_tunnel11": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "a_out_out" }, pos: (73, 7)),
-        "a_out": (kind: TriState(width: 8), pins: { "in": "a", "en": "a_out_en", "out": "a_out_out" }, pos: (68, 7)),
-        "carry_tunnel1": (kind: Tunnel(label: "CARRY"), pins: { "p": "alu_carry" }, pos: (75, 20)),
-        "zero_tunnel1": (kind: Tunnel(label: "ZERO"), pins: { "p": "alu_zero" }, pos: (75, 22)),
-        "alu": (kind: Alu(width: 8), pins: { "a": "a", "b": "b", "op": "alu_op", "out": "sum", "carry": "alu_carry", "zero": "alu_zero" }, pos: (68, 18)),
-        "eo_tunnel1": (kind: Tunnel(label: "EO"), pins: { "p": "alu_out_en" }, pos: (86, 21)),
-        "bus_tunnel12": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "alu_out_out" }, pos: (89, 19)),
-        "alu_out": (kind: TriState(width: 8), pins: { "in": "sum", "en": "alu_out_en", "out": "alu_out_out" }, pos: (84, 19)),
-        "su_tunnel1": (kind: Tunnel(label: "SU"), pins: { "p": "alu_op_in0" }, pos: (57, 28), rotation: 180),
-        "alu_op": (kind: Tap(fields: [1, 2]), pins: { "f0": "alu_op_in0", "f1": "alu_op_zero", "bus": "alu_op" }, pos: (62, 28), mirror: true),
-        "alu_op_zero": (kind: Constant(width: 2, value: "0"), pins: { "out": "alu_op_zero" }, pos: (54, 32)),
-        "bus_tunnel13": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "b_reg_d" }, pos: (53, 36), rotation: 180),
-        "clk_tunnel6": (kind: Tunnel(label: "CLK"), pins: { "p": "b_reg_clk" }, pos: (53, 38), rotation: 180),
-        "bi_tunnel1": (kind: Tunnel(label: "BI"), pins: { "p": "b_reg_en" }, pos: (60, 40)),
-        "b_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "b_reg_d", "clk": "b_reg_clk", "q": "b", "en": "b_reg_en" }, pos: (58, 36)),
-        "carry_tunnel2": (kind: Tunnel(label: "CARRY"), pins: { "p": "flag_bits_in0" }, pos: (38, 52), rotation: 180),
-        "zero_tunnel2": (kind: Tunnel(label: "ZERO"), pins: { "p": "flag_bits_in1" }, pos: (38, 54), rotation: 180),
-
-        // Flags: carry and zero from the last ADD or SUB.
-        "flag_bits": (kind: Tap(fields: [1, 1]), pins: { "f0": "flag_bits_in0", "f1": "flag_bits_in1", "bus": "flags_in" }, pos: (44, 52), mirror: true),
-        "clk_tunnel7": (kind: Tunnel(label: "CLK"), pins: { "p": "flags_clk" }, pos: (53, 54), rotation: 180),
-        "fi_tunnel1": (kind: Tunnel(label: "FI"), pins: { "p": "flags_en" }, pos: (60, 58)),
-        "reset_tunnel4": (kind: Tunnel(label: "RESET"), pins: { "p": "flags_clr" }, pos: (62, 56)),
-        "flags": (kind: Register(width: 2, initial: "0"), pins: { "d": "flags_in", "clk": "flags_clk", "q": "flags", "en": "flags_en", "clr": "flags_clr" }, pos: (58, 52)),
-        "cf_tunnel1": (kind: Tunnel(label: "CF"), pins: { "p": "flag_split_out0" }, pos: (75, 52)),
-        "zf_tunnel1": (kind: Tunnel(label: "ZF"), pins: { "p": "flag_split_out1" }, pos: (75, 54)),
-        "flag_split": (kind: Tap(fields: [1, 1]), pins: { "bus": "flags", "f0": "flag_split_out0", "f1": "flag_split_out1" }, pos: (68, 52)),
-        "bus_tunnel14": (kind: Tunnel(label: "BUS", width: 8), pins: { "p": "out_reg_d" }, pos: (53, 66), rotation: 180),
-        "clk_tunnel8": (kind: Tunnel(label: "CLK"), pins: { "p": "out_reg_clk" }, pos: (53, 68), rotation: 180),
-        "oi_tunnel1": (kind: Tunnel(label: "OI"), pins: { "p": "out_reg_en" }, pos: (60, 70)),
-
-        // Output register.
-        "out_reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "out_reg_d", "clk": "out_reg_clk", "q": "out", "en": "out_reg_en" }, pos: (58, 66)),
-        "display": (kind: Probe(width: 8), pins: { "in": "out" }, pos: (68, 67)),
-        "nclk_tunnel2": (kind: Tunnel(label: "NCLK"), pins: { "p": "step_clk" }, pos: (0, 94), rotation: 180),
-
-        // Control: a step counter on the falling edge, back to 0 after step 4, and the microcode ROM.
-        "step": (kind: Counter(width: 3, initial: "0"), pins: { "clk": "step_clk", "q": "step", "clr": "step_clr" }, pos: (6, 92)),
-        "step_decoder": (kind: Decoder(select: 3), pins: { "in": "step", "out5": "step5" }, pos: (6, 104)),
-        "reset_tunnel5": (kind: Tunnel(label: "RESET"), pins: { "p": "step_clear_in1" }, pos: (14, 110), rotation: 180),
-        "step_clear": (kind: Or(), pins: { "in0": "step5", "in1": "step_clear_in1", "out": "step_clr" }, pos: (20, 108)),
-        "opcode_tunnel2": (kind: Tunnel(label: "OPCODE", width: 4), pins: { "p": "uaddr_in1" }, pos: (21, 94), rotation: 180),
-        "cf_tunnel2": (kind: Tunnel(label: "CF"), pins: { "p": "uaddr_in2" }, pos: (23, 96), rotation: 180),
-        "zf_tunnel2": (kind: Tunnel(label: "ZF"), pins: { "p": "uaddr_in3" }, pos: (23, 98), rotation: 180),
-        "uaddr": (kind: Tap(fields: [3, 4, 1, 1]), pins: { "f0": "step", "f1": "uaddr_in1", "f2": "uaddr_in2", "f3": "uaddr_in3", "bus": "uaddr" }, pos: (28, 92), mirror: true),
-        "microcode": (kind: Rom(addr_width: 9, data_width: 16, image: "microcode.hex"), pins: { "addr": "uaddr", "data": "control" }, pos: (38, 95)),
-        "fi_tunnel2": (kind: Tunnel(label: "FI"), pins: { "p": "control_split_out0" }, pos: (60, 80)),
-        "j_tunnel2": (kind: Tunnel(label: "J"), pins: { "p": "control_split_out1" }, pos: (60, 82)),
-        "co_tunnel2": (kind: Tunnel(label: "CO"), pins: { "p": "control_split_out2" }, pos: (60, 84)),
-        "ce_tunnel2": (kind: Tunnel(label: "CE"), pins: { "p": "control_split_out3" }, pos: (60, 86)),
-        "oi_tunnel2": (kind: Tunnel(label: "OI"), pins: { "p": "control_split_out4" }, pos: (60, 88)),
-        "bi_tunnel2": (kind: Tunnel(label: "BI"), pins: { "p": "control_split_out5" }, pos: (60, 90)),
-        "su_tunnel2": (kind: Tunnel(label: "SU"), pins: { "p": "control_split_out6" }, pos: (60, 92)),
-        "eo_tunnel2": (kind: Tunnel(label: "EO"), pins: { "p": "control_split_out7" }, pos: (60, 94)),
-        "ao_tunnel2": (kind: Tunnel(label: "AO"), pins: { "p": "control_split_out8" }, pos: (60, 96)),
-        "ai_tunnel2": (kind: Tunnel(label: "AI"), pins: { "p": "control_split_out9" }, pos: (60, 98)),
-        "ii_tunnel2": (kind: Tunnel(label: "II"), pins: { "p": "control_split_out10" }, pos: (60, 100)),
-        "io_tunnel2": (kind: Tunnel(label: "IO"), pins: { "p": "control_split_out11" }, pos: (60, 102)),
-        "ro_tunnel2": (kind: Tunnel(label: "RO"), pins: { "p": "control_split_out12" }, pos: (60, 104)),
-        "ri_tunnel2": (kind: Tunnel(label: "RI"), pins: { "p": "control_split_out13" }, pos: (60, 106)),
-        "mi_tunnel2": (kind: Tunnel(label: "MI"), pins: { "p": "control_split_out14" }, pos: (60, 108)),
-        "hlt_tunnel3": (kind: Tunnel(label: "HLT"), pins: { "p": "control_split_out15" }, pos: (60, 110)),
-        "control_split": (kind: Tap(fields: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]), pins: { "bus": "control", "f0": "control_split_out0", "f1": "control_split_out1", "f2": "control_split_out2", "f3": "control_split_out3", "f4": "control_split_out4", "f5": "control_split_out5", "f6": "control_split_out6", "f7": "control_split_out7", "f8": "control_split_out8", "f9": "control_split_out9", "f10": "control_split_out10", "f11": "control_split_out11", "f12": "control_split_out12", "f13": "control_split_out13", "f14": "control_split_out14", "f15": "control_split_out15" }, pos: (52, 80)),
+        "a_out": (
+            kind: TriState(
+                width: 8,
+            ),
+            pins: {
+                "en": "a_out_en",
+                "in": "a",
+                "out": "a_out",
+            },
+            pos: (94, 1),
+        ),
+        "a_reg": (
+            kind: Register(
+                width: 8,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "a_clk",
+                "d": "a_d",
+                "en": "a_en",
+                "q": "a",
+            },
+            pos: (84, 0),
+        ),
+        "a_value": (
+            kind: Probe(
+                width: 8,
+            ),
+            pins: {
+                "in": "a",
+            },
+            pos: (94, -4),
+        ),
+        "addr_bits": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "ram_addr",
+                "f0": "addr_bit0",
+                "f1": "addr_bit1",
+                "f2": "addr_bit2",
+                "f3": "addr_bit3",
+            },
+            pos: (56, 36),
+        ),
+        "addr_light0": (
+            kind: Led,
+            pins: {
+                "in": "addr_bit0",
+            },
+            pos: (74, 46),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "addr_light1": (
+            kind: Led,
+            pins: {
+                "in": "addr_bit1",
+            },
+            pos: (70, 46),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "addr_light2": (
+            kind: Led,
+            pins: {
+                "in": "addr_bit2",
+            },
+            pos: (66, 46),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "addr_light3": (
+            kind: Led,
+            pins: {
+                "in": "addr_bit3",
+            },
+            pos: (62, 46),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "addr_mux": (
+            kind: Mux(
+                width: 4,
+            ),
+            pins: {
+                "in0": "mar",
+                "in1": "addr_sw",
+                "out": "ram_addr",
+                "sel": "addr_sel",
+            },
+            pos: (22, 59),
+        ),
+        "addr_sw": (
+            kind: Input(
+                width: 4,
+            ),
+            pins: {
+                "out": "addr_sw",
+            },
+            pos: (2, 66),
+            style: Toggle,
+            spacing: 2.0,
+        ),
+        "ai_1": (
+            kind: Tunnel(
+                label: "AI",
+            ),
+            pins: {
+                "p": "a_en",
+            },
+            pos: (87, 5),
+        ),
+        "ai_2": (
+            kind: Tunnel(
+                label: "AI",
+            ),
+            pins: {
+                "p": "control_ai",
+            },
+            pos: (57, 130),
+        ),
+        "alu": (
+            kind: Alu(
+                width: 8,
+            ),
+            pins: {
+                "a": "a",
+                "b": "b",
+                "carry": "carry",
+                "op": "alu_op",
+                "out": "sum",
+                "zero": "zero_flag",
+            },
+            pos: (94, 8),
+        ),
+        "alu_op": (
+            kind: Tap(
+                fields: [
+                    1,
+                    2,
+                ],
+            ),
+            pins: {
+                "bus": "alu_op",
+                "f0": "su",
+                "f1": "alu_op_high",
+            },
+            pos: (99, 18),
+            rotation: 180,
+            mirror: true,
+        ),
+        "alu_op_high": (
+            kind: Constant(
+                width: 2,
+                value: "0",
+            ),
+            pins: {
+                "out": "alu_op_high",
+            },
+            pos: (110, 18),
+            rotation: 180,
+        ),
+        "alu_out": (
+            kind: TriState(
+                width: 8,
+            ),
+            pins: {
+                "en": "alu_out_en",
+                "in": "sum",
+                "out": "alu_out",
+            },
+            pos: (106, 8),
+        ),
+        "ao_1": (
+            kind: Tunnel(
+                label: "AO",
+            ),
+            pins: {
+                "p": "a_out_en",
+            },
+            pos: (97, 4),
+        ),
+        "ao_2": (
+            kind: Tunnel(
+                label: "AO",
+            ),
+            pins: {
+                "p": "control_ao",
+            },
+            pos: (57, 128),
+        ),
+        "auto": (
+            kind: Input(
+                initial: "1",
+            ),
+            pins: {
+                "out": "auto",
+            },
+            pos: (8, 11),
+            style: Toggle,
+        ),
+        "b_reg": (
+            kind: Register(
+                width: 8,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "b_clk",
+                "d": "b_d",
+                "en": "b_en",
+                "q": "b",
+            },
+            pos: (84, 26),
+        ),
+        "bi_1": (
+            kind: Tunnel(
+                label: "BI",
+            ),
+            pins: {
+                "p": "b_en",
+            },
+            pos: (87, 31),
+        ),
+        "bi_2": (
+            kind: Tunnel(
+                label: "BI",
+            ),
+            pins: {
+                "p": "control_bi",
+            },
+            pos: (57, 122),
+        ),
+        "bus_1": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "bus_pull_out",
+            },
+            pos: (51, -10),
+        ),
+        "bus_10": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "a_d",
+            },
+            pos: (79, 0),
+            rotation: 180,
+        ),
+        "bus_11": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "a_out",
+            },
+            pos: (99, 1),
+        ),
+        "bus_12": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "alu_out",
+            },
+            pos: (111, 8),
+        ),
+        "bus_13": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "b_d",
+            },
+            pos: (79, 26),
+            rotation: 180,
+        ),
+        "bus_14": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "out_d",
+            },
+            pos: (79, 54),
+            rotation: 180,
+        ),
+        "bus_2": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "bus_value",
+            },
+            pos: (45, -5),
+            rotation: 180,
+        ),
+        "bus_3": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "pc_from_bus",
+            },
+            pos: (-8, 45),
+            rotation: 180,
+        ),
+        "bus_4": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "pc_out",
+            },
+            pos: (39, 45),
+        ),
+        "bus_5": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "mar_from_bus",
+            },
+            pos: (-8, 59),
+            rotation: 180,
+        ),
+        "bus_6": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "bus_in",
+            },
+            pos: (13, 74),
+            rotation: 180,
+        ),
+        "bus_7": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "ram_out",
+            },
+            pos: (49, 62),
+        ),
+        "bus_8": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "ir_d",
+            },
+            pos: (0, 102),
+            rotation: 180,
+        ),
+        "bus_9": (
+            kind: Tunnel(
+                label: "BUS",
+                width: 8,
+            ),
+            pins: {
+                "p": "ir_out",
+            },
+            pos: (53, 103),
+        ),
+        "bus_pull": (
+            kind: PullDown(
+                width: 8,
+            ),
+            pins: {
+                "out": "bus_pull_out",
+            },
+            pos: (45, -10),
+        ),
+        "bus_value": (
+            kind: Probe(
+                width: 8,
+            ),
+            pins: {
+                "in": "bus_value",
+            },
+            pos: (50, -5),
+        ),
+        "carry_1": (
+            kind: Tunnel(
+                label: "CARRY",
+            ),
+            pins: {
+                "p": "carry",
+            },
+            pos: (101, 10),
+        ),
+        "carry_2": (
+            kind: Tunnel(
+                label: "CARRY",
+            ),
+            pins: {
+                "p": "carry_in",
+            },
+            pos: (79, 39),
+            rotation: 180,
+        ),
+        "ce_1": (
+            kind: Tunnel(
+                label: "CE",
+            ),
+            pins: {
+                "p": "pc_en",
+            },
+            pos: (15, 51),
+        ),
+        "ce_2": (
+            kind: Tunnel(
+                label: "CE",
+            ),
+            pins: {
+                "p": "control_ce",
+            },
+            pos: (57, 118),
+        ),
+        "cf_1": (
+            kind: Tunnel(
+                label: "CF",
+            ),
+            pins: {
+                "p": "cf",
+            },
+            pos: (119, 40),
+        ),
+        "cf_2": (
+            kind: Tunnel(
+                label: "CF",
+            ),
+            pins: {
+                "p": "ucf",
+            },
+            pos: (24, 128),
+            rotation: 180,
+        ),
+        "clk_1": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "clk",
+            },
+            pos: (40, 15),
+        ),
+        "clk_2": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "pc_clk",
+            },
+            pos: (5, 46),
+            rotation: 180,
+        ),
+        "clk_3": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "mar_clk",
+            },
+            pos: (5, 60),
+            rotation: 180,
+        ),
+        "clk_4": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "ram_clk_cpu",
+            },
+            pos: (17, 83),
+            rotation: 180,
+        ),
+        "clk_5": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "ir_clk",
+            },
+            pos: (0, 104),
+            rotation: 180,
+        ),
+        "clk_6": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "a_clk",
+            },
+            pos: (79, 2),
+            rotation: 180,
+        ),
+        "clk_7": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "b_clk",
+            },
+            pos: (79, 28),
+            rotation: 180,
+        ),
+        "clk_8": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "flags_clk",
+            },
+            pos: (97, 42),
+            rotation: 180,
+        ),
+        "clk_9": (
+            kind: Tunnel(
+                label: "CLK",
+            ),
+            pins: {
+                "p": "out_clk",
+            },
+            pos: (79, 56),
+            rotation: 180,
+        ),
+        "clock_gate": (
+            kind: And(
+                inputs: 4,
+            ),
+            pins: {
+                "in0": "clock_source",
+                "in1": "may_run",
+                "in2": "not_hlt",
+                "in3": "run",
+                "out": "clk",
+            },
+            pos: (30, 12),
+        ),
+        "clock_inv": (
+            kind: Not(),
+            pins: {
+                "in": "clk",
+                "out": "nclk_in",
+            },
+            pos: (37, 19),
+        ),
+        "clock_mux": (
+            kind: Mux(),
+            pins: {
+                "in0": "osc",
+                "in1": "step_button",
+                "out": "clock_source",
+                "sel": "manual",
+            },
+            pos: (18, 1),
+        ),
+        "clr": (
+            kind: Button(),
+            pins: {
+                "out": "clr",
+            },
+            pos: (0, 25),
+            style: Lit,
+            color: "red",
+        ),
+        "co_1": (
+            kind: Tunnel(
+                label: "CO",
+            ),
+            pins: {
+                "p": "pc_out_en",
+            },
+            pos: (37, 48),
+        ),
+        "co_2": (
+            kind: Tunnel(
+                label: "CO",
+            ),
+            pins: {
+                "p": "control_co",
+            },
+            pos: (57, 116),
+        ),
+        "control_split": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "control",
+                "f0": "control_fi",
+                "f1": "control_j",
+                "f10": "control_ii",
+                "f11": "control_io",
+                "f12": "control_ro",
+                "f13": "control_ri",
+                "f14": "control_mi",
+                "f15": "control_hlt",
+                "f2": "control_co",
+                "f3": "control_ce",
+                "f4": "control_oi",
+                "f5": "control_bi",
+                "f6": "control_su",
+                "f7": "control_eo",
+                "f8": "control_ao",
+                "f9": "control_ai",
+            },
+            pos: (49, 112),
+        ),
+        "data_bits": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "ram_q",
+                "f0": "data_bit0",
+                "f1": "data_bit1",
+                "f2": "data_bit2",
+                "f3": "data_bit3",
+                "f4": "data_bit4",
+                "f5": "data_bit5",
+                "f6": "data_bit6",
+                "f7": "data_bit7",
+            },
+            pos: (56, 62),
+        ),
+        "data_light0": (
+            kind: Led,
+            pins: {
+                "in": "data_bit0",
+            },
+            pos: (97, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light1": (
+            kind: Led,
+            pins: {
+                "in": "data_bit1",
+            },
+            pos: (92, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light2": (
+            kind: Led,
+            pins: {
+                "in": "data_bit2",
+            },
+            pos: (87, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light3": (
+            kind: Led,
+            pins: {
+                "in": "data_bit3",
+            },
+            pos: (82, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light4": (
+            kind: Led,
+            pins: {
+                "in": "data_bit4",
+            },
+            pos: (77, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light5": (
+            kind: Led,
+            pins: {
+                "in": "data_bit5",
+            },
+            pos: (72, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light6": (
+            kind: Led,
+            pins: {
+                "in": "data_bit6",
+            },
+            pos: (67, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_light7": (
+            kind: Led,
+            pins: {
+                "in": "data_bit7",
+            },
+            pos: (62, 81),
+            rotation: 90,
+            color: "red",
+            size: "3",
+        ),
+        "data_mux": (
+            kind: Mux(
+                width: 8,
+            ),
+            pins: {
+                "in0": "bus_in",
+                "in1": "data_sw",
+                "out": "ram_in",
+                "sel": "data_sel",
+            },
+            pos: (18, 74),
+        ),
+        "data_sw": (
+            kind: Input(
+                width: 8,
+            ),
+            pins: {
+                "out": "data_sw",
+            },
+            pos: (-29, 75),
+            style: Toggle,
+            spacing: 2.0,
+        ),
+        "display": (
+            kind: Probe(
+                width: 8,
+            ),
+            pins: {
+                "in": "out",
+            },
+            pos: (94, 50),
+        ),
+        "eo_1": (
+            kind: Tunnel(
+                label: "EO",
+            ),
+            pins: {
+                "p": "alu_out_en",
+            },
+            pos: (109, 11),
+        ),
+        "eo_2": (
+            kind: Tunnel(
+                label: "EO",
+            ),
+            pins: {
+                "p": "control_eo",
+            },
+            pos: (57, 126),
+        ),
+        "fast_clock": (
+            kind: Clock(
+                frequency: "100kHz",
+            ),
+            pins: {
+                "out": "fast",
+            },
+            pos: (-5, 2),
+        ),
+        "fi_1": (
+            kind: Tunnel(
+                label: "FI",
+            ),
+            pins: {
+                "p": "flags_en",
+            },
+            pos: (105, 47),
+        ),
+        "fi_2": (
+            kind: Tunnel(
+                label: "FI",
+            ),
+            pins: {
+                "p": "control_fi",
+            },
+            pos: (57, 112),
+        ),
+        "flag_bits": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "flags_in",
+                "f0": "carry_in",
+                "f1": "zero_in",
+            },
+            pos: (87, 39),
+            mirror: true,
+        ),
+        "flag_split": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "flags",
+                "f0": "cf",
+                "f1": "zf",
+            },
+            pos: (112, 40),
+        ),
+        "flags": (
+            kind: Register(
+                width: 2,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "flags_clk",
+                "clr": "flags_clr",
+                "d": "flags_in",
+                "en": "flags_en",
+                "q": "flags",
+            },
+            pos: (102, 40),
+        ),
+        "go": (
+            kind: Button(),
+            pins: {
+                "out": "go",
+            },
+            pos: (-4, 17),
+            style: Lit,
+            color: "red",
+        ),
+        "halted": (
+            kind: Led,
+            pins: {
+                "in": "halted",
+            },
+            pos: (50, 0),
+            color: "red",
+        ),
+        "hex_high": (
+            kind: Rom(
+                addr_width: 4,
+                data_width: 8,
+                contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71",
+            ),
+            pins: {
+                "addr": "out_high",
+                "data": "high_segments",
+            },
+            pos: (111, 67),
+        ),
+        "hex_low": (
+            kind: Rom(
+                addr_width: 4,
+                data_width: 8,
+                contents: "3f 06 5b 4f 66 6d 7d 07 7f 6f 77 7c 39 5e 79 71",
+            ),
+            pins: {
+                "addr": "out_low",
+                "data": "low_segments",
+            },
+            pos: (140, 67),
+        ),
+        "high_digit": (
+            kind: Chip(
+                name: "7seg",
+                params: {
+                    "color": "red",
+                    "size": "small",
+                },
+            ),
+            pins: {
+                "a": "high_a",
+                "b": "high_b",
+                "c": "high_c",
+                "d": "high_d",
+                "dp": "high_dp",
+                "e": "high_e",
+                "f": "high_f",
+                "g": "high_g",
+            },
+            pos: (130, 61),
+        ),
+        "high_split": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "high_segments",
+                "f0": "high_a",
+                "f1": "high_b",
+                "f2": "high_c",
+                "f3": "high_d",
+                "f4": "high_e",
+                "f5": "high_f",
+                "f6": "high_g",
+                "f7": "high_dp",
+            },
+            pos: (121, 61),
+        ),
+        "hlt_1": (
+            kind: Tunnel(
+                label: "HLT",
+            ),
+            pins: {
+                "p": "hlt_in",
+            },
+            pos: (18, 22),
+            rotation: 180,
+        ),
+        "hlt_2": (
+            kind: Tunnel(
+                label: "HLT",
+            ),
+            pins: {
+                "p": "halted",
+            },
+            pos: (45, 0),
+            rotation: 180,
+        ),
+        "hlt_3": (
+            kind: Tunnel(
+                label: "HLT",
+            ),
+            pins: {
+                "p": "control_hlt",
+            },
+            pos: (57, 142),
+        ),
+        "ii_1": (
+            kind: Tunnel(
+                label: "II",
+            ),
+            pins: {
+                "p": "ir_en",
+            },
+            pos: (8, 109),
+        ),
+        "ii_2": (
+            kind: Tunnel(
+                label: "II",
+            ),
+            pins: {
+                "p": "control_ii",
+            },
+            pos: (57, 132),
+        ),
+        "io_1": (
+            kind: Tunnel(
+                label: "IO",
+            ),
+            pins: {
+                "p": "ir_out_en",
+            },
+            pos: (51, 106),
+        ),
+        "io_2": (
+            kind: Tunnel(
+                label: "IO",
+            ),
+            pins: {
+                "p": "control_io",
+            },
+            pos: (57, 134),
+        ),
+        "ir": (
+            kind: Register(
+                width: 8,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "ir_clk",
+                "clr": "ir_clr",
+                "d": "ir_d",
+                "en": "ir_en",
+                "q": "ir",
+            },
+            pos: (5, 102),
+        ),
+        "ir_out": (
+            kind: TriState(
+                width: 8,
+            ),
+            pins: {
+                "en": "ir_out_en",
+                "in": "operand8",
+                "out": "ir_out",
+            },
+            pos: (48, 103),
+        ),
+        "ir_split": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "ir",
+                "f0": "operand",
+                "f1": "opcode",
+            },
+            pos: (13, 102),
+        ),
+        "j_1": (
+            kind: Tunnel(
+                label: "J",
+            ),
+            pins: {
+                "p": "pc_load",
+            },
+            pos: (13, 53),
+        ),
+        "j_2": (
+            kind: Tunnel(
+                label: "J",
+            ),
+            pins: {
+                "p": "control_j",
+            },
+            pos: (57, 114),
+        ),
+        "load": (
+            kind: Button(),
+            pins: {
+                "out": "load",
+            },
+            pos: (14, 85),
+            style: Lit,
+            color: "red",
+        ),
+        "low_digit": (
+            kind: Chip(
+                name: "7seg",
+                params: {
+                    "color": "red",
+                    "size": "small",
+                },
+            ),
+            pins: {
+                "a": "low_a",
+                "b": "low_b",
+                "c": "low_c",
+                "d": "low_d",
+                "dp": "low_dp",
+                "e": "low_e",
+                "f": "low_f",
+                "g": "low_g",
+            },
+            pos: (157, 61),
+        ),
+        "low_split": (
+            kind: Tap(
+                fields: [
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "low_segments",
+                "f0": "low_a",
+                "f1": "low_b",
+                "f2": "low_c",
+                "f3": "low_d",
+                "f4": "low_e",
+                "f5": "low_f",
+                "f6": "low_g",
+                "f7": "low_dp",
+            },
+            pos: (148, 61),
+        ),
+        "man": (
+            kind: Not(),
+            pins: {
+                "in": "auto",
+                "out": "manual",
+            },
+            pos: (13, 12),
+        ),
+        "mar": (
+            kind: Register(
+                width: 4,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "mar_clk",
+                "d": "mar_d",
+                "en": "mar_en",
+                "q": "mar",
+            },
+            pos: (10, 58),
+        ),
+        "mar_bus": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "mar_from_bus",
+                "f0": "mar_d",
+            },
+            pos: (-3, 58),
+        ),
+        "may_run": (
+            kind: Or(),
+            pins: {
+                "in0": "manual",
+                "in1": "n1",
+                "out": "may_run",
+            },
+            pos: (21, 13),
+        ),
+        "mi_1": (
+            kind: Tunnel(
+                label: "MI",
+            ),
+            pins: {
+                "p": "mar_en",
+            },
+            pos: (13, 63),
+        ),
+        "mi_2": (
+            kind: Tunnel(
+                label: "MI",
+            ),
+            pins: {
+                "p": "control_mi",
+            },
+            pos: (57, 140),
+        ),
+        "microcode": (
+            kind: Rom(
+                addr_width: 9,
+                data_width: 16,
+                image: "microcode.hex",
+            ),
+            pins: {
+                "addr": "uaddr",
+                "data": "control",
+            },
+            pos: (39, 126),
+        ),
+        "nclk_1": (
+            kind: Tunnel(
+                label: "NCLK",
+            ),
+            pins: {
+                "p": "nclk_in",
+            },
+            pos: (42, 19),
+        ),
+        "nclk_2": (
+            kind: Tunnel(
+                label: "NCLK",
+            ),
+            pins: {
+                "p": "step_clk",
+            },
+            pos: (-4, 126),
+            rotation: 180,
+        ),
+        "not_hlt": (
+            kind: Not(),
+            pins: {
+                "in": "hlt_in",
+                "out": "not_hlt",
+            },
+            pos: (22, 22),
+        ),
+        "oi_1": (
+            kind: Tunnel(
+                label: "OI",
+            ),
+            pins: {
+                "p": "out_en",
+            },
+            pos: (87, 59),
+        ),
+        "oi_2": (
+            kind: Tunnel(
+                label: "OI",
+            ),
+            pins: {
+                "p": "control_oi",
+            },
+            pos: (57, 120),
+        ),
+        "one": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "one",
+            },
+            pos: (16, 94),
+        ),
+        "one_run": (
+            kind: Constant(
+                value: "1",
+            ),
+            pins: {
+                "out": "one_run",
+            },
+            pos: (2, 16),
+        ),
+        "opcode_1": (
+            kind: Tunnel(
+                label: "OPCODE",
+                width: 4,
+            ),
+            pins: {
+                "p": "opcode",
+            },
+            pos: (20, 104),
+        ),
+        "opcode_2": (
+            kind: Tunnel(
+                label: "OPCODE",
+                width: 4,
+            ),
+            pins: {
+                "p": "uop",
+            },
+            pos: (23, 126),
+            rotation: 180,
+        ),
+        "operand_high": (
+            kind: Constant(
+                width: 4,
+                value: "0",
+            ),
+            pins: {
+                "out": "operand_high",
+            },
+            pos: (33, 104),
+        ),
+        "operand_wide": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "operand8",
+                "f0": "operand",
+                "f1": "operand_high",
+            },
+            pos: (40, 102),
+            mirror: true,
+        ),
+        "out_reg": (
+            kind: Register(
+                width: 8,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "out_clk",
+                "d": "out_d",
+                "en": "out_en",
+                "q": "out",
+            },
+            pos: (84, 54),
+        ),
+        "out_split": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "out",
+                "f0": "out_low",
+                "f1": "out_high",
+            },
+            pos: (94, 54),
+        ),
+        "pc": (
+            kind: Counter(
+                width: 4,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "pc_clk",
+                "clr": "pc_clr",
+                "d": "pc_d",
+                "en": "pc_en",
+                "load": "pc_load",
+                "q": "pc",
+            },
+            pos: (10, 44),
+        ),
+        "pc_bus": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "pc_from_bus",
+                "f0": "pc_d",
+            },
+            pos: (-3, 44),
+        ),
+        "pc_high": (
+            kind: Constant(
+                width: 4,
+                value: "0",
+            ),
+            pins: {
+                "out": "pc_high",
+            },
+            pos: (20, 47),
+        ),
+        "pc_out": (
+            kind: TriState(
+                width: 8,
+            ),
+            pins: {
+                "en": "pc_out_en",
+                "in": "pc8",
+                "out": "pc_out",
+            },
+            pos: (34, 45),
+        ),
+        "pc_value": (
+            kind: Probe(
+                width: 4,
+            ),
+            pins: {
+                "in": "pc",
+            },
+            pos: (20, 40),
+        ),
+        "pc_wide": (
+            kind: Tap(
+                fields: [
+                    4,
+                    4,
+                ],
+            ),
+            pins: {
+                "bus": "pc8",
+                "f0": "pc",
+                "f1": "pc_high",
+            },
+            pos: (26, 44),
+            mirror: true,
+        ),
+        "prog": (
+            kind: Not(),
+            pins: {
+                "in": "run",
+                "out": "prog_out",
+            },
+            pos: (31, 30),
+        ),
+        "prog_1": (
+            kind: Tunnel(
+                label: "PROG",
+            ),
+            pins: {
+                "p": "prog_out",
+            },
+            pos: (36, 30),
+        ),
+        "prog_2": (
+            kind: Tunnel(
+                label: "PROG",
+            ),
+            pins: {
+                "p": "addr_sel",
+            },
+            pos: (26, 64),
+        ),
+        "prog_3": (
+            kind: Tunnel(
+                label: "PROG",
+            ),
+            pins: {
+                "p": "data_sel",
+            },
+            pos: (22, 79),
+        ),
+        "prog_4": (
+            kind: Tunnel(
+                label: "PROG",
+            ),
+            pins: {
+                "p": "ram_clk_sel",
+            },
+            pos: (26, 88),
+        ),
+        "prog_5": (
+            kind: Tunnel(
+                label: "PROG",
+            ),
+            pins: {
+                "p": "ram_we_sel",
+            },
+            pos: (26, 97),
+        ),
+        "ram": (
+            kind: Ram(
+                addr_width: 4,
+                data_width: 8,
+                contents: "51 4E 50 E0 2E 4F 1E 4D 1F 4E 1D 70 63 00 00 00",
+            ),
+            pins: {
+                "addr": "ram_addr",
+                "clk": "ram_clk",
+                "d": "ram_in",
+                "oe": "one",
+                "q": "ram_q",
+                "we": "ram_we",
+            },
+            pos: (34, 60),
+        ),
+        "ram_clk_mux": (
+            kind: Mux(),
+            pins: {
+                "in0": "ram_clk_cpu",
+                "in1": "load",
+                "out": "ram_clk",
+                "sel": "ram_clk_sel",
+            },
+            pos: (22, 83),
+        ),
+        "ram_out": (
+            kind: TriState(
+                width: 8,
+            ),
+            pins: {
+                "en": "ram_oe",
+                "in": "ram_q",
+                "out": "ram_out",
+            },
+            pos: (44, 62),
+        ),
+        "ram_we_mux": (
+            kind: Mux(),
+            pins: {
+                "in0": "ri",
+                "in1": "one",
+                "out": "ram_we",
+                "sel": "ram_we_sel",
+            },
+            pos: (22, 92),
+        ),
+        "reset_1": (
+            kind: Tunnel(
+                label: "RESET",
+            ),
+            pins: {
+                "p": "clr",
+            },
+            pos: (15, 26),
+        ),
+        "reset_2": (
+            kind: Tunnel(
+                label: "RESET",
+            ),
+            pins: {
+                "p": "pc_clr",
+            },
+            pos: (17, 49),
+        ),
+        "reset_3": (
+            kind: Tunnel(
+                label: "RESET",
+            ),
+            pins: {
+                "p": "ir_clr",
+            },
+            pos: (10, 107),
+        ),
+        "reset_4": (
+            kind: Tunnel(
+                label: "RESET",
+            ),
+            pins: {
+                "p": "flags_clr",
+            },
+            pos: (107, 45),
+        ),
+        "reset_5": (
+            kind: Tunnel(
+                label: "RESET",
+            ),
+            pins: {
+                "p": "step_reset",
+            },
+            pos: (21, 142),
+            rotation: 180,
+        ),
+        "ri_1": (
+            kind: Tunnel(
+                label: "RI",
+            ),
+            pins: {
+                "p": "ri",
+            },
+            pos: (17, 92),
+            rotation: 180,
+        ),
+        "ri_2": (
+            kind: Tunnel(
+                label: "RI",
+            ),
+            pins: {
+                "p": "control_ri",
+            },
+            pos: (57, 138),
+        ),
+        "ro_1": (
+            kind: Tunnel(
+                label: "RO",
+            ),
+            pins: {
+                "p": "ram_oe",
+            },
+            pos: (47, 65),
+        ),
+        "ro_2": (
+            kind: Tunnel(
+                label: "RO",
+            ),
+            pins: {
+                "p": "control_ro",
+            },
+            pos: (57, 136),
+        ),
+        "run": (
+            kind: Input(
+                initial: "1",
+            ),
+            pins: {
+                "out": "run",
+            },
+            pos: (10, 29),
+            style: Toggle,
+        ),
+        "run_flop": (
+            kind: DFlipFlop(
+                initial: "1",
+            ),
+            pins: {
+                "clk": "go",
+                "d": "one_run",
+                "q": "n1",
+                "reset": "clr",
+                "set": "zero",
+            },
+            pos: (8, 16),
+        ),
+        "slow_clock": (
+            kind: Clock(
+                frequency: "1Hz",
+            ),
+            pins: {
+                "out": "slow",
+            },
+            pos: (0, 0),
+        ),
+        "speed": (
+            kind: Input(
+                initial: "1",
+            ),
+            pins: {
+                "out": "speed",
+            },
+            pos: (-10, 3),
+            style: Toggle,
+        ),
+        "speed_mux": (
+            kind: Mux(),
+            pins: {
+                "in0": "slow",
+                "in1": "fast",
+                "out": "osc",
+                "sel": "speed",
+            },
+            pos: (8, 0),
+        ),
+        "step_button": (
+            kind: Button(),
+            pins: {
+                "out": "step_button",
+            },
+            pos: (8, 6),
+            style: Lit,
+            color: "red",
+        ),
+        "step_clear": (
+            kind: Or(),
+            pins: {
+                "in0": "step5",
+                "in1": "step_reset",
+                "out": "step_clr",
+            },
+            pos: (27, 140),
+        ),
+        "step_count": (
+            kind: Counter(
+                width: 3,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "step_clk",
+                "clr": "step_clr",
+                "q": "step",
+            },
+            pos: (1, 124),
+        ),
+        "step_decoder": (
+            kind: Decoder(
+                select: 3,
+            ),
+            pins: {
+                "in": "step",
+                "out5": "step5",
+            },
+            pos: (11, 130),
+        ),
+        "su_1": (
+            kind: Tunnel(
+                label: "SU",
+            ),
+            pins: {
+                "p": "su",
+            },
+            pos: (115, 20),
+        ),
+        "su_2": (
+            kind: Tunnel(
+                label: "SU",
+            ),
+            pins: {
+                "p": "control_su",
+            },
+            pos: (57, 124),
+        ),
+        "uaddr": (
+            kind: Tap(
+                fields: [
+                    3,
+                    4,
+                    1,
+                    1,
+                ],
+            ),
+            pins: {
+                "bus": "uaddr",
+                "f0": "step",
+                "f1": "uop",
+                "f2": "ucf",
+                "f3": "uzf",
+            },
+            pos: (29, 124),
+            mirror: true,
+        ),
+        "zero": (
+            kind: Constant(
+                value: "0",
+            ),
+            pins: {
+                "out": "zero",
+            },
+            pos: (2, 21),
+        ),
+        "zero_1": (
+            kind: Tunnel(
+                label: "ZERO",
+            ),
+            pins: {
+                "p": "zero_flag",
+            },
+            pos: (101, 12),
+        ),
+        "zero_2": (
+            kind: Tunnel(
+                label: "ZERO",
+            ),
+            pins: {
+                "p": "zero_in",
+            },
+            pos: (79, 41),
+            rotation: 180,
+        ),
+        "zf_1": (
+            kind: Tunnel(
+                label: "ZF",
+            ),
+            pins: {
+                "p": "zf",
+            },
+            pos: (119, 42),
+        ),
+        "zf_2": (
+            kind: Tunnel(
+                label: "ZF",
+            ),
+            pins: {
+                "p": "uzf",
+            },
+            pos: (24, 130),
+            rotation: 180,
+        ),
     },
     tests: [
         Script(
             name: "fibonacci",
             steps: [
-                Until(name: "display", value: "1", within: "200us"),
-                Until(name: "display", value: "2", within: "200us"),
-                Until(name: "display", value: "3", within: "200us"),
-                Until(name: "display", value: "5", within: "200us"),
-                Until(name: "display", value: "8", within: "200us"),
-                Until(name: "display", value: "13", within: "200us"),
-                Until(name: "display", value: "21", within: "200us"),
-                Until(name: "display", value: "34", within: "200us"),
-                Until(name: "display", value: "55", within: "200us"),
-                Until(name: "display", value: "89", within: "200us"),
-                Until(name: "display", value: "144", within: "200us"),
-                // 144 + 233 carries: the program starts again.
-                Until(name: "display", value: "0", within: "200us"),
-                Until(name: "display", value: "1", within: "200us"),
+                Until(
+                    name: "display",
+                    value: "1",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "2",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "3",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "5",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "8",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "13",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "21",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "34",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "55",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "89",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "144",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "0",
+                    within: "2ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "1",
+                    within: "2ms",
+                ),
             ],
         ),
         Script(
             name: "count down from 3 and halt, entered with the switches",
             steps: [
-                Set({ "prog": "1" }),
-                Set({ "addr_sw": "0", "data_sw": "0x53" }), // LDI 3
-                Pulse("write"),
-                Set({ "addr_sw": "1", "data_sw": "0xE0" }), // OUT
-                Pulse("write"),
-                Set({ "addr_sw": "2", "data_sw": "0x3F" }), // SUB 15
-                Pulse("write"),
-                Set({ "addr_sw": "3", "data_sw": "0x85" }), // JZ 5
-                Pulse("write"),
-                Set({ "addr_sw": "4", "data_sw": "0x61" }), // JMP 1
-                Pulse("write"),
-                Set({ "addr_sw": "5", "data_sw": "0xE0" }), // OUT
-                Pulse("write"),
-                Set({ "addr_sw": "6", "data_sw": "0xF0" }), // HLT
-                Pulse("write"),
-                Set({ "addr_sw": "15", "data_sw": "0x01" }), // 1
-                Pulse("write"),
-                Pulse("reset"),
-                Set({ "prog": "0" }),
-                Until(name: "display", value: "3", within: "100us"),
-                Until(name: "display", value: "2", within: "100us"),
-                Until(name: "display", value: "1", within: "100us"),
-                Until(name: "halted", value: "1", within: "100us"),
-                Expect({ "display": "0", "pc_value": "7" }),
+                Set({
+                    "run": "0",
+                }),
+                Set({
+                    "addr_sw": "0",
+                    "data_sw": "0x53",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "1",
+                    "data_sw": "0xE0",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "2",
+                    "data_sw": "0x3F",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "3",
+                    "data_sw": "0x85",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "4",
+                    "data_sw": "0x61",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "5",
+                    "data_sw": "0xE0",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "6",
+                    "data_sw": "0xF0",
+                }),
+                Pulse("load"),
+                Set({
+                    "addr_sw": "15",
+                    "data_sw": "0x01",
+                }),
+                Pulse("load"),
+                Pulse("clr"),
+                Set({
+                    "run": "1",
+                }),
                 Run("100us"),
-                Expect({ "display": "0", "halted": "1", "pc_value": "7" }),
+                Expect({
+                    "display": "0",
+                    "pc_value": "0",
+                }),
+                Pulse("go"),
+                Until(
+                    name: "display",
+                    value: "3",
+                    within: "1ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "2",
+                    within: "1ms",
+                ),
+                Until(
+                    name: "display",
+                    value: "1",
+                    within: "1ms",
+                ),
+                Until(
+                    name: "halted",
+                    value: "1",
+                    within: "1ms",
+                ),
+                Expect({
+                    "display": "0",
+                    "pc_value": "7",
+                }),
+                Run("1ms"),
+                Expect({
+                    "display": "0",
+                    "halted": "1",
+                    "pc_value": "7",
+                }),
+            ],
+        ),
+        Script(
+            name: "the lights show the RAM at the switches\' address while programming",
+            steps: [
+                Set({
+                    "addr_sw": "4",
+                    "run": "0",
+                }),
+                Run("10us"),
+                Expect({
+                    "ram_addr": "4",
+                    "ram_q": "0x2E",
+                }),
+                Set({
+                    "addr_sw": "12",
+                }),
+                Run("10us"),
+                Expect({
+                    "ram_addr": "12",
+                    "ram_q": "0x63",
+                }),
+            ],
+        ),
+        Script(
+            name: "in MAN, each press of STEP is a clock",
+            steps: [
+                Set({
+                    "auto": "0",
+                }),
+                Pulse("clr"),
+                Run("100us"),
+                Expect({
+                    "pc_value": "0",
+                    "step": "0",
+                }),
+                Pulse("step_button"),
+                Run("10us"),
+                Expect({
+                    "mar": "0",
+                    "pc_value": "0",
+                    "step": "1",
+                }),
+                Pulse("step_button"),
+                Run("10us"),
+                Expect({
+                    "ir": "0x51",
+                    "pc_value": "1",
+                    "step": "2",
+                }),
+                Pulse("step_button"),
+                Run("10us"),
+                Pulse("step_button"),
+                Run("10us"),
+                Pulse("step_button"),
+                Run("10us"),
+                Expect({
+                    "a": "1",
+                    "step": "0",
+                }),
+            ],
+        ),
+        Script(
+            name: "SLOW runs a clock a second",
+            steps: [
+                Set({
+                    "speed": "0",
+                }),
+                Pulse("clr"),
+                Pulse("go"),
+                Run("2.2s"),
+                Expect({
+                    "pc_value": "1",
+                    "step": "2",
+                }),
+                Run("3s"),
+                Expect({
+                    "a": "1",
+                    "pc_value": "1",
+                }),
             ],
         ),
     ],
+    panel: (
+        color: "#bdbdbd",
+        parts: {
+            "addr_light0": (
+                pos: (14, 10),
+                label: "",
+            ),
+            "addr_light1": (
+                pos: (10, 10),
+                label: "",
+            ),
+            "addr_light2": (
+                pos: (6, 10),
+                label: "",
+            ),
+            "addr_light3": (
+                pos: (2, 10),
+                label: "",
+            ),
+            "addr_sw": (
+                pos: (3, 17),
+                label: "",
+            ),
+            "auto": (
+                pos: (24, 28),
+                label: "",
+            ),
+            "clr": (
+                pos: (44, 28),
+                label: "",
+            ),
+            "data_light0": (
+                pos: (50, 10),
+                label: "",
+            ),
+            "data_light1": (
+                pos: (46, 10),
+                label: "",
+            ),
+            "data_light2": (
+                pos: (42, 10),
+                label: "",
+            ),
+            "data_light3": (
+                pos: (38, 10),
+                label: "",
+            ),
+            "data_light4": (
+                pos: (34, 10),
+                label: "",
+            ),
+            "data_light5": (
+                pos: (30, 10),
+                label: "",
+            ),
+            "data_light6": (
+                pos: (26, 10),
+                label: "",
+            ),
+            "data_light7": (
+                pos: (22, 10),
+                label: "",
+            ),
+            "data_sw": (
+                pos: (23, 17),
+                label: "",
+            ),
+            "go": (
+                pos: (54, 28),
+                label: "",
+            ),
+            "high_digit": (
+                pos: (60, 11),
+                label: "",
+            ),
+            "load": (
+                pos: (14, 28),
+                label: "",
+            ),
+            "low_digit": (
+                pos: (66, 11),
+                label: "",
+            ),
+            "run": (
+                pos: (4, 28),
+                label: "",
+            ),
+            "speed": (
+                pos: (64, 28),
+                label: "",
+            ),
+            "step_button": (
+                pos: (34, 28),
+                label: "",
+            ),
+        },
+        drawings: [
+            (
+                shape: Rect(
+                    size: (8, 2),
+                    filled: true,
+                ),
+                pos: (1, 1),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "SAP-1",
+                    size: 2.0,
+                ),
+                pos: (3, 1),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (6, 2),
+                    filled: true,
+                ),
+                pos: (8, 7),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "ADDR",
+                    size: 2.0,
+                ),
+                pos: (9, 7),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (6, 2),
+                    filled: true,
+                ),
+                pos: (36, 4),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "DATA",
+                    size: 2.0,
+                ),
+                pos: (37, 4),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (18, 2),
+                    filled: true,
+                ),
+                pos: (30, 7),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "OPCODE  OPERAND",
+                    size: 2.0,
+                ),
+                pos: (31, 7),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (16, 2),
+                    filled: true,
+                ),
+                pos: (2, 15),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "3",
+                    size: 2.0,
+                ),
+                pos: (4, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "2",
+                    size: 2.0,
+                ),
+                pos: (8, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "1",
+                    size: 2.0,
+                ),
+                pos: (12, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "0",
+                    size: 2.0,
+                ),
+                pos: (16, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (32, 2),
+                    filled: true,
+                ),
+                pos: (22, 15),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "7",
+                    size: 2.0,
+                ),
+                pos: (24, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "6",
+                    size: 2.0,
+                ),
+                pos: (28, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "5",
+                    size: 2.0,
+                ),
+                pos: (32, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "4",
+                    size: 2.0,
+                ),
+                pos: (36, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "3",
+                    size: 2.0,
+                ),
+                pos: (40, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "2",
+                    size: 2.0,
+                ),
+                pos: (44, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "1",
+                    size: 2.0,
+                ),
+                pos: (48, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Text(
+                    text: "0",
+                    size: 2.0,
+                ),
+                pos: (52, 15),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (8, 2),
+                    filled: true,
+                ),
+                pos: (62, 7),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "OUTPUT",
+                    size: 2.0,
+                ),
+                pos: (63, 7),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (5, 2),
+                    filled: true,
+                ),
+                pos: (3, 25),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "RUN",
+                    size: 2.0,
+                ),
+                pos: (4, 25),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (2, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "PROG",
+                    size: 2.0,
+                ),
+                pos: (3, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (12, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "LOAD",
+                    size: 2.0,
+                ),
+                pos: (13, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (22, 25),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "AUTO",
+                    size: 2.0,
+                ),
+                pos: (23, 25),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (5, 2),
+                    filled: true,
+                ),
+                pos: (23, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "MAN",
+                    size: 2.0,
+                ),
+                pos: (24, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (32, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "STEP",
+                    size: 2.0,
+                ),
+                pos: (33, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (5, 2),
+                    filled: true,
+                ),
+                pos: (43, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "CLR",
+                    size: 2.0,
+                ),
+                pos: (44, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (5, 2),
+                    filled: true,
+                ),
+                pos: (53, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "GO",
+                    size: 2.0,
+                ),
+                pos: (54, 33),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (62, 25),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "FAST",
+                    size: 2.0,
+                ),
+                pos: (64, 25),
+                color: "#f0f0f0",
+            ),
+            (
+                shape: Rect(
+                    size: (7, 2),
+                    filled: true,
+                ),
+                pos: (62, 33),
+                color: "#101010",
+            ),
+            (
+                shape: Text(
+                    text: "SLOW",
+                    size: 2.0,
+                ),
+                pos: (63, 33),
+                color: "#f0f0f0",
+            ),
+        ],
+    ),
+    wires: {
+        "clock_gate.in3": (
+            via: [
+                (29, 31),
+                (29, 19),
+            ],
+        ),
+        "may_run.in0": (
+            via: [
+                (20, 13),
+                (20, 14),
+            ],
+        ),
+        "may_run.in1": (
+            via: [
+                (20, 17),
+                (20, 16),
+            ],
+        ),
+        "ram.clk": (
+            via: [
+                (33, 85),
+                (33, 65),
+            ],
+        ),
+    },
 )

@@ -66,7 +66,7 @@ fn run(file: &str, ms: f64, mode: Mode) {
 fn main() {
     println!("DLS_BENCH_SCALE = {}", scale());
     for (file, ms) in [
-        ("examples/sap1/computer.ron", 20.0),
+        ("examples/sap1/computer.ron", 200.0),
         ("examples/micro6502/computer.ron", 100.0),
         ("examples/ttl8/computer.ron", 20.0),
     ] {

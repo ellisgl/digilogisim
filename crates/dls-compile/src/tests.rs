@@ -103,7 +103,7 @@ fn two_clock_domains_count_as_in_the_simulator() {
 
 #[test]
 fn the_sap1_computer_runs_as_in_the_simulator() {
-    compare("sap1/computer.ron", 450 * NS, 500 * NS, 400);
+    compare("sap1/computer.ron", 4500 * NS, 5000 * NS, 400);
 }
 
 #[test]
@@ -286,7 +286,7 @@ fn the_kernel_runs_two_clocks_as_the_simulator() {
 
 #[test]
 fn the_kernel_runs_the_sap1_as_the_simulator() {
-    compare_kernel("sap1", example("sap1/computer.ron"), 450 * NS, 500 * NS, 400);
+    compare_kernel("sap1", example("sap1/computer.ron"), 4500 * NS, 5000 * NS, 400);
 }
 
 #[test]
