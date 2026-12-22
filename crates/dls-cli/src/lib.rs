@@ -57,14 +57,21 @@ struct CompileArgs {
     #[arg(long, value_name = "DIR")]
     out: PathBuf,
 
-    /// Then build it with `cargo build --release`.
+    /// Then build it with `cargo build --release` (with `--web`, with
+    /// wasm-pack).
     #[arg(long)]
     build: bool,
 
     /// Compile only the gates, into the four-state simulator: slower, but
     /// with `X` and `Z` and every other part's delays, as in `run`.
-    #[arg(long)]
+    #[arg(long, conflicts_with = "web")]
     four_state: bool,
+
+    /// Compile it to run in a browser: a crate that builds to WebAssembly,
+    /// and `index.html`, the page it runs on. Built, the directory is a
+    /// site to serve.
+    #[arg(long)]
+    web: bool,
 
     /// The Digilogisim source directory (with `crates/`) the program
     /// builds against. Default: the one `dls` was built from.
@@ -331,12 +338,30 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
             .map_err(|e| format!("{e}; give the source directory with --crates"))?,
         None => dls_compile::program::source_dir(),
     };
-    let mode = if args.four_state { dls_compile::Mode::FourState } else { dls_compile::Mode::Kernel };
+    let mode = match (args.four_state, args.web) {
+        (true, _) => dls_compile::Mode::FourState,
+        (_, true) => dls_compile::Mode::Web,
+        _ => dls_compile::Mode::Kernel,
+    };
     let written = dls_compile::program::write(&args.file, &args.out, &source, mode)?;
     for warning in &written.warnings {
         eprintln!("warning: {warning}");
     }
     println!("{}: written to {}", args.file.display(), args.out.display());
+    if args.web {
+        if args.build {
+            let page = dls_compile::program::build_web(&args.out)?;
+            println!(
+                "built: {} runs it; serve {} from a web server and open it (a browser will not load it \
+                 from a file), such as with `python3 -m http.server` there and http://localhost:8000",
+                page.display(),
+                args.out.display()
+            );
+        } else {
+            println!("build it with `{}` in {}", dls_compile::kernel::WEB_BUILD, args.out.display());
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     if args.build {
         dls_compile::program::build(&args.out)?;
         if args.four_state {
