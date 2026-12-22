@@ -387,12 +387,16 @@ impl EditorApp {
             return;
         }
         ui.menu_button("Examples", |ui| {
-            for path in circuits {
-                let label = path.strip_prefix("/examples").unwrap_or(&path).display().to_string();
-                if ui.button(label.trim_start_matches(['/', '\\'])).clicked() {
-                    self.request(Pending::Open(Some(path)));
+            // The list can be taller than the window: scroll what doesn't fit.
+            let room = ui.ctx().content_rect().bottom() - ui.next_widget_position().y - 16.0;
+            egui::ScrollArea::vertical().max_height(room.max(100.0)).show(ui, |ui| {
+                for path in circuits {
+                    let label = path.strip_prefix("/examples").unwrap_or(&path).display().to_string();
+                    if ui.button(label.trim_start_matches(['/', '\\'])).clicked() {
+                        self.request(Pending::Open(Some(path)));
+                    }
                 }
-            }
+            });
         });
     }
 
