@@ -322,8 +322,9 @@ pub async fn start() -> Result<(), JsValue> {{
     <p id="loading">Loading {page_title}…</p>
     <noscript><p>This page needs JavaScript.</p></noscript>
     <script type="module">
-        import init from "./pkg/{WEB_MODULE}.js";
-        init().catch((e) => {{
+        // Imported here rather than above, for a failure to load it (as
+        // from a file, which a browser will not do) to be said on the page.
+        import("./pkg/{WEB_MODULE}.js").then((module) => module.default()).catch((e) => {{
             const loading = document.getElementById("loading");
             if (loading) {{
                 loading.textContent = location.protocol === "file:"

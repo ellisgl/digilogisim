@@ -779,7 +779,7 @@ fn a_circuit_compiles_to_a_page_for_a_browser() {
     assert!(lib.contains(&format!("include_bytes!({:?})", image.display().to_string())), "{lib}");
     assert!(lib.contains(&format!("include_bytes!({:?})", circuit.display().to_string())), "{lib}");
     let page = read("index.html");
-    assert!(page.contains(&format!("import init from \"./pkg/{}.js\"", kernel::WEB_MODULE)), "{page}");
+    assert!(page.contains(&format!("import(\"./pkg/{}.js\")", kernel::WEB_MODULE)), "{page}");
     assert!(page.contains(&format!("<canvas id=\"{}\">", "digilogisim")), "{page}");
     assert!(kernel::WEB_BUILD.ends_with(&format!("--out-dir pkg --out-name {}", kernel::WEB_MODULE)));
     std::fs::remove_dir_all(&dir).ok();
