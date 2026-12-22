@@ -198,7 +198,7 @@ Benchmarks (tracked in CI from the first engine milestone):
 | Ben Eater 8-bit computer | Small real-world TTL design |
 | TTL 6502-class system | The real-time target |
 
-`cargo bench -p dls-parts` runs the engine benchmarks and `cargo bench -p dls-format` runs the example computers, reporting speed as a multiple of real time.
+`cargo bench -p dls-parts` runs the engine benchmarks and `cargo bench -p dls-format` runs the example computers, reporting speed as a multiple of real time. Measured results, release by release, are in [BENCHMARKS.md](BENCHMARKS.md).
 
 The engine work so far: events are grouped into one bucket per timestamp in a small sorted ring buffer; values up to 64 bits wide are stored inline with fast paths for the common operations; clocked parts sample their data inputs instead of being woken by them; splitters and mergers become derived nets that cost no events, are computed straight from the nets that parts drive, and are left until the run returns when no part reads them; and the nets that two-way bus taps join are kept as one.
 
