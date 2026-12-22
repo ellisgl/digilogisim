@@ -84,7 +84,7 @@ See [`examples/`](examples) for more circuits, and `dls run --help` for all opti
 
 To build the browser version, install [wasm-pack](https://github.com/drager/wasm-pack) and run `scripts/build-web.sh`, then serve `web/` (for example `python3 -m http.server -d web`).
 
-Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine benchmarks, and `cargo bench -p dls-format` for the example computers.
+Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine benchmarks, and `cargo bench -p dls-format` for the example computers. Measured speeds, and how to measure them, are in [docs/BENCHMARKS.md](docs/BENCHMARKS.md).
 
 ## Goals
 
