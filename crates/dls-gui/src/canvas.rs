@@ -81,7 +81,11 @@ pub fn panel_bounds(doc: &Document) -> Option<(GridPos, GridPos)> {
     let mut boxes: Vec<(GridPos, GridPos)> = doc
         .layout(true)
         .into_iter()
-        .map(|(_, p)| (p.pos, p.pos + p.symbol.size + GridPos::new(0, 2)))
+        .filter_map(|(name, _)| doc.panel_box(&name))
+        .map(|(x0, y0, x1, y1)| {
+            let lo = GridPos::new(x0.floor() as i32, y0.floor() as i32);
+            (lo, GridPos::new(x1.ceil() as i32, y1.ceil() as i32 + 2))
+        })
         .collect();
     boxes.extend(panel.drawings.iter().map(drawing_box));
     let first = *boxes.first()?;
@@ -290,10 +294,9 @@ impl Scene<'_> {
         if let Some(plate) = plate {
             let mut bounds: Option<Rect> = None;
             let mut add = |r: Rect| bounds = Some(bounds.map_or(r, |b| b.union(r)));
-            for (_, placed) in &parts {
-                let (x, y) = (placed.pos.x as f32, placed.pos.y as f32);
-                let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
-                add(Rect::from_min_max(egui::pos2(x, y - 1.0), egui::pos2(x + w, y + h + 1.5)));
+            for (name, _) in &parts {
+                let Some((x0, y0, x1, y1)) = self.doc.panel_box(name) else { continue };
+                add(Rect::from_min_max(egui::pos2(x0, y0 - 1.0), egui::pos2(x1, y1 + 1.5)));
             }
             for d in &panel.drawings {
                 let ((x0, y0), (x1, y1)) = d.bounds();
@@ -323,8 +326,12 @@ impl Scene<'_> {
             };
             if !caption.is_empty() {
                 let at = panel.parts.get(name).map(|p| p.label_at).unwrap_or_default();
-                let (x0, y0) = (placed.pos.x as f32, placed.pos.y as f32);
-                let (w, h) = (placed.symbol.size.x as f32, placed.symbol.size.y as f32);
+                // Beside what the part shows, not its whole body.
+                let (x0, y0, x1, y1) = self.doc.panel_box(name).unwrap_or_else(|| {
+                    let (x, y) = (placed.pos.x as f32, placed.pos.y as f32);
+                    (x, y, x + placed.symbol.size.x as f32, y + placed.symbol.size.y as f32)
+                });
+                let (w, h) = (x1 - x0, y1 - y0);
                 let (x, y, align) = match at {
                     LabelAt::Below => (x0 + w / 2.0, y0 + h + 0.3, Align2::CENTER_TOP),
                     LabelAt::Above => (x0 + w / 2.0, y0 - 0.3, Align2::CENTER_BOTTOM),
@@ -1309,12 +1316,8 @@ impl Scene<'_> {
     /// in a face of their own, and nothing of the body's width that the
     /// pin names were taking.
     fn draw_bezel(&self, painter: &egui::Painter, local: &LocalFrame, kind: &PartKind, stroke: Stroke) {
-        let Some((x0, y0, x1, y1)) = crate::symbol::face_box(kind, local.w, local.h) else { return };
-        let pad = (0.7_f32).max((y1 - y0) * 0.14);
-        let r = Rect::from_two_pos(
-            local.to_screen(x0 - pad, (y0 - pad).max(0.3)),
-            local.to_screen(x1 + pad, (y1 + pad).min(local.h - 0.3)),
-        );
+        let Some((x0, y0, x1, y1)) = crate::symbol::bezel_box(kind, local.w, local.h) else { return };
+        let r = Rect::from_two_pos(local.to_screen(x0, y0), local.to_screen(x1, y1));
         // Dark, but not as dark as glass: the front stands apart from
         // the plate behind it and from the display set into it, and its
         // edge is the shadow of a part sitting proud of the panel.

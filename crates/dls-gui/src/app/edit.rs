@@ -746,11 +746,9 @@ impl EditorApp {
                         let rect = Rect::from_two_pos(start, end);
                         let (x0, y0) = self.view.to_grid(canvas, rect.min);
                         let (x1, y1) = self.view.to_grid(canvas, rect.max);
-                        for (name, p) in self.doc.layout(self.panel) {
-                            let inside = p.pos.x as f32 >= x0
-                                && p.pos.y as f32 >= y0
-                                && (p.pos.x + p.symbol.size.x) as f32 <= x1
-                                && (p.pos.y + p.symbol.size.y) as f32 <= y1;
+                        for (name, _) in self.doc.layout(self.panel) {
+                            let Some((a, b, c, d)) = self.doc.shown_box(&name, self.panel) else { continue };
+                            let inside = a >= x0 && b >= y0 && c <= x1 && d <= y1;
                             if inside {
                                 self.edit.selection.insert(name);
                             }
@@ -857,10 +855,10 @@ impl EditorApp {
         }
         // Selection outlines.
         for name in &self.edit.selection {
-            if let Some(p) = self.doc.placed_in(name, self.panel) {
+            if let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, self.panel) {
                 let r = Rect::from_two_pos(
-                    self.view.grid_to_screen(canvas, p.pos),
-                    self.view.grid_to_screen(canvas, p.pos + p.symbol.size),
+                    self.view.to_screen(canvas, x0, y0),
+                    self.view.to_screen(canvas, x1, y1),
                 )
                 .expand(4.0);
                 painter.rect_stroke(r, 3.0, Stroke::new(1.0, palette.selection), egui::StrokeKind::Middle);

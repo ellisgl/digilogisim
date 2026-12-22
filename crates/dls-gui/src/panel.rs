@@ -45,7 +45,12 @@ pub fn held_input(kind: &PartKind) -> Value {
 /// The front panel's part under `at` (the topmost, if parts overlap).
 pub fn part_at(doc: &Document, view: &View, canvas: Rect, at: Pos2) -> Option<String> {
     let (x, y) = view.to_grid(canvas, at);
-    doc.layout(true).into_iter().rev().find(|(_, placed)| placed.contains(x, y)).map(|(name, _)| name)
+    // By what each part shows: a display's body, drawn only on the
+    // schematic, would take clicks meant for what is beside its face.
+    let shows = |name: &str| {
+        doc.panel_box(name).is_some_and(|(x0, y0, x1, y1)| x >= x0 && y >= y0 && x <= x1 && y <= y1)
+    };
+    doc.layout(true).into_iter().rev().map(|(name, _)| name).find(|name| shows(name))
 }
 
 /// The bit of a styled row of switches under `at`, if part `name` is one;
@@ -136,6 +141,7 @@ fn mask(width: u32) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui;
 
     #[test]
     fn a_click_flips_a_switch_or_counts_it_up() {
@@ -160,5 +166,40 @@ mod tests {
         assert_eq!(initial_input(&kind), Value::from_u64(8, 0x15));
         assert_eq!(initial_input(&PartKind::Button { active_low: false }), Value::from_u64(1, 0));
         assert_eq!(initial_input(&PartKind::Button { active_low: true }), Value::from_u64(1, 1));
+    }
+
+    /// A small digit's body is as tall as its pins need, far bigger than
+    /// the face a panel shows: a click on the panel beside the face goes
+    /// to what is there, here a button under the body's blank bottom.
+    #[test]
+    fn a_click_beside_a_displays_face_reaches_the_part_under_its_body() {
+        let file = dls_format::CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "t", nets: { "s": 1, "b": 1 },
+                parts: {
+                    "digit": (kind: Chip(name: "7seg", params: { "size": "small" }), pins: { "a": "s" }, pos: (0, 0)),
+                    "button": (kind: Button, pins: { "out": "b" }, pos: (0, 0)),
+                },
+                panel: (parts: {
+                    "button": (pos: (2, 13)),
+                    "digit": (pos: (0, 0)),
+                }),
+            )"#,
+        )
+        .unwrap();
+        let doc = Document::from_file(file);
+        let (x0, y0, x1, y1) = doc.panel_box("digit").unwrap();
+        let body = doc.placed_in("digit", true).unwrap().symbol.size;
+        assert!(y1 < body.y as f32 - 1.0, "the face, to {y1}, is shorter than the body, {}", body.y);
+        assert!(x0 >= 0.0 && y0 >= 0.0 && x1 <= body.x as f32);
+        let view = View { offset: egui::Vec2::ZERO, scale: 10.0 };
+        let canvas = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(400.0, 400.0));
+        let at = |x: f32, y: f32| egui::pos2(x * 10.0, y * 10.0);
+        assert_eq!(
+            part_at(&doc, &view, canvas, at((x0 + x1) / 2.0, (y0 + y1) / 2.0)).as_deref(),
+            Some("digit")
+        );
+        // The button, at (2, 13) and 3 by 4, under the body's blank part.
+        assert!(15.0 < body.y as f32);
+        assert_eq!(part_at(&doc, &view, canvas, at(3.5, 15.0)).as_deref(), Some("button"));
     }
 }

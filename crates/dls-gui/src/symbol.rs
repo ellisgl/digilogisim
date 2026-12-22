@@ -803,6 +803,15 @@ pub fn face_shift(kind: &PartKind, w: f32, h: f32) -> f32 {
     face_box(kind, w, h).map_or(0.0, |(x0, _, x1, _)| (w - (x1 - x0)) / 2.0 - x0)
 }
 
+/// The dark front a display shows on a front panel, before rotation, as
+/// `(x0, y0, x1, y1)` in its body before the face is moved to the middle
+/// ([`face_shift`]): its face with a margin, within the body.
+pub fn bezel_box(kind: &PartKind, w: f32, h: f32) -> Option<(f32, f32, f32, f32)> {
+    let (x0, y0, x1, y1) = face_box(kind, w, h)?;
+    let pad = (0.7_f32).max((y1 - y0) * 0.14);
+    Some((x0 - pad, (y0 - pad).max(0.3), x1 + pad, (y1 + pad).min(h - 0.3)))
+}
+
 /// A styled row of switches, one per bit, the top bit on the left: how
 /// much room it takes and where each switch sits in it. The body, the
 /// drawing and the hit test all measure the row through this, so that a
@@ -928,6 +937,42 @@ impl Placed {
             _ => (w - ry, rx),
         };
         if s.mirrored { (w - x, y) } else { (x, y) }
+    }
+
+    /// A point in the part's own frame, before rotation, back in the
+    /// world: the inverse of [`Placed::local`].
+    pub fn world(&self, x: f32, y: f32) -> (f32, f32) {
+        let s = &self.symbol;
+        let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+        let (w, h) = (w as f32, h as f32);
+        let x = if s.mirrored { w - x } else { x };
+        let (rx, ry) = match s.quarters % 4 {
+            0 => (x, y),
+            1 => (h - y, x),
+            2 => (w - x, h - y),
+            _ => (y, w - x),
+        };
+        (self.pos.x as f32 + rx, self.pos.y as f32 + ry)
+    }
+
+    /// What `entry`, placed here, shows on a front panel, as `(x0, y0,
+    /// x1, y1)` in grid units: a display's dark front where it is drawn
+    /// set in one, its body otherwise. Clicks, selection and the panel's
+    /// size go by it, not by the body a display has for its pins.
+    pub fn panel_box(&self, entry: &PartEntry) -> (f32, f32, f32, f32) {
+        let (x, y) = (self.pos.x as f32, self.pos.y as f32);
+        let body = (x, y, x + self.symbol.size.x as f32, y + self.symbol.size.y as f32);
+        if panel_look(entry) != PanelLook::Bezel {
+            return body;
+        }
+        let s = &self.symbol;
+        let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+        let (w, h) = (w as f32, h as f32);
+        let Some((x0, y0, x1, y1)) = bezel_box(&entry.kind, w, h) else { return body };
+        let shift = face_shift(&entry.kind, w, h);
+        let (ax, ay) = self.world(x0 + shift, y0);
+        let (bx, by) = self.world(x1 + shift, y1);
+        (ax.min(bx), ay.min(by), ax.max(bx), ay.max(by))
     }
 
     /// True if `p` (in grid units, fractional) is inside the body.
