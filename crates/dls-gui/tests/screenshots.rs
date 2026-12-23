@@ -243,6 +243,8 @@ fn screenshots() {
             h.key_press(eframe::egui::Key::Comma);
             h.run();
         }
+        h.get_by_label("Show all").click();
+        h.run();
     });
     // The 6502 computer, booted and typed on, with its text screen.
     let mut app = EditorApp::for_tests();
