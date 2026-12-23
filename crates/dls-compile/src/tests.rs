@@ -52,23 +52,25 @@ fn compare(path: &str, start: Time, step: Time, samples: usize) {
 }
 
 fn compare_file(path: &str, file: CircuitFile, start: Time, step: Time, samples: usize) {
-    compare_nets(path, file, start, step, samples, |_| true);
+    compare_nets(path, file, SimConfig::default(), start, step, samples, |_| true);
 }
 
-/// As [`compare`], for the nets `pick` chooses.
+/// As [`compare`], both run with `config`, for the nets `pick` chooses.
 fn compare_nets(
     path: &str,
     file: CircuitFile,
+    config: SimConfig,
     start: Time,
     step: Time,
     samples: usize,
     pick: impl Fn(&str) -> bool,
 ) {
-    let mut sim = Simulator::new(file.build().unwrap());
+    let mut sim = Simulator::with_config(file.build().unwrap(), config.clone());
     let plan = plan(file.netlist().unwrap()).unwrap();
     let names: Vec<(usize, String)> =
         plan.net_names.iter().take(file.netlist().unwrap().nets.len()).cloned().enumerate().collect();
-    let mut compiled = plan.simulator();
+    let block = plan.interpreter();
+    let mut compiled = plan.simulator_with(Box::new(block), config);
     let mut checked = 0;
     for k in 0..samples {
         let t = start + step * k as Time;
@@ -98,7 +100,7 @@ fn a_counter_of_gates_counts_as_in_the_simulator() {
 #[test]
 fn two_clock_domains_count_as_in_the_simulator() {
     let file = example("two_clocks.ron");
-    compare_nets("two_clocks.ron", file, 0, 37 * NS, 2000, |n| n.ends_with("_count"));
+    compare_nets("two_clocks.ron", file, SimConfig::default(), 0, 37 * NS, 2000, |n| n.ends_with("_count"));
 }
 
 #[test]
@@ -479,13 +481,15 @@ fn settling_at_once_lands_where_stepping_does() {
 
 /// A tap whose nets the block drives must be told they have moved: it
 /// keeps what its fields drive between evaluations, so a net the block
-/// changed behind its back would leave it holding a stale field.
+/// changed behind its back would leave it holding a stale field. Two-way
+/// taps are joined by default, so both simulators here run them as parts.
 #[test]
 fn a_block_tells_a_bus_tap_about_the_nets_it_drives() {
+    let parts = SimConfig { join_taps: false, ..SimConfig::default() };
     let crossed = CircuitFile::from_ron(&crossed_taps_text()).unwrap();
-    compare_file("crossed taps in a block", crossed, 450 * NS, 500 * NS, 400);
+    compare_nets("crossed taps in a block", crossed, parts.clone(), 450 * NS, 500 * NS, 400, |_| true);
     let shared = CircuitFile::from_ron(&shared_wire_text()).unwrap();
-    compare_file("shared wire in a block", shared, 450 * NS, 500 * NS, 400);
+    compare_nets("shared wire in a block", shared, parts, 450 * NS, 500 * NS, 400, |_| true);
 }
 
 /// Two buses with their first wire in common, each driven half the time:

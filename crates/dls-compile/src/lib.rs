@@ -315,11 +315,16 @@ impl Plan {
 
     /// A simulator running this plan with its gates interpreted.
     pub fn simulator(self) -> Simulator {
-        let block = Interpreter {
+        let block = self.interpreter();
+        self.simulator_with(Box::new(block), SimConfig::default())
+    }
+
+    /// The block that runs this plan's gates directly.
+    fn interpreter(&self) -> Interpreter {
+        Interpreter {
             ops: self.groups.iter().flat_map(|g| g.ops.iter().cloned()).collect(),
             segments: self.segments(),
-        };
-        self.simulator_with(Box::new(block), SimConfig::default())
+        }
     }
 }
 
