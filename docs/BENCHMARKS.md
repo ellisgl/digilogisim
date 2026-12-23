@@ -143,6 +143,19 @@ A profile of TTL-8 in the interactive simulator (`perf`, 100 ms simulated), vers
 
 Most of the time is the simulator's own work rather than the parts. Even free DIP chips would make TTL-8 at most about 1.3x faster ([#11](https://github.com/ellisgl/digilogisim/issues/11)).
 
+## Tried and dropped
+
+Ideas that were measured and left out, so that they are not tried again without something new. Speeds are interactive, measured beside the build without the change.
+
+* **Two-state code for DIP chips when nothing is unknown** ([#11](https://github.com/ellisgl/digilogisim/issues/11)). A prototype for TTL-8's combinational chips gave TTL-8 +2.7% and EPROMMINT nothing. The registers and counters would need two state layouts kept in step, for at most about 1% more. Closed as not worth it.
+* **Telling a DIP chip which pins woke it** ([#22](https://github.com/ellisgl/digilogisim/issues/22)): a bitmask of woken pins. It was dropped in favour of a stamp of when each net last changed.
+* **Net change stamps kept on the simulator** (#22), reached through a field of the part's context. Machines without DIP chips ran 1.6–3% slower. Keeping the stamps in the scheduler, which the context reaches already, costs them no cycles (1.3% more instructions).
+* **Handing parts the stamp as an argument** rather than in their context (#22). No gain; reverted.
+* **Calling simple parts directly instead of through `dyn Component`**, as [gsim](https://github.com/artentus/gsim) keeps its simple components in an enum. Measured before trying it: the indirect call is about 0.8% of micro6502's run, which calls gates more than any other example. On TTL-8 and EPROMMINT almost every call goes to a DIP chip, ROM, RAM or the clock. Not worth moving the gates into `dls-core`.
+* **Clearing only the bits that were set**, as perfect6502 does. Nothing to gain: queued parts and changed nets are marked with stamps and never cleared, the block clears each dirty bit as it takes the item, and work lists clear in constant time.
+* **Recomputing derived nets of one bit regardless** of whether their bit changed ([#31](https://github.com/ellisgl/digilogisim/pull/31)). That test is a coin flip the processor guesses wrong about half the time, which costs BE-6502-SER about 2% in cycles. But skipping it gave up the gain on every machine: nearly all the savings come from one-bit fields. Joining the test to the next ones with `&` instead of `&&` left the branch misses as they were (0.56M against 0.34M on main) and added instructions. Queueing a derived net without a branch at all, by always writing it and advancing the list by 0 or 1, would need `unsafe` code and was not tried.
+* **A tally of drivers on nets with four or more** strong drivers ([#32](https://github.com/ellisgl/digilogisim/pull/32)). SAP-1 and micro6502 ran about 3% slower: their buses have a few tri-state drivers of all eight bits, and updating eight bits of tally costs more than visiting six drivers. Nets need at least nine.
+
 ## Measuring
 
 Measure on a quiet computer, plugged in, with nothing else heavy running (a build in the background slows a run several times over), from a release build, and take the median of three runs. When adding results, say which version or commit they come from.
@@ -172,3 +185,5 @@ Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to on
 **Benchmarks.** `cargo bench -p dls-parts --bench engine` and `cargo bench -p dls-format --bench circuits`. `DLS_BENCH_SCALE` shrinks or grows their work; CI runs both at 0.1 to catch large regressions.
 
 **Profiles.** `perf record -g target/release/dls run --until 100ms ...`, then `perf report --no-children`, shows where the time goes.
+
+**Small changes.** A change of a few percent is within the noise of a median of three. Run the two builds alternately, at least five runs each. Compare cycles and instructions from `perf stat -e cycles:u,instructions:u` as well as speed, and drop each measure's highest and lowest run. Run this way, main against itself still differs by up to 2%. Moving code also shifts how the loop's machine code lines up, which can change a machine's cycles by 1–4% with exactly the same instructions. A gain is believable when the instructions fall too. When cycles rise with fewer instructions, `perf stat -e branch-misses:u`, and `perf record -e branch-misses:u` to find where, often explain it.
