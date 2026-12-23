@@ -1036,6 +1036,26 @@ fn the_cosmac_elf_draws_its_picture() {
     }
 }
 
+/// Two runs of a circuit report the same changes in the same order, also
+/// within a timestamp, so that their VCD files are the same. An order that
+/// came from a hash map would differ even within a process.
+#[test]
+fn every_example_reports_its_changes_in_the_same_order() {
+    for path in example_files() {
+        let file = CircuitFile::load(&path).unwrap();
+        let [first, again] = [(); 2].map(|()| {
+            let mut sim = Simulator::new(file.build().unwrap());
+            for net in sim.nets().collect::<Vec<_>>() {
+                sim.watch(net);
+            }
+            let mut log = Log::default();
+            sim.run_until(100 * US, &mut log).unwrap();
+            log.0
+        });
+        assert!(first == again, "{}: the runs differ", path.display());
+    }
+}
+
 /// Leaving a part alone when only a rising-edge clock of its fell
 /// (`SimConfig::skip_falls`) changes nothing: every net of every example
 /// is the same as when every part is computed on both edges.
