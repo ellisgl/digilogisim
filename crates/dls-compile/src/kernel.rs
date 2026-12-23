@@ -11,7 +11,10 @@
 //!
 //! Nets that two-way bus taps join are the same wires, so they are kept
 //! in one word, each at its place in it, and the taps are left out: a
-//! part on a field's net reads and drives its bits of the word.
+//! part on a field's net reads and drives its bits of the word. The wires
+//! can be in any order: a net whose bits are not in a row in its word
+//! (two taps cross its wires, or it shares only some of them with
+//! another bus) is several runs of the word's bits.
 //!
 //! Time moves from clock edge to clock edge (and to the wake-ups parts ask
 //! for). At each, the parts woken are settled in steps of one gate delay
@@ -39,8 +42,9 @@ use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
 use dls_core::analysis::strongly_connected_components;
+use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
-use dls_core::{BitIo, Component, NetGroups, PinDir, PinSpec, Strength, Time, Value};
+use dls_core::{BitIo, Component, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, PartKind};
 use dls_parts::dip::bits::{BitEval, BitPins};
 use dls_parts::dip::{DipChip, DipPinKind};
@@ -61,6 +65,10 @@ const CLOCK_SHIFT: u32 = 24;
 const INDEX: u32 = (1 << CLOCK_SHIFT) - 1;
 /// In `order`: a part in a loop, whose drives wait for the end of the step.
 const HELD: u32 = 1 << 31;
+/// In a net's place in its word (see [`Slot::place`]): its bits are not
+/// in a row there, but in its runs (see [`Slot::runs`]). Only a net of two
+/// bits or more can be.
+const IN_RUNS: u32 = 1 << 31;
 
 const CHANGED: &str = "the circuit has changed since its code was generated: generate it again";
 
@@ -165,7 +173,7 @@ struct Part {
     name: String,
     body: Body,
     /// The net of each pin, in [`Component::pins`] order: the word it is
-    /// kept in, and its first bit there.
+    /// kept in, and where its bits are there (see [`Slot::place`]).
     nets: Vec<u32>,
     shifts: Vec<u32>,
     /// The driver of each pin, or `NONE` for an input. Output pins that
@@ -179,6 +187,22 @@ struct Part {
     /// True for a combinational part in a loop: its drives wait for the
     /// end of each step.
     held: bool,
+    /// True for a part with a pin whose bits are runs of its net's word.
+    in_runs: bool,
+}
+
+/// Where a net is kept.
+struct Slot {
+    /// The word it is kept in.
+    word: u32,
+    /// Where its bits are there: its first bit, or, if they are not in a
+    /// row, `IN_RUNS` and the net's own index, to find its runs by.
+    place: u32,
+    /// Its bits, in a row.
+    bits: u64,
+    /// The runs of the word that its bits are in, if they are not in a
+    /// row there; else none.
+    runs: Box<[Run]>,
 }
 
 /// How a net gets its value.
@@ -420,11 +444,10 @@ struct Sizes {
 pub struct Kernel<C: Code = Interpreted> {
     code: C,
     now: Time,
-    /// The circuit's nets by name, and where each is kept: its word, its
-    /// first bit there, and its bits.
+    /// The circuit's nets by name, and where each is kept.
     net_names: Vec<String>,
     net_index: HashMap<String, u32>,
-    slots: Vec<(u32, u32, u64)>,
+    slots: Vec<Slot>,
     /// From here on a net is a word of state: one of the circuit's nets,
     /// or several that two-way bus taps join. Each word's name (that of
     /// its first net) and bits.
@@ -493,6 +516,44 @@ pub enum KernelError {
 
 fn mask(width: u32) -> u64 {
     if width >= 64 { !0 } else { (1u64 << width) - 1 }
+}
+
+/// A pin's bits from `word`, its net's word, where `place` (its
+/// `Part::shifts`) puts them: from a row with any bits above it, or only
+/// the pin's bits, gathered from its runs. With `RUNS` false the pin is
+/// known to be in a row, as every pin of most parts is.
+#[inline(always)]
+fn from_word<const RUNS: bool>(word: u64, place: u32, slots: &[Slot]) -> u64 {
+    if RUNS && place & IN_RUNS != 0 {
+        gather(word, &slots[(place & !IN_RUNS) as usize].runs)
+    } else {
+        word >> place
+    }
+}
+
+/// A pin's bits `v` where `place` puts them in its net's word: in a row,
+/// with any bits of `v` above the pin's past it, or only the pin's bits,
+/// spread over its runs. With `RUNS` false the pin is known to be in a
+/// row.
+#[inline(always)]
+fn to_word<const RUNS: bool>(v: u64, place: u32, slots: &[Slot]) -> u64 {
+    if RUNS && place & IN_RUNS != 0 {
+        spread(v, &slots[(place & !IN_RUNS) as usize].runs)
+    } else {
+        v << place
+    }
+}
+
+/// The bits of a net in `runs` of `word`, in a row.
+#[inline]
+fn gather(word: u64, runs: &[Run]) -> u64 {
+    runs.iter().fold(0, |v, r| v | (word >> r.to & mask(r.width)) << r.from)
+}
+
+/// The bits `v` of a net put at its `runs` of a word.
+#[inline]
+fn spread(v: u64, runs: &[Run]) -> u64 {
+    runs.iter().fold(0, |word, r| word | (v >> r.from & mask(r.width)) << r.to)
 }
 
 /// A part the kernel computes itself, if it is one.
@@ -624,11 +685,10 @@ impl<C: Code> Kernel<C> {
             net_widths.push(net.width);
         }
 
-        // The nets a two-way bus tap joins are kept in one word, and the
-        // tap is left out. One that cannot be (its nets are joined another
-        // way round already, would lie over nets that are not the same
-        // wires, or make more than 64 bits) stays a part.
-        let mut joins = NetGroups::new(&net_widths, Some(64));
+        // The nets a two-way bus tap joins are the same wires, kept in one
+        // word, and the tap is left out. One whose nets' wires would make
+        // more than 64 bits stays a part.
+        let mut joins = WireGroups::new(&net_widths, Some(64));
         let mut left_out = vec![false; netlist.parts.len()];
         for (i, p) in netlist.parts.iter().enumerate() {
             let Some(tap) = p.component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) else {
@@ -691,20 +751,32 @@ impl<C: Code> Kernel<C> {
             }
             left_out[i] = fits && joins.join_all(wires);
         }
-        // Each net's word, and its first bit there; each word's name and
-        // width.
-        let mut slots: Vec<(u32, u32)> = Vec::with_capacity(net_names.len());
+        // Each net's word, and where its bits are there; each word's name
+        // and width. A net whose bits are not in a row in its word is
+        // runs of it.
+        let layout = joins.layout();
+        let mut slots: Vec<Slot> = Vec::with_capacity(net_names.len());
         let mut word_names: Vec<String> = Vec::new();
         let mut widths: Vec<u32> = Vec::new();
-        let mut word_of: HashMap<usize, u32> = HashMap::new();
+        let mut group_words = vec![NONE; layout.groups()];
         for (n, name) in net_names.iter().enumerate() {
-            let (root, at) = joins.place(n);
-            let word = *word_of.entry(root).or_insert_with(|| {
+            let bits = mask(net_widths[n]);
+            let Some(group) = layout.group(n) else {
                 word_names.push(name.clone());
-                widths.push(joins.width(root));
-                widths.len() as u32 - 1
-            });
-            slots.push((word, at));
+                widths.push(net_widths[n]);
+                slots.push(Slot { word: widths.len() as u32 - 1, place: 0, bits, runs: Box::default() });
+                continue;
+            };
+            if group_words[group] == NONE {
+                word_names.push(name.clone());
+                widths.push(layout.width(group));
+                group_words[group] = widths.len() as u32 - 1;
+            }
+            let (place, runs) = match layout.runs(n) {
+                [run] => (run.to, Box::default()),
+                several => (IN_RUNS | n as u32, several.into()),
+            };
+            slots.push(Slot { word: group_words[group], place, bits, runs });
         }
 
         // Parts, their nets and drivers.
@@ -776,18 +848,19 @@ impl<C: Code> Kernel<C> {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
                 }
                 let (net, shift) = match p.pins.iter().find(|(n, _)| *n == spec.name) {
-                    Some(&(_, net)) => slots[net],
+                    Some(&(_, net)) => (slots[net].word, slots[net].place),
                     None => {
                         // An unwired pin has a net of its own.
                         net_names.push(format!("{}.{}", p.name, spec.name));
                         net_widths.push(spec.width);
                         word_names.push(format!("{}.{}", p.name, spec.name));
                         widths.push(spec.width);
-                        slots.push((widths.len() as u32 - 1, 0));
-                        slots[slots.len() - 1]
+                        let word = widths.len() as u32 - 1;
+                        slots.push(Slot { word, place: 0, bits: mask(spec.width), runs: Box::default() });
+                        (word, 0)
                     }
                 };
-                let bits = mask(spec.width) << shift;
+                let bits = to_word::<true>(mask(spec.width), shift, &slots);
                 nets.push(net);
                 shifts.push(shift);
                 if spec.is_output() {
@@ -875,7 +948,10 @@ impl<C: Code> Kernel<C> {
                     let mut inputs = Vec::new();
                     let mut outputs = Vec::new();
                     let mut open_collector = 0;
+                    // A package pin is one bit, so always in a row: its
+                    // place is its bit of the net's word.
                     for (i, pin) in chip.package_pins().iter().enumerate() {
+                        debug_assert!(shifts[i] & IN_RUNS == 0, "a package pin is one bit");
                         if matches!(pin.kind, DipPinKind::Input | DipPinKind::Bidir) {
                             inputs.push((nets[i], pin.number, shifts[i]));
                         }
@@ -924,6 +1000,7 @@ impl<C: Code> Kernel<C> {
                 name: p.name,
                 body,
                 nets,
+                in_runs: shifts.iter().any(|&s| s & IN_RUNS != 0),
                 shifts,
                 drivers,
                 widths: pins.iter().map(|s| s.width).collect(),
@@ -999,7 +1076,7 @@ impl<C: Code> Kernel<C> {
                         continue;
                     }
                     // The parts reading the bits it drives.
-                    let bits = mask(p.widths[pin]) << p.shifts[pin];
+                    let bits = to_word::<true>(mask(p.widths[pin]), p.shifts[pin], &slots);
                     let (s, e) = read_ranges[p.nets[pin] as usize];
                     out.extend(
                         net_reads[s as usize..e as usize]
@@ -1066,7 +1143,7 @@ impl<C: Code> Kernel<C> {
             at_once: false,
             code,
             now: 0,
-            slots: slots.iter().zip(&net_widths).map(|(&(word, shift), &w)| (word, shift, mask(w))).collect(),
+            slots,
             net_names,
             net_index,
             word_names,
@@ -1243,6 +1320,28 @@ impl<C: Code> Kernel<C> {
             }
             return;
         }
+        if self.parts[pi].in_runs {
+            self.compute_in_runs(p, init, hold);
+        } else {
+            self.compute_part::<false>(p, init, hold);
+        }
+    }
+
+    /// [`Kernel::compute_here`] for a part with a pin whose bits are runs
+    /// of its net's word. Most circuits have none, so the code that
+    /// gathers and spreads such a pin's bits is kept out of the way of
+    /// the code that shifts every other part's.
+    #[cold]
+    #[inline(never)]
+    fn compute_in_runs(&mut self, p: u32, init: bool, hold: bool) {
+        self.compute_part::<true>(p, init, hold);
+    }
+
+    /// Computes part `p`, which the kernel computes itself; with `RUNS`
+    /// false, every pin of it is in a row in its net's word.
+    #[inline(always)]
+    fn compute_part<const RUNS: bool>(&mut self, p: u32, init: bool, hold: bool) {
+        let pi = p as usize;
         // The output pins to drive, with what they drive in their own
         // bits: shifted to the net's word below.
         let mut out: [(usize, u64, u64); 4] = [(0, 0, 0); 4];
@@ -1253,12 +1352,14 @@ impl<C: Code> Kernel<C> {
         };
         let part = &mut self.parts[pi];
         let core = self.code.core();
+        let slots = &self.slots;
         let values = &*core.values;
         let floating = &*core.floating;
-        // A pin's bits, with any above them of its net's word; and its
-        // floating bits.
-        let input = |pin: usize| values[part.nets[pin] as usize] >> part.shifts[pin];
-        let float = |pin: usize| floating[part.nets[pin] as usize] >> part.shifts[pin];
+        // A pin's bits, with any above them of its net's word if it is in
+        // a row there; and its floating bits.
+        let input = |pin: usize| from_word::<RUNS>(values[part.nets[pin] as usize], part.shifts[pin], slots);
+        let float =
+            |pin: usize| from_word::<RUNS>(floating[part.nets[pin] as usize], part.shifts[pin], slots);
         match &mut part.body {
             Body::Gate { op, inputs } => {
                 let mut v = input(0);
@@ -1304,7 +1405,7 @@ impl<C: Code> Kernel<C> {
                         }
                         (at, value) = (d, 0);
                     }
-                    value |= ((v >> lo) & mask(w)) << part.shifts[i + 1];
+                    value |= to_word::<RUNS>((v >> lo) & mask(w), part.shifts[i + 1], slots);
                     lo += w;
                 }
                 if at != NONE {
@@ -1332,7 +1433,7 @@ impl<C: Code> Kernel<C> {
                 let rest = |pin: usize| {
                     let (s, e) = self.driver_ranges[part.nets[pin] as usize];
                     all.others(part.drivers[pin], &self.net_drivers[s as usize..e as usize])
-                        .map(|bits| bits >> part.shifts[pin])
+                        .map(|bits| from_word::<RUNS>(bits, part.shifts[pin], slots))
                 };
                 let bus = rest(0);
                 let mut up = [0u64; 4];
@@ -1346,10 +1447,8 @@ impl<C: Code> Kernel<C> {
                     }
                     let d = part.drivers[i + 1];
                     let at = part.shifts[i + 1];
-                    let down = [
-                        (d, (bus[0] >> lo & m) << at, (bus[1] >> lo & m) << at),
-                        (d + 1, (bus[2] >> lo & m) << at, (bus[3] >> lo & m) << at),
-                    ];
+                    let to_field = |k: usize| to_word::<RUNS>(bus[k] >> lo & m, at, slots);
+                    let down = [(d, to_field(0), to_field(1)), (d + 1, to_field(2), to_field(3))];
                     for (d, v, en) in down {
                         if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
                             core.pending.push((d, v, en));
@@ -1358,7 +1457,8 @@ impl<C: Code> Kernel<C> {
                     lo += w;
                 }
                 let (d, at) = (part.drivers[0], part.shifts[0]);
-                for (d, v, en) in [(d, up[0] << at, up[1] << at), (d + 1, up[2] << at, up[3] << at)] {
+                let to_bus = |k: usize| to_word::<RUNS>(up[k], at, slots);
+                for (d, v, en) in [(d, to_bus(0), to_bus(1)), (d + 1, to_bus(2), to_bus(3))] {
                     if core.driver_value[d as usize] != v || core.driver_enable[d as usize] != en {
                         core.pending.push((d, v, en));
                     }
@@ -1498,8 +1598,8 @@ impl<C: Code> Kernel<C> {
                         (at, value, enable) = (d, 0, 0);
                     }
                     let m = mask(w);
-                    value |= (v & m) << shift;
-                    enable |= (en & m) << shift;
+                    value |= to_word::<RUNS>(v & m, shift, slots);
+                    enable |= to_word::<RUNS>(en & m, shift, slots);
                 }
                 if at != NONE
                     && (hold
@@ -1528,7 +1628,11 @@ impl<C: Code> Kernel<C> {
                 drives.extend(host.evaluate(component.as_mut(), self.now, init).iter().map(|(pin, v)| {
                     let (val, en) = two_state(v);
                     let shift = part.shifts[*pin as usize];
-                    (part.drivers[*pin as usize], val << shift, en << shift)
+                    (
+                        part.drivers[*pin as usize],
+                        to_word::<RUNS>(val, shift, slots),
+                        to_word::<RUNS>(en, shift, slots),
+                    )
                 }));
                 if let Some(t) = host.next_wake() {
                     self.timers.push(Reverse((t.max(self.now), p)));
@@ -1543,7 +1647,8 @@ impl<C: Code> Kernel<C> {
         for &(pin, v, en) in &out[..n_out] {
             let part = &self.parts[pi];
             let (d, shift) = (part.drivers[pin], part.shifts[pin]);
-            self.drive_or_hold(d, v << shift, en << shift, hold);
+            let (v, en) = (to_word::<RUNS>(v, shift, &self.slots), to_word::<RUNS>(en, shift, &self.slots));
+            self.drive_or_hold(d, v, en, hold);
         }
     }
 
@@ -1748,13 +1853,13 @@ impl<C: Code> Kernel<C> {
 
     /// How many bits net `n` has.
     pub fn net_width(&self, n: u32) -> u32 {
-        self.slots[n as usize].2.count_ones()
+        self.slots[n as usize].bits.count_ones()
     }
 
     /// The value of net `n`.
     pub fn value(&self, n: u32) -> u64 {
-        let (word, shift, bits) = self.slots[n as usize];
-        self.code.values()[word as usize] >> shift & bits
+        let slot = &self.slots[n as usize];
+        from_word::<true>(self.code.values()[slot.word as usize], slot.place, &self.slots) & slot.bits
     }
 
     pub fn net_names(&self) -> &[String] {
@@ -1777,6 +1882,13 @@ impl<C: Code> Kernel<C> {
     #[cfg(test)]
     pub(crate) fn has_part(&self, name: &str) -> bool {
         self.part_index.contains_key(name)
+    }
+
+    /// How many runs of its word the bits of net `name` are in: one for a
+    /// net whose bits are in a row there.
+    #[cfg(test)]
+    pub(crate) fn runs_of(&self, name: &str) -> usize {
+        self.slots[self.net(name).expect("a net") as usize].runs.len().max(1)
     }
 
     /// The parts the kernel runs by their own code (see
