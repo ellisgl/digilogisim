@@ -633,16 +633,23 @@ impl Value {
     }
 
     #[inline]
-    fn zip_assign(&mut self, other: &Value, mut f: impl FnMut(u64, u64, u64, u64) -> (u64, u64)) {
+    fn zip_assign(&mut self, other: &Value, f: impl FnMut(u64, u64, u64, u64) -> (u64, u64)) {
         assert_eq!(self.width, other.width, "width mismatch");
         if let (Storage::Inline { val, mask }, Storage::Inline { val: ov, mask: om }) =
             (&mut self.storage, &other.storage)
         {
+            let mut f = f;
             let lm = last_word_mask(self.width);
             let (v, m) = f(*val, *mask, *ov, *om);
             (*val, *mask) = (v & lm, m & lm);
             return;
         }
+        self.zip_assign_words(other, f);
+    }
+
+    /// [`Value::zip_assign`] for values wider than a word.
+    #[inline(never)]
+    fn zip_assign_words(&mut self, other: &Value, mut f: impl FnMut(u64, u64, u64, u64) -> (u64, u64)) {
         let (ov, om) = (other.val_words(), other.mask_words());
         let (vals, masks) = self.planes_mut();
         for i in 0..vals.len() {
