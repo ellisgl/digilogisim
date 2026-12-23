@@ -155,6 +155,15 @@ impl Delay {
     }
 }
 
+/// Edges that change nothing: see [`Component::idle_edges`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct IdleEdges {
+    /// Pins whose change to 0 does nothing.
+    pub falls: u64,
+    /// Pins whose change to 1 does nothing.
+    pub rises: u64,
+}
+
 /// A simulated part.
 ///
 /// Pins are addressed by their index in [`Component::pins`]. A part reads
@@ -219,20 +228,30 @@ pub trait Component: Send {
     /// [`Component::is_sequential`]. A part that names one must read its
     /// edges with [`BitIo::rose`] rather than by remembering the level
     /// itself, since it is not told of the fall. (The interactive simulator
-    /// does tell it, through [`Component::clocks_fell`].)
+    /// does tell it, through [`Component::clocks_moved`].)
     fn rising_clocks(&self) -> u64 {
         0
     }
 
-    /// For the interactive simulator: `pins`, some of the part's
-    /// [`Component::rising_clocks`] (a bit for each), have changed to 0,
-    /// and no other input that wakes the part has changed. Return true if
-    /// each was 1 when the part was last evaluated, having noted that it
-    /// is now 0, and the part is then not evaluated, since a fall changes
-    /// nothing. Return false (the default) to be evaluated as usual, as
-    /// for a change from X or Z.
-    fn clocks_fell(&mut self, _pins: u64) -> bool {
-        false
+    /// For the interactive simulator: clean edges, from 1 to 0 or from 0
+    /// to 1, that do nothing to the part whatever its other inputs are, so
+    /// that it need not be woken for them. The pins must be one bit wide
+    /// and not [`PinSpec::sampled`]; a change from or to `X` or `Z` always
+    /// wakes the part. By default the falls of
+    /// [`Component::rising_clocks`]. A part that names any must have
+    /// [`Component::clocks_moved`].
+    fn idle_edges(&self) -> IdleEdges {
+        IdleEdges { falls: self.rising_clocks(), rises: 0 }
+    }
+
+    /// For the interactive simulator: of the part's
+    /// [`Component::idle_edges`], those in `fell` (a bit for each pin) have
+    /// changed from 1 to 0 since the part was last evaluated, and those in
+    /// `rose` from 0 to 1, without waking it. Called just before its next
+    /// evaluation, for a part that remembers its clocks' levels to note
+    /// the ones it missed: a clock may have moved back since.
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        unimplemented!("{} names idle edges, and does not note them", self.type_name());
     }
 
     /// Two-state [`Component::init`]. Defaults to [`Component::eval_bits`].

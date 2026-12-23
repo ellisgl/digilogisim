@@ -26,11 +26,11 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::circuit::{Circuit, NetId, PartId};
-use crate::component::{Component, Delay, DelayMode, Device, PinDir, Strength, Wire};
+use crate::component::{Component, Delay, DelayMode, Device, IdleEdges, PinDir, Strength, Wire};
 use crate::groups::{Run, WireGroups};
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
-use crate::value::{Resolver, Value};
+use crate::value::{Logic, Resolver, Value};
 
 /// Limits for oscillation detection, and how parts are run.
 #[derive(Clone, Debug)]
@@ -41,8 +41,8 @@ pub struct SimConfig {
     /// between. `None` disables the check (for circuits with intentional
     /// free-running oscillators).
     pub oscillation_limit: Option<u32>,
-    /// Leave a part alone when only a clock whose fall changes nothing
-    /// fell ([`Component::clocks_fell`]). On by default; off computes
+    /// Do not wake a part for a clock edge that does nothing to it
+    /// ([`Component::idle_edges`]). On by default; off computes
     /// every part on both edges, for comparison.
     pub skip_falls: bool,
     /// Keep the nets that two-way bus taps join as one net
@@ -158,8 +158,8 @@ pub struct SimStats {
     pub net_changes: u64,
     /// Calls to [`Component::evaluate`].
     pub evaluations: u64,
-    /// Evaluations left out because only a clock whose fall changes
-    /// nothing fell ([`Component::clocks_fell`]).
+    /// Clock edges a part was not woken for, as they do nothing to it
+    /// ([`Component::idle_edges`]).
     pub falls_skipped: u64,
     /// Timesteps processed.
     pub timesteps: u64,
@@ -195,6 +195,9 @@ struct NetState {
     tally: u32,
     /// Range into `net_readers`.
     readers: (u32, u32),
+    /// Some of the readers are idle on one of its edges: see
+    /// [`ClockNet`].
+    clock: bool,
     /// Range into `net_passes`: parts with a pass pin on this net.
     passes: (u32, u32),
     /// For a net computed from other nets by a wiring part: range into
@@ -223,6 +226,19 @@ struct NetState {
     /// Oscillation window this net's `changes` counter belongs to.
     epoch: u64,
     changes: u32,
+}
+
+/// A net some of whose readers do nothing on one of its edges
+/// ([`Component::idle_edges`]), and are left alone then.
+#[derive(Clone)]
+struct ClockNet {
+    /// How many of its readers, which come last, are idle when it falls,
+    /// and how many when it rises, in that order.
+    idlers: [u32; 2],
+    /// Its level when its readers were last woken.
+    level: Logic,
+    /// The stamps when it last fell, and last rose, without waking them.
+    idled: [u64; 2],
 }
 
 #[derive(Clone)]
@@ -263,11 +279,10 @@ struct PartState {
     wired: bool,
     /// The part's item in the compiled block, or `NONE`.
     block_item: u32,
-    /// Its [`Component::rising_clocks`], by pin, or 0 when it has none
-    /// or more than 64 pins.
-    clocks: u64,
-    /// Its input pins that wake it (not [`PinSpec::sampled`]), by pin.
-    inputs: u64,
+    /// Its [`Component::idle_edges`], but for pins past the 64th.
+    idle: IdleEdges,
+    /// The stamp of its last evaluation. Kept only if it has idle edges.
+    evaluated: u64,
 }
 
 /// In `NetState::wired_by`: the net is joined with others by parts that
@@ -305,6 +320,9 @@ struct Scheduler {
     /// lines, not one for each net, and here so that a part's context
     /// reaches it without another field to fill at every evaluation.
     touched: Vec<u64>,
+    /// What a net that is a clock needs, for every net; empty in a
+    /// [`host::PartHost`].
+    clocks: Vec<ClockNet>,
     /// For each net with many strong drivers, what they drive, kept up to
     /// date as they change, so that resolving the net need not visit them.
     tallies: Vec<Tally>,
@@ -726,6 +744,9 @@ impl Simulator {
         let mut drivers: Vec<Driver> = Vec::new();
         // (net, part) pairs; grouped by net below.
         let mut reader_pairs: Vec<(u32, u32)> = Vec::new();
+        // Those that leave their part idle when the net falls, or rises.
+        let mut fall_idlers: Vec<(u32, u32)> = Vec::new();
+        let mut rise_idlers: Vec<(u32, u32)> = Vec::new();
         let mut pin_nets = Vec::new();
         let mut pin_drivers = Vec::new();
         let mut parts = Vec::with_capacity(part_defs.len());
@@ -742,10 +763,12 @@ impl Simulator {
             {
                 wiring_parts.push((pi as u32, wiring));
             }
-            let (mut inputs, n_pins) = (0u64, def.pins.len());
+            let mut idle = def.component.idle_edges();
             for (k, (pin, conn)) in def.pins.iter().zip(&def.connections).enumerate() {
-                if pin.is_input() && !pin.sampled && k < 64 {
-                    inputs |= 1 << k;
+                // Only a pin that wakes its part, and has a level, is a clock.
+                if k < 64 && (!pin.is_input() || pin.sampled || pin.width != 1) {
+                    idle.falls &= !(1 << k);
+                    idle.rises &= !(1 << k);
                 }
                 let net = match conn {
                     Some(n) => n.0,
@@ -761,7 +784,13 @@ impl Simulator {
                 };
                 pin_nets.push(net);
                 if pin.is_input() && !pin.sampled {
-                    reader_pairs.push((net, pi as u32));
+                    let on = |edges: u64| k < 64 && edges >> k & 1 == 1;
+                    let list = match (on(idle.falls), on(idle.rises)) {
+                        (true, false) => &mut fall_idlers,
+                        (false, true) => &mut rise_idlers,
+                        _ => &mut reader_pairs,
+                    };
+                    list.push((net, pi as u32));
                 }
                 if pin.dir == PinDir::Pass {
                     pass_pairs.push((net, pi as u32));
@@ -800,7 +829,6 @@ impl Simulator {
                     pin_drivers.push(NONE);
                 }
             }
-            let clocks = if n_pins <= 64 { def.component.rising_clocks() & inputs } else { 0 };
             parts.push(PartState {
                 pins: (start, pin_nets.len() as u32),
                 delay: def.delay,
@@ -808,8 +836,8 @@ impl Simulator {
                 wake: false,
                 wired: false,
                 block_item: NONE,
-                clocks,
-                inputs,
+                idle,
+                evaluated: 0,
             });
             components.push(def.component);
             part_names.push(def.name);
@@ -871,6 +899,16 @@ impl Simulator {
         let mut derived_nets = wire_up(&mut parts, &pin_nets, &pin_drivers, &driver_ranges, wiring_parts);
         // A joined net comes before the nets wired from it.
         derived_nets.nets.splice(0..0, joined.nets.into_iter().map(|(net, pieces)| (net, JOINED, pieces)));
+        // A net's readers that every change wakes come first, then those
+        // idle when it falls, then those idle when it rises.
+        let mut idlers = vec![[0u32; 2]; net_count];
+        for (k, pairs) in [&fall_idlers, &rise_idlers].into_iter().enumerate() {
+            for &(net, _) in pairs {
+                idlers[net as usize][k] += 1;
+            }
+        }
+        reader_pairs.append(&mut fall_idlers);
+        reader_pairs.append(&mut rise_idlers);
         reader_pairs.retain(|&(_, part)| !parts[part as usize].wired);
         let (reader_ranges, net_readers) = group_by_net(net_count, &reader_pairs);
         pass_pairs.retain(|&(_, part)| !parts[part as usize].wired);
@@ -986,6 +1024,7 @@ impl Simulator {
                 drivers: driver_ranges[i],
                 tally: net_tally[i],
                 readers: reader_ranges[i],
+                clock: idlers[i] != [0, 0],
                 passes: pass_ranges[i],
                 source: source_ranges[i],
                 derived: derived_ranges[i],
@@ -1030,6 +1069,10 @@ impl Simulator {
                 drivers,
                 runs: joined.runs,
                 touched: vec![0; net_count],
+                clocks: idlers
+                    .into_iter()
+                    .map(|idlers| ClockNet { idlers, level: Logic::X, idled: [0; 2] })
+                    .collect(),
                 tallies,
             },
             config,
@@ -1680,9 +1723,13 @@ impl Simulator {
             }
             let (r0, r1) = state.readers;
             let (d0, d1) = state.derived;
-            for i in r0..r1 {
-                let reader = self.net_readers[i as usize];
-                self.queue_eval(reader);
+            if state.clock {
+                self.wake_by_edge(n);
+            } else {
+                for i in r0..r1 {
+                    let reader = self.net_readers[i as usize];
+                    self.queue_eval(reader);
+                }
             }
             for j in d0..d1 {
                 // A net made of bits that did not change is as it was.
@@ -1730,6 +1777,38 @@ impl Simulator {
         self.eval_queue = queue;
     }
 
+    /// Queues the readers of net `n`, which has changed and is a clock to
+    /// some of them, but for those that are idle on such an edge.
+    #[inline(never)]
+    fn wake_by_edge(&mut self, n: usize) {
+        let (r0, r1) = self.nets[n].readers;
+        let level = self.nets[n].value.get(0);
+        let clock = &mut self.sched.clocks[n];
+        let [falls, rises] = clock.idlers;
+        let (mut from, mut to) = (r1, r1);
+        if self.config.skip_falls {
+            match (clock.level, level) {
+                (Logic::One, Logic::Zero) => {
+                    (from, to) = (r1 - rises - falls, r1 - rises);
+                    clock.idled[0] = self.stamp;
+                }
+                (Logic::Zero, Logic::One) => {
+                    from = r1 - rises;
+                    clock.idled[1] = self.stamp;
+                }
+                _ => {}
+            }
+        }
+        clock.level = level;
+        self.stats.falls_skipped += (to - from) as u64;
+        for i in r0..from {
+            self.queue_eval(self.net_readers[i as usize]);
+        }
+        for i in to..r1 {
+            self.queue_eval(self.net_readers[i as usize]);
+        }
+    }
+
     /// Queues `part` for evaluation in this delta. Run for every reader of
     /// every net that changes, and left as a call without the hint.
     #[inline(always)]
@@ -1751,12 +1830,8 @@ impl Simulator {
         let p = &self.parts[part as usize];
         let (s, e) = (p.pins.0 as usize, p.pins.1 as usize);
         let delay = p.delay;
-        if p.clocks != 0 && !wake && !init && self.config.skip_falls {
-            let fell = self.clocks_only_fell(p.clocks, p.inputs, s);
-            if fell != 0 && self.components[part as usize].clocks_fell(fell) {
-                self.stats.falls_skipped += 1;
-                return;
-            }
+        if p.idle.falls | p.idle.rises != 0 {
+            self.note_idle_edges(part);
         }
         // Initializing is the part's first look at its nets, so nothing it
         // works out then may rest on what it saw before; with no history of
@@ -1785,27 +1860,26 @@ impl Simulator {
         }
     }
 
-    /// The rising clocks among `clocks` (pins from `first` in
-    /// `pin_nets`) that changed to 0 in this delta, if they are the only
-    /// inputs in `inputs` that changed; otherwise 0. Whether each was 1
-    /// before is for the part to say ([`Component::clocks_fell`]).
-    fn clocks_only_fell(&self, clocks: u64, inputs: u64, first: usize) -> u64 {
-        let mut fell = 0;
-        let mut rest = inputs;
-        while rest != 0 {
-            let k = rest.trailing_zeros() as usize;
-            rest &= rest - 1;
-            let n = self.pin_nets[first + k] as usize;
-            if self.sched.touched[n] != self.stamp {
-                continue;
+    /// Has `part`, about to be evaluated, note the idle edges its clocks
+    /// have had since it last was.
+    #[inline]
+    fn note_idle_edges(&mut self, part: u32) {
+        let p = &mut self.parts[part as usize];
+        let last = std::mem::replace(&mut p.evaluated, self.stamp);
+        let first = p.pins.0 as usize;
+        let mut moved = [0u64; 2];
+        for (k, pins) in [p.idle.falls, p.idle.rises].into_iter().enumerate() {
+            let mut rest = pins;
+            while rest != 0 {
+                let pin = rest.trailing_zeros();
+                rest &= rest - 1;
+                let net = self.pin_nets[first + pin as usize] as usize;
+                moved[k] |= ((self.sched.clocks[net].idled[k] > last) as u64) << pin;
             }
-            let net = &self.nets[n];
-            if clocks >> k & 1 == 0 || net.value.width() != 1 || net.value.get(0) != crate::Logic::Zero {
-                return 0;
-            }
-            fell |= 1 << k;
         }
-        fell
+        if moved != [0, 0] {
+            self.components[part as usize].clocks_moved(moved[0], moved[1]);
+        }
     }
 
     /// Evaluates (or with `init`, initializes) `part`, adding its drives

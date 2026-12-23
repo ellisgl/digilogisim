@@ -206,6 +206,8 @@ Ideas that were measured and left out, so that they are not tried again without 
   * moving the tally's part of `resolve`, or the walk over derived nets, into functions of their own.
 * **Link-time optimization** (#34), thin or fat, over the whole program with one codegen unit. No faster on MCS-4 and i8008, beyond the noise, than one codegen unit for `dls-core` and `dls-parts` alone, and a clean build of `dls` takes about three minutes.
 * **Events without the value they carry.** A driver already holds the value it is heading for, so an event need only name the driver, which makes it a third the size. Tried twice, before and after the event queue stopped moving its lists about: it saves stalls but no cycles on any example machine, and parts with transport delays would need a value of their own for each event.
+* **Asking, for each part a clock wakes, whether the edge does anything to it.** Letting the MCS-4 chips skip two of their four clock edges this way saved a quarter of MCS-4's evaluations and still cost 3% more instructions: looking at which inputs changed is as much work as evaluating a small part. Nets now keep the parts that ignore an edge in a list of their own, and do not wake them.
+* **Stopping a plain register chip (74377, 74374 and the like) early when only its clock changed since the last clock.** Nothing for TTL-8, although nine in ten of its 74377 evaluations change no output. The chip has read its inputs by then, which is most of the work.
 
 ## Measuring
 
