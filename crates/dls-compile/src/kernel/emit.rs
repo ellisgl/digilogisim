@@ -12,8 +12,8 @@ use std::path::Path;
 use super::*;
 
 /// A part's output pins that share a driver: (driver, each pin's (pin,
-/// bits of the net's word, bit of the net)).
-type BitsDrive = (u32, Vec<(usize, u64, u32)>);
+/// width, place in the net's word, as in `Part::shifts`)).
+type BitsDrive = (u32, Vec<(usize, u32, u32)>);
 
 /// FNV-1a: stable across Rust versions.
 fn hash(text: &str) -> u64 {
@@ -596,13 +596,49 @@ impl Code {{
     /// `floating`): its net's word, or its bits of a word it shares.
     fn read(&self, p: &Part, pin: usize, plane: &str) -> String {
         let (n, shift, bits) = (p.nets[pin] as usize, p.shifts[pin], mask(p.widths[pin]));
-        if shift == 0 && bits == self.masks[n] {
+        if shift & IN_RUNS != 0 {
+            self.gather(&format!("self.{plane}[{n}]"), shift)
+        } else if shift == 0 && bits == self.masks[n] {
             format!("self.{plane}[{n}]")
         } else if shift == 0 {
             format!("(self.{plane}[{n}] & {bits:#x})")
         } else {
             format!("(self.{plane}[{n}] >> {shift} & {bits:#x})")
         }
+    }
+
+    /// Code for the bits of a net in runs (`place`, as in `Part::shifts`)
+    /// of `word`, the code for its word, in a row.
+    fn gather(&self, word: &str, place: u32) -> String {
+        let terms: Vec<String> = self.slots[(place & !IN_RUNS) as usize]
+            .runs
+            .iter()
+            .map(|r| {
+                let bits = match r.to {
+                    0 => format!("({word} & {:#x})", mask(r.width)),
+                    to => format!("({word} >> {to} & {:#x})", mask(r.width)),
+                };
+                if r.from == 0 { bits } else { format!("{bits} << {}", r.from) }
+            })
+            .collect();
+        format!("({})", terms.join(" | "))
+    }
+
+    /// Code for the bits `v` of a net put at its runs (`place`, as in
+    /// `Part::shifts`) of a word.
+    fn spread(&self, v: &str, place: u32) -> String {
+        let terms: Vec<String> = self.slots[(place & !IN_RUNS) as usize]
+            .runs
+            .iter()
+            .map(|r| {
+                let bits = match r.from {
+                    0 => format!("(({v}) & {:#x})", mask(r.width)),
+                    from => format!("(({v}) >> {from} & {:#x})", mask(r.width)),
+                };
+                if r.to == 0 { bits } else { format!("{bits} << {}", r.to) }
+            })
+            .collect();
+        format!("({})", terms.join(" | "))
     }
 
     /// Part `i`'s computation.
@@ -628,7 +664,13 @@ impl Code {{
         // A pin's bits sit where its net's word puts them.
         let shifted = |pin: usize, x: &str| -> String {
             let s = p.shifts[pin];
-            if s == 0 { x.to_string() } else { format!("({x}) << {s}") }
+            if s & IN_RUNS != 0 {
+                self.spread(x, s)
+            } else if s == 0 {
+                x.to_string()
+            } else {
+                format!("({x}) << {s}")
+            }
         };
         let put = |pin: usize, v: &str, en: &str| {
             let d = p.drivers[pin];
@@ -853,16 +895,19 @@ impl Code {{
             if !groups.last().is_some_and(|g| g.0 == d) {
                 groups.push((d, Vec::new()));
             }
-            groups.last_mut().unwrap().1.push((k, mask(w) << shift, shift));
+            groups.last_mut().unwrap().1.push((k, w, shift));
         }
         for (d, pins) in groups {
             let join = |which: usize| {
                 pins.iter()
-                    .map(|&(k, m, shift)| {
-                        if shift == 0 {
-                            format!("(out[{k}].{which} & {m:#x})")
+                    .map(|&(k, w, shift)| {
+                        let x = format!("out[{k}].{which}");
+                        if shift & IN_RUNS != 0 {
+                            self.spread(&x, shift)
+                        } else if shift == 0 {
+                            format!("({x} & {:#x})", mask(w))
                         } else {
-                            format!("((out[{k}].{which} << {shift}) & {m:#x})")
+                            format!("(({x} << {shift}) & {:#x})", mask(w) << shift)
                         }
                     })
                     .collect::<Vec<_>>()

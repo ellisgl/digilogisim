@@ -411,8 +411,7 @@ fn crossed_taps_text() -> String {
 }
 
 /// The kernel runs two-way bus taps as the simulator does: it keeps the
-/// nets they join in one word and leaves the taps out, or computes a tap
-/// whose nets cannot be.
+/// nets they join in one word and leaves the taps out.
 #[test]
 fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     let file = micro6502_from(&micro6502_with_taps_text());
@@ -426,12 +425,12 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     compare_kernel_at("micro6502 with taps", file, &times, |_| true);
 
     // Crossed, `a` and `b` are in `x` one way round and in `y` the other:
-    // the second tap stays a part.
+    // still the same wires, so both taps are left out.
     let crossed = CircuitFile::from_ron(&crossed_taps_text()).unwrap();
     let flows = crossed.tap_flows();
     assert_eq!((flows["tap_x"], flows["tap_y"]), (dls_format::TapFlow::Both, dls_format::TapFlow::Both));
     let mut k = kernel::Kernel::new(crossed.netlist().unwrap()).unwrap();
-    assert!(!k.has_part("tap_x") && k.has_part("tap_y"));
+    assert!(!k.has_part("tap_x") && !k.has_part("tap_y"));
     // `y` is driven with 0b01, and `x` reads it the other way round; then
     // `x` is driven with 0b01.
     let buses = |k: &kernel::Kernel| (k.value(k.net("x").unwrap()), k.value(k.net("y").unwrap()));
@@ -513,15 +512,16 @@ fn shared_wire_text() -> String {
     .to_string()
 }
 
-/// Buses that share one wire are not laid over each other in a word: the
-/// wires they do not share stay apart, and one of the taps stays a part.
+/// Buses that share one wire are kept in one word, but not laid over each
+/// other: the wires they do not share stay apart, and both taps are left
+/// out.
 #[test]
 fn the_kernel_keeps_the_wires_two_buses_do_not_share_apart() {
     let shared = CircuitFile::from_ron(&shared_wire_text()).unwrap();
     let flows = shared.tap_flows();
     assert_eq!((flows["tap_x"], flows["tap_y"]), (dls_format::TapFlow::Both, dls_format::TapFlow::Both));
     let mut k = kernel::Kernel::new(shared.netlist().unwrap()).unwrap();
-    assert!(k.has_part("tap_x") != k.has_part("tap_y"));
+    assert!(!k.has_part("tap_x") && !k.has_part("tap_y"));
     // `x` is driven with 0b11: `b` is 1, and `c`, which nothing drives,
     // is pulled down.
     k.run_until(7450 * NS).unwrap();
@@ -530,6 +530,95 @@ fn the_kernel_keeps_the_wires_two_buses_do_not_share_apart() {
     assert_eq!((net("x"), net("y"), net("b"), net("c")), (0b11, 0b01, 1, 0));
     let times: Vec<Time> = (0..400).map(|s| 450 * NS + 500 * NS * s as Time).collect();
     compare_kernel_at("a shared wire", shared, &times, |_| true);
+}
+
+/// Buses whose wires cross, with gates, registers, tri-states, a splitter
+/// and a tap on nets that are not in a row in their words. `x` is `a`
+/// then `b`, and `y`, a bit wider, `b` then `a` then `s`: `y` is laid out
+/// first, so `x` is two runs of the word. A gate, a register and a
+/// splitter with a delay read `x`, and a tri-state drives it; the
+/// splitter drives `x13`, which one-way taps cross into `e`. A register
+/// drives `w`, crossed into `v` the same way. And of two 64-bit buses
+/// joined through crossed bytes, `p` (pulled down) through `k` and `q`
+/// through `k2`, the second tap cannot share the word (it would make 120
+/// bits): it stays a part, with `k2` two runs of the word.
+fn crossed_parts_text() -> String {
+    r#"Circuit(format_version: 2, name: "crossed_parts", nets: {
+        "clk": 1, "count": 8, "next": 8, "one": 8, "low": 4, "high": 5, "dir": 1, "ndir": 1,
+        "x": 4, "y": 5, "a": 2, "b": 2, "s": 1, "nx": 4, "held": 4, "x0": 1, "x13": 3,
+        "e": 4, "e0": 1, "e12": 2, "e3": 1, "w": 4, "v": 5, "c": 2, "d": 2, "u": 1, "nv": 5,
+        "p": 64, "q": 64, "k": 8, "k2": 8, "k_lo": 4, "k_hi": 4, "pr": 56, "qr": 56,
+        "ncount": 8, "top": 56, "qv": 64,
+    }, parts: {
+        "plus_one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }),
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "add": (kind: Adder(width: 8), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "reg": (kind: Register(width: 8, initial: "0"), pins: { "d": "next", "clk": "clk", "q": "count" }),
+        "bits": (kind: Split(fields: [4, 4]), pins: { "in": "count", "out0": "low" }),
+        "bits5": (kind: Split(fields: [3, 5]), pins: { "in": "count", "out1": "high" }),
+        "turn": (kind: Clock(frequency: "100kHz"), pins: { "out": "dir" }),
+        "back": (kind: Not(), pins: { "in": "dir", "out": "ndir" }),
+        "to_x": (kind: TriState(width: 4), pins: { "in": "low", "en": "dir", "out": "x" }),
+        "to_y": (kind: TriState(width: 5), pins: { "in": "high", "en": "ndir", "out": "y" }),
+        "tap_x": (kind: Tap(fields: [2, 2]), pins: { "bus": "x", "f0": "a", "f1": "b" }),
+        "tap_y": (kind: Tap(fields: [2, 2, 1]), pins: { "bus": "y", "f0": "b", "f1": "a", "f2": "s" }),
+        "inv": (kind: Not(width: 4), pins: { "in": "x", "out": "nx" }),
+        "latch": (kind: Register(width: 4, initial: "0"), pins: { "d": "x", "clk": "clk", "q": "held" }),
+        "slow": (kind: Split(fields: [1, 3]), pins: { "in": "x", "out0": "x0", "out1": "x13" }, delay: "5ns"),
+        "tap_e1": (kind: Tap(fields: [1, 2]), pins: { "bus": "x13", "f0": "e0", "f1": "e12" }),
+        "tap_e2": (kind: Tap(fields: [2, 1, 1]), pins: { "bus": "e", "f0": "e12", "f1": "e0", "f2": "e3" }),
+        "set_e3": (kind: Constant(width: 1, value: "1"), pins: { "out": "e3" }),
+        "keep": (kind: Register(width: 4, initial: "0"), pins: { "d": "low", "clk": "clk", "q": "w" }),
+        "tap_w": (kind: Tap(fields: [2, 2]), pins: { "bus": "w", "f0": "c", "f1": "d" }),
+        "tap_v": (kind: Tap(fields: [2, 2, 1]), pins: { "bus": "v", "f0": "d", "f1": "c", "f2": "u" }),
+        "set_u": (kind: Constant(width: 1, value: "1"), pins: { "out": "u" }),
+        "inv_v": (kind: Not(width: 5), pins: { "in": "v", "out": "nv" }),
+        "flip": (kind: Not(width: 8), pins: { "in": "count", "out": "ncount" }),
+        "top_bits": (kind: Constant(width: 56, value: "0xA5C3E1F00F1E3C"), pins: { "out": "top" }),
+        "make_q": (kind: Merge(fields: [8, 56]), pins: { "in0": "ncount", "in1": "top", "out": "qv" }),
+        "to_k": (kind: TriState(width: 8), pins: { "in": "count", "en": "dir", "out": "k" }),
+        "to_q": (kind: TriState(width: 64), pins: { "in": "qv", "en": "ndir", "out": "q" }),
+        "pull_p": (kind: PullDown(width: 64), pins: { "out": "p" }),
+        "tap_k": (kind: Tap(fields: [4, 4]), pins: { "bus": "k", "f0": "k_lo", "f1": "k_hi" }),
+        "tap_k2": (kind: Tap(fields: [4, 4]), pins: { "bus": "k2", "f0": "k_hi", "f1": "k_lo" }),
+        "tap_p": (kind: Tap(fields: [8, 56]), pins: { "bus": "p", "f0": "k", "f1": "pr" }),
+        "tap_q": (kind: Tap(fields: [8, 56]), pins: { "bus": "q", "f0": "k2", "f1": "qr" }),
+    })"#
+    .to_string()
+}
+
+/// The kernel reads and drives a net that is several runs of its word as
+/// the simulator does, whichever way the part on it is computed.
+#[test]
+fn the_kernel_runs_parts_on_crossed_wires_as_the_simulator() {
+    use dls_format::TapFlow::{Both, Merge, Split};
+    let file = CircuitFile::from_ron(&crossed_parts_text()).unwrap();
+    let flows = file.tap_flows();
+    let two_way = ["tap_x", "tap_y", "tap_k", "tap_k2", "tap_p", "tap_q"].map(|tap| (tap, Both));
+    let one_way = [("tap_e1", Split), ("tap_e2", Merge), ("tap_w", Split), ("tap_v", Merge)];
+    for (tap, flow) in two_way.into_iter().chain(one_way) {
+        assert_eq!(flows[tap], flow, "{tap}");
+    }
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let wiring =
+        ["tap_x", "tap_y", "tap_e1", "tap_e2", "tap_w", "tap_v", "tap_k", "tap_k2", "tap_p", "tap_q", "slow"];
+    let kept: Vec<&str> = wiring.into_iter().filter(|p| k.has_part(p)).collect();
+    assert_eq!(kept, ["tap_q", "slow"]);
+    let runs = ["x", "y", "x13", "e", "w", "v", "k", "k2", "p", "q"].map(|n| k.runs_of(n));
+    assert_eq!(runs, [2, 1, 2, 1, 2, 1, 1, 2, 1, 1]);
+    // Each crossed net carries its partner's bits in their order, whichever
+    // side drives them: `y` drives before 5 us, `x` after.
+    let swap = |v: u64, half: u32| (v & ((1 << half) - 1)) << half | v >> half;
+    for t in [4450, 5450, 14450, 15450] {
+        k.run_until(t * NS).unwrap();
+        let net = |name: &str| k.value(k.net(name).unwrap());
+        assert_eq!(net("y") & 0xf, swap(net("x"), 2), "at {t} ns");
+        assert_eq!(net("e"), 0b1000 | (net("x13") & 1) << 2 | net("x13") >> 1, "at {t} ns");
+        assert_eq!(net("v"), 0b1_0000 | swap(net("w"), 2), "at {t} ns");
+        assert_eq!(net("k2"), swap(net("k"), 4), "at {t} ns");
+    }
+    let times: Vec<Time> = (0..400).map(|s| 450 * NS + 500 * NS * s as Time).collect();
+    compare_kernel_at("parts on crossed wires", file, &times, |_| true);
 }
 
 /// A count cut into fields by a splitter; the fields joined again the
@@ -555,15 +644,14 @@ fn wiring_text() -> String {
 }
 
 /// A splitter or a merger with no delay is left out of the kernel: its
-/// outputs are the bits of its inputs, in the same word. One that puts
-/// bits already in a word in another order stays a part, and so does one
-/// with a delay.
+/// outputs are the bits of its inputs, in the same word, even one that
+/// puts them in another order. One with a delay stays a part.
 #[test]
 fn the_kernel_leaves_out_wiring() {
     let file = CircuitFile::from_ron(&wiring_text()).unwrap();
     let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
     let kept: Vec<bool> = ["bits", "join", "swap", "late"].iter().map(|p| k.has_part(p)).collect();
-    assert_eq!(kept, [false, false, true, true]);
+    assert_eq!(kept, [false, false, false, true]);
     // The count is 0b0110_1101.
     k.run_until(109_450 * NS).unwrap();
     let net = |name: &str| k.value(k.net(name).unwrap());
@@ -631,13 +719,18 @@ fn generated_kernel_code_runs_as_the_kernel() {
     std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
     std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
     std::fs::write(dir.join("crossed.ron"), crossed_taps_text()).unwrap();
-    // And buses with one wire in common, and splitters and mergers.
+    // And buses with one wire in common, splitters and mergers, and parts
+    // on crossed wires.
     std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
     std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
+    std::fs::write(dir.join("crossed_parts.ron"), crossed_parts_text()).unwrap();
     let paths: Vec<std::path::PathBuf> = examples
         .iter()
         .map(|path| workspace.join("examples").join(path))
-        .chain(["taps.ron", "crossed.ron", "shared.ron", "wiring.ron"].map(|name| dir.join(name)))
+        .chain(
+            ["taps.ron", "crossed.ron", "shared.ron", "wiring.ron", "crossed_parts.ron"]
+                .map(|name| dir.join(name)),
+        )
         .collect();
     dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
