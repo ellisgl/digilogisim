@@ -2,21 +2,25 @@
 //!
 //! Events are grouped into one bucket per timestamp. Most events land on a
 //! handful of distinct times (the current one, and now plus each part's
-//! delay), so the buckets are kept in a ring buffer sorted by time: the
-//! next bucket is at the front, new times usually go near the back, and
-//! pushing an event is a short binary search and an append. A whole bucket is
-//! taken at once for a delta cycle, in the order its events were pushed. Its
-//! events stay in one of the queue's slots until they are done with: moving
-//! the list in and out cost more than reading it.
-
-use std::collections::VecDeque;
+//! delay), so the times are kept in a short sorted list. The next time is
+//! at its end, and pushing an event is a short scan from there and an
+//! append. A whole bucket is taken at once for a delta cycle, in the order
+//! its events were pushed. Its events stay in one of the queue's slots
+//! until they are done with: moving the list in and out cost more than
+//! reading it.
 
 use crate::time::Time;
 
+/// Up to this many pending times, a scan finds one's place faster than a
+/// binary search.
+const SCAN: usize = 8;
+
 pub(crate) struct TimeQueue<E> {
-    /// The pending times, earliest first, each with the slot of its bucket.
-    buckets: VecDeque<(Time, u32)>,
-    /// The buckets' events, which stay where they are. A slot is used again
+    /// The pending times, latest first, so that the next is at the end.
+    times: Vec<Time>,
+    /// For each of `times`, the slot its events are in.
+    order: Vec<u32>,
+    /// Lists of events. They stay where they are, and a slot is used again
     /// once its events are done with.
     slots: Vec<Vec<E>>,
     /// Empty slots.
@@ -25,24 +29,40 @@ pub(crate) struct TimeQueue<E> {
 
 impl<E: Clone> Clone for TimeQueue<E> {
     fn clone(&self) -> Self {
-        TimeQueue { buckets: self.buckets.clone(), slots: self.slots.clone(), free: self.free.clone() }
+        TimeQueue {
+            times: self.times.clone(),
+            order: self.order.clone(),
+            slots: self.slots.clone(),
+            free: self.free.clone(),
+        }
     }
 }
 
 impl<E> Default for TimeQueue<E> {
     fn default() -> Self {
-        TimeQueue { buckets: VecDeque::new(), slots: Vec::new(), free: Vec::new() }
+        TimeQueue { times: Vec::new(), order: Vec::new(), slots: Vec::new(), free: Vec::new() }
     }
 }
 
 impl<E> TimeQueue<E> {
+    /// How many pending times are later than `time`.
+    #[inline]
+    fn later(&self, time: Time) -> usize {
+        if self.times.len() > SCAN {
+            return self.times.partition_point(|&t| t > time);
+        }
+        let mut i = self.times.len();
+        while i > 0 && self.times[i - 1] < time {
+            i -= 1;
+        }
+        // `i` is past the times at or after `time`.
+        if i > 0 && self.times[i - 1] == time { i - 1 } else { i }
+    }
+
     pub(crate) fn push(&mut self, time: Time, event: E) {
-        // Index of the first bucket not earlier than `time`.
-        let i = self.buckets.partition_point(|(t, _)| *t < time);
-        if let Some(&(t, slot)) = self.buckets.get(i)
-            && t == time
-        {
-            self.slots[slot as usize].push(event);
+        let i = self.later(time);
+        if self.times.get(i) == Some(&time) {
+            self.slots[self.order[i] as usize].push(event);
             return;
         }
         let slot = self.free.pop().unwrap_or_else(|| {
@@ -50,19 +70,21 @@ impl<E> TimeQueue<E> {
             self.slots.len() as u32 - 1
         });
         self.slots[slot as usize].push(event);
-        self.buckets.insert(i, (time, slot));
+        self.times.insert(i, time);
+        self.order.insert(i, slot);
     }
 
     /// The earliest pending time.
+    #[inline]
     pub(crate) fn peek_time(&self) -> Option<Time> {
-        self.buckets.front().map(|(t, _)| *t)
+        self.times.last().copied()
     }
 
     /// Takes the earliest time off the queue. Its events are in the slot
-    /// returned until [`TimeQueue::free_slot`].
+    /// returned, until [`TimeQueue::free_slot`].
     #[inline]
     pub(crate) fn pop_slot(&mut self) -> Option<(Time, u32)> {
-        self.buckets.pop_front()
+        Some((self.times.pop()?, self.order.pop()?))
     }
 
     /// The events in a slot from [`TimeQueue::pop_slot`].
@@ -80,16 +102,13 @@ impl<E> TimeQueue<E> {
 
     /// Every pending event, in no particular order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = &E> {
-        self.buckets.iter().flat_map(|&(_, b)| &self.slots[b as usize])
+        self.order.iter().flat_map(|&s| &self.slots[s as usize])
     }
 
     /// The events pending at `time`.
     pub(crate) fn at(&self, time: Time) -> &[E] {
-        let i = self.buckets.partition_point(|(t, _)| *t < time);
-        match self.buckets.get(i) {
-            Some(&(t, b)) if t == time => &self.slots[b as usize],
-            _ => &[],
-        }
+        let i = self.later(time);
+        if self.times.get(i) == Some(&time) { &self.slots[self.order[i] as usize] } else { &[] }
     }
 }
 
@@ -112,5 +131,27 @@ mod tests {
         q.push(2, 'f');
         assert_eq!(q.peek_time(), Some(2));
         assert_eq!(q.at(2), ['f']);
+    }
+
+    #[test]
+    fn times_stay_in_order_however_many_are_pending() {
+        // Past the length where the scan gives way to a binary search.
+        let mut q = TimeQueue::default();
+        let times: Vec<Time> = (0..40).map(|i| i * 17 % 40).collect();
+        for round in 0..2 {
+            for &t in &times {
+                q.push(t, (t, round));
+            }
+        }
+        for t in 0..40 {
+            assert_eq!(q.at(t), [(t, 0), (t, 1)]);
+        }
+        for t in 0..40 {
+            assert_eq!(q.peek_time(), Some(t));
+            let (time, slot) = q.pop_slot().unwrap();
+            assert_eq!((time, q.slot(slot)), (t, &[(t, 0), (t, 1)][..]));
+            q.free_slot(slot);
+        }
+        assert!(q.pop_slot().is_none());
     }
 }
