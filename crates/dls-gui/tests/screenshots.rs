@@ -10,6 +10,17 @@ use std::path::PathBuf;
 use dls_gui::app::EditorApp;
 use egui_kittest::Harness;
 
+/// The name of an example's pictures: its path without `.ron`, folders
+/// joined with `_`, but just the folder for a machine named after its
+/// folder (`sap1/sap1.ron` is `sap1`).
+fn shot_name(example: &str) -> String {
+    let path = example.trim_end_matches(".ron");
+    match path.rsplit_once('/') {
+        Some((dir, file)) if dir.rsplit('/').next() == Some(file) => dir.replace('/', "_"),
+        _ => path.replace('/', "_"),
+    }
+}
+
 fn example(name: &str) -> PathBuf {
     PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples")).join(name)
 }
@@ -51,7 +62,7 @@ fn screenshots() {
     ] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
-        shoot(&ex.trim_end_matches(".ron").replace('/', "_"), app, |_| {});
+        shoot(&shot_name(ex), app, |_| {});
     }
     // The EPROMINT replica, after its program has drawn on the display.
     let mut app = EditorApp::for_tests();
@@ -159,7 +170,7 @@ fn screenshots() {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
         let (name, svg) = app.picture().expect("picture");
-        let base = ex.trim_end_matches(".ron").replace('/', "_");
+        let base = shot_name(ex);
         let svg = String::from_utf8(svg).unwrap();
         std::fs::write(dir.join(format!("{base}_export.svg")), &svg).unwrap();
         std::fs::write(dir.join(format!("{base}_export.png")), dls_gui::export::png(&svg).unwrap()).unwrap();
