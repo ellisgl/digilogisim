@@ -2,11 +2,13 @@
 //! simulated time. Run with `cargo bench -p dls-format`.
 //!
 //! Each runs twice: in the simulator as `dls run` and the editor run it,
-//! then with its gates compiled (`dls-compile`'s plan): sorted into one
-//! block that runs a gate delay at a time, two-state, as in a compiled
-//! program, but with the block interpreted rather than built as Rust code.
-//! A gate in the block is not an event, so compare the two by real-time
-//! speed, not events a second.
+//! then with its gates compiled (`dls-compile`'s plan): its plain gates,
+//! and its combinational parts that need no timers, sorted into one
+//! four-state block computed in order with no delay, inside a simulator
+//! that runs the other parts as usual. `dls compile --four-state` builds
+//! the block as Rust code; here it is interpreted. A gate in the block is
+//! not an event, so compare the two by real-time speed, not events a
+//! second.
 //!
 //! Set `DLS_BENCH_SCALE` (default 1.0) to shrink or grow the runs.
 
