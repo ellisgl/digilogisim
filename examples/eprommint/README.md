@@ -7,7 +7,7 @@ ALU, address arithmetic and instruction sequencing are not gates but
 instructions, with multiply, divide, roots, logarithms and trigonometry
 done by table lookup.
 
-The machine is theirs. `computer.ron` is their four schematics read chip
+The machine is theirs. `eprommint.ron` is their four schematics read chip
 for chip: 57 chips and the eight lookup tables, wired as the boards wire
 them and joined as their connectors join them. `build.py` is what reads
 the schematics; see [Building it](#building-it).
@@ -76,7 +76,7 @@ the pulled-up bus, and nothing asks for an interrupt.
 The schematics are not kept here. With a checkout of their repository:
 
 ```sh
-python3 examples/eprommint/build.py --source <EPROMINT> --out examples/eprommint/computer.ron
+python3 examples/eprommint/build.py --source <EPROMINT> --out examples/eprommint/eprommint.ron
 ```
 
 KiCad keeps connections in geometry, not in a netlist, so `build.py` reads

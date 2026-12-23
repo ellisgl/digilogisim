@@ -3,7 +3,7 @@
 ; Assemble with cc65's ca65 and ld65 (see build.sh). The ROM is 8 KiB at
 ; $E000-$FFFF.
 ;
-; Memory map (decoded by the gates in computer.ron):
+; Memory map (decoded by the gates in micro6502.ron):
 ;   $0000-$7FFF  RAM
 ;   $8000-$83FF  text screen, 40 x 25, write only (bit 7: inverse video)
 ;   $D010        keyboard: bit 7 set when a key waits, bits 0-6 its code;

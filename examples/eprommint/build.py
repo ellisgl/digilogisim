@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes computer.ron from the EPROMINT schematics.
+"""Writes eprommint.ron from the EPROMINT schematics.
 
 The schematics are not kept here: pass a checkout of
 https://github.com/majsterkowanieinietylko/EPROMINT with --source. KiCad
@@ -8,7 +8,7 @@ libraries cached beside each board (pin places), the wires, the junctions
 and the labels. The four boards are joined by signal name, as their
 connectors join them.
 
-    ./build.py --source ~/src/EPROMINT > computer.ron
+    ./build.py --source ~/src/EPROMINT > eprommint.ron
 """
 
 import argparse

@@ -105,17 +105,17 @@ fn two_clock_domains_count_as_in_the_simulator() {
 
 #[test]
 fn the_sap1_computer_runs_as_in_the_simulator() {
-    compare("sap1/computer.ron", 4500 * NS, 5000 * NS, 400);
+    compare("sap1/sap1.ron", 4500 * NS, 5000 * NS, 400);
 }
 
 #[test]
 fn the_6502_computer_runs_as_in_the_simulator() {
-    compare("micro6502/computer.ron", 450 * NS, 500 * NS, 4000);
+    compare("micro6502/micro6502.ron", 450 * NS, 500 * NS, 4000);
 }
 
 #[test]
 fn the_ttl_computer_runs_as_in_the_simulator() {
-    compare("ttl8/computer.ron", 450 * NS, 500 * NS, 4000);
+    compare("ttl8/ttl8.ron", 450 * NS, 500 * NS, 4000);
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn gates_are_sorted_inputs_first_and_loops_are_found() {
 #[test]
 #[ignore]
 fn speed_against_the_simulator() {
-    for path in ["micro6502/computer.ron", "sap1/computer.ron", "ttl8/computer.ron", "gate_counter"] {
+    for path in ["micro6502/micro6502.ron", "sap1/sap1.ron", "ttl8/ttl8.ron", "gate_counter"] {
         let file = if path == "gate_counter" { gate_counter(64) } else { example(path) };
         let mut sim = Simulator::new(file.build().unwrap());
         let t0 = std::time::Instant::now();
@@ -177,7 +177,7 @@ fn speed_against_the_simulator() {
 #[test]
 fn generated_code_builds_and_runs_as_the_interpreter() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
-    let circuit = workspace.join("examples/micro6502/computer.ron");
+    let circuit = workspace.join("examples/micro6502/micro6502.ron");
     let file = CircuitFile::load(&circuit).unwrap();
     let dir = std::env::temp_dir().join(format!("dls-compiled-{}", std::process::id()));
     for (path, text) in emit_crate(&plan(file.netlist().unwrap()).unwrap(), &circuit, &workspace) {
@@ -216,7 +216,7 @@ fn generated_code_builds_and_runs_as_the_interpreter() {
 /// their delays in the simulator.
 #[test]
 fn combinational_parts_join_the_block() {
-    let p = plan(example("sap1/computer.ron").netlist().unwrap()).unwrap();
+    let p = plan(example("sap1/sap1.ron").netlist().unwrap()).unwrap();
     let parts: Vec<&str> = p
         .groups
         .iter()
@@ -288,17 +288,17 @@ fn the_kernel_runs_two_clocks_as_the_simulator() {
 
 #[test]
 fn the_kernel_runs_the_sap1_as_the_simulator() {
-    compare_kernel("sap1", example("sap1/computer.ron"), 4500 * NS, 5000 * NS, 400);
+    compare_kernel("sap1", example("sap1/sap1.ron"), 4500 * NS, 5000 * NS, 400);
 }
 
 #[test]
 fn the_kernel_runs_the_6502_computer_as_the_simulator() {
-    compare_kernel("micro6502", example("micro6502/computer.ron"), 450 * NS, 500 * NS, 4000);
+    compare_kernel("micro6502", example("micro6502/micro6502.ron"), 450 * NS, 500 * NS, 4000);
 }
 
 #[test]
 fn the_kernel_runs_the_ttl_computer_as_the_simulator() {
-    compare_kernel("ttl8", example("ttl8/computer.ron"), 450 * NS, 500 * NS, 4000);
+    compare_kernel("ttl8", example("ttl8/ttl8.ron"), 450 * NS, 500 * NS, 4000);
 }
 
 /// `old` in `text`, where it is once, replaced by `new`.
@@ -322,7 +322,7 @@ fn micro6502_on_bus_memories() -> CircuitFile {
 
 /// The text of [`micro6502_on_bus_memories`].
 fn micro6502_on_bus_memories_text() -> String {
-    let path = format!("{}/../../examples/micro6502/computer.ron", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../examples/micro6502/micro6502.ron", env!("CARGO_MANIFEST_DIR"));
     // As checked out on Windows, the file may have CRLF line ends.
     let text = std::fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let text = swap(
@@ -376,7 +376,7 @@ fn micro6502_with_taps_text() -> String {
 #[test]
 fn the_6502_computer_runs_the_same_on_bus_memories() {
     let times: Vec<Time> = (0..3000).map(|s| 450 * NS + 500 * NS * s as Time).collect();
-    let mut basic = Simulator::new(example("micro6502/computer.ron").build().unwrap());
+    let mut basic = Simulator::new(example("micro6502/micro6502.ron").build().unwrap());
     let mut bus = Simulator::new(micro6502_on_bus_memories().build().unwrap());
     for &t in &times {
         basic.run_until(t, &mut NullObserver).unwrap();
@@ -453,7 +453,7 @@ fn settling_at_once_lands_where_stepping_does() {
         ("counter.ron", example("counter.ron")),
         ("gate_counter", gate_counter(16)),
         ("two_clocks.ron", example("two_clocks.ron")),
-        ("sap1", example("sap1/computer.ron")),
+        ("sap1", example("sap1/sap1.ron")),
     ] {
         let netlist = file.netlist().unwrap();
         let names: Vec<String> = netlist.nets.iter().map(|n| n.name.clone()).collect();
@@ -663,7 +663,7 @@ fn the_kernel_leaves_out_wiring() {
     assert_eq!((net("back"), net("slow"), net("wide") >> 1), (0b0111_0110, 0b01, 1));
     compare_kernel("wiring", file, 450 * NS, 500 * NS, 600);
     // The example computers' splitters and mergers are all left out.
-    for path in ["ttl8/computer.ron", "sap1/computer.ron", "micro6502/computer.ron"] {
+    for path in ["ttl8/ttl8.ron", "sap1/sap1.ron", "micro6502/micro6502.ron"] {
         let k = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
         assert!(k.parts_of_type("split").is_empty() && k.parts_of_type("merge").is_empty(), "{path}");
     }
@@ -672,7 +672,7 @@ fn the_kernel_leaves_out_wiring() {
 /// The kernel keeps ROM and RAM words itself.
 #[test]
 fn the_kernel_keeps_rom_and_ram_words() {
-    let mut k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    let mut k = kernel::Kernel::new(example("ttl8/ttl8.ron").netlist().unwrap()).unwrap();
     assert!(k.memory_mut("microcode0").is_some_and(|m| m.iter().any(|&w| w != 0)));
     assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
     assert!(k.memory_mut("clock").is_none());
@@ -681,7 +681,7 @@ fn the_kernel_keeps_rom_and_ram_words() {
 /// The kernel finds the parts it runs by their own code, by type.
 #[test]
 fn the_kernel_finds_parts_by_type() {
-    let k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    let k = kernel::Kernel::new(example("ttl8/ttl8.ron").netlist().unwrap()).unwrap();
     assert_eq!(k.parts_of_type("text_screen"), ["screen"]);
     assert_eq!(k.parts_of_type("keyboard"), ["keyboard"]);
     let screen = k.component("screen").and_then(|c| c.as_any());
@@ -709,9 +709,9 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
 fn generated_kernel_code_runs_as_the_kernel() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let examples = [
-        "ttl8/computer.ron",
-        "sap1/computer.ron",
-        "micro6502/computer.ron",
+        "ttl8/ttl8.ron",
+        "sap1/sap1.ron",
+        "micro6502/micro6502.ron",
         "two_clocks.ron",
         "counter.ron",
         "plugins/lfsr-noise/noise.ron",
@@ -857,7 +857,7 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
 #[test]
 fn a_circuit_compiles_to_a_page_for_a_browser() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let circuit = workspace.join("examples/mcs4/computer.ron").canonicalize().unwrap();
+    let circuit = workspace.join("examples/mcs4/mcs4.ron").canonicalize().unwrap();
     let dir = std::env::temp_dir().join(format!("dls-web-{}", std::process::id()));
     let written = crate::program::write(&circuit, &dir, &workspace, crate::Mode::Web).unwrap();
     for file in ["Cargo.toml", "src/lib.rs", "src/code.rs", "index.html", "Cargo.lock"] {
@@ -1055,7 +1055,7 @@ fn the_kernel_keeps_every_drive_of_a_register_computed_twice_in_a_round() {
 /// in its reads of the keyboard they come.
 #[test]
 fn keys_typed_into_the_kernel_reach_the_screen() {
-    let mut k = kernel::Kernel::new(example("ttl8/computer.ron").netlist().unwrap()).unwrap();
+    let mut k = kernel::Kernel::new(example("ttl8/ttl8.ron").netlist().unwrap()).unwrap();
     k.run_until(20 * dls_core::MS).unwrap();
     // The parts a program shows and types on, whatever their types.
     let mut devices = k.devices();
@@ -1082,7 +1082,7 @@ fn keys_typed_into_the_kernel_reach_the_screen() {
 /// keypad shows on the digit and the bar.
 #[test]
 fn the_mcs4_trainer_runs_in_the_kernel() {
-    let file = example("mcs4/computer.ron");
+    let file = example("mcs4/mcs4.ron");
     let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
     for chip in ["i4004", "i4001", "i4002", "i4003"] {
         assert!(!k.parts_of_type(chip).is_empty(), "{chip} runs by its own code");
@@ -1106,7 +1106,7 @@ fn the_mcs4_trainer_runs_in_the_kernel() {
 /// switches and runs its light.
 #[test]
 fn the_8008_board_runs_in_the_kernel() {
-    let file = example("i8008/computer.ron");
+    let file = example("i8008/i8008.ron");
     let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
     assert_eq!(k.parts_of_type("i8008"), ["cpu"]);
     let verified = verify(&file, &mut k, 400 * dls_core::US).unwrap();
@@ -1160,7 +1160,7 @@ fn verification_reports_the_nets_that_differ() {
 
 #[test]
 fn a_simulator_with_a_block_runs_again_the_same_from_a_snapshot() {
-    let file = example("ttl8/computer.ron");
+    let file = example("ttl8/ttl8.ron");
     let mut sim = plan(file.netlist().unwrap()).unwrap().simulator();
     let nets: Vec<_> = sim.nets().collect();
     sim.run_until(200 * dls_core::US, &mut NullObserver).unwrap();

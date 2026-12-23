@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Builds TTL-8, an 8-bit computer made of 7400-series chips.
 
-Writes computer.ron (the circuit), microcode0-2.hex (the control ROMs) and
+Writes ttl8.ron (the circuit), microcode0-2.hex (the control ROMs) and
 program.hex (the program ROM, assembled from program.s) next to this file.
 Run it again after changing the microcode or the program.
 
@@ -755,7 +755,7 @@ def main():
     with open(os.path.join(HERE, "program.hex"), "w") as f:
         f.write(hex_image(program, "TTL-8 program ROM, assembled from program.s by build.py"))
     board = build_circuit()
-    with open(os.path.join(HERE, "computer.ron"), "w") as f:
+    with open(os.path.join(HERE, "ttl8.ron"), "w") as f:
         f.write(HEADER + board.ron() + "\n)\n")
     chips = sum(1 for p in board.parts if p[1].startswith('Chip(name: "7'))
     print(f"{len(program)} program bytes, {chips} TTL chips")

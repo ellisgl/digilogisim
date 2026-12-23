@@ -187,7 +187,7 @@ Measure on a quiet computer, plugged in, with nothing else heavy running (a buil
 
 ```sh
 cargo build --release -p dls-cli
-target/release/dls run --until 100ms --watch clock_out examples/ttl8/computer.ron
+target/release/dls run --until 100ms --watch clock_out examples/ttl8/ttl8.ron
 ```
 
 `--watch` names any one net, so that the run does not end by printing every net.
@@ -195,13 +195,13 @@ target/release/dls run --until 100ms --watch clock_out examples/ttl8/computer.ro
 **Compiled program.** Write the program's crate, then run it for a stretch of simulated time:
 
 ```sh
-target/release/dls compile examples/ttl8/computer.ron --out ttl8
+target/release/dls compile examples/ttl8/ttl8.ron --out ttl8
 cd ttl8
 cargo run --release -- 1s                # speed
 cargo run --release -- 100ms --verify    # matches the interactive simulator?
 ```
 
-Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to one directory for several of them builds Digilogisim's crates once instead of once each. But the SAP-1's and BE-6502-SER's programs are both called `computer`, so in one directory each overwrites the other: give one of them a directory of its own, or build each right before running it.
+Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to one directory for several of them builds Digilogisim's crates once instead of once each.
 
 **Older releases.** A release's download holds `dls` and the examples it shipped with, so `dls run` measures it the same way.
 

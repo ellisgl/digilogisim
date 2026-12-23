@@ -1,4 +1,4 @@
-# Microcode for the 8-bit computer (computer.ron): 16-bit control words.
+# Microcode for the 8-bit computer (sap1.ron): 16-bit control words.
 #
 # Address bits: step (0-2), opcode (3-6), carry flag (7), zero flag (8);
 # one line per flags / opcode pair, steps 0 to 7. Steps 0 and 1 fetch;

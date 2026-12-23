@@ -409,7 +409,7 @@ fn unnamed_controls(h: &Harness<'_, EditorApp>) -> Vec<String> {
 fn every_control_has_a_name() {
     let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
     let mut h = harness();
-    h.state_mut().open_path(&examples.join("sap1/computer.ron"));
+    h.state_mut().open_path(&examples.join("sap1/sap1.ron"));
     h.run();
     let mut missing = Vec::new();
     let mut check = |h: &Harness<'_, EditorApp>, what: &str| {
