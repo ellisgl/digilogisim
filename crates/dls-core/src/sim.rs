@@ -45,11 +45,16 @@ pub struct SimConfig {
     /// fell ([`Component::clocks_fell`]). On by default; off computes
     /// every part on both edges, for comparison.
     pub skip_falls: bool,
+    /// Keep the nets that two-way bus taps join as one net
+    /// ([`Component::joins`]), and leave the taps out. On by default; off
+    /// simulates every tap as a part, for comparison. Read when the
+    /// simulator is built ([`Simulator::with_config`]).
+    pub join_taps: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> SimConfig {
-        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true }
+        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true, join_taps: true }
     }
 }
 
@@ -712,14 +717,18 @@ impl Simulator {
 
         // Nets joined by parts that only join wires (two-way bus taps) are
         // kept as one: the parts are left out, and their drivers with them.
-        let joined = join_nets(
-            &components,
-            &mut parts,
-            (&pin_nets, &pin_drivers),
-            &pass_pairs,
-            (&mut net_names, &mut net_widths, &mut net_private),
-            &mut drivers,
-        );
+        let joined = if config.join_taps {
+            join_nets(
+                &components,
+                &mut parts,
+                (&pin_nets, &pin_drivers),
+                &pass_pairs,
+                (&mut net_names, &mut net_widths, &mut net_private),
+                &mut drivers,
+            )
+        } else {
+            JoinedNets { nets: Vec::new(), idle: Vec::new(), runs: Vec::new() }
+        };
 
         // Group drivers and readers by net (counting sort, so no
         // per-net allocations).
