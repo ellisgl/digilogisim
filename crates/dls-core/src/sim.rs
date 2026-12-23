@@ -1562,18 +1562,24 @@ impl Simulator {
         self.stamp += 1;
 
         // 1. Apply every event at this time.
-        let (time, mut events) = self.sched.queue.pop_bucket().expect("step checked for an event");
+        let (time, slot) = self.sched.queue.pop_slot().expect("step checked for an event");
         debug_assert_eq!(time, t);
-        self.stats.events += events.len() as u64;
-        for ev in events.drain(..) {
-            match ev {
-                EventKind::Drive { driver, generation, value } => {
-                    let d = &self.sched.drivers[driver as usize];
+        let count = self.sched.queue.slot(slot).len();
+        self.stats.events += count as u64;
+        for i in 0..count {
+            match self.sched.queue.slot(slot)[i] {
+                EventKind::Drive { driver, generation, ref value } => {
+                    let d = &mut self.sched.drivers[driver as usize];
                     if d.generation != generation {
                         continue; // cancelled by a later inertial change
                     }
                     let net = d.net;
-                    self.sched.set_value(driver as usize, value);
+                    if d.tally == NONE {
+                        d.value.copy_from(value);
+                    } else {
+                        let value = value.clone();
+                        self.sched.retally(driver as usize, value);
+                    }
                     let n = &mut self.nets[net as usize];
                     if !n.dirty {
                         n.dirty = true;
@@ -1587,14 +1593,14 @@ impl Simulator {
                     self.parts[part as usize].wake = true;
                     self.queue_eval(part);
                 }
-                EventKind::External { part, value } => {
+                EventKind::External { part, ref value } => {
                     self.epoch += 1;
-                    self.components[part as usize].set_external(&value);
+                    self.components[part as usize].set_external(value);
                     self.queue_eval(part);
                 }
             }
         }
-        self.sched.queue.recycle(events);
+        self.sched.queue.free_slot(slot);
 
         // 2. Re-resolve changed nets and queue their readers. Nets derived
         // from a changed net are added to the list as it is walked.
