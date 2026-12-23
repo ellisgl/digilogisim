@@ -59,6 +59,7 @@ impl<E> TimeQueue<E> {
         if i > 0 && self.times[i - 1] == time { i - 1 } else { i }
     }
 
+    #[inline(always)]
     pub(crate) fn push(&mut self, time: Time, event: E) {
         let i = self.later(time);
         if self.times.get(i) == Some(&time) {

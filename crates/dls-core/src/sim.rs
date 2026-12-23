@@ -409,6 +409,9 @@ impl Scheduler {
         }
     }
 
+    /// Inlined, as is the queue's own, so that an event is written straight
+    /// into its bucket rather than copied there.
+    #[inline(always)]
     fn push(&mut self, time: Time, kind: EventKind) {
         self.queue.push(time, kind);
     }
@@ -428,7 +431,7 @@ impl Scheduler {
                 return;
             }
         }
-        d.scheduled = value.clone();
+        d.scheduled.copy_from(&value);
         let generation = d.generation;
         let time = self.now + delay;
         self.push(time, EventKind::Drive { driver, generation, value });
