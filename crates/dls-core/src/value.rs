@@ -431,14 +431,18 @@ impl Value {
     /// would have to wait for it.
     #[inline]
     pub fn copy_from(&mut self, other: &Value) {
-        if let (Storage::Inline { val, mask }, Storage::Inline { val: v, mask: m }) =
-            (&mut self.storage, &other.storage)
-        {
-            *val = *v;
-            *mask = *m;
-            self.width = other.width;
-        } else {
-            *self = other.clone();
+        match (&mut self.storage, &other.storage) {
+            (Storage::Inline { val, mask }, Storage::Inline { val: v, mask: m }) => {
+                *val = *v;
+                *mask = *m;
+                self.width = other.width;
+            }
+            // Into the words it has, if they are as many.
+            (Storage::Heap(words), Storage::Heap(from)) if words.len() == from.len() => {
+                words.copy_from_slice(from);
+                self.width = other.width;
+            }
+            _ => *self = other.clone(),
         }
     }
 
@@ -1089,6 +1093,19 @@ mod tests {
                         clear + span
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn copy_from_makes_a_copy_whatever_the_widths() {
+        let widths = [1, 8, 64, 65, 100, 128, 200];
+        for a in widths {
+            for b in widths {
+                let mut v = Value::x(a);
+                let from = Value::zero(b).not();
+                v.copy_from(&from);
+                assert_eq!(v, from, "{b} bits into {a}");
             }
         }
     }
