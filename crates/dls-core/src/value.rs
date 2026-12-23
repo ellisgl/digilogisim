@@ -145,6 +145,25 @@ impl Resolver {
         Resolver { width, planes }
     }
 
+    /// A resolver of up to 64 bits whose drivers have driven `ones`,
+    /// `zeros` and `xs` between them: the bits some driver drives 1, 0 and
+    /// `X`, as [`Resolver::planes`] gives them.
+    #[inline]
+    pub fn from_planes(width: u32, ones: u64, zeros: u64, xs: u64) -> Resolver {
+        assert!((1..=64).contains(&width), "width must be 1 to 64");
+        Resolver { width, planes: Planes::Inline { ones, zeros, xs } }
+    }
+
+    /// The bits some driver drives 1, 0 and `X`, for a resolver of up to
+    /// 64 bits; `None` for a wider one.
+    #[inline]
+    pub fn planes(&self) -> Option<(u64, u64, u64)> {
+        match self.planes {
+            Planes::Inline { ones, zeros, xs } => Some((ones, zeros, xs)),
+            Planes::Heap(_) => None,
+        }
+    }
+
     /// Adds a driver of the whole net.
     #[inline]
     pub fn add(&mut self, value: &Value) {

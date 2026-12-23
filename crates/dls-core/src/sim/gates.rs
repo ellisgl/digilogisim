@@ -244,11 +244,12 @@ impl Gates<'_> {
             // The only driver, of all of the net from its first bit (not a
             // net joined with others in another order): the net takes its
             // value.
+            debug_assert_eq!(d.tally, NONE, "a net with one driver keeps no tally");
             d.value = value.clone();
             sim.nets[n].value = value;
             sim.sched.touched[n] = sim.stamp;
         } else {
-            d.value = value;
+            sim.sched.set_value(driver as usize, value);
             let (value, contention) = sim.resolve(n);
             let now = sim.sched.now;
             sim.note_contention(n, contention, now);

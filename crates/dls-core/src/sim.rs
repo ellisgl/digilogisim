@@ -55,6 +55,12 @@ pub struct SimConfig {
     /// default; off has every part take every net as changed, for
     /// comparison.
     pub net_history: bool,
+    /// Keep count of what the strong drivers of a net with many of them
+    /// drive, bit by bit, as they change, so that resolving the net reads
+    /// the count rather than every driver. On by default; off resolves
+    /// every net from its drivers, for comparison. Read when the simulator
+    /// is built.
+    pub tally_drivers: bool,
 }
 
 impl Default for SimConfig {
@@ -65,6 +71,7 @@ impl Default for SimConfig {
             skip_falls: true,
             join_taps: true,
             net_history: true,
+            tally_drivers: true,
         }
     }
 }
@@ -184,6 +191,8 @@ struct NetState {
     value: Value,
     /// Range into `net_drivers`.
     drivers: (u32, u32),
+    /// Its entry in [`Scheduler::tallies`], or `NONE`.
+    tally: u32,
     /// Range into `net_readers`.
     readers: (u32, u32),
     /// Range into `net_passes`: parts with a pass pin on this net.
@@ -233,6 +242,9 @@ struct Driver {
     generation: u32,
     /// The weak twin of a pass pin's strong driver.
     pass: bool,
+    /// Its net's entry in [`Scheduler::tallies`], which keeps count of
+    /// what it drives, or `NONE`.
+    tally: u32,
 }
 
 /// The bit of a driver's `lo` that says its bits are in runs: see
@@ -293,9 +305,89 @@ struct Scheduler {
     /// lines, not one for each net, and here so that a part's context
     /// reaches it without another field to fill at every evaluation.
     touched: Vec<u64>,
+    /// For each net with many strong drivers, what they drive, kept up to
+    /// date as they change, so that resolving the net need not visit them.
+    tallies: Vec<Tally>,
+}
+
+/// What the strong drivers of a net of up to 64 bits drive, bit by bit: how
+/// many drive each bit 1, 0 and `X`, and the bits that at least one does,
+/// which are what a [`Resolver`] would have once given them all.
+#[derive(Clone)]
+struct Tally {
+    width: u32,
+    /// Bits some driver drives 1, 0 and `X`.
+    planes: [u64; 3],
+    /// For each bit, how many drivers drive it 1, 0 and `X`.
+    counts: Box<[[u16; 3]]>,
+}
+
+/// Nets with at least this many strong drivers keep a [`Tally`].
+const TALLY_MIN: usize = 9;
+
+impl Tally {
+    /// Takes away a driver's planes `old` and adds its planes `new`.
+    fn update(&mut self, old: [u64; 3], new: [u64; 3]) {
+        for k in 0..3 {
+            let mut gone = old[k] & !new[k];
+            while gone != 0 {
+                let b = gone.trailing_zeros() as usize;
+                gone &= gone - 1;
+                let c = &mut self.counts[b][k];
+                *c -= 1;
+                if *c == 0 {
+                    self.planes[k] &= !(1 << b);
+                }
+            }
+            let mut came = new[k] & !old[k];
+            while came != 0 {
+                let b = came.trailing_zeros() as usize;
+                came &= came - 1;
+                let c = &mut self.counts[b][k];
+                *c += 1;
+                self.planes[k] |= 1 << b;
+            }
+        }
+    }
+}
+
+/// The bits driver `d` drives 1, 0 and `X` when it holds `value`, at its
+/// bits of a net of `width` bits, at most 64.
+fn driver_planes(runs: &[Box<[Run]>], d: &Driver, value: &Value, width: u32) -> [u64; 3] {
+    let mut r = Resolver::new(width);
+    if d.lo & IN_RUNS == 0 {
+        r.add_at(value, d.lo);
+    } else {
+        for run in &runs[(d.lo & !IN_RUNS) as usize] {
+            r.add_slice_at(value, run.from, run.width, run.to);
+        }
+    }
+    let (ones, zeros, xs) = r.planes().expect("a tally is of a net of up to 64 bits");
+    [ones, zeros, xs]
 }
 
 impl Scheduler {
+    /// Gives driver `i` the value `value`, keeping its net's tally, if it
+    /// has one, up to date.
+    #[inline]
+    fn set_value(&mut self, i: usize, value: Value) {
+        if self.drivers[i].tally == NONE {
+            self.drivers[i].value = value;
+        } else {
+            self.retally(i, value);
+        }
+    }
+
+    #[inline(never)]
+    fn retally(&mut self, i: usize, value: Value) {
+        let d = &self.drivers[i];
+        let tally = &mut self.tallies[d.tally as usize];
+        let old = driver_planes(&self.runs, d, &d.value, tally.width);
+        let new = driver_planes(&self.runs, d, &value, tally.width);
+        tally.update(old, new);
+        self.drivers[i].value = value;
+    }
+
     /// Adds the value of driver `d` to `r`, at its bits of its net
     /// counted from bit `lo` of `r`.
     #[inline(always)]
@@ -682,6 +774,7 @@ impl Simulator {
                             scheduled: z,
                             generation: 0,
                             pass,
+                            tally: NONE,
                         });
                     }
                 } else if pin.is_output() {
@@ -698,6 +791,7 @@ impl Simulator {
                         scheduled: initial,
                         generation: 0,
                         pass: false,
+                        tally: NONE,
                     });
                 } else {
                     pin_drivers.push(NONE);
@@ -731,6 +825,7 @@ impl Simulator {
                     scheduled: x,
                     generation: 0,
                     pass: false,
+                    tally: NONE,
                 });
             }
         }
@@ -850,6 +945,33 @@ impl Simulator {
                 pinned[net as usize] = true;
             }
         }
+        // Nets with many strong drivers keep count of what they drive.
+        let mut tallies = Vec::new();
+        let mut net_tally = vec![NONE; net_count];
+        for i in 0..net_count {
+            let (d0, d1) = driver_ranges[i];
+            let strong = || {
+                net_drivers[d0 as usize..d1 as usize]
+                    .iter()
+                    .copied()
+                    .filter(|&d| drivers[d as usize].strength == Strength::Strong)
+            };
+            let width = net_widths[i];
+            if !config.tally_drivers || width > 64 || strong().count() < TALLY_MIN {
+                continue;
+            }
+            let mut tally =
+                Tally { width, planes: [0; 3], counts: vec![[0; 3]; width as usize].into_boxed_slice() };
+            for d in strong() {
+                let d = &drivers[d as usize];
+                tally.update([0; 3], driver_planes(&joined.runs, d, &d.value, width));
+            }
+            net_tally[i] = tallies.len() as u32;
+            for d in strong().collect::<Vec<_>>() {
+                drivers[d as usize].tally = tallies.len() as u32;
+            }
+            tallies.push(tally);
+        }
         let mut nets = Vec::with_capacity(net_count);
         for i in 0..net_count {
             let (d0, d1) = driver_ranges[i];
@@ -859,6 +981,7 @@ impl Simulator {
             nets.push(NetState {
                 value: Value::z(net_widths[i]),
                 drivers: driver_ranges[i],
+                tally: net_tally[i],
                 readers: reader_ranges[i],
                 passes: pass_ranges[i],
                 source: source_ranges[i],
@@ -904,6 +1027,7 @@ impl Simulator {
                 drivers,
                 runs: joined.runs,
                 touched: vec![0; net_count],
+                tallies,
             },
             config,
             epoch: 1,
@@ -947,9 +1071,8 @@ impl Simulator {
         }
         if !out.is_empty() {
             for (driver, value) in out {
-                let d = &mut sim.sched.drivers[driver as usize];
-                d.scheduled = value.clone();
-                d.value = value;
+                sim.sched.drivers[driver as usize].scheduled = value.clone();
+                sim.sched.set_value(driver as usize, value);
             }
             for n in 0..sim.nets.len() {
                 if sim.nets[n].wired_by == NONE {
@@ -1445,12 +1568,12 @@ impl Simulator {
         for ev in events.drain(..) {
             match ev {
                 EventKind::Drive { driver, generation, value } => {
-                    let d = &mut self.sched.drivers[driver as usize];
+                    let d = &self.sched.drivers[driver as usize];
                     if d.generation != generation {
                         continue; // cancelled by a later inertial change
                     }
-                    d.value = value;
                     let net = d.net;
+                    self.sched.set_value(driver as usize, value);
                     let n = &mut self.nets[net as usize];
                     if !n.dirty {
                         n.dirty = true;
@@ -1733,13 +1856,19 @@ impl Simulator {
         {
             return (all[*d as usize].value.clone(), false);
         }
-        let mut strong = Resolver::new(width);
-        for &d in drivers {
-            let d = &all[d as usize];
-            if d.strength == Strength::Strong {
-                self.sched.add_driver(d, &mut strong, 0);
+        let strong = if net.tally != NONE {
+            let [ones, zeros, xs] = self.sched.tallies[net.tally as usize].planes;
+            Resolver::from_planes(width, ones, zeros, xs)
+        } else {
+            let mut strong = Resolver::new(width);
+            for &d in drivers {
+                let d = &all[d as usize];
+                if d.strength == Strength::Strong {
+                    self.sched.add_driver(d, &mut strong, 0);
+                }
             }
-        }
+            strong
+        };
         let (mut value, contention) = strong.finish();
         if net.has_weak && value.has_z() {
             let mut weak = Resolver::new(width);

@@ -1112,6 +1112,44 @@ fn looking_only_at_changed_nets_changes_no_example() {
     }
 }
 
+/// Resolving a net with many drivers from a running count of what they
+/// drive (`SimConfig::tally_drivers`) changes nothing: every net of every
+/// example is the same as when each net is resolved from its drivers, and
+/// the same parts are evaluated.
+#[test]
+fn tallying_drivers_changes_no_example() {
+    for path in example_files() {
+        let mut file = CircuitFile::load(&path).unwrap();
+        file.resolve_subcircuits();
+        let mut sims = [true, false].map(|tally_drivers| {
+            Simulator::with_config(file.build().unwrap(), SimConfig { tally_drivers, ..SimConfig::default() })
+        });
+        let nets: Vec<NetId> = sims[0].nets().collect();
+        for step in 1..=100 {
+            let t = step * 10 * US;
+            for sim in &mut sims {
+                sim.run_until(t, &mut NullObserver).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+            for &net in &nets {
+                assert_eq!(
+                    sims[0].value(net),
+                    sims[1].value(net),
+                    "{}: net {} at {t} ps",
+                    path.display(),
+                    sims[0].net_name(net)
+                );
+            }
+        }
+        let [on, off] = sims.map(|sim| sim.stats());
+        assert_eq!(
+            (on.evaluations, on.net_changes),
+            (off.evaluations, off.net_changes),
+            "{}: evaluations and net changes",
+            path.display()
+        );
+    }
+}
+
 /// Keeping the nets that two-way bus taps join as one net
 /// (`SimConfig::join_taps`) changes nothing: every net of every example
 /// is the same as when every tap is simulated as a part.
