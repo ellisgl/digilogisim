@@ -23,7 +23,7 @@
 //!   clock edge or external input in between means a loop that oscillates
 //!   by itself (for example a ring of inverters).
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::circuit::{Circuit, NetId, PartId};
 use crate::component::{Component, Delay, DelayMode, Device, PinDir, Strength, Wire};
@@ -2125,8 +2125,10 @@ fn wire_up(
     driver_ranges: &[(u32, u32)],
     candidates: Vec<(u32, Vec<Vec<Wire>>)>,
 ) -> DerivedNets {
-    // net -> (part, pieces) for every candidate output.
-    let mut chosen: HashMap<u32, (u32, Vec<Piece>)> = HashMap::new();
+    // net -> (part, pieces) for every candidate output. Kept sorted: what
+    // is made of it below decides the order nets are updated in within a
+    // timestamp, which must not change from run to run.
+    let mut chosen: BTreeMap<u32, (u32, Vec<Piece>)> = BTreeMap::new();
     'parts: for (part, wiring) in candidates {
         let (s, e) = parts[part as usize].pins;
         let pins = s as usize..e as usize;
