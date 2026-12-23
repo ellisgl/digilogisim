@@ -16,7 +16,7 @@ Results vary by a few percent from run to run, so each figure is the median of t
 
 * **Interactive simulator**: what the editor, `dls run` and `dls test` use. It is event-driven and four-state (0, 1, X, Z), and every part has its own delay.
 * **Compiled program**: `dls compile` (or the editor's File > Compile) writes a Rust program that runs the circuit two-state, a gate delay at a time, with its gates, chips and memories as code of their own. Given a time, such as `cargo run --release -- 1s`, it runs that long as fast as it can and prints its speed. With `--verify`, it runs beside the interactive simulator and checks that every net agrees.
-* **Four-state block**: the plain gates sorted into one block that runs inside the interactive simulator, keeping `X` and `Z`, while every other part runs as usual. `dls compile --four-state` writes the block as Rust code; the "compiled" rows of `cargo bench -p dls-format`, measured here, interpret it instead.
+* **Four-state block**: the plain gates, and the combinational parts that need no timers, sorted into one block that runs with no delay inside the interactive simulator, keeping `X` and `Z`, while every other part runs as usual. `dls compile --four-state` writes the block as Rust code; the "compiled" rows of `cargo bench -p dls-format`, measured here, interpret it instead.
 
 ## Example machines
 
