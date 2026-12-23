@@ -27,7 +27,7 @@ use std::collections::HashMap;
 
 use crate::circuit::{Circuit, NetId, PartId};
 use crate::component::{Component, Delay, DelayMode, Device, PinDir, Strength, Wire};
-use crate::groups::NetGroups;
+use crate::groups::{Run, WireGroups};
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
 use crate::value::{Resolver, Value};
@@ -45,11 +45,16 @@ pub struct SimConfig {
     /// fell ([`Component::clocks_fell`]). On by default; off computes
     /// every part on both edges, for comparison.
     pub skip_falls: bool,
+    /// Keep the nets that two-way bus taps join as one net
+    /// ([`Component::joins`]), and leave the taps out. On by default; off
+    /// simulates every tap as a part, for comparison. Read when the
+    /// simulator is built ([`Simulator::with_config`]).
+    pub join_taps: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> SimConfig {
-        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true }
+        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true, join_taps: true }
     }
 }
 
@@ -208,6 +213,8 @@ struct Driver {
     net: u32,
     /// Its first bit in the net: 0, but for a driver of a net joined with
     /// others, which drives its bits of the net standing for them all.
+    /// With [`IN_RUNS`] set, its bits are not in a row there, and the rest
+    /// says which of [`Scheduler::runs`] they are in.
     lo: u32,
     strength: Strength,
     /// Value currently applied to the net.
@@ -219,6 +226,10 @@ struct Driver {
     /// The weak twin of a pass pin's strong driver.
     pass: bool,
 }
+
+/// The bit of a driver's `lo` that says its bits are in runs: see
+/// [`Scheduler::runs`].
+const IN_RUNS: u32 = 1 << 31;
 
 #[derive(Clone)]
 struct PartState {
@@ -264,9 +275,33 @@ struct Scheduler {
     now: Time,
     queue: TimeQueue<EventKind>,
     drivers: Vec<Driver>,
+    /// For each driver of a joined net whose bits are not in a row in the
+    /// net standing for it, where each run of them goes there.
+    runs: Vec<Box<[Run]>>,
 }
 
 impl Scheduler {
+    /// Adds the value of driver `d` to `r`, at its bits of its net
+    /// counted from bit `lo` of `r`.
+    #[inline(always)]
+    fn add_driver(&self, d: &Driver, r: &mut Resolver, lo: u32) {
+        if d.lo & IN_RUNS == 0 {
+            r.add_at(&d.value, lo + d.lo);
+        } else {
+            self.add_runs(d, r, lo);
+        }
+    }
+
+    /// [`Scheduler::add_driver`] for a driver whose bits are in runs:
+    /// kept apart, so that the usual case stays small where it is used.
+    #[cold]
+    #[inline(never)]
+    fn add_runs(&self, d: &Driver, r: &mut Resolver, lo: u32) {
+        for run in &self.runs[(d.lo & !IN_RUNS) as usize] {
+            r.add_slice_at(&d.value, run.from, run.width, lo + run.to);
+        }
+    }
+
     fn push(&mut self, time: Time, kind: EventKind) {
         self.queue.push(time, kind);
     }
@@ -402,8 +437,8 @@ impl EvalContext<'_> {
             }
             let d = &self.sched.drivers[d as usize];
             match d.strength {
-                Strength::Strong => strong.add_at(&d.value, lo + d.lo),
-                Strength::Weak => weak.add_at(&d.value, lo + d.lo),
+                Strength::Strong => self.sched.add_driver(d, strong, lo),
+                Strength::Weak => self.sched.add_driver(d, weak, lo),
             }
         }
     }
@@ -522,6 +557,15 @@ pub struct Simulator {
     eval_queue: Vec<u32>,
     /// Nets that have had contention.
     contention: Vec<ContentionRecord>,
+    /// The first of the nets standing for nets joined together
+    /// ([`join_nets`]), which come after all the others.
+    first_group: usize,
+    /// For each driver of such a net, the joined net it was a driver of
+    /// (`NONE` for other drivers): contention is reported under it.
+    joined_from: Vec<u32>,
+    /// Room for [`Simulator::group_contention`] to list the nets whose
+    /// drivers disagree.
+    fighting: Vec<u32>,
     stats: SimStats,
     /// Compiled gates, if the circuit has them.
     block: Option<BlockSlot>,
@@ -682,14 +726,19 @@ impl Simulator {
 
         // Nets joined by parts that only join wires (two-way bus taps) are
         // kept as one: the parts are left out, and their drivers with them.
-        let joined = join_nets(
-            &components,
-            &mut parts,
-            (&pin_nets, &pin_drivers),
-            &pass_pairs,
-            (&mut net_names, &mut net_widths, &mut net_private),
-            &mut drivers,
-        );
+        let first_group = net_names.len();
+        let joined = if config.join_taps {
+            join_nets(
+                &components,
+                &mut parts,
+                (&pin_nets, &pin_drivers),
+                &pass_pairs,
+                (&mut net_names, &mut net_widths, &mut net_private),
+                &mut drivers,
+            )
+        } else {
+            JoinedNets { nets: Vec::new(), idle: Vec::new(), runs: Vec::new(), from: Vec::new() }
+        };
 
         // Group drivers and readers by net (counting sort, so no
         // per-net allocations).
@@ -703,9 +752,7 @@ impl Simulator {
         let (driver_ranges, net_drivers) = group_by_net(net_count, &driver_pairs);
         let mut derived_nets = wire_up(&mut parts, &pin_nets, &pin_drivers, &driver_ranges, wiring_parts);
         // A joined net comes before the nets wired from it.
-        derived_nets
-            .nets
-            .splice(0..0, joined.nets.into_iter().map(|(net, piece)| (net, JOINED, vec![piece])));
+        derived_nets.nets.splice(0..0, joined.nets.into_iter().map(|(net, pieces)| (net, JOINED, pieces)));
         reader_pairs.retain(|&(_, part)| !parts[part as usize].wired);
         let (reader_ranges, net_readers) = group_by_net(net_count, &reader_pairs);
         pass_pairs.retain(|&(_, part)| !parts[part as usize].wired);
@@ -818,7 +865,7 @@ impl Simulator {
             pin_drivers,
             components,
             devices: Vec::new(),
-            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers },
+            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers, runs: joined.runs },
             config,
             epoch: 1,
             stamp: 0,
@@ -826,6 +873,9 @@ impl Simulator {
             stale: Vec::new(),
             eval_queue: Vec::new(),
             contention: Vec::new(),
+            first_group,
+            joined_from: joined.from,
+            fighting: Vec::new(),
             stats: SimStats::default(),
             block: block.map(|(code, layout)| BlockSlot {
                 code,
@@ -1032,6 +1082,70 @@ impl Simulator {
                 }
             })
             .collect()
+    }
+
+    /// Notes whether the strong drivers of net `n` disagree at time `t`,
+    /// as [`Simulator::resolve`] found.
+    #[inline]
+    fn note_contention(&mut self, n: usize, contention: bool, t: Time) {
+        if n >= self.first_group {
+            if contention || self.nets[n].in_contention {
+                self.group_contention(n, contention, t);
+            }
+        } else if contention != self.nets[n].in_contention {
+            self.contention_changed(n, contention, t);
+        }
+    }
+
+    /// [`Simulator::note_contention`] for a net standing for joined nets.
+    /// The contention is theirs: it is recorded under each joined net with
+    /// a strong driver on `0` or `1` where another drives the other. It is
+    /// worked out again each time the net is resolved while drivers
+    /// disagree, as they may change without a pause.
+    #[cold]
+    #[inline(never)]
+    fn group_contention(&mut self, n: usize, contention: bool, t: Time) {
+        self.nets[n].in_contention = contention;
+        let (d0, d1) = self.nets[n].drivers;
+        let mut fighting = std::mem::take(&mut self.fighting);
+        fighting.clear();
+        if contention {
+            let width = self.nets[n].value.width();
+            let mut all = Resolver::new(width);
+            for &d in &self.net_drivers[d0 as usize..d1 as usize] {
+                let driver = &self.sched.drivers[d as usize];
+                if driver.strength == Strength::Strong {
+                    self.sched.add_driver(driver, &mut all, 0);
+                }
+            }
+            let clashes = all.clashes();
+            for &d in &self.net_drivers[d0 as usize..d1 as usize] {
+                // Of a bus's many drivers, most have let go.
+                let driver = &self.sched.drivers[d as usize];
+                if driver.strength != Strength::Strong || !driver.value.has_known() {
+                    continue;
+                }
+                let mut own = Resolver::new(width);
+                self.sched.add_driver(driver, &mut own, 0);
+                // The driver's `0`s and `1`s are its known bits.
+                let (value, _) = own.finish();
+                if value.mask_words().iter().zip(clashes.val_words()).any(|(&m, &c)| c & !m != 0) {
+                    fighting.push(self.joined_from[d as usize]);
+                }
+            }
+        }
+        // Only a net with a strong driver can be in contention.
+        for k in d0..d1 {
+            let d = self.net_drivers[k as usize] as usize;
+            if self.sched.drivers[d].strength == Strength::Strong {
+                let m = self.joined_from[d];
+                let now = fighting.contains(&m);
+                if now != self.nets[m as usize].in_contention {
+                    self.contention_changed(m as usize, now, t);
+                }
+            }
+        }
+        self.fighting = fighting;
     }
 
     /// Records contention starting or ending on net `n` at time `t`.
@@ -1333,9 +1447,7 @@ impl Simulator {
                 self.derive(n)
             } else {
                 let (value, contention) = self.resolve(n);
-                if contention != self.nets[n].in_contention {
-                    self.contention_changed(n, contention, t);
-                }
+                self.note_contention(n, contention, t);
                 value
             };
             if value == self.nets[n].value {
@@ -1565,10 +1677,12 @@ impl Simulator {
         let drivers = &self.net_drivers[net.drivers.0 as usize..net.drivers.1 as usize];
         let all = &self.sched.drivers;
         let width = net.value.width();
-        // Fast path: a single strong driver.
+        // Fast path: a single strong driver of all of the net, from its
+        // first bit.
         if let [d] = drivers
             && all[*d as usize].strength == Strength::Strong
             && all[*d as usize].value.width() == width
+            && all[*d as usize].lo == 0
         {
             return (all[*d as usize].value.clone(), false);
         }
@@ -1576,7 +1690,7 @@ impl Simulator {
         for &d in drivers {
             let d = &all[d as usize];
             if d.strength == Strength::Strong {
-                strong.add_at(&d.value, d.lo);
+                self.sched.add_driver(d, &mut strong, 0);
             }
         }
         let (mut value, contention) = strong.finish();
@@ -1585,7 +1699,7 @@ impl Simulator {
             for &d in drivers {
                 let d = &all[d as usize];
                 if d.strength == Strength::Weak {
-                    weak.add_at(&d.value, d.lo);
+                    self.sched.add_driver(d, &mut weak, 0);
                 }
             }
             value.fill_z_from(&weak.finish().0);
@@ -1632,16 +1746,17 @@ impl Simulator {
     pub(crate) fn net_readers(&self, net: u32) -> impl Iterator<Item = u32> + '_ {
         let state = &self.nets[net as usize];
         let nets: Vec<u32> = if state.wired_by == JOINED {
-            let own = &self.pieces[state.source.0 as usize];
-            let (d0, d1) = self.nets[own.net as usize].derived;
+            let pieces = |net: &NetState| &self.pieces[net.source.0 as usize..net.source.1 as usize];
+            let own = pieces(state);
+            let overlap = |p: &Piece, q: &Piece| p.lo < q.lo + q.width && q.lo < p.lo + p.width;
+            let (d0, d1) = self.nets[own[0].net as usize].derived;
             self.net_derived[d0 as usize..d1 as usize]
                 .iter()
                 .copied()
                 .filter(|&other| {
-                    let p = &self.pieces[self.nets[other as usize].source.0 as usize];
-                    self.nets[other as usize].wired_by == JOINED
-                        && p.lo < own.lo + own.width
-                        && own.lo < p.lo + p.width
+                    let other = &self.nets[other as usize];
+                    other.wired_by == JOINED
+                        && pieces(other).iter().any(|q| own.iter().any(|p| overlap(p, q)))
                 })
                 .collect()
         } else {
@@ -1658,20 +1773,27 @@ impl Simulator {
     }
 }
 
-/// Nets kept as one by [`join_nets`]: each joined net with its bits of the
-/// net that stands for its group, and the drivers of the parts left out.
+/// Nets kept as one by [`join_nets`]: each joined net with its runs of
+/// the net that stands for its group, the drivers of the parts left out,
+/// the runs of drivers whose bits are not in a row
+/// ([`Scheduler::runs`]), and the joined net each driver of a group was a
+/// driver of (`NONE` for other drivers).
 struct JoinedNets {
-    nets: Vec<(u32, Piece)>,
+    nets: Vec<(u32, Vec<Piece>)>,
     idle: Vec<bool>,
+    runs: Vec<Box<[Run]>>,
+    from: Vec<u32>,
 }
 
 /// Joins the nets on pins that parts say are the same wires
 /// ([`Component::joins`]): adds a net for each group of them, which every
-/// driver of theirs then drives at its place, and marks the joining parts
-/// `wired`. A part whose nets are joined another way round already is left
-/// to be simulated, and so are those of a group with any other pass pin on
-/// it (a switch contact, or such a part): a part with a pass pin works out
-/// what everything else drives on its own net.
+/// driver of theirs then drives at its bits, and marks the joining parts
+/// `wired`. The wires may be in any order (see [`WireGroups`]): a net whose
+/// bits are not in a row in its group is the runs of the group's bits it
+/// is, and its drivers drive each run at its place. The parts of a group
+/// with any other pass pin on it (a switch contact) are left to be
+/// simulated: a part with a pass pin works out what everything else
+/// drives on its own net.
 fn join_nets(
     components: &[Box<dyn Component>],
     parts: &mut [PartState],
@@ -1681,8 +1803,8 @@ fn join_nets(
     drivers: &mut [Driver],
 ) -> JoinedNets {
     let n = net_widths.len();
-    let mut groups = NetGroups::new(net_widths, None);
-    // The joining parts whose nets fit together, each with one of its nets.
+    let mut groups = WireGroups::new(net_widths, None);
+    // The joining parts, each with one of its nets.
     let mut joiners: Vec<(usize, usize)> = Vec::new();
     for (pi, component) in components.iter().enumerate() {
         let Some(joins) = component.joins().filter(|j| !j.is_empty()) else { continue };
@@ -1694,24 +1816,28 @@ fn join_nets(
     }
     let mut idle = Vec::new();
     if joiners.is_empty() {
-        return JoinedNets { nets: Vec::new(), idle };
+        return JoinedNets { nets: Vec::new(), idle, runs: Vec::new(), from: Vec::new() };
     }
+    let layout = groups.layout();
+    let group = |net: usize| layout.group(net).expect("a joining part's nets are in a group");
     let mut joiner = vec![false; parts.len()];
     for &(pi, _) in &joiners {
         joiner[pi] = true;
     }
     // Groups with another pass pin on them stay as they are.
-    let mut kept = vec![false; n];
+    let mut kept = vec![false; layout.groups()];
     for &(net, part) in pass_pairs {
-        if !joiner[part as usize] {
-            kept[groups.place(net as usize).0] = true;
+        if !joiner[part as usize]
+            && let Some(g) = layout.group(net as usize)
+        {
+            kept[g] = true;
         }
     }
-    joiners.retain(|&(_, net)| !kept[groups.place(net).0]);
-    let mut grouped = vec![false; n];
+    joiners.retain(|&(_, net)| !kept[group(net)]);
+    let mut grouped = vec![false; layout.groups()];
     idle = vec![false; drivers.len()];
     for &(pi, net) in &joiners {
-        grouped[groups.place(net).0] = true;
+        grouped[group(net)] = true;
         parts[pi].wired = true;
         let (s, e) = parts[pi].pins;
         for &d in pin_drivers[s as usize..e as usize].iter().filter(|&&d| d != NONE) {
@@ -1722,33 +1848,40 @@ fn join_nets(
         }
     }
     // A net for each group, named for its first net, and each of the
-    // group's nets as bits of it.
-    let mut group_net: HashMap<usize, u32> = HashMap::new();
-    let mut place: Vec<Option<(u32, u32)>> = vec![None; n];
+    // group's nets as its runs of it.
+    let mut group_net = vec![NONE; layout.groups()];
+    let mut joined_to = vec![NONE; n];
     let mut nets = Vec::new();
     for net in 0..n {
-        let (root, at) = groups.place(net);
-        if !grouped[root] {
+        let Some(g) = layout.group(net).filter(|&g| grouped[g]) else { continue };
+        if group_net[g] == NONE {
+            net_names.push(net_names[net].clone());
+            net_widths.push(layout.width(g));
+            net_private.push(true);
+            group_net[g] = net_names.len() as u32 - 1;
+        }
+        joined_to[net] = group_net[g];
+        let pieces = layout.runs(net).iter().map(|r| Piece { net: group_net[g], lo: r.to, width: r.width });
+        nets.push((net as u32, pieces.collect()));
+    }
+    let mut runs = Vec::new();
+    let mut from = vec![NONE; drivers.len()];
+    for (d, driver) in drivers.iter_mut().enumerate() {
+        let group = joined_to[driver.net as usize];
+        if idle[d] || group == NONE {
             continue;
         }
-        let group = *group_net.entry(root).or_insert_with(|| {
-            net_names.push(net_names[net].clone());
-            net_widths.push(groups.width(root));
-            net_private.push(true);
-            net_names.len() as u32 - 1
-        });
-        place[net] = Some((group, at));
-        nets.push((net as u32, Piece { net: group, lo: at, width: net_widths[net] }));
+        from[d] = driver.net;
+        driver.lo = match layout.runs(driver.net as usize) {
+            [run] => run.to,
+            many => {
+                runs.push(many.into());
+                IN_RUNS | (runs.len() as u32 - 1)
+            }
+        };
+        driver.net = group;
     }
-    for (d, driver) in drivers.iter_mut().enumerate() {
-        if !idle[d]
-            && let Some((group, at)) = place[driver.net as usize]
-        {
-            driver.net = group;
-            driver.lo = at;
-        }
-    }
-    JoinedNets { nets, idle }
+    JoinedNets { nets, idle, runs, from }
 }
 
 /// Derived nets chosen by [`wire_up`]: `(net, wiring part, pieces)`, in an

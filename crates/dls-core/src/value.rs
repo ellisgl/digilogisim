@@ -176,6 +176,36 @@ impl Resolver {
         self.add_at_slow(value, lo);
     }
 
+    /// Adds bits `from .. from + width` of `value` as a driver of the bits
+    /// from `lo`: [`Resolver::add_at`] of that slice of it, without making
+    /// the slice.
+    #[inline]
+    pub fn add_slice_at(&mut self, value: &Value, from: u32, width: u32, lo: u32) {
+        if let (Planes::Inline { ones, zeros, xs }, Storage::Inline { val, mask }) =
+            (&mut self.planes, &value.storage)
+        {
+            assert!(
+                from + width <= value.width,
+                "bits {from}..{} out of range for width {}",
+                from + width,
+                value.width
+            );
+            assert!(
+                lo + width <= self.width,
+                "bits {lo}..{} out of range for width {}",
+                lo + width,
+                self.width
+            );
+            let m = last_word_mask(width);
+            let (val, mask) = ((val >> from) & m, (mask >> from) & m);
+            *ones |= (!mask & val) << lo;
+            *zeros |= (!mask & !val & m) << lo;
+            *xs |= (mask & val) << lo;
+            return;
+        }
+        self.add_at(&value.slice(from, width), lo);
+    }
+
     /// Forgets every driver of bits `lo .. lo + width`, leaving them as
     /// no driver drives them. The bits outside that range are untouched,
     /// so one field of a bus can be worked out again on its own.
@@ -233,6 +263,19 @@ impl Resolver {
             // never takes: a one-word net is a one-word driver.
             Planes::Inline { .. } => unreachable!("a net of 64 bits or fewer has inline planes"),
             Planes::Heap(b) => b,
+        }
+    }
+
+    /// The bits where one driver was on `0` and another on `1`: `1` there
+    /// and `0` elsewhere.
+    pub fn clashes(&self) -> Value {
+        match &self.planes {
+            Planes::Inline { ones, zeros, .. } => Value::from_planes_u64(self.width, ones & zeros, 0),
+            Planes::Heap(words) => {
+                let n = word_count(self.width);
+                let clashes: Vec<u64> = (0..n).map(|i| words[i] & words[n + i]).collect();
+                Value::from_words(self.width, &clashes)
+            }
         }
     }
 
@@ -492,6 +535,13 @@ impl Value {
             return mask == 0;
         }
         self.mask_words().iter().all(|&m| m == 0)
+    }
+
+    /// True when any bit is `0` or `1`.
+    pub fn has_known(&self) -> bool {
+        let last = self.mask_words().len() - 1;
+        let lm = last_word_mask(self.width);
+        self.mask_words().iter().enumerate().any(|(i, &m)| !m & if i == last { lm } else { !0 } != 0)
     }
 
     /// True when any bit is `Z`.
@@ -993,6 +1043,54 @@ mod tests {
     fn resolver_leaves_a_net_no_one_drives_floating() {
         for width in [1, 7, 64, 65, 200] {
             assert_eq!(Resolver::new(width).finish(), (Value::z(width), false));
+        }
+    }
+
+    #[test]
+    fn resolver_adds_part_of_a_driver_as_that_part() {
+        let a = Value::parse("0bx01z01x1", 8).unwrap();
+        let mut wide = Value::z(70);
+        for i in 0..70 {
+            wide.set(i, ALL[(i * 7 % 4) as usize]);
+        }
+        for (value, width) in [(&a, 8), (&a, 16), (&a, 130), (&wide, 70), (&wide, 140)] {
+            let all = value.width();
+            for (from, span, lo) in [(0, 1, 0), (2, 3, width - 3), (0, all, 0), (all - 4, 4, 1)] {
+                let mut got = Resolver::new(width);
+                got.add_slice_at(value, from, span, lo);
+                let mut want = Resolver::new(width);
+                want.add_at(&value.slice(from, span), lo);
+                assert_eq!(got.finish(), want.finish(), "bits {from}+{span} of {value} at {lo} of {width}");
+            }
+        }
+    }
+
+    #[test]
+    fn resolver_names_the_bits_drivers_fight_over() {
+        // One on 0 and the other on 1 at bits 1, 3 and 4; at bit 0 one
+        // drives X, and at bit 2 one lets go.
+        let a = Value::parse("0b01z1x", 5).unwrap();
+        let b = Value::parse("0b10101", 5).unwrap();
+        for (width, lo) in [(5, 0), (70, 64), (130, 3)] {
+            let mut r = Resolver::new(width);
+            r.add_at(&a, lo);
+            r.add_at(&b, lo);
+            let mut want = Value::zero(width);
+            for i in [1, 3, 4] {
+                want.set(lo + i, One);
+            }
+            assert_eq!(r.clashes(), want, "width {width}");
+        }
+    }
+
+    #[test]
+    fn has_known_finds_a_0_or_1() {
+        for width in [1, 5, 64, 65, 130] {
+            assert!(!Value::z(width).has_known() && !Value::x(width).has_known(), "width {width}");
+            assert!(Value::zero(width).has_known() && Value::ones(width).has_known(), "width {width}");
+            let mut v = Value::z(width);
+            v.set(width - 1, Zero);
+            assert!(v.has_known(), "width {width}");
         }
     }
 

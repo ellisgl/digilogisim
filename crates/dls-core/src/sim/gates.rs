@@ -239,18 +239,19 @@ impl Gates<'_> {
         if net.drivers.1 - net.drivers.0 == 1
             && d.strength == Strength::Strong
             && value.width() == net.value.width()
+            && d.lo == 0
         {
-            // The only driver: the net takes its value.
+            // The only driver, of all of the net from its first bit (not a
+            // net joined with others in another order): the net takes its
+            // value.
             d.value = value.clone();
             sim.nets[n].value = value;
             sim.nets[n].touched = sim.stamp;
         } else {
             d.value = value;
             let (value, contention) = sim.resolve(n);
-            if contention != sim.nets[n].in_contention {
-                let now = sim.sched.now;
-                sim.contention_changed(n, contention, now);
-            }
+            let now = sim.sched.now;
+            sim.note_contention(n, contention, now);
             if value == sim.nets[n].value {
                 return false;
             }

@@ -208,7 +208,7 @@ mod tests {
     use super::*;
     use crate::{Input, Pull};
     use dls_core::analysis::combinational_loops;
-    use dls_core::{Circuit, NullObserver, Simulator};
+    use dls_core::{Circuit, Diagnostic, NullObserver, Simulator};
 
     fn bit(b: u64) -> Value {
         Value::from_u64(1, b)
@@ -388,6 +388,19 @@ mod tests {
         assert_eq!(value(&sim, "x"), "0b10");
     }
 
+    /// The nets with contention so far, by name, and whether it goes on.
+    fn contended(sim: &Simulator) -> Vec<(String, bool)> {
+        let mut nets: Vec<_> = sim
+            .diagnostics()
+            .into_iter()
+            .map(|d| match d {
+                Diagnostic::Contention { net, ongoing, .. } => (net, ongoing),
+            })
+            .collect();
+        nets.sort();
+        nets
+    }
+
     /// Evaluations made by setting input `part` to `value` and settling.
     fn evaluations(sim: &mut Simulator, part: &str, value: Value) -> u64 {
         let before = sim.stats().evaluations;
@@ -412,10 +425,11 @@ mod tests {
         assert_eq!(evaluations(&mut sim, "drv", Value::from_u64(2, 0b10)), 1);
         assert_eq!((value(&sim, "n0"), value(&sim, "n1")), ("0".into(), "1".into()));
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
-        // Two drivers of the same wire, on different nets, still clash.
+        // Two drivers of the same wire, on different nets, still clash,
+        // under the nets they drive.
         assert_eq!(evaluations(&mut sim, "d0", bit(1)), 1);
         assert_eq!((value(&sim, "n0"), value(&sim, "bus")), ("X".into(), "0b1X".into()));
-        assert_eq!(sim.diagnostics().len(), 1, "{:?}", sim.diagnostics());
+        assert_eq!(contended(&sim), [("bus".into(), true), ("n0".into(), true)]);
     }
 
     #[test]
@@ -439,9 +453,9 @@ mod tests {
     }
 
     #[test]
-    fn taps_with_their_wires_crossed_are_simulated() {
-        // `x` has `a` then `b`, and `y` has `b` then `a`: the second tap's
-        // nets are joined the other way round already.
+    fn taps_with_their_wires_crossed_are_kept_as_one() {
+        // `x` has `a` then `b`, and `y` has `b` then `a`: one bus or the
+        // other has its wires out of order in the net standing for them.
         let mut c = Circuit::new("crossed");
         let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
         let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
@@ -451,7 +465,8 @@ mod tests {
         c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", b), ("f1", a)]).unwrap();
         let mut sim = Simulator::new(c);
         settle(&mut sim);
-        assert!(evaluations(&mut sim, "dx", Value::from_u64(2, 0b01)) > 1, "a tap is evaluated");
+        // The taps are not evaluated: only the input is.
+        assert_eq!(evaluations(&mut sim, "dx", Value::from_u64(2, 0b01)), 1);
         assert_eq!(
             (value(&sim, "a"), value(&sim, "b"), value(&sim, "y")),
             ("1".into(), "0".into(), "0b10".into())
@@ -459,7 +474,55 @@ mod tests {
         evaluations(&mut sim, "dx", Value::z(2));
         evaluations(&mut sim, "dy", Value::from_u64(2, 0b01));
         assert_eq!(value(&sim, "x"), "0b10");
+        // Each bus drives its own wires: driving them the same way, the
+        // buses agree, and the other way they clash on both.
+        evaluations(&mut sim, "dx", Value::from_u64(2, 0b10));
+        assert_eq!((value(&sim, "a"), value(&sim, "b")), ("0".into(), "1".into()));
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+        evaluations(&mut sim, "dx", Value::from_u64(2, 0b01));
+        assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0bXX".into(), "0bXX".into()));
+        assert_eq!(contended(&sim), [("x".into(), true), ("y".into(), true)]);
+    }
+
+    #[test]
+    fn contention_on_joined_nets_is_reported_under_the_nets_that_fight() {
+        // `x` drives `a` high and `y`, crossed, drives it low. `b` has a
+        // driver of its own, on a wire nobody fights over.
+        let mut c = Circuit::new("fight");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
+        c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
+        c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
+        c.add_part("db", Box::new(Input::new(bit(1))), &[("out", b)]).unwrap();
+        c.add_part("tx", Box::new(BusTap::new(2)), &[("bus", x), ("f0", a), ("f1", b)]).unwrap();
+        c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", b), ("f1", a)]).unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        evaluations(&mut sim, "dx", Value::parse("0bz1", 2).unwrap());
+        evaluations(&mut sim, "dy", Value::parse("0b0z", 2).unwrap());
+        assert_eq!((value(&sim, "a"), value(&sim, "b")), ("X".into(), "1".into()));
+        assert_eq!(contended(&sim), [("x".into(), true), ("y".into(), true)]);
+        // It ends when one of them lets go.
+        evaluations(&mut sim, "dy", Value::z(2));
+        assert_eq!(value(&sim, "a"), "1");
+        assert_eq!(contended(&sim), [("x".into(), false), ("y".into(), false)]);
+    }
+
+    #[test]
+    fn a_loop_through_crossed_taps_is_still_found() {
+        // An inverter reads `y` and drives `a`, its high bit, back onto
+        // it through a tap on its output, which also has a wire of its
+        // own: `inv` and `y` share their high bit only, so one of them is
+        // in two runs of the bits standing for them all.
+        let mut c = Circuit::new("crossed loop");
+        let (y, inv) = (c.add_net("y", 2).unwrap(), c.add_net("inv", 2).unwrap());
+        let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
+        c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", b), ("f1", a)]).unwrap();
+        let back = BusTap::with_fields(vec![1, 1]).unwrap();
+        c.add_part("back", Box::new(back), &[("bus", inv), ("f1", a)]).unwrap();
+        c.add_part("ring", Box::new(crate::Not::new(2)), &[("in", y), ("out", inv)]).unwrap();
+        let sim = Simulator::new(c);
+        assert_eq!(combinational_loops(&sim), [vec![sim.part("ring").unwrap()]]);
     }
 
     #[test]
@@ -479,8 +542,9 @@ mod tests {
         assert_eq!((value(&sim, "b"), value(&sim, "c")), ("1".into(), "0".into()));
         assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0b1Z".into(), "0b0Z".into()));
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
-        // The shared wire is one wire, on both buses.
-        evaluations(&mut sim, "da", bit(1));
+        // The shared wire is one wire, on both buses, and the taps are
+        // not evaluated: only the input is.
+        assert_eq!(evaluations(&mut sim, "da", bit(1)), 1);
         assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0b11".into(), "0b01".into()));
     }
 
