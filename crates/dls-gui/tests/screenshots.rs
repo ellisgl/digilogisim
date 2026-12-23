@@ -45,7 +45,7 @@ fn screenshots() {
         "adder4.ron",
         "tunnel_bus.ron",
         "drawn_wires.ron",
-        "sap1/computer.ron",
+        "sap1/sap1.ron",
         "tutorial/half_adder.ron",
         "tutorial/full_adder.ron",
     ] {
@@ -55,7 +55,7 @@ fn screenshots() {
     }
     // The EPROMINT replica, after its program has drawn on the display.
     let mut app = EditorApp::for_tests();
-    app.open_path(&example("eprommint/computer.ron"));
+    app.open_path(&example("eprommint/eprommint.ron"));
     app.run_for(700 * dls_core::MS).unwrap();
     shoot("eprommint", app, |h| {
         use egui_kittest::kittest::Queryable;
@@ -155,7 +155,7 @@ fn screenshots() {
     });
     // Exported pictures, in print colors: large print PNG and PDF.
     let dir = std::env::var_os("DLS_SCREENSHOT_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    for ex in ["drawn_wires.ron", "sap1/computer.ron"] {
+    for ex in ["drawn_wires.ron", "sap1/sap1.ron"] {
         let mut app = EditorApp::for_tests();
         app.open_path(&example(ex));
         let (name, svg) = app.picture().expect("picture");
@@ -184,7 +184,7 @@ fn screenshots() {
     });
     // A breakpoint that stopped the 8-bit computer.
     let mut app = EditorApp::for_tests();
-    app.open_path(&example("sap1/computer.ron"));
+    app.open_path(&example("sap1/sap1.ron"));
     shoot("breakpoints_window", app, |h| {
         use egui_kittest::kittest::Queryable;
         h.key_press_modifiers(eframe::egui::Modifiers::COMMAND, eframe::egui::Key::B);
@@ -207,7 +207,7 @@ fn screenshots() {
     });
     // Waveforms of the 8-bit computer.
     let mut app = EditorApp::for_tests();
-    app.open_path(&example("sap1/computer.ron"));
+    app.open_path(&example("sap1/sap1.ron"));
     shoot("waveforms", app, |h| {
         use egui_kittest::kittest::Queryable;
         h.key_press(eframe::egui::Key::W);
@@ -227,7 +227,7 @@ fn screenshots() {
     });
     // The 6502 computer, booted and typed on, with its text screen.
     let mut app = EditorApp::for_tests();
-    app.open_path(&example("micro6502/computer.ron"));
+    app.open_path(&example("micro6502/micro6502.ron"));
     app.run_for(100 * dls_core::MS).unwrap();
     shoot("micro6502", app, |h| {
         use egui_kittest::kittest::Queryable;

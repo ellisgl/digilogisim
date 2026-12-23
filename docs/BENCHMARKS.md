@@ -187,7 +187,7 @@ Measure on a quiet computer, plugged in, with nothing else heavy running (a buil
 
 ```sh
 cargo build --release -p dls-cli
-target/release/dls run --until 100ms --watch clock_out examples/ttl8/computer.ron
+target/release/dls run --until 100ms --watch clock_out examples/ttl8/ttl8.ron
 ```
 
 `--watch` names any one net, so that the run does not end by printing every net.
@@ -195,7 +195,7 @@ target/release/dls run --until 100ms --watch clock_out examples/ttl8/computer.ro
 **Compiled program.** Write the program's crate, then run it for a stretch of simulated time:
 
 ```sh
-target/release/dls compile examples/ttl8/computer.ron --out ttl8
+target/release/dls compile examples/ttl8/ttl8.ron --out ttl8
 cd ttl8
 cargo run --release -- 1s                # speed
 cargo run --release -- 100ms --verify    # matches the interactive simulator?

@@ -12,7 +12,7 @@ The 6502 computer from [`examples/micro6502`](examples/micro6502), booted and ty
 
 ![The micro6502 example running, its text screen showing a title and typed text over the schematic](docs/images/micro6502.png)
 
-The same kind of circuit compiled and run on its own: `dls compile examples/ttl8/computer.ron --out ttl8 --build` writes a Rust program, and running it opens this window. TTL-8 is an 8-bit computer whose CPU is 7400-series chips; compiled, it keeps to real time, takes what is typed and says how it is doing.
+The same kind of circuit compiled and run on its own: `dls compile examples/ttl8/ttl8.ron --out ttl8 --build` writes a Rust program, and running it opens this window. TTL-8 is an 8-bit computer whose CPU is 7400-series chips; compiled, it keeps to real time, takes what is typed and says how it is doing.
 
 ![The compiled TTL-8 program in its own window, its screen showing a title and typed text, with the speed in the status bar](docs/images/compiled-app.png)
 
@@ -54,7 +54,7 @@ gtkwave counter.vcd
 
 # A 6502 computer with a text screen, keyboard and speaker: press Space,
 # then click the screen window and type
-target/release/digilogisim examples/micro6502/computer.ron
+target/release/digilogisim examples/micro6502/micro6502.ron
 
 # A counter behind a minicomputer-style front panel: press P for the panel,
 # I for the Interact tool, then set the switches and press LOAD
@@ -64,7 +64,7 @@ target/release/digilogisim examples/front_panel.ron
 # whose CPU is 7400-series chips, keeps to real time (type on it). With
 # `-- 1s`, it runs a second as fast as it can and reports the speed; with
 # `-- --verify`, it compares itself with the interactive simulator.
-target/release/dls compile examples/ttl8/computer.ron --out ttl8 --build
+target/release/dls compile examples/ttl8/ttl8.ron --out ttl8 --build
 (cd ttl8 && cargo run --release)
 
 # Run the tests stored in circuit files (exits with status 1 on a failure)

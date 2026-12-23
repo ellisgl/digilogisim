@@ -34,7 +34,7 @@ fn all_examples_load_and_build() {
         file.build().unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
     assert!(files.len() >= 5);
-    assert!(files.iter().any(|f| f.ends_with("sap1/computer.ron")));
+    assert!(files.iter().any(|f| f.ends_with("sap1/sap1.ron")));
 }
 
 /// Every change on every net, as (time, net, value).
@@ -759,7 +759,7 @@ fn a_double_throw_button() {
 #[test]
 fn tunnel_labels_name_their_nets() {
     let file =
-        CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sap1/computer.ron")).unwrap();
+        CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/sap1/sap1.ron")).unwrap();
     let sim = Simulator::new(file.build().unwrap());
     let bus = sim.net("BUS").expect("the label names the bus");
     assert_eq!(sim.net("bus_pull_out"), Some(bus));
@@ -867,7 +867,7 @@ fn the_test_pattern_reaches_the_monitor() {
 #[test]
 fn the_6502_computer_runs_its_rom() {
     use dls_parts::io::{Keyboard, TextScreen};
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/micro6502/computer.ron");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/micro6502/micro6502.ron");
     let mut sim = Simulator::new(CircuitFile::load(&path).unwrap().build().unwrap());
     sim.run_for(40 * dls_core::MS, &mut NullObserver).unwrap();
     let screen_id = sim.part("screen").unwrap();
@@ -895,7 +895,7 @@ fn the_6502_computer_runs_its_rom() {
 #[test]
 fn the_ttl_computer_runs_its_program() {
     use dls_parts::io::{Keyboard, TextScreen};
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ttl8/computer.ron");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/ttl8/ttl8.ron");
     let mut sim = Simulator::new(CircuitFile::load(&path).unwrap().build().unwrap());
     sim.run_for(20 * dls_core::MS, &mut NullObserver).unwrap();
     let screen_id = sim.part("screen").unwrap();
@@ -1003,7 +1003,7 @@ fn bus_taps_go_the_way_their_nets_are_driven() {
 #[test]
 fn the_cosmac_elf_draws_its_picture() {
     let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/cosmac_elf");
-    let file = CircuitFile::load(format!("{dir}/computer.ron")).unwrap();
+    let file = CircuitFile::load(format!("{dir}/cosmac_elf.ron")).unwrap();
     let mut sim = Simulator::new(file.build().unwrap());
     let run = sim.part("run_switch").unwrap();
     sim.set_input(run, dls_core::Value::from_u64(1, 1)).unwrap();
