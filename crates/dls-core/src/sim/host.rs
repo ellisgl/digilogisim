@@ -97,7 +97,7 @@ impl PartHost {
             });
         }
         PartHost {
-            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers },
+            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers, runs: Vec::new() },
             nets,
             net_drivers,
             pin_nets: (0..pins.len() as u32).collect(),

@@ -176,6 +176,36 @@ impl Resolver {
         self.add_at_slow(value, lo);
     }
 
+    /// Adds bits `from .. from + width` of `value` as a driver of the bits
+    /// from `lo`: [`Resolver::add_at`] of that slice of it, without making
+    /// the slice.
+    #[inline]
+    pub fn add_slice_at(&mut self, value: &Value, from: u32, width: u32, lo: u32) {
+        if let (Planes::Inline { ones, zeros, xs }, Storage::Inline { val, mask }) =
+            (&mut self.planes, &value.storage)
+        {
+            assert!(
+                from + width <= value.width,
+                "bits {from}..{} out of range for width {}",
+                from + width,
+                value.width
+            );
+            assert!(
+                lo + width <= self.width,
+                "bits {lo}..{} out of range for width {}",
+                lo + width,
+                self.width
+            );
+            let m = last_word_mask(width);
+            let (val, mask) = ((val >> from) & m, (mask >> from) & m);
+            *ones |= (!mask & val) << lo;
+            *zeros |= (!mask & !val & m) << lo;
+            *xs |= (mask & val) << lo;
+            return;
+        }
+        self.add_at(&value.slice(from, width), lo);
+    }
+
     /// Forgets every driver of bits `lo .. lo + width`, leaving them as
     /// no driver drives them. The bits outside that range are untouched,
     /// so one field of a bus can be worked out again on its own.
@@ -993,6 +1023,25 @@ mod tests {
     fn resolver_leaves_a_net_no_one_drives_floating() {
         for width in [1, 7, 64, 65, 200] {
             assert_eq!(Resolver::new(width).finish(), (Value::z(width), false));
+        }
+    }
+
+    #[test]
+    fn resolver_adds_part_of_a_driver_as_that_part() {
+        let a = Value::parse("0bx01z01x1", 8).unwrap();
+        let mut wide = Value::z(70);
+        for i in 0..70 {
+            wide.set(i, ALL[(i * 7 % 4) as usize]);
+        }
+        for (value, width) in [(&a, 8), (&a, 16), (&a, 130), (&wide, 70), (&wide, 140)] {
+            let all = value.width();
+            for (from, span, lo) in [(0, 1, 0), (2, 3, width - 3), (0, all, 0), (all - 4, 4, 1)] {
+                let mut got = Resolver::new(width);
+                got.add_slice_at(value, from, span, lo);
+                let mut want = Resolver::new(width);
+                want.add_at(&value.slice(from, span), lo);
+                assert_eq!(got.finish(), want.finish(), "bits {from}+{span} of {value} at {lo} of {width}");
+            }
         }
     }
 
