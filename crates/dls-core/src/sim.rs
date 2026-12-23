@@ -50,11 +50,22 @@ pub struct SimConfig {
     /// simulates every tap as a part, for comparison. Read when the
     /// simulator is built ([`Simulator::with_config`]).
     pub join_taps: bool,
+    /// Let a part ask which of its nets changed since its last evaluation
+    /// ([`EvalContext::changed_since`]), and look only at those. On by
+    /// default; off has every part take every net as changed, for
+    /// comparison.
+    pub net_history: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> SimConfig {
-        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true, join_taps: true }
+        SimConfig {
+            max_deltas: 10_000,
+            oscillation_limit: Some(10_000),
+            skip_falls: true,
+            join_taps: true,
+            net_history: true,
+        }
     }
 }
 
@@ -203,9 +214,6 @@ struct NetState {
     /// Oscillation window this net's `changes` counter belongs to.
     epoch: u64,
     changes: u32,
-    /// The stamp when this net's value or its drivers last changed, which
-    /// is what [`EvalContext::changed`] compares against.
-    touched: u64,
 }
 
 #[derive(Clone)]
@@ -278,6 +286,13 @@ struct Scheduler {
     /// For each driver of a joined net whose bits are not in a row in the
     /// net standing for it, where each run of them goes there.
     runs: Vec<Box<[Run]>>,
+    /// The stamp when each net's value or its drivers last changed, which
+    /// is what [`EvalContext::changed_since`] compares against; empty in a
+    /// [`host::PartHost`], which keeps no history. Kept apart from the
+    /// nets so that a part asking about many of them reads a few cache
+    /// lines, not one for each net, and here so that a part's context
+    /// reaches it without another field to fill at every evaluation.
+    touched: Vec<u64>,
 }
 
 impl Scheduler {
@@ -409,7 +424,7 @@ impl EvalContext<'_> {
     /// where no history is kept, and for a mark of zero.
     #[inline]
     pub fn changed_since(&self, pin: usize, mark: u64) -> bool {
-        self.stamp == 0 || mark == 0 || self.nets[self.pin_nets[pin] as usize].touched > mark
+        self.stamp == 0 || mark == 0 || self.sched.touched[self.pin_nets[pin] as usize] > mark
     }
 
     /// What everything but this pass pin drives onto its net, resolved
@@ -841,7 +856,6 @@ impl Simulator {
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
-                touched: 0,
             });
         }
 
@@ -865,7 +879,13 @@ impl Simulator {
             pin_drivers,
             components,
             devices: Vec::new(),
-            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers, runs: joined.runs },
+            sched: Scheduler {
+                now: 0,
+                queue: TimeQueue::default(),
+                drivers,
+                runs: joined.runs,
+                touched: vec![0; net_count],
+            },
             config,
             epoch: 1,
             stamp: 0,
@@ -1453,7 +1473,7 @@ impl Simulator {
             if value == self.nets[n].value {
                 // A driver changed but the net did not: a pass part on it
                 // still sees different "others", so it runs again.
-                self.nets[n].touched = self.stamp;
+                self.sched.touched[n] = self.stamp;
                 let (p0, p1) = self.nets[n].passes;
                 for i in p0..p1 {
                     self.queue_eval(self.net_passes[i as usize]);
@@ -1461,9 +1481,9 @@ impl Simulator {
                 continue;
             }
             self.stats.net_changes += 1;
+            self.sched.touched[n] = self.stamp;
             let state = &mut self.nets[n];
             state.value = value;
-            state.touched = self.stamp;
             if state.epoch != self.epoch {
                 state.epoch = self.epoch;
                 state.changes = 0;
@@ -1555,8 +1575,9 @@ impl Simulator {
             }
         }
         // Initializing is the part's first look at its nets, so nothing it
-        // works out then may rest on what it saw before.
-        let stamp = if init { 0 } else { self.stamp };
+        // works out then may rest on what it saw before; with no history of
+        // the nets kept, nothing ever may.
+        let stamp = if init || !self.config.net_history { 0 } else { self.stamp };
         let mut ctx = EvalContext {
             sched: &mut self.sched,
             nets: &self.nets,
@@ -1590,10 +1611,11 @@ impl Simulator {
         while rest != 0 {
             let k = rest.trailing_zeros() as usize;
             rest &= rest - 1;
-            let net = &self.nets[self.pin_nets[first + k] as usize];
-            if net.touched != self.stamp {
+            let n = self.pin_nets[first + k] as usize;
+            if self.sched.touched[n] != self.stamp {
                 continue;
             }
+            let net = &self.nets[n];
             if clocks >> k & 1 == 0 || net.value.width() != 1 || net.value.get(0) != crate::Logic::Zero {
                 return 0;
             }
