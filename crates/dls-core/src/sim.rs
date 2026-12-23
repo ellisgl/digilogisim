@@ -409,6 +409,9 @@ impl Scheduler {
         }
     }
 
+    /// Inlined, as is the queue's own, so that an event is written straight
+    /// into its bucket rather than copied there.
+    #[inline(always)]
     fn push(&mut self, time: Time, kind: EventKind) {
         self.queue.push(time, kind);
     }
@@ -428,7 +431,7 @@ impl Scheduler {
                 return;
             }
         }
-        d.scheduled = value.clone();
+        d.scheduled.copy_from(&value);
         let generation = d.generation;
         let time = self.now + delay;
         self.push(time, EventKind::Drive { driver, generation, value });
@@ -1562,18 +1565,24 @@ impl Simulator {
         self.stamp += 1;
 
         // 1. Apply every event at this time.
-        let (time, mut events) = self.sched.queue.pop_bucket().expect("step checked for an event");
+        let (time, slot) = self.sched.queue.pop_slot().expect("step checked for an event");
         debug_assert_eq!(time, t);
-        self.stats.events += events.len() as u64;
-        for ev in events.drain(..) {
-            match ev {
-                EventKind::Drive { driver, generation, value } => {
-                    let d = &self.sched.drivers[driver as usize];
+        let count = self.sched.queue.slot(slot).len();
+        self.stats.events += count as u64;
+        for i in 0..count {
+            match self.sched.queue.slot(slot)[i] {
+                EventKind::Drive { driver, generation, ref value } => {
+                    let d = &mut self.sched.drivers[driver as usize];
                     if d.generation != generation {
                         continue; // cancelled by a later inertial change
                     }
                     let net = d.net;
-                    self.sched.set_value(driver as usize, value);
+                    if d.tally == NONE {
+                        d.value.copy_from(value);
+                    } else {
+                        let value = value.clone();
+                        self.sched.retally(driver as usize, value);
+                    }
                     let n = &mut self.nets[net as usize];
                     if !n.dirty {
                         n.dirty = true;
@@ -1587,14 +1596,14 @@ impl Simulator {
                     self.parts[part as usize].wake = true;
                     self.queue_eval(part);
                 }
-                EventKind::External { part, value } => {
+                EventKind::External { part, ref value } => {
                     self.epoch += 1;
-                    self.components[part as usize].set_external(&value);
+                    self.components[part as usize].set_external(value);
                     self.queue_eval(part);
                 }
             }
         }
-        self.sched.queue.recycle(events);
+        self.sched.queue.free_slot(slot);
 
         // 2. Re-resolve changed nets and queue their readers. Nets derived
         // from a changed net are added to the list as it is walked.
@@ -1605,14 +1614,41 @@ impl Simulator {
             i += 1;
             let n = net as usize;
             self.nets[n].dirty = false;
-            let value = if self.nets[n].wired_by != NONE {
-                self.derive(n)
+            // The bits that changed, once the net has its new value; `None`
+            // if it is as it was.
+            let changed = if let Some(d) = self.only_driver(n) {
+                // The net has its only driver's value, compared and copied
+                // where they are.
+                if self.nets[n].in_contention {
+                    self.note_contention(n, false, t);
+                }
+                let value = &self.sched.drivers[d as usize].value;
+                let net = &mut self.nets[n];
+                if *value == net.value {
+                    None
+                } else {
+                    let changed = net.value.changed_bits(value);
+                    net.value.copy_from(value);
+                    Some(changed)
+                }
             } else {
-                let (value, contention) = self.resolve(n);
-                self.note_contention(n, contention, t);
-                value
+                let value = if self.nets[n].wired_by != NONE {
+                    self.derive(n)
+                } else {
+                    let (value, contention) = self.resolve(n);
+                    self.note_contention(n, contention, t);
+                    value
+                };
+                let net = &mut self.nets[n];
+                if value == net.value {
+                    None
+                } else {
+                    let changed = net.value.changed_bits(&value);
+                    net.value.copy_from(&value);
+                    Some(changed)
+                }
             };
-            if value == self.nets[n].value {
+            let Some(changed) = changed else {
                 // A driver changed but the net did not: a pass part on it
                 // still sees different "others", so it runs again.
                 self.sched.touched[n] = self.stamp;
@@ -1621,13 +1657,10 @@ impl Simulator {
                     self.queue_eval(self.net_passes[i as usize]);
                 }
                 continue;
-            }
+            };
             self.stats.net_changes += 1;
             self.sched.touched[n] = self.stamp;
             let state = &mut self.nets[n];
-            let changed =
-                if state.derived.0 == state.derived.1 { 0 } else { state.value.changed_bits(&value) };
-            state.value = value;
             if state.epoch != self.epoch {
                 state.epoch = self.epoch;
                 state.changes = 0;
@@ -1841,6 +1874,19 @@ impl Simulator {
             pos += p.width;
         }
         out
+    }
+
+    /// The driver that alone drives all of net `n`, strongly and from its
+    /// first bit, if there is one.
+    #[inline(always)]
+    fn only_driver(&self, n: usize) -> Option<u32> {
+        let net = &self.nets[n];
+        if net.drivers.1 - net.drivers.0 != 1 || net.wired_by != NONE {
+            return None;
+        }
+        let i = self.net_drivers[net.drivers.0 as usize];
+        let d = &self.sched.drivers[i as usize];
+        (d.strength == Strength::Strong && d.lo == 0 && d.value.width() == net.value.width()).then_some(i)
     }
 
     /// Resolves all drivers of net `n`. Returns the value and whether

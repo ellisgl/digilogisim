@@ -207,9 +207,10 @@ impl PartHost {
     /// Takes every wake-up the part has asked for, earliest first.
     pub fn wakes(&mut self) -> Vec<Time> {
         let mut all = Vec::new();
-        while let Some((time, bucket)) = self.sched.queue.pop_bucket() {
-            all.extend(bucket.iter().filter(|e| matches!(e, EventKind::Wake { .. })).map(|_| time));
-            self.sched.queue.recycle(bucket);
+        while let Some((time, slot)) = self.sched.queue.pop_slot() {
+            let events = self.sched.queue.slot(slot);
+            all.extend(events.iter().filter(|e| matches!(e, EventKind::Wake { .. })).map(|_| time));
+            self.sched.queue.free_slot(slot);
         }
         all
     }
@@ -217,11 +218,11 @@ impl PartHost {
     /// Takes the earliest wake-up the part has asked for, if any.
     pub fn next_wake(&mut self) -> Option<Time> {
         let mut first = None;
-        while let Some((time, bucket)) = self.sched.queue.pop_bucket() {
-            if bucket.iter().any(|e| matches!(e, EventKind::Wake { .. })) {
+        while let Some((time, slot)) = self.sched.queue.pop_slot() {
+            if self.sched.queue.slot(slot).iter().any(|e| matches!(e, EventKind::Wake { .. })) {
                 first = Some(first.map_or(time, |t: Time| t.min(time)));
             }
-            self.sched.queue.recycle(bucket);
+            self.sched.queue.free_slot(slot);
         }
         first
     }

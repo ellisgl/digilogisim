@@ -205,6 +205,7 @@ Ideas that were measured and left out, so that they are not tried again without 
   * keeping each derived net and its bits in one table entry, which added instructions (0.6%);
   * moving the tally's part of `resolve`, or the walk over derived nets, into functions of their own.
 * **Link-time optimization** (#34), thin or fat, over the whole program with one codegen unit. No faster on MCS-4 and i8008, beyond the noise, than one codegen unit for `dls-core` and `dls-parts` alone, and a clean build of `dls` takes about three minutes.
+* **Events without the value they carry.** A driver already holds the value it is heading for, so an event need only name the driver, which makes it a third the size. Tried twice, before and after the event queue stopped moving its lists about: it saves stalls but no cycles on any example machine, and parts with transport delays would need a value of their own for each event.
 
 ## Measuring
 
@@ -236,4 +237,4 @@ Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to on
 
 **Profiles.** `perf record -g target/release/dls run --until 100ms ...`, then `perf report --no-children`, shows where the time goes.
 
-**Small changes.** Run this way, main against itself still differs by up to 2%. Compare cycles and instructions from `perf stat -e cycles:u,instructions:u` as well as speed. Moving code also shifts how the loop's machine code lines up, which can change a machine's cycles by 1–4% with exactly the same instructions. A gain is believable when the instructions fall too. When cycles rise with fewer instructions, `perf stat -e branch-misses:u`, and `perf record -e branch-misses:u` to find where, often explain it.
+**Small changes.** Run this way, main against itself still differs by up to 2%. Compare cycles and instructions from `perf stat -e cycles:u,instructions:u` as well as speed. Moving code also shifts how the loop's machine code lines up, which can change a machine's cycles by 1–4% with exactly the same instructions. A gain is believable when the instructions fall too. When cycles rise with fewer instructions, `perf stat -e branch-misses:u`, and `perf record -e branch-misses:u` to find where, often explain it. When a change moves cycles much more than instructions, look at `ld_blocks.store_forward:u` the same way (on Intel processors): it counts reads that stalled on something only just written in smaller pieces, such as a `Value` copied right after it was made.
