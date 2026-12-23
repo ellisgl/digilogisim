@@ -549,24 +549,13 @@ impl Component for DipChip {
             .fold(0, |m, (i, _)| m | 1 << i)
     }
 
-    fn clocks_fell(&mut self, pins: u64) -> bool {
-        // A clean fall from 1 on a rising clock changes nothing; the chip
-        // only has to see the clock low before its next rise.
-        let number = |rest: u64| self.pins[rest.trailing_zeros() as usize].number as usize;
-        let mut rest = pins;
+    fn clocks_moved(&mut self, fell: u64, _rose: u64) {
+        let mut rest = fell;
         while rest != 0 {
-            if self.state.now[number(rest)] != Logic::One {
-                return false;
-            }
+            let number = self.pins[rest.trailing_zeros() as usize].number;
+            self.state.now[number as usize] = Logic::Zero;
             rest &= rest - 1;
         }
-        let mut rest = pins;
-        while rest != 0 {
-            let n = number(rest);
-            self.state.now[n] = Logic::Zero;
-            rest &= rest - 1;
-        }
-        true
     }
 
     fn has_bits(&self) -> bool {

@@ -2,7 +2,7 @@
 
 use super::{A1, Count, Edge, M2, Phases, X2, X3, nibble, one};
 use crate::io::bus::{Pins, drive_changed};
-use dls_core::{BitIo, Component, Delay, EvalContext, NS, PinSpec};
+use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, NS, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -187,6 +187,14 @@ impl Component for I4002 {
 
     fn is_sequential(&self) -> bool {
         true
+    }
+
+    fn idle_edges(&self) -> IdleEdges {
+        Phases::idle(PHI2)
+    }
+
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        self.phases.phi2_rose();
     }
 
     fn type_name(&self) -> &'static str {

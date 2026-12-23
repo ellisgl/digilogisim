@@ -34,7 +34,7 @@ pub use i4003::I4003;
 pub use i4004::I4004;
 
 use crate::io::bus::Pins;
-use dls_core::Logic;
+use dls_core::{IdleEdges, Logic};
 
 /// The periods of an instruction cycle.
 pub const A1: u8 = 0;
@@ -88,6 +88,18 @@ impl Phases {
         } else {
             Edge::None
         }
+    }
+
+    /// The edges that never start or end a period, for
+    /// [`dls_core::Component::idle_edges`]: φ2 rising. φ1 falling ends it
+    /// if φ2 is unconnected.
+    pub(crate) fn idle(phi2: usize) -> IdleEdges {
+        IdleEdges { falls: 0, rises: 1 << phi2 }
+    }
+
+    /// Notes that φ2 has risen, for [`dls_core::Component::clocks_moved`].
+    pub(crate) fn phi2_rose(&mut self) {
+        self.phi2 = Logic::One;
     }
 
     /// Notes the clock levels without taking them as edges.

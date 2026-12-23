@@ -172,13 +172,8 @@ impl Component for FlipFlop {
         1 << self.data_pins()
     }
 
-    fn clocks_fell(&mut self, _pins: u64) -> bool {
-        // Its one rising clock: a clean fall from 1 changes nothing.
-        if self.prev_clk != Logic::One {
-            return false;
-        }
-        self.prev_clk = Logic::Zero;
-        true
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        self.prev_clk = Logic::Zero; // its one rising clock
     }
 
     /// An unknown state is 0 here.

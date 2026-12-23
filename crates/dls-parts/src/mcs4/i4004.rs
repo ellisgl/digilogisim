@@ -2,7 +2,7 @@
 
 use super::{A1, A2, A3, Edge, M1, M2, Phases, X1, X2, X3, nibble, one};
 use crate::io::bus::{Pins, drive_changed};
-use dls_core::{BitIo, Component, Delay, EvalContext, NS, PinSpec};
+use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, NS, PinSpec};
 
 /// The 4004's registers, and its instructions carried out on them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -470,6 +470,14 @@ impl Component for I4004 {
 
     fn is_sequential(&self) -> bool {
         true
+    }
+
+    fn idle_edges(&self) -> IdleEdges {
+        Phases::idle(PHI2)
+    }
+
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        self.phases.phi2_rose();
     }
 
     fn type_name(&self) -> &'static str {

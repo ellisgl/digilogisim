@@ -980,8 +980,9 @@ fn a_falling_clock_changes_nothing() {
     }
 }
 
-/// The interactive simulator leaves a chip alone when only a rising-edge
-/// clock falls, but not when another input changes at the same time.
+/// A rising-edge clock's fall does not wake a chip in the interactive
+/// simulator, and the chip still sees the next rise; another input that
+/// changes at the same time wakes it as usual.
 #[test]
 fn a_clock_fall_alone_is_skipped() {
     let mut dut = Dut::new("7474", &TTL_FAMILIES[0]);
@@ -994,11 +995,12 @@ fn a_clock_fall_alone_is_skipped() {
     dut.row("1D=1 ^1CLK => 1Q=1");
     // A fall together with the preset: the chip is computed.
     dut.row("1D=0 ^1CLK => 1Q=0");
-    let before = skipped(&dut);
     let (clk, pre) = (dut.inputs["1CLK"], dut.inputs["~1PRE"]);
     dut.sim.set_input(clk, bit("0")).unwrap();
     dut.sim.set_input(pre, bit("0")).unwrap();
     dut.sim.run_for(10 * US, &mut NullObserver).unwrap();
-    assert_eq!(skipped(&dut), before);
     assert_eq!(dut.get("1Q"), '1');
+    // That evaluation saw the clock low, too.
+    dut.row("~1PRE=1 1D=0 => 1Q=1");
+    dut.row("^1CLK => 1Q=0");
 }
