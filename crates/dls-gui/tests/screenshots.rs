@@ -211,8 +211,16 @@ fn screenshots() {
         h.run();
         h.get_by_label("Add breakpoint").click();
         h.run();
-        h.get_by_label_contains("Run").click();
-        for _ in 0..600 {
+        // The program takes about 0.7 ms to put its first number out: too
+        // long to wait for at the speed the editor starts with.
+        h.get_by_label("Speed").click();
+        h.run();
+        h.get_by_label("1 ms/s").click();
+        h.run();
+        h.get_by_label("Run").click();
+        let start = std::time::Instant::now();
+        while h.query_by_label_contains("out changed to").is_none() {
+            assert!(start.elapsed().as_secs() < 30, "the breakpoint did not stop the run");
             h.step();
         }
     });
@@ -235,6 +243,8 @@ fn screenshots() {
             h.key_press(eframe::egui::Key::Comma);
             h.run();
         }
+        h.get_by_label("Show all").click();
+        h.run();
     });
     // The 6502 computer, booted and typed on, with its text screen.
     let mut app = EditorApp::for_tests();
