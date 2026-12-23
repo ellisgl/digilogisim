@@ -201,7 +201,7 @@ cargo run --release -- 1s                # speed
 cargo run --release -- 100ms --verify    # matches the interactive simulator?
 ```
 
-Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to one directory for several of them builds Digilogisim's crates once instead of once each. But the SAP-1's and BE-6502-SER's programs are both called `computer`, so in one directory each overwrites the other: give one of them a directory of its own, or build each right before running it.
+Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to one directory for several of them builds Digilogisim's crates once instead of once each.
 
 **Older releases.** A release's download holds `dls` and the examples it shipped with, so `dls run` measures it the same way.
 

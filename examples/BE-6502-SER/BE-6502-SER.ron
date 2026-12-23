@@ -1,6 +1,6 @@
 Circuit(
     format_version: 5,
-    name: "computer",
+    name: "BE-6502-SER",
     nets: {
         "n1": 1,
         "n10": 1,

@@ -1,6 +1,6 @@
 Circuit(
     format_version: 5,
-    name: "computer",
+    name: "sap1",
     description: "8-bit microcoded computer with 16 bytes of RAM and a front panel",
     nets: {
         "a": 8,
