@@ -299,7 +299,7 @@ An instance sets values by name: `Subcircuit(path: "register.ron", params: { "wi
 
 Behavioral parts written in Rust are kept in a library by name and placed with `Chip(name: "6502")`, plus `params: { ... }` for chips that take parameters. A subcircuit parameter can target a chip's parameter as `part.param`. The editor lists the library's chips in the palette by category.
 
-With `package: true` a chip is drawn as its DIP package, pins in datasheet order. A 7400 or 4000 series chip has a pin per package pin anyway. A chip with buses, such as a 6502 or a 6522, is wired a pin per bit instead: its package pins are named for the bits of its pins (`d3` is bit 3 of `d`, `addr15` bit 15 of `addr`), and loading joins each bus to those nets through a merge (inputs), a split (outputs) or a bus tap (both ways, passing pull-ups through weakly). The chip is the same part either way; the package costs simulation speed, as the bus taps run on every bus change, so the block view is the faster one.
+With `package: true` a chip is drawn as its DIP package, pins in datasheet order. A 7400 or 4000 series chip has a pin per package pin anyway. A chip with buses, such as a 6502 or a 6522, is wired a pin per bit instead: its package pins are named for the bits of its pins (`d3` is bit 3 of `d`, `addr15` bit 15 of `addr`), and loading joins each bus to those nets through a merge (inputs), a split (outputs) or a bus tap (both ways, passing pull-ups through weakly). The chip is the same part either way; the package costs simulation speed, as the bus and the chips' pins on it become one net with a driver for each pin, all of which are resolved whenever a bit of the bus changes, so the block view is the faster one.
 
 ### Gate-level and behavioral forms
 
