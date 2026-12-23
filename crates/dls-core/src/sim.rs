@@ -1605,14 +1605,41 @@ impl Simulator {
             i += 1;
             let n = net as usize;
             self.nets[n].dirty = false;
-            let value = if self.nets[n].wired_by != NONE {
-                self.derive(n)
+            // The bits that changed, once the net has its new value; `None`
+            // if it is as it was.
+            let changed = if let Some(d) = self.only_driver(n) {
+                // The net has its only driver's value, compared and copied
+                // where they are.
+                if self.nets[n].in_contention {
+                    self.note_contention(n, false, t);
+                }
+                let value = &self.sched.drivers[d as usize].value;
+                let net = &mut self.nets[n];
+                if *value == net.value {
+                    None
+                } else {
+                    let changed = net.value.changed_bits(value);
+                    net.value.copy_from(value);
+                    Some(changed)
+                }
             } else {
-                let (value, contention) = self.resolve(n);
-                self.note_contention(n, contention, t);
-                value
+                let value = if self.nets[n].wired_by != NONE {
+                    self.derive(n)
+                } else {
+                    let (value, contention) = self.resolve(n);
+                    self.note_contention(n, contention, t);
+                    value
+                };
+                let net = &mut self.nets[n];
+                if value == net.value {
+                    None
+                } else {
+                    let changed = net.value.changed_bits(&value);
+                    net.value.copy_from(&value);
+                    Some(changed)
+                }
             };
-            if value == self.nets[n].value {
+            let Some(changed) = changed else {
                 // A driver changed but the net did not: a pass part on it
                 // still sees different "others", so it runs again.
                 self.sched.touched[n] = self.stamp;
@@ -1621,13 +1648,10 @@ impl Simulator {
                     self.queue_eval(self.net_passes[i as usize]);
                 }
                 continue;
-            }
+            };
             self.stats.net_changes += 1;
             self.sched.touched[n] = self.stamp;
             let state = &mut self.nets[n];
-            let changed =
-                if state.derived.0 == state.derived.1 { 0 } else { state.value.changed_bits(&value) };
-            state.value = value;
             if state.epoch != self.epoch {
                 state.epoch = self.epoch;
                 state.changes = 0;
@@ -1841,6 +1865,19 @@ impl Simulator {
             pos += p.width;
         }
         out
+    }
+
+    /// The driver that alone drives all of net `n`, strongly and from its
+    /// first bit, if there is one.
+    #[inline(always)]
+    fn only_driver(&self, n: usize) -> Option<u32> {
+        let net = &self.nets[n];
+        if net.drivers.1 - net.drivers.0 != 1 || net.wired_by != NONE {
+            return None;
+        }
+        let i = self.net_drivers[net.drivers.0 as usize];
+        let d = &self.sched.drivers[i as usize];
+        (d.strength == Strength::Strong && d.lo == 0 && d.value.width() == net.value.width()).then_some(i)
     }
 
     /// Resolves all drivers of net `n`. Returns the value and whether

@@ -426,6 +426,22 @@ impl Value {
         Value { width, storage: Storage::Inline { val: val & lm, mask: mask & lm } }
     }
 
+    /// Makes this value a copy of `other`, field by field: a value just
+    /// written that way is still on its way to memory, and copying it whole
+    /// would have to wait for it.
+    #[inline]
+    pub fn copy_from(&mut self, other: &Value) {
+        if let (Storage::Inline { val, mask }, Storage::Inline { val: v, mask: m }) =
+            (&mut self.storage, &other.storage)
+        {
+            *val = *v;
+            *mask = *m;
+            self.width = other.width;
+        } else {
+            *self = other.clone();
+        }
+    }
+
     /// The two planes of a value of at most 64 bits, `(val, mask)` (see
     /// the type's description); `None` for a wider one.
     #[inline]
