@@ -50,11 +50,22 @@ pub struct SimConfig {
     /// simulates every tap as a part, for comparison. Read when the
     /// simulator is built ([`Simulator::with_config`]).
     pub join_taps: bool,
+    /// Let a part ask which of its nets changed since its last evaluation
+    /// ([`EvalContext::changed_since`]), and look only at those. On by
+    /// default; off has every part take every net as changed, for
+    /// comparison.
+    pub net_history: bool,
 }
 
 impl Default for SimConfig {
     fn default() -> SimConfig {
-        SimConfig { max_deltas: 10_000, oscillation_limit: Some(10_000), skip_falls: true, join_taps: true }
+        SimConfig {
+            max_deltas: 10_000,
+            oscillation_limit: Some(10_000),
+            skip_falls: true,
+            join_taps: true,
+            net_history: true,
+        }
     }
 }
 
@@ -1564,8 +1575,9 @@ impl Simulator {
             }
         }
         // Initializing is the part's first look at its nets, so nothing it
-        // works out then may rest on what it saw before.
-        let stamp = if init { 0 } else { self.stamp };
+        // works out then may rest on what it saw before; with no history of
+        // the nets kept, nothing ever may.
+        let stamp = if init || !self.config.net_history { 0 } else { self.stamp };
         let mut ctx = EvalContext {
             sched: &mut self.sched,
             nets: &self.nets,

@@ -1073,6 +1073,45 @@ fn skipping_falling_clocks_changes_no_example() {
     assert!(skipped > 0, "some example skips a falling clock");
 }
 
+/// Letting a part look only at the nets that changed since its last
+/// evaluation (`SimConfig::net_history`) changes nothing: every net of
+/// every example is the same as when every part looks at all of its nets
+/// each time, and the same parts are evaluated.
+#[test]
+fn looking_only_at_changed_nets_changes_no_example() {
+    for path in example_files() {
+        let mut file = CircuitFile::load(&path).unwrap();
+        file.resolve_subcircuits();
+        let mut sims = [true, false].map(|net_history| {
+            Simulator::with_config(file.build().unwrap(), SimConfig { net_history, ..SimConfig::default() })
+        });
+        let nets: Vec<NetId> = sims[0].nets().collect();
+        for step in 1..=100 {
+            let t = step * 10 * US;
+            for sim in &mut sims {
+                sim.run_until(t, &mut NullObserver).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+            for &net in &nets {
+                let name = sims[0].net_name(net);
+                let other = sims[1].net(name).unwrap();
+                assert_eq!(
+                    sims[0].value(net),
+                    sims[1].value(other),
+                    "{}: net {name} at {t} ps",
+                    path.display()
+                );
+            }
+        }
+        let [on, off] = sims.map(|sim| sim.stats());
+        assert_eq!(
+            (on.evaluations, on.net_changes),
+            (off.evaluations, off.net_changes),
+            "{}: evaluations and net changes",
+            path.display()
+        );
+    }
+}
+
 /// Keeping the nets that two-way bus taps join as one net
 /// (`SimConfig::join_taps`) changes nothing: every net of every example
 /// is the same as when every tap is simulated as a part.
