@@ -250,10 +250,8 @@ impl Gates<'_> {
         } else {
             d.value = value;
             let (value, contention) = sim.resolve(n);
-            if contention != sim.nets[n].in_contention {
-                let now = sim.sched.now;
-                sim.contention_changed(n, contention, now);
-            }
+            let now = sim.sched.now;
+            sim.note_contention(n, contention, now);
             if value == sim.nets[n].value {
                 return false;
             }

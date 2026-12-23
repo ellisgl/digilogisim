@@ -208,7 +208,7 @@ mod tests {
     use super::*;
     use crate::{Input, Pull};
     use dls_core::analysis::combinational_loops;
-    use dls_core::{Circuit, NullObserver, Simulator};
+    use dls_core::{Circuit, Diagnostic, NullObserver, Simulator};
 
     fn bit(b: u64) -> Value {
         Value::from_u64(1, b)
@@ -388,6 +388,19 @@ mod tests {
         assert_eq!(value(&sim, "x"), "0b10");
     }
 
+    /// The nets with contention so far, by name, and whether it goes on.
+    fn contended(sim: &Simulator) -> Vec<(String, bool)> {
+        let mut nets: Vec<_> = sim
+            .diagnostics()
+            .into_iter()
+            .map(|d| match d {
+                Diagnostic::Contention { net, ongoing, .. } => (net, ongoing),
+            })
+            .collect();
+        nets.sort();
+        nets
+    }
+
     /// Evaluations made by setting input `part` to `value` and settling.
     fn evaluations(sim: &mut Simulator, part: &str, value: Value) -> u64 {
         let before = sim.stats().evaluations;
@@ -412,10 +425,11 @@ mod tests {
         assert_eq!(evaluations(&mut sim, "drv", Value::from_u64(2, 0b10)), 1);
         assert_eq!((value(&sim, "n0"), value(&sim, "n1")), ("0".into(), "1".into()));
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
-        // Two drivers of the same wire, on different nets, still clash.
+        // Two drivers of the same wire, on different nets, still clash,
+        // under the nets they drive.
         assert_eq!(evaluations(&mut sim, "d0", bit(1)), 1);
         assert_eq!((value(&sim, "n0"), value(&sim, "bus")), ("X".into(), "0b1X".into()));
-        assert_eq!(sim.diagnostics().len(), 1, "{:?}", sim.diagnostics());
+        assert_eq!(contended(&sim), [("bus".into(), true), ("n0".into(), true)]);
     }
 
     #[test]
@@ -467,7 +481,31 @@ mod tests {
         assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
         evaluations(&mut sim, "dx", Value::from_u64(2, 0b01));
         assert_eq!((value(&sim, "x"), value(&sim, "y")), ("0bXX".into(), "0bXX".into()));
-        assert_eq!(sim.diagnostics().len(), 1, "{:?}", sim.diagnostics());
+        assert_eq!(contended(&sim), [("x".into(), true), ("y".into(), true)]);
+    }
+
+    #[test]
+    fn contention_on_joined_nets_is_reported_under_the_nets_that_fight() {
+        // `x` drives `a` high and `y`, crossed, drives it low. `b` has a
+        // driver of its own, on a wire nobody fights over.
+        let mut c = Circuit::new("fight");
+        let (x, y) = (c.add_net("x", 2).unwrap(), c.add_net("y", 2).unwrap());
+        let (a, b) = (c.add_net("a", 1).unwrap(), c.add_net("b", 1).unwrap());
+        c.add_part("dx", Box::new(Input::new(Value::z(2))), &[("out", x)]).unwrap();
+        c.add_part("dy", Box::new(Input::new(Value::z(2))), &[("out", y)]).unwrap();
+        c.add_part("db", Box::new(Input::new(bit(1))), &[("out", b)]).unwrap();
+        c.add_part("tx", Box::new(BusTap::new(2)), &[("bus", x), ("f0", a), ("f1", b)]).unwrap();
+        c.add_part("ty", Box::new(BusTap::new(2)), &[("bus", y), ("f0", b), ("f1", a)]).unwrap();
+        let mut sim = Simulator::new(c);
+        settle(&mut sim);
+        evaluations(&mut sim, "dx", Value::parse("0bz1", 2).unwrap());
+        evaluations(&mut sim, "dy", Value::parse("0b0z", 2).unwrap());
+        assert_eq!((value(&sim, "a"), value(&sim, "b")), ("X".into(), "1".into()));
+        assert_eq!(contended(&sim), [("x".into(), true), ("y".into(), true)]);
+        // It ends when one of them lets go.
+        evaluations(&mut sim, "dy", Value::z(2));
+        assert_eq!(value(&sim, "a"), "1");
+        assert_eq!(contended(&sim), [("x".into(), false), ("y".into(), false)]);
     }
 
     #[test]

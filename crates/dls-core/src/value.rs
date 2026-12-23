@@ -266,6 +266,19 @@ impl Resolver {
         }
     }
 
+    /// The bits where one driver was on `0` and another on `1`: `1` there
+    /// and `0` elsewhere.
+    pub fn clashes(&self) -> Value {
+        match &self.planes {
+            Planes::Inline { ones, zeros, .. } => Value::from_planes_u64(self.width, ones & zeros, 0),
+            Planes::Heap(words) => {
+                let n = word_count(self.width);
+                let clashes: Vec<u64> = (0..n).map(|i| words[i] & words[n + i]).collect();
+                Value::from_words(self.width, &clashes)
+            }
+        }
+    }
+
     /// The net's value and whether any bit had one driver on `0` and
     /// another on `1`. Bits no driver drove come out `Z`.
     pub fn finish(&self) -> (Value, bool) {
@@ -522,6 +535,13 @@ impl Value {
             return mask == 0;
         }
         self.mask_words().iter().all(|&m| m == 0)
+    }
+
+    /// True when any bit is `0` or `1`.
+    pub fn has_known(&self) -> bool {
+        let last = self.mask_words().len() - 1;
+        let lm = last_word_mask(self.width);
+        self.mask_words().iter().enumerate().any(|(i, &m)| !m & if i == last { lm } else { !0 } != 0)
     }
 
     /// True when any bit is `Z`.
@@ -1042,6 +1062,35 @@ mod tests {
                 want.add_at(&value.slice(from, span), lo);
                 assert_eq!(got.finish(), want.finish(), "bits {from}+{span} of {value} at {lo} of {width}");
             }
+        }
+    }
+
+    #[test]
+    fn resolver_names_the_bits_drivers_fight_over() {
+        // One on 0 and the other on 1 at bits 1, 3 and 4; at bit 0 one
+        // drives X, and at bit 2 one lets go.
+        let a = Value::parse("0b01z1x", 5).unwrap();
+        let b = Value::parse("0b10101", 5).unwrap();
+        for (width, lo) in [(5, 0), (70, 64), (130, 3)] {
+            let mut r = Resolver::new(width);
+            r.add_at(&a, lo);
+            r.add_at(&b, lo);
+            let mut want = Value::zero(width);
+            for i in [1, 3, 4] {
+                want.set(lo + i, One);
+            }
+            assert_eq!(r.clashes(), want, "width {width}");
+        }
+    }
+
+    #[test]
+    fn has_known_finds_a_0_or_1() {
+        for width in [1, 5, 64, 65, 130] {
+            assert!(!Value::z(width).has_known() && !Value::x(width).has_known(), "width {width}");
+            assert!(Value::zero(width).has_known() && Value::ones(width).has_known(), "width {width}");
+            let mut v = Value::z(width);
+            v.set(width - 1, Zero);
+            assert!(v.has_known(), "width {width}");
         }
     }
 
