@@ -64,6 +64,35 @@ Building the million-inverter circuit takes 1.4 s; the others build in under a m
 
 A gate in the block is not an event, so the two compare by speed only. TTL-8 keeps all 106 of its parts outside the block, and runs slower as a block than without one.
 
+## History
+
+Every release's Linux download from GitHub, run on the computer above with the examples it shipped with: `dls run --until 100ms`, the median of three runs, taken in rounds over all the releases. These are interactive-simulator speeds only. A download has no source to build a compiled program from. A dash means the machine was not in that release yet.
+
+| Release | SAP-1 | micro6502 | TTL-8 | BE-6502-LCD | EPROMMINT | MCS-4 | i8008 | COSMAC ELF | BE-6502-SER |
+|---|---|---|---|---|---|---|---|---|---|
+| 0.2.0 | 0.26x | – | – | – | – | – | – | – | – |
+| 0.3.0 | 0.44x | 0.71x | – | – | – | – | – | – | – |
+| 0.4.0 | 0.43x | 0.64x | – | – | – | – | – | – | – |
+| 0.5.0 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – |
+| 0.6.0 | 0.43x | 0.66x | 0.19x | – | – | – | – | – | – |
+| 0.6.1 | 0.43x | 0.64x | 0.20x | – | – | – | – | – | – |
+| 0.6.2 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – |
+| 0.7.0 | 0.43x | 0.64x | 0.20x | 1.2x | – | – | – | – | – |
+| 0.7.1 | 0.45x | 0.67x | 0.19x | 1.2x | – | – | – | – | – |
+| 0.8.0 | 0.43x | 0.66x | 0.21x | 1.2x | 0.090x | – | – | – | – |
+| 0.8.1 | 0.41x | 0.63x | 0.20x | 1.2x | 0.089x | – | – | – | – |
+| 0.9.0 | 0.42x | 0.66x | 0.19x | 1.1x | 0.088x | – | – | – | – |
+| 0.10.0 | 0.42x | 0.64x | 0.20x | 1.1x | 0.088x | 0.52x | 0.66x | 0.88x | – |
+| 0.11.0 | 3.7x (new design) | 0.67x | 0.21x | 1.2x | 0.091x | 0.55x | 0.69x | 0.83x | 0.70x |
+| 0.11.1 | 3.5x | 0.68x | 0.20x | 1.2x | 0.092x | 0.55x | 0.68x | 0.90x | 0.76x |
+| 0.12.0 | 3.8x | 0.66x | 0.22x | 1.2x | 0.093x | 0.56x | 0.70x | 0.87x | 0.74x |
+
+* **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
+* **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
+* **0.11.0** replaced the SAP-1 with a new design that has a front panel. It runs at its 100 kHz FAST clock, where the old one ran at 1 MHz, so its speeds before and after do not compare.
+* **0.12.0** skips falling clock edges ([below](#0120)): six of the machines did 8% to 30% fewer evaluations, but only TTL-8 ran clearly faster, by about 10%. Most of the time is the simulator's own work rather than the parts' ([Where the time goes](#where-the-time-goes)).
+* The 0.12.0 download runs within a few percent of a local build (Example machines, above).
+
 ## Changes by version
 
 ### 0.12.0
@@ -118,6 +147,8 @@ cargo run --release -- 100ms --verify    # matches the interactive simulator?
 ```
 
 Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to one directory for several of them builds Digilogisim's crates once instead of once each.
+
+**Older releases.** A release's download holds `dls` and the examples it shipped with, so `dls run` measures it the same way.
 
 **Benchmarks.** `cargo bench -p dls-parts --bench engine` and `cargo bench -p dls-format --bench circuits`. `DLS_BENCH_SCALE` shrinks or grows their work; CI runs both at 0.1 to catch large regressions.
 
