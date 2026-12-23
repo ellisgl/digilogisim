@@ -378,6 +378,9 @@ pub struct DipChip {
     /// For edge-triggered chips, the pins that wake it (see [`WAKES`]).
     wakes: Option<&'static str>,
     state: Pins,
+    /// The last evaluation's mark ([`EvalContext::mark`]): an input whose
+    /// net has not changed since still has the level `state` holds for it.
+    mark: u64,
     /// The level last driven on each pin, by pin number.
     driven: [Option<Logic>; 41],
     /// Pins read and driven, as (index in [`Component::pins`], number).
@@ -409,6 +412,7 @@ impl DipChip {
             ttl_inputs: family.ttl_inputs,
             wakes,
             state,
+            mark: 0,
             driven: [None; 41],
             inputs: pins
                 .iter()
@@ -509,7 +513,11 @@ impl Component for DipChip {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let s = &mut self.state;
         s.before = s.now;
+        let mark = std::mem::replace(&mut self.mark, ctx.mark());
         for &(i, n) in &self.inputs {
+            if !ctx.changed_since(i as usize, mark) {
+                continue;
+            }
             let mut level = ctx.input(i as usize).get(0);
             if level == Logic::Z && self.ttl_inputs {
                 level = Logic::One;
@@ -576,6 +584,9 @@ impl Component for DipChip {
         if let Some(code) = self.bits {
             return self.eval_code(code, io, false);
         }
+        // This writes every input's level, from bits rather than nets: an
+        // evaluation after it looks at all of them again.
+        self.mark = 0;
         let s = &mut self.state;
         s.before = s.now;
         let open = if self.ttl_inputs { Logic::One } else { Logic::X };
