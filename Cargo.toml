@@ -23,3 +23,11 @@ thiserror = "2"
 
 [profile.bench]
 debug = true
+
+# The simulator's speed is that of a few functions in these two crates, and
+# split into units it depends on how the compiler happens to divide them.
+[profile.release.package.dls-core]
+codegen-units = 1
+
+[profile.release.package.dls-parts]
+codegen-units = 1

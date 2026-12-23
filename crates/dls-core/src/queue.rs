@@ -57,6 +57,7 @@ impl<E> TimeQueue<E> {
     }
 
     /// Gives back a bucket from [`TimeQueue::pop_bucket`] for reuse.
+    #[inline(always)]
     pub(crate) fn recycle(&mut self, mut bucket: Vec<E>) {
         bucket.clear();
         self.spare.push(bucket);

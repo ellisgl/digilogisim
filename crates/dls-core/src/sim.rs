@@ -1697,6 +1697,9 @@ impl Simulator {
         self.eval_queue = queue;
     }
 
+    /// Queues `part` for evaluation in this delta. Run for every reader of
+    /// every net that changes, and left as a call without the hint.
+    #[inline(always)]
     fn queue_eval(&mut self, part: u32) {
         let p = &mut self.parts[part as usize];
         if p.block_item != NONE {

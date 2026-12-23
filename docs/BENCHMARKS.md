@@ -178,6 +178,11 @@ Ideas that were measured and left out, so that they are not tried again without 
 * **Clearing only the bits that were set**, as perfect6502 does. Nothing to gain: queued parts and changed nets are marked with stamps and never cleared, the block clears each dirty bit as it takes the item, and work lists clear in constant time.
 * **Recomputing derived nets of one bit regardless** of whether their bit changed ([#31](https://github.com/ellisgl/digilogisim/pull/31)). That test is a coin flip the processor guesses wrong about half the time, which costs BE-6502-SER about 2% in cycles. But skipping it gave up the gain on every machine: nearly all the savings come from one-bit fields. Joining the test to the next ones with `&` instead of `&&` left the branch misses as they were (0.56M against 0.34M on main) and added instructions. Queueing a derived net without a branch at all, by always writing it and advancing the list by 0 or 1, would need `unsafe` code and was not tried.
 * **A tally of drivers on nets with four or more** strong drivers ([#32](https://github.com/ellisgl/digilogisim/pull/32)). SAP-1 and micro6502 ran about 3% slower: their buses have a few tri-state drivers of all eight bits, and updating eight bits of tally costs more than visiting six drivers. Nets need at least nine.
+* **Other ways to win back MCS-4 and i8008 after 0.14.0** ([#34](https://github.com/ellisgl/digilogisim/issues/34)). The slowdown was the compiler no longer inlining two small functions into the event loop as it grew, and where it placed the code. None of these changed cycles by more than the noise:
+  * making a driver's record 80 bytes again instead of 88, with a flag in place of its tally's number;
+  * keeping each derived net and its bits in one table entry, which added instructions (0.6%);
+  * moving the tally's part of `resolve`, or the walk over derived nets, into functions of their own.
+* **Link-time optimization** (#34), thin or fat, over the whole program with one codegen unit. No faster on MCS-4 and i8008, beyond the noise, than one codegen unit for `dls-core` and `dls-parts` alone, and a clean build of `dls` takes about three minutes.
 
 ## Measuring
 
