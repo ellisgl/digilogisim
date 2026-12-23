@@ -93,11 +93,16 @@ impl PartHost {
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
-                touched: 0,
             });
         }
         PartHost {
-            sched: Scheduler { now: 0, queue: TimeQueue::default(), drivers, runs: Vec::new() },
+            sched: Scheduler {
+                now: 0,
+                queue: TimeQueue::default(),
+                drivers,
+                runs: Vec::new(),
+                touched: Vec::new(),
+            },
             nets,
             net_drivers,
             pin_nets: (0..pins.len() as u32).collect(),
