@@ -57,6 +57,7 @@ impl PartHost {
                     scheduled: initial,
                     generation: 0,
                     pass,
+                    tally: NONE,
                 });
             };
             if pin.dir == PinDir::Pass {
@@ -76,6 +77,7 @@ impl PartHost {
                 outside.push(NONE);
             }
             nets.push(NetState {
+                tally: NONE,
                 value: Value::z(pin.width),
                 drivers: (first, net_drivers.len() as u32),
                 readers: (0, 0),
@@ -102,6 +104,7 @@ impl PartHost {
                 drivers,
                 runs: Vec::new(),
                 touched: Vec::new(),
+                tallies: Vec::new(),
             },
             nets,
             net_drivers,
