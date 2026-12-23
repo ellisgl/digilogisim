@@ -653,6 +653,18 @@ impl Value {
         self.normalize();
     }
 
+    /// The bits in which `other` differs from this value, in level or in
+    /// being known, for values of up to 64 bits; all bits for wider ones.
+    #[inline]
+    pub fn changed_bits(&self, other: &Value) -> u64 {
+        match (&self.storage, &other.storage) {
+            (Storage::Inline { val, mask }, Storage::Inline { val: ov, mask: om }) => {
+                (val ^ ov) | (mask ^ om)
+            }
+            _ => !0,
+        }
+    }
+
     /// Bitwise NOT. `X` and `Z` become `X`.
     #[inline]
     pub fn not(&self) -> Value {
@@ -1037,6 +1049,18 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn changed_bits_names_each_bit_that_changed_level_or_knowing() {
+        let a = Value::from_u64(8, 0b1010_0101);
+        assert_eq!(a.changed_bits(&a), 0);
+        assert_eq!(a.changed_bits(&Value::from_u64(8, 0b1010_0110)), 0b11);
+        // Z to X keeps a bit unknown but changes it all the same.
+        assert_eq!(Value::z(8).changed_bits(&Value::x(8)), 0xff);
+        assert_eq!(Value::zero(8).changed_bits(&Value::z(8)), 0xff);
+        // A value wider than a word names every bit.
+        assert_eq!(Value::zero(65).changed_bits(&Value::zero(65)), !0);
     }
 
     #[test]

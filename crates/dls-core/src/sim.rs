@@ -551,6 +551,11 @@ pub struct Simulator {
     net_passes: Vec<u32>,
     pieces: Vec<Piece>,
     net_derived: Vec<u32>,
+    /// For each entry of `net_derived`: the bits of the source net that
+    /// the derived net is made of, or all bits for a source wider than a
+    /// word. A derived net is worked out again only when one of these
+    /// changes.
+    net_derived_bits: Vec<u64>,
     /// Range into `wire_readers` of each net: the wiring parts that
     /// compute a net from it, for the loop check.
     wire_ranges: Vec<(u32, u32)>,
@@ -824,6 +829,19 @@ impl Simulator {
         }
         debug_assert!(pieces.iter().all(|p| wired_by[p.net as usize] == NONE), "derived nets come in order");
         let (derived_ranges, net_derived) = group_by_net(net_count, &derived_pairs);
+        let mut net_derived_bits = vec![!0u64; net_derived.len()];
+        for (source, &(d0, d1)) in derived_ranges.iter().enumerate() {
+            if net_widths[source] > 64 {
+                continue;
+            }
+            for j in d0 as usize..d1 as usize {
+                let (s, e) = source_ranges[net_derived[j] as usize];
+                net_derived_bits[j] = pieces[s as usize..e as usize]
+                    .iter()
+                    .filter(|p| p.net as usize == source)
+                    .fold(0, |bits, p| bits | (!0u64 >> (64 - p.width)) << p.lo);
+            }
+        }
         let (wire_ranges, wire_readers) = group_by_net(net_count, &wire_pairs);
         // Nets with a pin of a part that is simulated on them.
         let mut pinned = vec![false; net_count];
@@ -872,6 +890,7 @@ impl Simulator {
             net_passes,
             pieces,
             net_derived,
+            net_derived_bits,
             wire_ranges,
             wire_readers,
             parts,
@@ -1483,6 +1502,8 @@ impl Simulator {
             self.stats.net_changes += 1;
             self.sched.touched[n] = self.stamp;
             let state = &mut self.nets[n];
+            let changed =
+                if state.derived.0 == state.derived.1 { 0 } else { state.value.changed_bits(&value) };
             state.value = value;
             if state.epoch != self.epoch {
                 state.epoch = self.epoch;
@@ -1508,6 +1529,10 @@ impl Simulator {
                 self.queue_eval(reader);
             }
             for j in d0..d1 {
+                // A net made of bits that did not change is as it was.
+                if self.net_derived_bits[j as usize] & changed == 0 {
+                    continue;
+                }
                 let d = self.net_derived[j as usize];
                 let dn = &mut self.nets[d as usize];
                 if dn.lazy {
