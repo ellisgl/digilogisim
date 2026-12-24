@@ -5,7 +5,7 @@ fn main() -> Result<(), String> {
     dls_gui::run(std::env::args_os().nth(1).map(std::path::PathBuf::from))
 }
 
-// The web entry point arrives with the web build (M6); this keeps the
-// crate compiling for wasm32 in the meantime.
+// The web entry point is in dls-web; this keeps the crate compiling for
+// wasm32.
 #[cfg(target_arch = "wasm32")]
 fn main() {}

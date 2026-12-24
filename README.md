@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.19.0 is the latest release. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running), M4 (parts library and I/O), M5 (compile to Rust), M6 (web build and polish), M7 (optimization, suggestions and bug fixes) and M8 (more optimizations) are done; M9 (UI improvements) is under way. Releases since 0.10.0 have also added processors, example computers, compiling to web pages and a good deal of speed. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.19.0 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
@@ -150,10 +150,12 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 ### Future versions
 
-* More parts, such as the Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
+* More parts, such as the Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) and hex-decoding display chips
 * Import from other simulators (Logisim-evolution `.circ`, Digital `.dig`)
 * VHDL / Verilog export and import
-* FPGA support, open-source toolchains first. See [the roadmap](docs/ROADMAP.md#future-versions).
+* FPGA support, open-source toolchains first (Gowin, ECP5)
+* Ternary logic
+* A breadboard layout helper, for planning physical builds
 
 ### Why?
 
