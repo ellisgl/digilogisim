@@ -186,7 +186,7 @@ The code carries a fingerprint of the circuit it was generated from, and the pro
 
 **The window** (`dls-runtime`). Run with no arguments, the program opens a window. The kernel runs on a thread of its own, a millisecond of simulated time at a go, in step with the wall clock; one that falls more than 100 ms behind gives up the time it owes and runs as fast as it can. Between two of its steps the window takes its turn: it shows the latest picture of each screen and the front panel (drawn as the editor draws it), sends what is typed to the keyboards and clicks to the panel's switches and buttons, and plays the sound the speakers made, about 60 times a second. Given a time instead (`ttl8 1s`), the program runs that long as fast as it can and reports its speed.
 
-**Verification.** Run with `--verify` (and a time, or 100 ms), the program runs its generated code beside the interactive simulator and, just before each rising clock edge, compares every bit of every net that the simulator knows (that is not `X` or `Z`). It passes over an edge before which the simulator's gates are still changing, as when another clock's edge has just come, and at the first edge where a net differs it lists each one and exits with status 1. This checks that a circuit does not depend on what the kernel leaves out (below). The TTL computer verifies at about 0.18x real time.
+**Verification.** Run with `--verify` (and a time, or 100 ms), the program runs its generated code beside the interactive simulator and, just before each rising clock edge, compares every bit of every net that the simulator knows (that is not `X` or `Z`). It passes over an edge before which the simulator's gates are still changing, as when another clock's edge has just come, and at the first edge where a net differs it lists each one and exits with status 1. This checks that a circuit does not depend on what the kernel leaves out (below). The TTL computer verifies at about 0.24x real time.
 
 **Trade-offs, by design:**
 
@@ -206,7 +206,7 @@ The same compiled program is also how **front panels** ship. `dls compile` lists
 
 **First target:** a TTL 6502-class system with **60 FPS** video output, in real time.
 
-* In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 780 kHz with `dls run` on a low-power laptop CPU (Intel i3-1125G4), as its 1 MHz design runs at 0.78x real time.
+* In the **interactive** mode, the CPU and video chip are behavioral Rust parts and the board logic (address decoding, glue logic, memory) is TTL parts with real gate delays. The target is **250 kHz or more**; [`examples/micro6502`](../examples/micro6502) reaches about 780 kHz with `dls run` on a low-power laptop CPU (Intel i3-1125G4), as its 1 MHz design runs at 0.78x real time. The CPU can be TTL parts too: [`examples/ttl8`](../examples/ttl8), a 1 MHz design, runs at about 0.6x.
 * In the **compiled** mode, the target is **1 MHz**, even when the CPU is built from TTL parts. [`examples/ttl8`](../examples/ttl8), a 1 MHz CPU of 7400-series chips with microcode ROMs, RAM and a text screen, runs at about 8.4x real time compiled on the same CPU, and the 6502 computer at about 13.4x.
 * The video path does not simulate a 25 MHz pixel clock gate by gate. The CRT / VGA monitor part samples the video signals at pixel rate inside its own Rust code, or the video generator is a behavioral part.
 
