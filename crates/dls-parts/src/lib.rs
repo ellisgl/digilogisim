@@ -46,6 +46,7 @@ mod memory;
 pub mod mos6502;
 mod sequential;
 pub mod timer555;
+pub mod z80;
 
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
@@ -59,6 +60,7 @@ pub use mcs4::{I4001, I4002, I4003, I4004};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;
 pub use sequential::{Counter, Register};
+pub use z80::Z80;
 
 /// Default propagation delay for logic, roughly a 74LS gate.
 pub const GATE_DELAY: Time = 10 * NS;
