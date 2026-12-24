@@ -1121,6 +1121,51 @@ fn the_8008_board_runs_in_the_kernel() {
     assert!([0x02, 0x04, 0x08].contains(&leds), "the light moved on: {leds:#x}");
 }
 
+/// A small 8080 circuit runs in the kernel as in the simulator, alike at
+/// every clock edge: a ROM, a RAM from 8000 with the stack in it, and a
+/// register at 8040 that a subroutine writes a growing number to.
+#[test]
+fn an_8080_circuit_runs_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "i8080",
+            nets: { "clk": 1, "phase": 2, "phi1": 1, "phi2": 1, "a": 16, "d": 8, "dbin": 1, "wr_n": 1, "wr": 1,
+                "low": 5, "a5": 1, "a6": 1, "rest": 8, "high": 1, "not_high": 1,
+                "rom_oe": 1, "ram_oe": 1, "ram_we": 1, "shown": 8 },
+            parts: {
+                "clock": (kind: Clock(frequency: "8MHz"), pins: { "out": "clk" }),
+                "count": (kind: Counter(width: 2, initial: "0"), pins: { "clk": "clk", "q": "phase" }),
+                "phases": (kind: Decoder(select: 2), pins: { "in": "phase", "out0": "phi1", "out2": "phi2" }),
+                "cpu": (kind: Chip(name: "i8080"), pins: {
+                    "d": "d", "phi1": "phi1", "phi2": "phi2", "a": "a", "dbin": "dbin", "wr_n": "wr_n" }),
+                "split": (kind: Tap(fields: [5, 1, 1, 8, 1]), pins: {
+                    "bus": "a", "f0": "low", "f1": "a5", "f2": "a6", "f3": "rest", "f4": "high" }),
+                "not_high": (kind: Not(), pins: { "in": "high", "out": "not_high" }),
+                "not_wr": (kind: Not(), pins: { "in": "wr_n", "out": "wr" }),
+                "rom_oe": (kind: And(), pins: { "in0": "dbin", "in1": "not_high", "out": "rom_oe" }),
+                "ram_oe": (kind: And(), pins: { "in0": "dbin", "in1": "high", "out": "ram_oe" }),
+                "ram_we": (kind: And(), pins: { "in0": "wr", "in1": "high", "out": "ram_we" }),
+                // LXI SP,8020; MVI B,0; loop: INR B; MOV A,B; CALL 10;
+                // JMP loop; 10: STA 8040; LDA 8001; DAA; RET
+                "rom": (kind: Rom(addr_width: 5, data_width: 8, contents:
+                    "31 20 80 06 00 04 78 cd 10 00 c3 05 00 00 00 00 32 40 80 3a 01 80 27 c9"),
+                    pins: { "addr": "low", "data": "d", "oe": "rom_oe" }),
+                "ram": (kind: Ram(addr_width: 5, data_width: 8), pins: {
+                    "addr": "low", "d": "d", "we": "ram_we", "clk": "phi2", "oe": "ram_oe", "q": "d" }),
+                "port": (kind: Register(width: 8, initial: "0"), pins: {
+                    "d": "d", "clk": "wr_n", "en": "a6", "q": "shown" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("i8080"), ["cpu"]);
+    let verified = verify(&file, &mut k, 2 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 10_000, "{verified:?}");
+    // 77 states to a round of the loop, at 2 MHz.
+    let shown = k.value(k.net("shown").unwrap());
+    assert!((50..=53).contains(&shown), "{shown} rounds in 2 ms");
+}
+
 /// Verification finds the kernel and the simulator alike at every rising
 /// clock edge, with one clock and with two.
 #[test]
