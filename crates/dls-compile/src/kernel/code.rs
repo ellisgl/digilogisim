@@ -847,15 +847,30 @@ impl State {{
             writeln!(o, "            at = at.min(self.at{i});")?;
         }
         writeln!(o, "            if at > until {{\n                host.set_now(until);")?;
+        for (i, _, low, p) in clocks.iter().filter(|c| self.falls_unseen(c.3)) {
+            writeln!(o, "                if self.s{i} == 1 && self.at{i} - {low} <= until {{")?;
+            writeln!(o, "                    // Its fall, passed over until now.")?;
+            writeln!(o, "                    self.s{i} = 0;")?;
+            writeln!(o, "                    self.v[{}] = 0;", p.nets[0])?;
+            writeln!(o, "                    computed += 1;\n                }}")?;
+        }
         writeln!(o, "                break Ok(());\n            }}\n            host.set_now(at);")?;
         for (i, high, low, p) in &clocks {
             writeln!(o, "            if self.at{i} == at {{")?;
-            let drive = self.drive(p.drivers[0], &self.at(p, 0, &format!("self.s{i}")), "!0");
-            writeln!(o, "                self.s{i} ^= 1;")?;
-            write!(o, "                self.at{i} = at + ")?;
-            writeln!(o, "if self.s{i} == 1 {{ {high} }} else {{ {low} }};")?;
-            writeln!(o, "                computed += 1;")?;
-            writeln!(o, "                let w = &mut w;\n                {drive}")?;
+            if self.falls_unseen(p) {
+                let n = p.nets[0];
+                writeln!(o, "                // Nothing sees it fall: from one rise to the next.")?;
+                writeln!(o, "                computed += 1 + self.s{i};\n                self.s{i} = 1;")?;
+                writeln!(o, "                self.at{i} = at + {};", high + low)?;
+                writeln!(o, "                self.v[{n}] = 0;\n                self.n{n}(&mut w, 1);")?;
+            } else {
+                let drive = self.drive(p.drivers[0], &self.at(p, 0, &format!("self.s{i}")), "!0");
+                writeln!(o, "                self.s{i} ^= 1;")?;
+                write!(o, "                self.at{i} = at + ")?;
+                writeln!(o, "if self.s{i} == 1 {{ {high} }} else {{ {low} }};")?;
+                writeln!(o, "                computed += 1;")?;
+                writeln!(o, "                let w = &mut w;\n                {drive}")?;
+            }
             writeln!(o, "            }}")?;
         }
         writeln!(o, "            while host.next_timer() == at {{")?;
@@ -883,6 +898,19 @@ impl State {{
             }
         }
         writeln!(o, "        u32::MAX\n    }}\n")
+    }
+
+    /// True if nothing can tell when clock `clock` falls: it alone drives
+    /// its net, and every pin on it is a clock that acts on its rising edge
+    /// only.
+    fn falls_unseen(&self, clock: &Part) -> bool {
+        let (h, n) = (self.h, clock.nets[0]);
+        let of = |ranges: &[(u32, u32)]| ranges[n as usize].1 - ranges[n as usize].0;
+        let rises_only = |p: &Part| (0..p.nets.len()).all(|pin| p.nets[pin] != n || p.clocks >> pin & 1 == 1);
+        h.masks[n as usize] == 1
+            && of(&h.driver_ranges) == 1
+            && of(&h.watcher_ranges) == 0
+            && h.parts.iter().all(|p| std::ptr::eq(p, clock) || rises_only(p))
     }
 
     /// The call that computes part `p`.
