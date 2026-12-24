@@ -483,6 +483,16 @@ fn synchronous_counters() {
         ],
     );
     table("74163", &["~CLR=0", "~CLR=1 ~LOAD=1 ENP=1 ENT=1 pCLK => QA=1", "~CLR=0 => QA=1", "^CLK => QA=0"]);
+    // Only at the last count does the carry depend on ENT, known or not.
+    table(
+        "74160",
+        &[
+            "~CLR=0 ENT=x => RCO=0",
+            "~CLR=1 A=1 B=0 C=0 D=1 ~LOAD=0 ^CLK => QA=1 QD=1 RCO=x",
+            "ENT=1 => RCO=1",
+            "ENT=0 => RCO=0",
+        ],
+    );
 }
 
 #[test]
@@ -693,7 +703,10 @@ fn alu_74181() {
         row(0b1100, 0b1010, 3, 1, 1, 0, ""),         // 0
         row(0b1100, 0b1010, 12, 1, 1, 15, " A=B=z"), // 1: A=B open-collector high
     ];
-    table("74181", &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    // The logic functions have no carry in, known or not.
+    rows.extend(["Cn=x => F0=1 F1=1 F2=1 F3=1", "M=0 => F0=x F1=x F2=x F3=x"]);
+    table("74181", &rows);
 }
 
 #[test]

@@ -211,7 +211,8 @@ fn sync_counter(p: &mut Pins, decade: bool, sync_clear: bool) {
     p.set_bus(&Q, q);
     let rco = match (p.level(10), q) {
         (Some(false), _) => Logic::Zero,
-        (Some(true), Some(v)) => Logic::from(v == max),
+        (_, Some(v)) if v != max => Logic::Zero,
+        (Some(true), Some(_)) => Logic::One,
         _ => Logic::X,
     };
     p.set(15, rco);
@@ -259,7 +260,9 @@ fn alu_74181(p: &mut Pins) {
     let a = p.bus(&[2, 23, 21, 19]);
     let b = p.bus(&[1, 22, 20, 18]);
     let s = p.bus(&[6, 5, 4, 3]);
-    let (m, cn) = (p.level(8), p.level(7));
+    let m = p.level(8);
+    // Logic functions have no carry in.
+    let cn = if m == Some(true) { m } else { p.level(7) };
     let (Some(a), Some(b), Some(s), Some(m), Some(cn)) = (a, b, s, m, cn) else {
         p.set_all(&[9, 10, 11, 13, 14, 15, 16, 17], Logic::X);
         return;
