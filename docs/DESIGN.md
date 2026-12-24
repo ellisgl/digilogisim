@@ -121,6 +121,7 @@ A chip has many one-bit pins that go together, such as the eight outputs of a re
 * **A chip's inputs are kept ready.** When a net changes, its bits are put into the input word of each chip that reads them, several at a time.
 * **A chip is evaluated only for inputs that matter.** Each time, it says which do until the next (`WordIo::care`): not the data inputs of a disabled bus buffer, say, nor the second input of a NAND gate whose first is 0. It also says when its clock's rise does nothing (`WordPins::idle`), as while a register is not enabled.
 * **Outputs that change together are one event.** Each bit keeps its own inertial timing: a change takes back that bit's change still on its way, and no other's.
+* **Nets put together from scattered pins are kept up to date a source at a time** (`sim::assembled`). An address bus made of the pins of several chips is a derived net of many pieces, and mostly only one chip's have changed: each source puts just its own pieces in the net's next value.
 
 The chips run their two-state code on the words, unless it matters that an input, or what the chip holds, is unknown: then it is evaluated level by level. Either way every net has the same levels at the same times as pin by pin, `X` and `Z` included. A part with unequal rise and fall delays, or transport delay, is simulated pin by pin. A circuit with no part of this kind runs a copy of the event loop compiled without any of this. `SimConfig::word_pins` turns it off, for comparison.
 
