@@ -1,7 +1,7 @@
 //! What a circuit does most: the parts that are computed together, counted
-//! while it runs for a moment. Generated code has the usual sets of them
-//! written out as they are, one after the other, instead of finding out
-//! which part is next each time.
+//! while it runs for a moment, and what usually comes after them. Generated
+//! code has the usual sets of them written out as they are, one part after
+//! the other, instead of finding out which is next each time.
 
 use std::collections::BTreeSet;
 
@@ -24,9 +24,49 @@ pub(super) struct Profile {
     pub commits: HashMap<Vec<u32>, u64>,
     /// Those of this round, so far.
     pub(super) driving: BTreeSet<u32>,
+    /// What each of those was followed by, and how often; and the last.
+    next: HashMap<Event, HashMap<Event, u64>>,
+    last: Option<Event>,
+}
+
+/// Something a circuit does: a step that computes these parts, or once the
+/// gates are quiet, the drives of these sequential parts.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) enum Event {
+    Step(Vec<u32>),
+    Commit(Vec<u32>),
+}
+
+impl Event {
+    pub fn parts(&self) -> &[u32] {
+        match self {
+            Event::Step(parts) | Event::Commit(parts) => parts,
+        }
+    }
 }
 
 impl Profile {
+    /// Counts `event`.
+    pub(super) fn note(&mut self, event: Event) {
+        let sets = match event {
+            Event::Step(_) => &mut self.steps,
+            Event::Commit(_) => &mut self.commits,
+        };
+        *sets.entry(event.parts().to_vec()).or_default() += 1;
+        if let Some(last) = self.last.replace(event.clone()) {
+            *self.next.entry(last).or_default().entry(event).or_default() += 1;
+        }
+    }
+
+    /// What follows `event`, if it is the same thing at least two times
+    /// in five.
+    pub(super) fn after(&self, event: &Event) -> Option<&Event> {
+        let next = self.next.get(event)?;
+        // Of two that are as common, the same one every time.
+        let (usual, n) = next.iter().max_by(|a, b| a.1.cmp(b.1).then_with(|| b.0.cmp(a.0)))?;
+        (n * 5 >= next.values().sum::<u64>() * 2).then_some(usual)
+    }
+
     /// Runs the circuit laid out in `host`, and gives it back with what it
     /// did. One that does not settle has done what it had until then.
     pub(super) fn of(mut host: Host) -> (Host, Profile) {

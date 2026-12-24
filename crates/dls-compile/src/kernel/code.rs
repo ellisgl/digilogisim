@@ -22,7 +22,8 @@
 //! - `x1`: run a DIP chip's code on the word of its inputs;
 //! - `d1`: set driver 1; `n1`: set net 1, and wake what reads it;
 //! - `run`: the loop. The steps that come up most in a first run
-//!   ([`Profile`]) are written out in it as they are;
+//!   ([`Profile`]) are written out in it as they are, each with what
+//!   usually follows it behind it;
 //! - in a large circuit, where that would be too much code for one
 //!   function: `step1`, `commit1`: one of those steps, or of the sets of
 //!   drives; `all_g1`: the parts waiting in word 1 of `g`.
@@ -30,7 +31,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use super::profile::Profile;
+use super::profile::{Event, Profile};
 use super::*;
 
 /// How many parts a word of `Wake` has bits for.
@@ -43,6 +44,9 @@ const USUAL_COMMITS: usize = 16;
 const USUAL_PARTS: usize = 512;
 /// The same for the other sets, a word of `Wake` at a time.
 const USUAL_VALUES: usize = 8;
+/// How many of the sets that usually follow a usual one are written out
+/// behind it.
+const FOLLOWING: usize = 4;
 
 /// With more words in `Wake` than this, there are too many to keep in
 /// registers, and too much code for one function: the code for each word is
@@ -1122,6 +1126,7 @@ impl State {{
             writeln!(out, "{pad}        {clear}\n{pad}        computed += {};", parts.len())?;
             let (o, end) = self.write_apart(out, apart, pad, &format!("step{k}"))?;
             self.write_step(o, &format!("{pad}        "), parts)?;
+            self.write_following(o, &format!("{pad}        "), &Event::Step(parts.to_vec()), FOLLOWING)?;
             o.push_str(end);
             writeln!(out, "{pad}        continue;\n{pad}    }}")?;
         }
@@ -1160,6 +1165,34 @@ impl State {{
         Ok(())
     }
 
+    /// Right behind the code for `event`, that for what usually follows it,
+    /// and so on, `most` times: done if it does follow this time. These
+    /// steps and rounds are not counted: there are only so many.
+    fn write_following(&self, o: &mut String, pad: &str, event: &Event, most: usize) -> std::fmt::Result {
+        let Some(profile) = self.profile.filter(|_| !self.large && most > 0) else { return Ok(()) };
+        let Some(next) = profile.after(event) else { return Ok(()) };
+        // What is waiting then, and nothing else that would come first.
+        let (names, bits): (&[char], Vec<(String, u64)>) = match next {
+            Event::Step(parts) => (&['g', 'q'], parts.iter().map(|&p| self.to_compute(p)).collect()),
+            Event::Commit(parts) => (&['g', 'q', 'h'], parts.iter().map(|&p| self.waiting('h', p)).collect()),
+        };
+        let (values, clear) = self.exactly(names, &bits);
+        writeln!(o, "{pad}if ({},) == ({values},) {{", self.names(names).join(", "))?;
+        let inner = format!("{pad}    ");
+        match next {
+            Event::Step(parts) => {
+                writeln!(o, "{inner}{clear}computed += {};", parts.len())?;
+                self.write_step(o, &inner, parts)?;
+            }
+            Event::Commit(parts) => {
+                writeln!(o, "{inner}{clear}")?;
+                self.write_commit(o, &inner, parts)?;
+            }
+        }
+        self.write_following(o, &inner, next, most - 1)?;
+        writeln!(o, "{pad}}}")
+    }
+
     /// The drives sequential parts often make together, written out.
     fn write_usual_commits(&self, out: &mut String, apart: &mut String, pad: &str) -> std::fmt::Result {
         let Some(profile) = self.profile else { return Ok(()) };
@@ -1178,6 +1211,7 @@ impl State {{
             )?;
             let (o, end) = self.write_apart(out, apart, pad, &format!("commit{k}"))?;
             self.write_commit(o, &format!("{pad}        "), parts)?;
+            self.write_following(o, &format!("{pad}        "), &Event::Commit(parts.to_vec()), FOLLOWING)?;
             o.push_str(end);
             writeln!(out, "{pad}        continue;\n{pad}    }}")?;
         }

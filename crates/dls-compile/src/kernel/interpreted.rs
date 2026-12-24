@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::profile::Profile;
+use super::profile::{Event, Profile};
 use super::*;
 
 /// No generated code: the state in vectors, and everything computed by
@@ -152,7 +152,7 @@ impl Interpreted {
             let ranks = (0..64).filter(|bit| bits >> bit & 1 == 1).map(|bit| word * 64 + bit);
             parts.extend(ranks.map(|rank| host.order[rank] & !HELD));
         }
-        *profile.steps.entry(parts).or_default() += 1;
+        profile.note(Event::Step(parts));
     }
 
     /// Notes that sequential part `p`, just computed, has something to drive
@@ -355,7 +355,7 @@ impl Interpreted {
             }
             if let Some(profile) = &mut self.profile {
                 let parts = std::mem::take(&mut profile.driving).into_iter().collect();
-                *profile.commits.entry(parts).or_default() += 1;
+                profile.note(Event::Commit(parts));
             }
             for (d, (v, en)) in std::mem::take(&mut self.later) {
                 self.drive(host, (d, v, en));
