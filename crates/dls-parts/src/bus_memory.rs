@@ -60,6 +60,12 @@ impl Read {
     }
 }
 
+/// The level on the 1-bit pin `pin`.
+#[inline(always)]
+fn level(ctx: &EvalContext<'_>, pin: usize) -> Logic {
+    ctx.input(pin).get(0)
+}
+
 /// An active-low control: `One` while it is low.
 fn active(level: Logic) -> Logic {
     match level {
@@ -92,11 +98,11 @@ impl Bus {
         Bus { read: both(both(ce, oe), not(we)), write: both(ce, we), addr, data }
     }
 
+    #[inline]
     fn of(ctx: &EvalContext<'_>, has_we: bool) -> Bus {
         let addr = ctx.input(A).to_u64().map(|a| a as usize);
-        let level = |pin| ctx.input(pin).get(0);
-        let we = if has_we { level(WE) } else { Logic::One };
-        Bus::new(level(CE), level(OE), we, addr, ctx.input(D).to_u64())
+        let we = if has_we { level(ctx, WE) } else { Logic::One };
+        Bus::new(level(ctx, CE), level(ctx, OE), we, addr, ctx.input(D).to_u64())
     }
 
     /// Two-state: an unconnected control reads high.
