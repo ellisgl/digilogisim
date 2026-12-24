@@ -1340,3 +1340,58 @@ fn a_simulator_with_a_block_runs_again_the_same_from_a_snapshot() {
         assert!(&now == before, "differs {k} steps after the snapshot");
     }
 }
+
+fn monitor(k: &mut kernel::Kernel) -> &mut dls_parts::io::Monitor {
+    k.component_mut("screen").unwrap().as_any_mut().unwrap().downcast_mut().unwrap()
+}
+
+/// What a picture of the EGL80 says: its characters are 8 dots square, and
+/// their patterns the last 512 bytes of the ROM, from the space on. One in
+/// inverse, the cursor, is a `#`.
+fn egl80_text(k: &mut kernel::Kernel) -> Vec<String> {
+    let rom = std::fs::read(format!("{}/../../examples/egl80/rom.bin", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let frame = monitor(k).frame();
+    let dark = |x: usize, y: usize| frame.pixels[y * frame.width + x] & 0xff < 128;
+    let character = |row: usize, col: usize| {
+        let line = |y| (0..8).fold(0, |b, x| b << 1 | dark(80 + 8 * col + x, 45 + 8 * row + y) as u8);
+        let shape: [u8; 8] = std::array::from_fn(line);
+        rom[0x1e00..].chunks(8).position(|c| c == shape).map_or('#', |c| (b' ' + c as u8) as char)
+    };
+    let mut rows: Vec<String> =
+        (0..24).map(|r| (0..32).map(|c| character(r, c)).collect::<String>().trim_end().into()).collect();
+    rows.truncate(rows.iter().rposition(|r| !r.is_empty()).map_or(0, |r| r + 1));
+    rows
+}
+
+/// The EGL80 runs in the kernel as in the simulator, alike at every clock
+/// edge until the processor is drawing its first picture; and it says
+/// hello there, and shows what is typed. It has its 1K of memory alone,
+/// which it finds and clears sooner.
+#[test]
+fn the_egl80_runs_in_the_kernel() {
+    use dls_core::MS;
+    let mut file = example("egl80/egl80.ron");
+    file.parts.get_mut("pack_switch").unwrap().kind =
+        dls_format::PartKind::Input { width: 1, initial: Some("0".into()) };
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let verified = verify(&file, &mut k, 8 * MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 20_000, "{verified:?}");
+
+    k.run_until(30 * MS).unwrap();
+    let hello = ["EGL80 BASIC", "801 BYTES FREE", "READY"];
+    k.component_mut("keyboard").unwrap().device().unwrap().key(b'7');
+    k.wake_part("keyboard").unwrap();
+    k.run_until(80 * MS).unwrap();
+    // The next picture, just drawn.
+    let drawn = monitor(&mut k).frames();
+    for ms in 81..110 {
+        k.run_until(ms * MS).unwrap();
+        if monitor(&mut k).frames() > drawn {
+            break;
+        }
+    }
+    let text = egl80_text(&mut k);
+    assert_eq!(text[..3], hello);
+    assert_eq!(text[3..], ["7#"]);
+}
