@@ -294,6 +294,8 @@ In the interactive simulator:
 * **Events without the value they carry.** A driver already holds the value it is heading for, so an event need only name the driver, which makes it a third the size. Tried twice, before and after the event queue stopped moving its lists about: it saves stalls but no cycles on any example machine, and parts with transport delays would need a value of their own for each event.
 * **Asking, for each part a clock wakes, whether the edge does anything to it.** Letting the MCS-4 chips skip two of their four clock edges this way saved a quarter of MCS-4's evaluations and still cost 3% more instructions: looking at which inputs changed is as much work as evaluating a small part. Nets now keep the parts that ignore an edge in a list of their own, and do not wake them.
 * **Stopping a plain register chip (74377, 74374 and the like) early when only its clock changed since the last clock.** Nothing for TTL-8, although nine in ten of its 74377 evaluations change no output. The chip has read its inputs by then, which is most of the work.
+* **Choosing where on the stack a run starts** (after 0.18.0). `dls run` keeps the simulator on the stack, and with some of its fields and the running functions' variables a multiple of 4096 bytes apart, the processor takes loads to depend on stores they have nothing to do with. Swept over 4096 bytes, about a quarter of the distances were slower, by up to 3.5% on MCS-4. Moving down the stack to a good place before each run made that zone go away, but builds of all kinds were no faster for it on average (1.00x over eight random layouts of seven machines).
+* **Aligning blocks of code** to 32 bytes (`-align-all-nofallthru-blocks=5`): 1.00x over the same layouts, no steadier, and `dls` 2.4 MB larger.
 
 ## Measuring
 
@@ -326,3 +328,12 @@ Each generated crate is a workspace of its own. Setting `CARGO_TARGET_DIR` to on
 **Profiles.** `perf record -g target/release/dls run --until 100ms ...`, then `perf report --no-children`, shows where the time goes.
 
 **Small changes.** Run this way, main against itself still differs by up to 2%. Compare cycles and instructions from `perf stat -e cycles:u,instructions:u` as well as speed. Moving code also shifts how the loop's machine code lines up, which can change a machine's cycles by 1–4% with exactly the same instructions. A gain is believable when the instructions fall too. When cycles rise with fewer instructions, `perf stat -e branch-misses:u`, and `perf record -e branch-misses:u` to find where, often explain it. When a change moves cycles much more than instructions, look at `ld_blocks.store_forward:u` the same way (on Intel processors): it counts reads that stalled on something only just written in smaller pieces, such as a `Value` copied right after it was made.
+
+**Luck of the layout.** A change to a struct's size or to any function moves others, and moves a machine's speed by 2% or so, up to 5%, with the same instructions. To tell such luck from a change's own cost, link each version several times with its functions in random order, and compare the averages. Linking again takes under a second (on Linux):
+
+```sh
+for seed in 1 2 3 4 5 6 7 8; do
+  cargo rustc --release -p dls-cli --bin dls -- -C link-arg=-Wl,--shuffle-sections=.text*=$seed
+  cp target/release/dls dls-$seed
+done
+```
