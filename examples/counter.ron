@@ -1,7 +1,5 @@
-// A 4-bit counter clocked at 1 MHz: register -> adder (+1) -> register.
-//   dls run examples/counter.ron --until 20us --vcd counter.vcd
 Circuit(
-    format_version: 1,
+    format_version: 5,
     name: "counter",
     nets: {
         "clk": 1,
@@ -10,12 +8,57 @@ Circuit(
         "one": 4,
     },
     parts: {
-        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
-        "plus_one": (kind: Constant(width: 4, value: "1"), pins: { "out": "one" }),
-        "add": (kind: Adder(width: 4), pins: { "a": "count", "b": "one", "sum": "next" }),
+        "add": (
+            kind: Adder(
+                width: 4,
+            ),
+            pins: {
+                "a": "count",
+                "b": "one",
+                "sum": "next",
+            },
+            pos: (11, 0),
+        ),
+        "clock": (
+            kind: Clock(
+                frequency: "1MHz",
+            ),
+            pins: {
+                "out": "clk",
+            },
+            pos: (17, 2),
+        ),
+        "plus_one": (
+            kind: Constant(
+                width: 4,
+                value: "1",
+            ),
+            pins: {
+                "out": "one",
+            },
+            pos: (2, 2),
+        ),
         "reg": (
-            kind: Register(width: 4, initial: "0"),
-            pins: { "d": "next", "clk": "clk", "q": "count" },
+            kind: Register(
+                width: 4,
+                initial: "0",
+            ),
+            pins: {
+                "clk": "clk",
+                "d": "next",
+                "q": "count",
+            },
+            pos: (24, 0),
+        ),
+    },
+    wires: {
+        "add.a": (
+            via: [
+                (30, 2),
+                (30, 5),
+                (0, 5),
+                (0, 1),
+            ],
         ),
     },
 )
