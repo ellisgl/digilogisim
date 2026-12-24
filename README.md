@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.18.0 is the latest release. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running), M4 (parts library and I/O), M5 (compile to Rust), M6 (web build and polish), M7 (optimization, suggestions and bug fixes) and M8 (more optimizations) are done; M9 (UI improvements) is under way. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.19.0 is the latest release. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running), M4 (parts library and I/O), M5 (compile to Rust), M6 (web build and polish), M7 (optimization, suggestions and bug fixes) and M8 (more optimizations) are done; M9 (UI improvements) is under way. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
