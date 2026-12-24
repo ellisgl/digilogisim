@@ -474,6 +474,16 @@ Intel 8008 processor: 8 bits, its address, data and I/O multiplexed on one bus i
 * Outputs: `sync` (1), `s` (3)
 * Both ways: `d` (8)
 
+### i8080
+
+Intel 8080 processor: 8 bits with a 16-bit address bus, two clock phases, and each machine cycle's kind sent on the data bus with SYNC.
+
+`Chip(name: "i8080")`
+
+* Inputs: `phi1` (1), `phi2` (1), `ready` (1), `hold` (1), `int` (1), `reset` (1)
+* Outputs: `a` (16), `sync` (1), `dbin` (1), `wr_n` (1), `wait` (1), `hlda` (1), `inte` (1)
+* Both ways: `d` (8)
+
 ### i4004
 
 Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a 4-bit multiplexed bus, for the 4001 ROM and 4002 RAM.
