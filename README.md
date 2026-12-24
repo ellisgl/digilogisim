@@ -4,13 +4,17 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.19.0 is the latest release. Milestones M0 (headless engine and CLI), M1 (minimal editor), M2 (building real circuits), M3 (behavioral parts and real-time running), M4 (parts library and I/O), M5 (compile to Rust), M6 (web build and polish), M7 (optimization, suggestions and bug fixes) and M8 (more optimizations) are done; M9 (UI improvements) is under way. See [docs/ROADMAP.md](docs/ROADMAP.md) for milestones and [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.19.0 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
 The 6502 computer from [`examples/micro6502`](examples/micro6502), booted and typed on: a behavioral CPU, ROM, RAM, a text screen, a keyboard and a speaker, running at 60 FPS in the editor.
 
 ![The micro6502 example running, its text screen showing a title and typed text over the schematic](docs/images/micro6502.png)
+
+The EGL80 from [`examples/egl80`](examples/egl80), a Z80 home computer that draws its own picture, running a program typed into its BASIC.
+
+![The EGL80 example's screen, with a short BASIC program that prints the squares of 1 to 5, over the schematic](docs/images/egl80.png)
 
 The same kind of circuit compiled and run on its own: `dls compile examples/ttl8/ttl8.ron --out ttl8 --build` writes a Rust program, and running it opens this window. TTL-8 is an 8-bit computer whose CPU is 7400-series chips; compiled, it keeps to real time, takes what is typed and says how it is doing.
 
@@ -20,9 +24,9 @@ Debugging: the waveform viewer, following nets of the 8-bit computer from [`exam
 
 ![The sap1 computer in the editor with a waveform viewer below it](docs/images/waveforms.png)
 
-A front panel hides the logic behind switches, lamps and buttons, and can be exported as a standalone app.
+A front panel hides the logic behind switches, lamps and buttons, as on the Altair 8800 from [`examples/altair8800`](examples/altair8800), and can be exported as a standalone app.
 
-![A minicomputer-style front panel with an accumulator lamp row, switch register and run, load and clear buttons](docs/images/front_panel.png)
+![The Altair 8800's front panel, running, with its status, data and address lamps above rows of switches](docs/images/altair8800.png)
 
 A high-contrast theme at a larger UI scale, one of the accessibility settings.
 
@@ -67,6 +71,10 @@ target/release/digilogisim examples/front_panel.ron
 target/release/dls compile examples/ttl8/ttl8.ron --out ttl8 --build
 (cd ttl8 && cargo run --release)
 
+# The same as a web page, which any web server can host (needs wasm-pack)
+target/release/dls compile examples/ttl8/ttl8.ron --out ttl8-web --web --build
+python3 -m http.server -d ttl8-web
+
 # Run the tests stored in circuit files (exits with status 1 on a failure)
 target/release/dls test examples/*.ron
 
@@ -80,7 +88,26 @@ cargo build --release -p lfsr-noise --target wasm32-unknown-unknown --features w
 cargo run --release -p dls-cli -- --plugin target/wasm32-unknown-unknown/release/lfsr_noise.wasm test examples/plugins/lfsr-noise/noise.ron
 ```
 
-See [`examples/`](examples) for more circuits, and `dls run --help` for all options.
+See `dls run --help` for all options, and [`examples/`](examples) for more circuits.
+
+## Example computers
+
+Each is one circuit to open, run and take apart. The [browser version](https://ellisgl.github.io/digilogisim/) has them all under File > Examples.
+
+| Example | What it is |
+|---|---|
+| [SAP-1](examples/sap1) | 8-bit microcoded computer with 16 bytes of RAM and a front panel |
+| [TTL-8](examples/ttl8) | 8-bit computer built from 7400-series chips |
+| [EPROMMINT](examples/eprommint) | 8-bit CPU made of EPROM lookup tables, after the EPROMINT project |
+| [micro6502](examples/micro6502) | 6502 with a text screen, keyboard and speaker |
+| [BE-6502-LCD](examples/BE-6502-LCD), [BE-6502-SER](examples/BE-6502-SER) | Ben Eater's 6502 computer, with a character LCD, or with a serial port and BASIC |
+| [EGL80](examples/egl80) | Z80 home computer of our own, after the ZX81: it draws its own picture and runs BASIC |
+| [Altair 8800](examples/altair8800) | Intel 8080 with the front panel's switches and lamps, and a serial terminal |
+| [COSMAC ELF](examples/cosmac_elf) | CDP1802 with a front panel, a hex display and CDP1861 graphics |
+| [i8008](examples/i8008) | Intel 8008 board with switches, LEDs and hex digits |
+| [MCS-4](examples/mcs4) | Intel 4004 trainer with a hex keypad |
+
+How fast each one runs is in [docs/BENCHMARKS.md](docs/BENCHMARKS.md#example-machines).
 
 To build the browser version, install [wasm-pack](https://github.com/drager/wasm-pack) and run `scripts/build-web.sh`, then serve `web/` (for example `python3 -m http.server -d web`).
 
@@ -91,7 +118,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * **Accurate simulation**: 4-state logic (0, 1, X, Z), tri-state buses, per-part propagation delays, multiple clock domains, and combinational loop / oscillation detection.
 * **No arbitrary width limits**: wires and buses of any width, tested to 2048 bits and beyond, without the fixed width cap of Logisim-evolution.
 * **Real-time old computers**: a TTL 6502-class system with a behavioral CPU runs in the editor at hundreds of kHz with 60 FPS video ([`examples/micro6502`](examples/micro6502)); compiled, a 1 MHz computer whose CPU is 7400-series chips runs at about eight times real time ([`examples/ttl8`](examples/ttl8)).
-* **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs.
+* **Compile to Rust**: export a circuit as a standalone Rust program for full-speed runs, or as a web page.
 * **Parts written in Rust**: any component can be built from gates *or* written directly in Rust (a CPU, a video chip, a UART), and both kinds can be mixed in one circuit.
 * **Cross platform**: Linux, Windows, macOS, and the web (WASM).
 
@@ -100,7 +127,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * Analog / SPICE-level simulation. Analog-ish parts (555 timer, speakers) are modeled by their behavior.
 * Transistor-level simulation.
 
-## Planned features
+## Features
 
 * **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, wire auto-routing, wires drawn by hand with square, 45 degree or round corners, and pictures of a circuit as SVG, PNG or PDF, in large print too.
 * **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, bus taps (which work out their own direction), tunnels.
@@ -113,23 +140,22 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Gates, flip-flops, latches, registers, counters, muxes / decoders, adders / ALUs, clocks, constants
   * RAM, ROM, and EEPROM, with hex / binary image loading
   * 7400 series and 4000 series
-  * 6502 / 65C02 CPU and supporting chips
+  * Processors: 6502 / 65C02, Z80, Intel 4004, 8008 and 8080, RCA CDP1802, with supporting chips (6520, 6522, 6532, 6545, 6551, 6821, 6845, 6850, CDP1861, 4001, 4002, 4003)
   * 555 / 556 timers
-  * Displays: LEDs, 7-segment, character and graphic LCDs, CRT / VGA monitor
+  * Displays: LEDs, LED matrices, 7-segment, character and graphic LCDs, OLED, text screen, CRT / VGA monitor
   * Speakers / buzzers
-  * Buttons and switches (stylable), with SPDT / DPDT contacts
+  * Buttons and switches (stylable), with SPDT / DPDT contacts, keypads and joysticks
 * **Plugins**: custom components written in Rust, built in as crates ([`examples/plugins`](examples/plugins)) or loaded at runtime as sandboxed WASM modules.
 * **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
 
 ### Future versions
 
-* More parts!
-  * Am2900 bit-slice family (Am2901, Am2909, Am2910, ...)
-  * Z80 CPU
-  * RCA CDP1802 CPU
+* More parts, such as the Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) and hex-decoding display chips
 * Import from other simulators (Logisim-evolution `.circ`, Digital `.dig`)
 * VHDL / Verilog export and import
-* FPGA support, open-source toolchains first. See [the roadmap](docs/ROADMAP.md#future-versions).
+* FPGA support, open-source toolchains first (Gowin, ECP5)
+* Ternary logic
+* A breadboard layout helper, for planning physical builds
 
 ### Why?
 

@@ -1327,7 +1327,12 @@ mod tests {
         let text =
             std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron"))
                 .unwrap();
-        let d = Document::from_file(CircuitFile::from_ron(&text).unwrap());
+        let mut file = CircuitFile::from_ron(&text).unwrap();
+        for part in file.parts.values_mut() {
+            part.pos = None;
+        }
+        file.wires.clear();
+        let d = Document::from_file(file);
         let placed: Vec<Placed> = d.file().parts.values().map(Placed::of).collect();
         assert!(d.file().parts.values().all(|e| e.pos.is_some()));
         // Signal flow left to right: constant, then adder, then register.

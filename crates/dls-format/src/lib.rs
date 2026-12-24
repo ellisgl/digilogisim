@@ -556,7 +556,7 @@ fn is_two(n: &usize) -> bool {
     *n == 2
 }
 
-/// The part types available in M0. Widths default to 1 and gate input
+/// The part types. Widths default to 1 and gate input
 /// counts to 2.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
