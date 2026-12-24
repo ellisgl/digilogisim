@@ -155,6 +155,49 @@ impl Delay {
     }
 }
 
+/// The pins of a part that takes them as the bits of two words: see
+/// [`Component::word_pins`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WordPins {
+    /// Every pin the part reads, by its index in [`Component::pins`], with
+    /// its bit of the word of inputs (up to the 63rd).
+    pub inputs: Vec<(usize, u32)>,
+    /// Every pin it drives, with its bit of the word of outputs.
+    pub outputs: Vec<(usize, u32)>,
+    /// The inputs that are clocks, as bits of the word: nothing but their
+    /// rise from 0 to 1 does anything, and the part learns of that from
+    /// [`WordIo::rose`]. Their levels read 0.
+    pub clocks: u64,
+    /// An input that nothing drives reads 1, so that a clock that is let go
+    /// at 0 rises. The part sees to its other inputs itself.
+    pub open_high: bool,
+    /// When a clock's rise does nothing: while the inputs that are the bits
+    /// of a pair's first word are as in its second, for any of these pairs
+    /// (up to three). A register that is not enabled, say.
+    pub idle: Vec<(u64, u64)>,
+}
+
+/// What a part that takes its pins as words reads and drives: see
+/// [`Component::evaluate_word`]. A word of levels is two planes, of which
+/// the second is 0 for the bits that are known: see [`Value`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WordIo {
+    /// The planes of its inputs. A [`PinSpec::sampled`] one is as it is now
+    /// only if a clock rose.
+    pub val: u64,
+    pub mask: u64,
+    /// The clocks that have risen.
+    pub rose: u64,
+    /// The planes of its outputs, for the part to set.
+    pub out: u64,
+    pub off: u64,
+    /// The inputs that matter until the part is evaluated again, for the
+    /// part to set: while only others change, however often, it would drive
+    /// and hold just what it does now, and it is not evaluated. A clock
+    /// that rises evaluates it whatever this says.
+    pub care: u64,
+}
+
 /// Edges that change nothing: see [`Component::idle_edges`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IdleEdges {
@@ -303,6 +346,23 @@ pub trait Component: std::any::Any + Send {
     /// joined another way round already, or have a switch contact on them.
     fn joins(&self) -> Option<Vec<Join>> {
         None
+    }
+
+    /// For a part with many one-bit pins that go together, such as a chip:
+    /// its pins as the bits of two words, one of its inputs and one of its
+    /// outputs. Where it can, the simulator then calls
+    /// [`Component::evaluate_word`] in the place of [`Component::init`] and
+    /// [`Component::evaluate`], which costs much less than reading and
+    /// driving pin by pin. The part must give the same results both ways,
+    /// and must not ask to be woken.
+    fn word_pins(&self) -> Option<WordPins> {
+        None
+    }
+
+    /// [`Component::evaluate`] for a part whose pins are words
+    /// ([`Component::word_pins`]).
+    fn evaluate_word(&mut self, _io: &mut WordIo) {
+        unimplemented!("{} says its pins are words, and does not take them so", self.type_name());
     }
 
     /// A copy of the part with all its state, for
