@@ -773,6 +773,48 @@ fn large_text() -> String {
     format!("Circuit(format_version: 2, name: \"large\", nets: {{ {nets} }}, parts: {{ {parts} }})")
 }
 
+/// Circuits that never settle: a gate that reads what it drives, once
+/// `start` is high, and a flip-flop that sets and resets itself.
+const UNSETTLED: [(&str, &str); 2] = [
+    (
+        "gate",
+        r#"Circuit(format_version: 2, name: "gate", nets: { "start": 1, "q": 1 }, parts: {
+            "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "start" }),
+            "gate": (kind: Nand(), pins: { "in0": "q", "in1": "start", "out": "q" }),
+        })"#,
+    ),
+    (
+        "flip",
+        r#"Circuit(format_version: 2, name: "flip", nets: { "zero": 1, "q": 1, "nq": 1 }, parts: {
+            "low": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+            "flip": (kind: DFlipFlop(initial: "0"), pins: {
+                "d": "zero", "clk": "zero", "set": "nq", "reset": "q", "q": "q", "nq": "nq" }),
+        })"#,
+    ),
+];
+
+/// What a run of `file` until 2 ms ends with: [`kernel_dump`], or the
+/// error that stopped it.
+fn kernel_run(file: &CircuitFile) -> String {
+    let run = kernel::Kernel::new(file.netlist().unwrap()).and_then(|mut k| {
+        k.run_until(2 * dls_core::MS)?;
+        Ok(kernel_dump(&k))
+    });
+    run.unwrap_or_else(|e| format!("{e}\n"))
+}
+
+/// The kernel gives up on a circuit that never settles, and names a part
+/// that is why, whether its loop is of gates or goes through a flip-flop.
+#[test]
+fn the_kernel_stops_at_a_loop_that_oscillates() {
+    let error = |i: usize| kernel_run(&CircuitFile::from_ron(UNSETTLED[i].1).unwrap());
+    let says = |time: u32, part: &str| {
+        format!("the circuit does not settle at {time} ps (a loop oscillates); last computed: {part}\n")
+    };
+    assert_eq!(error(0), says(500_000, "gate"));
+    assert_eq!(error(1), says(0, "flip"));
+}
+
 /// Writes kernel code for the examples, and the circuits with two-way bus
 /// taps, into a crate, builds it with cargo, runs each and compares
 /// every net, and how many parts were computed, with the kernel's own run.
@@ -810,6 +852,12 @@ fn generated_kernel_code_runs_as_the_kernel() {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
     })"#;
     std::fs::write(dir.join("clock.ron"), clock).unwrap();
+    // And ones that stop at a loop that oscillates.
+    let unsettled = UNSETTLED.map(|(name, text)| {
+        let path = dir.join(format!("{name}.ron"));
+        std::fs::write(&path, text).unwrap();
+        path
+    });
     let paths: Vec<std::path::PathBuf> = examples
         .iter()
         .map(|path| workspace.join("examples").join(path))
@@ -826,6 +874,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
             ]
             .map(|name| dir.join(name)),
         )
+        .chain(unsettled.clone())
         .collect();
     dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
@@ -847,12 +896,17 @@ fn generated_kernel_code_runs_as_the_kernel() {
     let mut main = String::from(
         "use dls_compile::kernel::{Code, Kernel};\n\n\
          fn run<C: Code>(file: dls_format::CircuitFile, code: C, until: dls_core::Time, verify: bool) {\n\
-         \x20   let mut k = Kernel::with_code(file.netlist().unwrap(), code).unwrap();\n\
+         \x20   let mut k = match Kernel::with_code(file.netlist().unwrap(), code) {\n\
+         \x20       Ok(k) => k,\n\
+         \x20       Err(e) => return println!(\"{e}\"),\n\
+         \x20   };\n\
          \x20   if verify {\n\
          \x20       println!(\"{}\", dls_compile::verify(&file, &mut k, until).unwrap());\n\
          \x20       return;\n\
          \x20   }\n\
-         \x20   k.run_until(until).unwrap();\n\
+         \x20   if let Err(e) = k.run_until(until) {\n\
+         \x20       return println!(\"{e}\");\n\
+         \x20   }\n\
          \x20   for (n, name) in k.net_names().iter().enumerate() {\n\
          \x20       println!(\"{name} {:#x}\", k.value(n as u32));\n\
          \x20   }\n\
@@ -896,11 +950,14 @@ fn generated_kernel_code_runs_as_the_kernel() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
-        let mut k = kernel::Kernel::new(load(circuit).netlist().unwrap()).unwrap();
-        k.run_until(2 * dls_core::MS).unwrap();
-        let (ran, dump) = (String::from_utf8(out.stdout).unwrap(), kernel_dump(&k));
+        let (ran, dump) = (String::from_utf8(out.stdout).unwrap(), kernel_run(&load(circuit)));
         let differ: Vec<_> = ran.lines().zip(dump.lines()).filter(|(a, b)| a != b).collect();
         assert!(ran == dump, "{path}: (generated, interpreted) {differ:?}");
+        let stops = dump.contains("does not settle");
+        assert_eq!(stops, unsettled.contains(circuit), "{path}: {dump}");
+        if stops {
+            continue;
+        }
         // And as the simulator does, at every clock edge.
         let out = std::process::Command::new(&exe)
             .args([&i.to_string(), circuit.to_str().unwrap(), "1ms", "verify"])

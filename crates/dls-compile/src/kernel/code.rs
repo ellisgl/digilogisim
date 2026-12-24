@@ -421,7 +421,8 @@ use dls_parts::dip::bits;
 
 const NETS: usize = {nets};
 const DRIVERS: usize = {drivers};
-/// The combinational parts by rank, and the sequential ones by bit.
+/// The combinational parts by rank, and the sequential ones by bit, with
+/// the first that the host computes for the bit of the host's drives.
 const ORDER: [u32; {ranks}] = {order:?};
 const SEQUENTIAL: [u32; {sequentials}] = {sequential:?};
 
@@ -535,8 +536,11 @@ impl State {{
             drivers = h.driver_net.len(),
             ranks = h.order.len(),
             order = h.order.iter().map(|e| e & !HELD).collect::<Vec<_>>(),
-            sequentials = self.sequential.len(),
-            sequential = self.sequential,
+            sequentials = self.sequential.len() + 1,
+            sequential = {
+                let host = self.sequential.iter().find(|&&p| Self::hosted(&h.parts[p as usize]));
+                self.sequential.iter().chain([host.unwrap_or(&NONE)]).collect::<Vec<_>>()
+            },
         )?;
         self.write_woken(o)?;
         self.write_set_input(o)?;
@@ -890,7 +894,8 @@ impl State {{
         let mut w = self.wake;
         let mut computed = 0u64;
         let result = 'run: loop {{
-            for _ in 0..SETTLE_LIMIT {{
+            let mut rounds = 0;
+            loop {{
                 // Steps of one gate delay: every part woken computes from
                 // the values of the step before.
                 let mut steps = 0;
@@ -923,6 +928,8 @@ impl State {{
         writeln!(o, "                }}")?;
         let pad = "                ";
         writeln!(o, "{pad}if !({}) {{\n{pad}    break;\n{pad}}}", any(&['h']))?;
+        writeln!(o, "{pad}rounds += 1;\n{pad}if rounds > SETTLE_LIMIT {{")?;
+        writeln!(o, "{pad}    break 'run Err(Self::unsettled(&w));\n{pad}}}")?;
         self.write_usual_commits(o, &mut apart, pad)?;
         self.write_take(o, pad, 'h')?;
         self.write_waiting(o, &mut apart, pad, &commits)?;
@@ -994,10 +1001,10 @@ impl State {{
     }
 
     /// `unsettled`: the part to name when the circuit does not settle, the
-    /// first of those waiting to be computed.
+    /// first of those waiting.
     fn write_unsettled(&self, o: &mut String) -> std::fmt::Result {
         writeln!(o, "    #[cold]\n    fn unsettled(w: &Wake) -> u32 {{")?;
-        for (name, list) in [('g', "ORDER"), ('q', "SEQUENTIAL")] {
+        for (name, list) in [('g', "ORDER"), ('q', "SEQUENTIAL"), ('h', "SEQUENTIAL")] {
             for i in 0..self.count(name) {
                 let bit = format!("{} + w.{name}{i}.trailing_zeros() as usize", i * WORD);
                 writeln!(o, "        if w.{name}{i} != 0 {{\n            return {list}[{bit}];\n        }}")?;

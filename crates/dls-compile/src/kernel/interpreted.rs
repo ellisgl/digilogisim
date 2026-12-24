@@ -313,10 +313,10 @@ impl Interpreted {
     /// Computes everything woken until nothing changes.
     fn settle(&mut self, host: &mut Host) -> Result<(), u32> {
         let mut last = NONE;
-        for _ in 0..SETTLE_LIMIT {
+        let mut steps = 0;
+        loop {
             // Steps of one gate delay: every part woken computes from the
             // values of the step before.
-            let mut steps = 0;
             while !self.queued.is_empty() || self.dirty.iter().any(|&w| w != 0) {
                 steps += 1;
                 if steps > SETTLE_LIMIT {
@@ -351,7 +351,7 @@ impl Interpreted {
                 self.drain(host, 0);
             }
             if self.later.is_empty() {
-                break;
+                return Ok(());
             }
             if let Some(profile) = &mut self.profile {
                 let parts = std::mem::take(&mut profile.driving).into_iter().collect();
@@ -361,7 +361,6 @@ impl Interpreted {
                 self.drive(host, (d, v, en));
             }
         }
-        Ok(())
     }
 }
 

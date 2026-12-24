@@ -83,9 +83,10 @@ const IN_RUNS: u32 = 1 << 31;
 
 const CHANGED: &str = "the circuit has changed since its code was generated: generate it again";
 
-/// Times the parts are settled at one instant before giving up on them
-/// settling (an oscillating loop).
-pub const SETTLE_LIMIT: u32 = 1000;
+/// Steps of one gate delay at one instant before giving up on the circuit
+/// settling (an oscillating loop, of gates or through sequential parts); in
+/// generated code, turns of either of its loops.
+pub const SETTLE_LIMIT: u32 = 10_000;
 
 /// The most parts of one type whose own code ([`Component::codegen`])
 /// generated code calls, each with code written for its pins. That is
