@@ -717,6 +717,62 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
     out
 }
 
+/// A circuit so large that each word of its generated code is a function
+/// of its own: counters of gates and flip-flops that start out of step,
+/// with latches of cross-coupled gates on them, and more chips and ROMs of
+/// a type than are called by it.
+fn large_text() -> String {
+    let (mut nets, mut parts) = (String::new(), String::new());
+    let mut net = |name: &str, width: u32| {
+        nets += &format!("\"{name}\": {width}, ");
+        name.to_string()
+    };
+    let mut part = |name: String, kind: &str, pins: &[(&str, &str)]| {
+        let pins: Vec<String> = pins.iter().map(|(pin, net)| format!("\"{pin}\": \"{net}\"")).collect();
+        parts += &format!("\"{name}\": (kind: {kind}, pins: {{ {} }}),\n", pins.join(", "));
+    };
+    for name in ["clk", "one", "zero"] {
+        net(name, 1);
+    }
+    part("clock".into(), "Clock(frequency: \"1MHz\")", &[("out", "clk")]);
+    part("high".into(), "Constant(value: \"1\")", &[("out", "one")]);
+    part("low".into(), "Constant(value: \"0\")", &[("out", "zero")]);
+    for c in 0..12usize {
+        let mut carry = "one".to_string();
+        for b in 0..16 {
+            let [q, d, k] = ["q", "d", "k"].map(|n| net(&format!("{n}{c}_{b}"), 1));
+            part(format!("sum{c}_{b}"), "Xor()", &[("in0", &q), ("in1", &carry), ("out", &d)]);
+            part(format!("carry{c}_{b}"), "And()", &[("in0", &q), ("in1", &carry), ("out", &k)]);
+            // Bits 1 and 2 start high, which puts the latch in one state.
+            let start =
+                format!("DFlipFlop(initial: \"{}\")", ((c * 40503) >> b | (b == 1 || b == 2) as usize) & 1);
+            part(format!("bit{c}_{b}"), &start, &[("d", &d), ("clk", "clk"), ("q", &q)]);
+            carry = k;
+        }
+        // Set while both bits are high, reset while both are low.
+        let (q1, q2) = (format!("q{c}_1"), format!("q{c}_2"));
+        let [both, none, r, s] = ["both", "none", "r", "s"].map(|n| net(&format!("{n}{c}"), 1));
+        part(format!("set{c}"), "And()", &[("in0", &q1), ("in1", &q2), ("out", &both)]);
+        part(format!("reset{c}"), "Nor()", &[("in0", &q1), ("in1", &q2), ("out", &none)]);
+        part(format!("off{c}"), "Nor()", &[("in0", &both), ("in1", &s), ("out", &r)]);
+        part(format!("on{c}"), "Nor()", &[("in0", &none), ("in1", &r), ("out", &s)]);
+    }
+    for i in 0..17usize {
+        let [q, out, a, d] =
+            [("lq", 15), ("lo", 1), ("a", 4), ("w", 4)].map(|(n, width)| net(&format!("{n}{i}"), width));
+        let bit = |b: usize| format!("q{}_{b}", i % 12);
+        part(format!("noise{i}"), "Chip(name: \"lfsr\")", &[("clk", &bit(0)), ("q", &q), ("out", &out)]);
+        let (a0, a1, a2) = (bit(1), bit(2), bit(3));
+        let fields = [("in0", a0.as_str()), ("in1", &a1), ("in2", &a2), ("in3", &out), ("out", &a)];
+        part(format!("address{i}"), "Merge(fields: [1, 1, 1, 1])", &fields);
+        let rom = "Rom(addr_width: 4, data_width: 4, interface: Bus, \
+                   contents: \"3 1 4 1 5 9 2 6 5 3 5 8 9 7 9 3\")";
+        let selected = [("a", a.as_str()), ("d", &d), ("ce_n", "zero"), ("oe_n", &bit(4))];
+        part(format!("rom{i}"), rom, &selected);
+    }
+    format!("Circuit(format_version: 2, name: \"large\", nets: {{ {nets} }}, parts: {{ {parts} }})")
+}
+
 /// Writes kernel code for the examples, and the circuits with two-way bus
 /// taps, into a crate, builds it with cargo, runs each and compares
 /// every net, and how many parts were computed, with the kernel's own run.
@@ -746,6 +802,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
     std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
     std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
     std::fs::write(dir.join("crossed_parts.ron"), crossed_parts_text()).unwrap();
+    std::fs::write(dir.join("large.ron"), large_text()).unwrap();
     // And one that tries how a circuit starts, and one with nothing to
     // compute.
     std::fs::write(dir.join("starting.ron"), starting_text()).unwrap();
@@ -763,6 +820,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
                 "shared.ron",
                 "wiring.ron",
                 "crossed_parts.ron",
+                "large.ron",
                 "starting.ron",
                 "clock.ron",
             ]
@@ -804,6 +862,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
     for (i, path) in paths.iter().enumerate() {
         main += &format!("mod c{i};\n");
         let code = kernel::emit_code(load(path).netlist().unwrap()).unwrap();
+        assert_eq!(code.contains("fn all_g0"), path.ends_with("large.ron"), "{}", path.display());
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
