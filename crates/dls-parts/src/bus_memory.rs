@@ -10,7 +10,7 @@
 //! While a control is unknown, a read gives unknown data and nothing is
 //! written.
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, PinSpec, Time, US, Value};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, PinBits, PinSpec, Time, US, Value};
 
 use crate::GATE_DELAY;
 use crate::memory::{Cells, check};
@@ -27,7 +27,37 @@ struct Bus {
     read: Logic,
     write: Logic,
     addr: Option<usize>,
-    data: Value,
+    data: Option<u64>,
+}
+
+/// What a read gives.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Read {
+    /// The memory is not read, and lets go of `d`.
+    Off,
+    /// An unknown word, or one at an unknown address, or perhaps no read.
+    Unknown,
+    Word(u64),
+}
+
+impl Read {
+    fn value(self, width: u32) -> Value {
+        match self {
+            Read::Off => Value::z(width),
+            Read::Unknown => Value::x(width),
+            Read::Word(v) => Value::from_u64(width, v),
+        }
+    }
+
+    /// Puts it on `d`, two-state: an unknown word is 0.
+    #[inline(always)]
+    fn drive_bits(self, io: &mut impl PinBits) {
+        match self {
+            Read::Off => io.drive_enabled(D, 0, 0),
+            Read::Unknown => io.drive(D, 0),
+            Read::Word(v) => io.drive(D, v),
+        }
+    }
 }
 
 /// An active-low control: `One` while it is low.
@@ -57,7 +87,7 @@ fn not(a: Logic) -> Logic {
 
 impl Bus {
     /// From the control levels; a memory with no `we_n` passes `One`.
-    fn new(ce: Logic, oe: Logic, we: Logic, addr: Option<usize>, data: Value) -> Bus {
+    fn new(ce: Logic, oe: Logic, we: Logic, addr: Option<usize>, data: Option<u64>) -> Bus {
         let (ce, oe, we) = (active(ce), active(oe), active(we));
         Bus { read: both(both(ce, oe), not(we)), write: both(ce, we), addr, data }
     }
@@ -66,34 +96,29 @@ impl Bus {
         let addr = ctx.input(A).to_u64().map(|a| a as usize);
         let level = |pin| ctx.input(pin).get(0);
         let we = if has_we { level(WE) } else { Logic::One };
-        Bus::new(level(CE), level(OE), we, addr, ctx.input(D).clone())
+        Bus::new(level(CE), level(OE), we, addr, ctx.input(D).to_u64())
     }
 
     /// Two-state: an unconnected control reads high.
-    fn of_bits(io: &BitIo<'_>, has_we: bool, width: u32) -> Bus {
-        let level = |pin| Logic::from((io.input(pin) | io.floating(pin)) & 1 == 1);
-        let we = if has_we { level(WE) } else { Logic::One };
-        let data = Value::from_u64(width, io.input(D));
-        Bus::new(level(CE), level(OE), we, Some(io.input(A) as usize), data)
+    #[inline(always)]
+    fn of_bits(io: &impl PinBits, has_we: bool) -> Bus {
+        let low = |pin| (io.input(pin) | io.floating(pin)) & 1 == 0;
+        let (ce, we) = (low(CE), has_we && low(WE));
+        Bus {
+            read: Logic::from(ce && !we && low(OE)),
+            write: Logic::from(ce && we),
+            addr: Some(io.input(A) as usize),
+            data: Some(io.input(D)),
+        }
     }
 }
 
-/// Puts `out` on `d`, two-state: `Z` lets go, and an unknown word is 0.
-fn drive_bits(io: &mut BitIo<'_>, out: &Value) {
-    if *out == Value::z(out.width()) {
-        io.drive_enabled(D, 0, 0);
-    } else {
-        io.drive(D, out.to_u64().unwrap_or(0));
-    }
-}
-
-/// What a read gives: the word, or `X` for an unknown address or an
-/// unknown control, or `Z` while it is not read.
-fn read(cells: &Cells, bus: &Bus) -> Value {
+#[inline]
+fn read(cells: &Cells, bus: &Bus) -> Read {
     match (bus.read, bus.addr) {
-        (Logic::One, Some(a)) => cells.get(a),
-        (Logic::Zero | Logic::Z, _) => Value::z(cells.data_width),
-        _ => Value::x(cells.data_width),
+        (Logic::One, Some(a)) => cells.known(a).map_or(Read::Unknown, Read::Word),
+        (Logic::Zero | Logic::Z, _) => Read::Off,
+        _ => Read::Unknown,
     }
 }
 
@@ -138,12 +163,13 @@ impl BusRam {
         self.cells.word(addr)
     }
 
-    fn step(&mut self, bus: &Bus) -> Value {
+    #[inline]
+    fn step(&mut self, bus: &Bus) -> Read {
         // Only a write the controls surely ask for counts: while the
         // circuit starts, before its gates settle, they are unknown.
         if bus.write == Logic::One {
             match bus.addr {
-                Some(a) => self.cells.set(a, &bus.data),
+                Some(a) => self.cells.set(a, bus.data),
                 // A write to an unknown address may have changed any word.
                 None => self.cells = Cells::new(self.addr_width, self.cells.data_width, true),
             }
@@ -154,6 +180,7 @@ impl BusRam {
 
 impl Component for BusRam {
     dls_core::snapshot_by_clone!();
+    bit_code!("BusRam");
 
     fn type_name(&self) -> &'static str {
         "ram"
@@ -179,30 +206,14 @@ impl Component for BusRam {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let out = self.step(&Bus::of(ctx, true));
-        ctx.drive(D, out);
+        ctx.drive(D, out.value(self.cells.data_width));
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let out = self.step(&Bus::of_bits(io, true, self.cells.data_width));
-        drive_bits(io, &out);
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
-    }
-
-    /// A compiled circuit calls `eval_bits` as the type's own.
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::BusRam"))
+impl BitCode for BusRam {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.step(&Bus::of_bits(io, true)).drive_bits(io);
     }
 }
 
@@ -245,7 +256,7 @@ pub struct BusRom {
     /// Words waiting to be written, by address.
     page: Vec<(usize, u64)>,
     /// The write under way: its address, and what `d` carries.
-    pulse: Option<(usize, Value)>,
+    pulse: Option<(usize, Option<u64>)>,
     /// The last word written, for data polling.
     last: u64,
     /// Data polling's toggle bit.
@@ -294,9 +305,8 @@ impl BusRom {
     }
 
     fn commit(&mut self) {
-        let width = self.cells.data_width;
         for (a, v) in self.page.drain(..) {
-            self.cells.set(a, &Value::from_u64(width, v));
+            self.cells.set(a, Some(v));
         }
         self.phase = Phase::Idle;
     }
@@ -318,7 +328,8 @@ impl BusRom {
 
     /// Takes in the pins at `now`: what to put on `d`, and when to be
     /// woken.
-    fn step(&mut self, now: Time, bus: &Bus) -> (Value, Option<Time>) {
+    #[inline]
+    fn step(&mut self, now: Time, bus: &Bus) -> (Read, Option<Time>) {
         let Some(write_time) = self.write_time else {
             return (read(&self.cells, bus), None);
         };
@@ -326,12 +337,12 @@ impl BusRom {
         let writing = matches!(self.phase, Phase::Writing { .. });
         if bus.write == Logic::One && !writing {
             match &mut self.pulse {
-                Some((_, data)) => *data = bus.data.clone(),
-                None => self.pulse = bus.addr.map(|a| (a, bus.data.clone())),
+                Some((_, data)) => *data = bus.data,
+                None => self.pulse = bus.addr.map(|a| (a, bus.data)),
             }
         } else if bus.write != Logic::One
             && let Some((a, data)) = self.pulse.take()
-            && let Some(v) = data.to_u64()
+            && let Some(v) = data
         {
             self.page.retain(|&(b, _)| b != a);
             self.page.push((a, v));
@@ -348,12 +359,12 @@ impl BusRom {
             self.toggle = !self.toggle;
         }
         self.reading = reading;
-        let out = if reading && self.busy() { self.polled() } else { read(&self.cells, bus) };
+        let out = if reading && self.busy() { Read::Word(self.polled()) } else { read(&self.cells, bus) };
         (out, wake)
     }
 
     /// What a read gives while the EEPROM is busy.
-    fn polled(&self) -> Value {
+    fn polled(&self) -> u64 {
         let width = self.cells.data_width;
         let top = 1u64 << (width - 1);
         let mut v = (self.last & !top) | (!self.last & top);
@@ -361,12 +372,13 @@ impl BusRom {
             let below = top >> 1;
             v = (v & !below) | if self.toggle { below } else { 0 };
         }
-        Value::from_u64(width, v)
+        v
     }
 }
 
 impl Component for BusRom {
     dls_core::snapshot_by_clone!();
+    bit_code!("BusRom");
 
     fn type_name(&self) -> &'static str {
         "rom"
@@ -390,37 +402,22 @@ impl Component for BusRom {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let (out, wake) = self.step(ctx.now(), &Bus::of(ctx, self.write_time.is_some()));
-        ctx.drive(D, out);
+        ctx.drive(D, out.value(self.cells.data_width));
         if let Some(t) = wake {
             ctx.wake_after(t);
         }
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let bus = Bus::of_bits(io, self.write_time.is_some(), self.cells.data_width);
+impl BitCode for BusRom {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        let bus = Bus::of_bits(io, self.write_time.is_some());
         let (out, wake) = self.step(io.now(), &bus);
-        drive_bits(io, &out);
+        out.drive_bits(io);
         if let Some(t) = wake {
             io.wake_after(t);
         }
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
-    }
-
-    /// A compiled circuit calls `eval_bits` as the type's own.
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::BusRom"))
     }
 }
 
@@ -428,7 +425,7 @@ impl Component for BusRom {
 mod tests {
     use super::*;
     use crate::Input;
-    use dls_core::{Circuit, MS, NullObserver, Simulator};
+    use dls_core::{BitIo, Circuit, MS, NullObserver, Simulator};
 
     /// A memory on a bus driven by inputs; `d` is undriven unless set.
     struct Rig {
