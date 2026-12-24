@@ -10,10 +10,10 @@ dls-core.workspace = true
 dls-parts.workspace = true
 dls-plugin-api.workspace = true
 # Reads a module to write a limit on its loops into it.
-wasmparser = { version = "0.263", default-features = false, features = ["std", "simd"] }
+wasmparser = { version = "0.264", default-features = false, features = ["std", "simd"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-wasmtime = { version = "51", default-features = false, features = ["cranelift", "runtime", "std"] }
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime", "std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
@@ -24,4 +24,4 @@ wasm-bindgen-futures = "0.4"
 dls-format.workspace = true
 lfsr-noise = { path = "../../examples/plugins/lfsr-noise" }
 test-parts = { path = "tests/test-parts" }
-wasmparser = { version = "0.263", default-features = false, features = ["std", "simd", "validate"] }
+wasmparser = { version = "0.264", default-features = false, features = ["std", "simd", "validate"] }
