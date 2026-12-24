@@ -162,12 +162,11 @@ static CANONICAL: &[(&str, &str)] = &[
 fn main() {{
     dls_format::files::build_in(FILES, CANONICAL);
 {installs}    let mut until = None;
-    let (mut dump, mut verify, mut at_once) = (false, false, false);
+    let (mut dump, mut verify) = (false, false);
     for arg in std::env::args().skip(1) {{
         match arg.as_str() {{
             "--dump" => dump = true,
             "--verify" => verify = true,
-            "--at-once" => at_once = true,
             _ => until = Some(dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms")),
         }}
     }}
@@ -180,7 +179,6 @@ fn main() {{
             std::process::exit(2);
         }}
     }};
-    k.settle_at_once(at_once);
     if verify {{
         let until = until.unwrap_or(100 * dls_core::MS);
         let start = Instant::now();
