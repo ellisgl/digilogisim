@@ -186,6 +186,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::I8080::new())),
     },
     ChipInfo {
+        name: "z80",
+        category: "Processors",
+        description: "Zilog Z80 processor: 8 bits with a 16-bit address bus, the 8080's instructions and more, \
+                      and refresh for dynamic memory",
+        params: &[],
+        dip: Some(&dip::bus::Z80),
+        build: |_| Ok(Box::new(crate::Z80::new())),
+    },
+    ChipInfo {
         name: "i4004",
         category: "Processors",
         description: "Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a \
