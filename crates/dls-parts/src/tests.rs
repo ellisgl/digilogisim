@@ -712,6 +712,70 @@ fn wiring_in_a_loop_still_runs_and_is_reported() {
     assert_eq!(loops, [vec!["s1", "s2"], vec!["inv", "s3"]]);
 }
 
+/// The lamps' two-state code lights those the simulation's does, for random
+/// levels on the pins, some of them floating.
+#[test]
+fn two_state_lamps_light_as_the_simulation_does() {
+    use crate::io::{LedMatrix, RgbLed, SevenSegment};
+    use dls_core::sim::host::PartHost;
+    use dls_core::{BitIo, Component, MS};
+    fn compare<T: Component>(make: impl Fn() -> T, lit: impl Fn(&T, Time, Time) -> Vec<bool>) {
+        let (mut four, mut two) = (make(), make());
+        let pins = four.pins();
+        let mut host = PartHost::new(&pins);
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        assert!(two.has_bits());
+        let mut seen = 0;
+        for step in 0..500 {
+            let now = step * MS;
+            let (mut values, mut floating) = (Vec::new(), Vec::new());
+            for (i, p) in pins.iter().enumerate() {
+                let all = if p.width == 64 { !0 } else { (1u64 << p.width) - 1 };
+                let float = random() & random() & random() & all;
+                let value = random() & all & !float;
+                host.set_input(i, Value::from_planes_u64(p.width, value, float));
+                values.push(value);
+                floating.push(float);
+            }
+            host.evaluate(&mut four, now, step == 0);
+            two.eval_bits(&mut BitIo::new(now, false, &values, &floating, &mut vec![(0, 0); pins.len()]));
+            for window in [0, 3 * MS] {
+                let lit = [lit(&four, now, window), lit(&two, now, window)];
+                assert_eq!(lit[0], lit[1], "{} step {step} window {window}", four.type_name());
+                seen += lit[0].iter().filter(|&&l| l).count();
+            }
+        }
+        assert!(seen > 0);
+    }
+    for (cols, rows, scanned) in [(8, 8, false), (16, 1, false), (3, 2, false), (5, 7, true), (64, 64, true)]
+    {
+        for msb_first in [false, true] {
+            let make = || LedMatrix::new(cols, rows, scanned, 0).unwrap().msb_first(msb_first);
+            compare(make, |m, now, window| m.lit(now, window));
+        }
+    }
+    let bits = |byte: u8| (0..8).map(move |i| byte >> i & 1 == 1);
+    for anode in [false, true] {
+        compare(|| RgbLed::new(anode), |l, now, window| bits(l.lit(now, window)).collect());
+        for (digits, colon) in [(1, false), (3, false), (4, true), (8, true)] {
+            compare(
+                || SevenSegment::new(anode, 0).with_digits(digits, colon).unwrap(),
+                |s, now, window| {
+                    let digits = s.digits_lit(now, window).into_iter().flat_map(bits);
+                    digits.chain(s.colon_lit(now, window)).collect()
+                },
+            );
+        }
+    }
+    assert!(!LedMatrix::new(16, 16, false, 0).unwrap().has_bits(), "more bits than a word");
+}
+
 /// The plain parts' two-state code drives what their simulation code
 /// does, for random inputs, wherever the simulation drives a known level
 /// or lets go: with every input driven, then with the pins that may be
@@ -723,6 +787,13 @@ fn two_state_code_matches_the_simulation() {
     type Make = Box<dyn Fn() -> Box<dyn Component>>;
     fn make<T: Component + 'static>(f: impl Fn() -> T + 'static) -> Make {
         Box::new(move || Box::new(f()))
+    }
+    use crate::io::keypad::{Keypad, Wiring};
+    // A keypad with a key held.
+    fn held(wiring: Wiring) -> Keypad {
+        let mut pad = Keypad::new(4, 4, None, wiring, false).unwrap();
+        pad.hold(Some(6));
+        pad
     }
     let parts: Vec<Make> = vec![
         make(|| Register::new(8, Some(Value::from_u64(8, 0x5a)))),
@@ -745,8 +816,10 @@ fn two_state_code_matches_the_simulation() {
         make(|| FlipFlop::new(FlipFlopKind::Jk, Some(false))),
         make(|| Latch::new(LatchKind::D)),
         make(|| Latch::new(LatchKind::Sr)),
+        make(|| held(Wiring::Matrix)),
+        make(|| held(Wiring::Encoded)),
     ];
-    let optional = ["en", "clr", "load", "cin", "set", "reset"];
+    let optional = ["en", "clr", "load", "cin", "set", "reset", "row"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = move || {
         seed ^= seed << 13;

@@ -22,7 +22,7 @@
 
 use std::collections::VecDeque;
 
-use dls_core::{Component, Device, EvalContext, Logic, MS, PinSpec, Time, Value};
+use dls_core::{BitCode, Component, Device, EvalContext, Logic, MS, PinBits, PinSpec, Time, Value};
 
 /// How long a typed key is held, and then the time before the next: more
 /// than a picture's 20 ms each, for a computer that looks at its keyboard
@@ -210,6 +210,7 @@ impl Keypad {
 
 impl Component for Keypad {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Keypad");
 
     fn type_name(&self) -> &'static str {
         "keypad"
@@ -262,18 +263,42 @@ impl Component for Keypad {
         }
     }
 
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
-    }
-
     fn device(&mut self) -> Option<&mut dyn Device> {
         match self.typing {
             Some(_) => Some(self),
             None => None,
+        }
+    }
+}
+
+impl BitCode for Keypad {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        if let Some(after) = self.type_on(io.now()) {
+            io.wake_after(after);
+        }
+        match self.wiring {
+            Wiring::Matrix => {
+                let (mut cols, mut driven) = (0u64, 0u64);
+                for k in self.down().into_iter().flatten() {
+                    let (row, col) = (k / self.cols, 1 << (k % self.cols));
+                    if io.floating(0) >> row & 1 == 1 {
+                        continue;
+                    }
+                    // Of two rows on one column, the low one wins.
+                    if io.input(0) >> row & 1 == 0 {
+                        cols &= !col;
+                    } else if driven & col == 0 {
+                        cols |= col;
+                    }
+                    driven |= col;
+                }
+                io.drive_enabled(1, cols, driven);
+            }
+            Wiring::Encoded => {
+                io.drive(0, self.last);
+                io.drive(1, self.held().is_some() as u64);
+            }
         }
     }
 }
