@@ -1166,6 +1166,43 @@ fn an_8080_circuit_runs_in_the_kernel() {
     assert!((50..=53).contains(&shown), "{shown} rounds in 2 ms");
 }
 
+/// The Altair 8800 runs in the kernel as in the simulator, alike at every
+/// clock edge, with its RUN key held; and its front panel stops it, looks
+/// at memory and changes it there too.
+#[test]
+fn the_altair_runs_in_the_kernel() {
+    let mut file = example("altair8800/altair8800.ron");
+    let netlist = file.netlist().unwrap();
+    file.parts.get_mut("run_key").unwrap().kind =
+        dls_format::PartKind::Input { width: 1, initial: Some("1".into()) };
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("i8080"), ["cpu"]);
+    let verified = verify(&file, &mut k, dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 5_000, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(netlist).unwrap();
+    let mut now = 0;
+    let mut press = |k: &mut kernel::Kernel, key: &str| {
+        for level in [1, 0] {
+            k.set_input(key, level).unwrap();
+            now += 20 * dls_core::US;
+            k.run_until(now).unwrap();
+        }
+    };
+    let lamps = |k: &kernel::Kernel| (k.value(k.net("addr").unwrap()), k.value(k.net("data").unwrap()));
+    for key in ["run_key", "stop_key"] {
+        press(&mut k, key);
+    }
+    assert_eq!(k.value(k.net("m1").unwrap()), 1);
+    k.set_input("switches", 0x0100).unwrap();
+    press(&mut k, "examine_key");
+    assert_eq!(lamps(&k), (0x0100, 0x31));
+    k.set_input("switches", 0x005a).unwrap();
+    press(&mut k, "deposit_next_key");
+    assert_eq!(lamps(&k), (0x0101, 0x5a));
+}
+
 /// Verification finds the kernel and the simulator alike at every rising
 /// clock edge, with one clock and with two.
 #[test]
