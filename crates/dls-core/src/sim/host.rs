@@ -92,7 +92,6 @@ impl PartHost {
                 stale: false,
                 watched: false,
                 in_contention: false,
-                contention_start: 0,
                 contention: NONE,
                 epoch: 0,
                 changes: 0,

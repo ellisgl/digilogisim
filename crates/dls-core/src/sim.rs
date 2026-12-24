@@ -147,6 +147,8 @@ struct ContentionRecord {
     first: Time,
     count: u64,
     longest: Time,
+    /// When the last one began.
+    began: Time,
 }
 
 /// Counters for performance measurement.
@@ -219,8 +221,6 @@ struct NetState {
     stale: bool,
     watched: bool,
     in_contention: bool,
-    /// When the current contention began.
-    contention_start: Time,
     /// Index of this net's record in `contention`, or `NONE`.
     contention: u32,
     /// Oscillation window this net's `changes` counter belongs to.
@@ -1035,7 +1035,6 @@ impl Simulator {
                 stale: false,
                 watched: false,
                 in_contention: false,
-                contention_start: 0,
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
@@ -1273,14 +1272,16 @@ impl Simulator {
         self.components[part.index()].external_width()
     }
 
-    /// Non-fatal problems found so far.
+    /// Non-fatal problems found so far, in the order they first came up.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        self.contention
-            .iter()
+        let mut records: Vec<&ContentionRecord> = self.contention.iter().collect();
+        records.sort_by_key(|c| (c.first, c.net));
+        records
+            .into_iter()
             .map(|c| {
                 let net = &self.nets[c.net as usize];
                 let ongoing = net.in_contention;
-                let current = if ongoing { self.sched.now - net.contention_start } else { 0 };
+                let current = if ongoing { self.sched.now - c.began } else { 0 };
                 Diagnostic::Contention {
                     net: self.net_names[c.net as usize].clone(),
                     first: c.first,
@@ -1361,16 +1362,22 @@ impl Simulator {
         let state = &mut self.nets[n];
         state.in_contention = contention;
         if contention {
-            state.contention_start = t;
             if state.contention == NONE {
                 state.contention = self.contention.len() as u32;
-                self.contention.push(ContentionRecord { net: n as u32, first: t, count: 1, longest: 0 });
+                self.contention.push(ContentionRecord {
+                    net: n as u32,
+                    first: t,
+                    count: 1,
+                    longest: 0,
+                    began: t,
+                });
             } else {
-                self.contention[state.contention as usize].count += 1;
+                let record = &mut self.contention[state.contention as usize];
+                (record.count, record.began) = (record.count + 1, t);
             }
         } else {
             let record = &mut self.contention[state.contention as usize];
-            record.longest = record.longest.max(t - state.contention_start);
+            record.longest = record.longest.max(t - record.began);
         }
     }
 
