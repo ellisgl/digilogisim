@@ -26,7 +26,7 @@
 use std::collections::{BTreeMap, HashMap};
 
 use crate::circuit::{Circuit, NetId, PartId};
-use crate::component::{Component, Delay, DelayMode, Device, IdleEdges, PinDir, Strength, Wire};
+use crate::component::{Component, Delay, DelayMode, Device, IdleEdges, PinDir, PinSpec, Strength, Wire};
 use crate::groups::{Run, WireGroups};
 use crate::queue::TimeQueue;
 use crate::time::{FormatTime, Time};
@@ -43,7 +43,8 @@ pub struct SimConfig {
     pub oscillation_limit: Option<u32>,
     /// Do not wake a part for a clock edge that does nothing to it
     /// ([`Component::idle_edges`]). On by default; off computes
-    /// every part on both edges, for comparison.
+    /// every part on both edges, for comparison, but for those that take
+    /// their pins as words ([`SimConfig::word_pins`]).
     pub skip_falls: bool,
     /// Keep the nets that two-way bus taps join as one net
     /// ([`Component::joins`]), and leave the taps out. On by default; off
@@ -61,6 +62,11 @@ pub struct SimConfig {
     /// every net from its drivers, for comparison. Read when the simulator
     /// is built.
     pub tally_drivers: bool,
+    /// Have the parts that take their pins as words
+    /// ([`Component::word_pins`]) do so. On by default; off has them read
+    /// and drive pin by pin, for comparison. Read when the simulator is
+    /// built.
+    pub word_pins: bool,
 }
 
 impl Default for SimConfig {
@@ -72,6 +78,7 @@ impl Default for SimConfig {
             join_taps: true,
             net_history: true,
             tally_drivers: true,
+            word_pins: true,
         }
     }
 }
@@ -147,6 +154,8 @@ struct ContentionRecord {
     first: Time,
     count: u64,
     longest: Time,
+    /// When the last one began.
+    began: Time,
 }
 
 /// Counters for performance measurement.
@@ -159,7 +168,7 @@ pub struct SimStats {
     /// Calls to [`Component::evaluate`].
     pub evaluations: u64,
     /// Clock edges a part was not woken for, as they do nothing to it
-    /// ([`Component::idle_edges`]).
+    /// ([`Component::idle_edges`], [`crate::WordPins::idle`]).
     pub falls_skipped: u64,
     /// Timesteps processed.
     pub timesteps: u64,
@@ -184,7 +193,9 @@ const NONE: u32 = u32::MAX;
 
 pub mod gates;
 pub mod host;
+mod words;
 use gates::{BlockData, BlockLayout, BlockSlot};
+use words::{WordPart, Words};
 
 #[derive(Clone)]
 struct NetState {
@@ -198,14 +209,18 @@ struct NetState {
     /// Some of the readers are idle on one of its edges: see
     /// [`ClockNet`].
     clock: bool,
+    /// Some of its bits are inputs of parts that take words ([`words`]).
+    words: bool,
     /// Range into `net_passes`: parts with a pass pin on this net.
     passes: (u32, u32),
     /// For a net computed from other nets by a wiring part: range into
     /// `pieces`, which are of nets that are not computed themselves.
     /// Empty otherwise.
     source: (u32, u32),
-    /// Range into `net_derived`: nets computed from this one.
+    /// Range into `net_derived`: nets computed from this one, the lazy
+    /// ones last, from `lazy_derived`.
     derived: (u32, u32),
+    lazy_derived: u32,
     /// The wiring part that computes this net, `JOINED` for a net that is
     /// bits of the net standing for those it is joined with, or `NONE`.
     wired_by: u32,
@@ -215,12 +230,10 @@ struct NetState {
     /// it is only looked at from outside, so it is computed when a run
     /// method returns (see `Simulator::refresh`), not at every change.
     lazy: bool,
-    /// A lazy net waiting to be computed.
+    /// It has changed, and the lazy nets computed from it wait to be.
     stale: bool,
     watched: bool,
     in_contention: bool,
-    /// When the current contention began.
-    contention_start: Time,
     /// Index of this net's record in `contention`, or `NONE`.
     contention: u32,
     /// Oscillation window this net's `changes` counter belongs to.
@@ -297,9 +310,12 @@ struct Piece {
     width: u32,
 }
 
+/// What happens at some time. `Word` is the next change on its way from a
+/// part that takes words ([`words`]).
 #[derive(Clone)]
 enum EventKind {
     Drive { driver: u32, generation: u32, value: Value },
+    Word { port: u32 },
     Wake { part: u32 },
     External { part: u32, value: Value },
 }
@@ -326,6 +342,8 @@ struct Scheduler {
     /// For each net with many strong drivers, what they drive, kept up to
     /// date as they change, so that resolving the net need not visit them.
     tallies: Vec<Tally>,
+    /// The parts that take their pins as words.
+    words: Words,
 }
 
 /// What the strong drivers of a net of up to 64 bits drive, bit by bit: how
@@ -661,6 +679,11 @@ pub struct Simulator {
     nets: Vec<NetState>,
     net_drivers: Vec<u32>,
     net_readers: Vec<u32>,
+    /// Range into `word_readers` of each net: the parts taking words with
+    /// a pin on it that wakes them, for analysis. They are not among the
+    /// net's readers.
+    word_ranges: Vec<(u32, u32)>,
+    word_readers: Vec<u32>,
     net_passes: Vec<u32>,
     pieces: Vec<Piece>,
     net_derived: Vec<u32>,
@@ -684,8 +707,11 @@ pub struct Simulator {
     config: SimConfig,
     epoch: u64,
     stamp: u64,
+    /// Nets with a driver that has changed, and nets computed from one that
+    /// words have changed.
     dirty: Vec<u32>,
-    /// Lazy nets waiting to be computed.
+    dirty_derived: Vec<u32>,
+    /// Nets whose lazy nets wait to be computed.
     stale: Vec<u32>,
     eval_queue: Vec<u32>,
     /// Nets that have had contention.
@@ -693,9 +719,16 @@ pub struct Simulator {
     /// The first of the nets standing for nets joined together
     /// ([`join_nets`]), which come after all the others.
     first_group: usize,
-    /// For each driver of such a net, the joined net it was a driver of
-    /// (`NONE` for other drivers): contention is reported under it.
-    joined_from: Vec<u32>,
+    /// The first of the nets that are bundles ([`words::bundle_nets`]),
+    /// which come last, and the nets of each one, by bit.
+    first_bundle: usize,
+    bundles: Vec<Vec<u32>>,
+    /// For each driver of a net standing for joined ones, a range of
+    /// `claims`: the joined net it was a driver of, or those its part's
+    /// pins were, each with its bits of the driver. Contention is reported
+    /// under them.
+    joined_from: Vec<(u32, u32)>,
+    claims: Vec<(u32, u64)>,
     /// Room for [`Simulator::group_contention`] to list the nets whose
     /// drivers disagree.
     fighting: Vec<u32>,
@@ -749,11 +782,14 @@ impl Simulator {
         let mut rise_idlers: Vec<(u32, u32)> = Vec::new();
         let mut pin_nets = Vec::new();
         let mut pin_drivers = Vec::new();
+        // The pins through which a part sees their net.
+        let mut pin_reads = Vec::new();
         let mut parts = Vec::with_capacity(part_defs.len());
         let mut components = Vec::with_capacity(part_defs.len());
         let mut part_names = Vec::with_capacity(part_defs.len());
         let mut wiring_parts: Vec<(u32, Vec<Vec<Wire>>)> = Vec::new();
         let mut pass_pairs: Vec<(u32, u32)> = Vec::new();
+        let mut word_parts: Vec<WordPart> = Vec::new();
 
         for (pi, def) in part_defs.into_iter().enumerate() {
             let start = pin_nets.len() as u32;
@@ -763,7 +799,10 @@ impl Simulator {
             {
                 wiring_parts.push((pi as u32, wiring));
             }
-            let mut idle = def.component.idle_edges();
+            let word = (config.word_pins && block.is_none())
+                .then(|| words::word_part(pi as u32, &*def.component, &def.pins, &def.delay))
+                .flatten();
+            let mut idle = if word.is_some() { IdleEdges::default() } else { def.component.idle_edges() };
             for (k, (pin, conn)) in def.pins.iter().zip(&def.connections).enumerate() {
                 // Only a pin that wakes its part, and has a level, is a clock.
                 if k < 64 && (!pin.is_input() || pin.sampled || pin.width != 1) {
@@ -783,7 +822,8 @@ impl Simulator {
                     }
                 };
                 pin_nets.push(net);
-                if pin.is_input() && !pin.sampled {
+                pin_reads.push(pin.is_input() || pin.dir == PinDir::Pass);
+                if pin.is_input() && !pin.sampled && word.is_none() {
                     let on = |edges: u64| k < 64 && edges >> k & 1 == 1;
                     let list = match (on(idle.falls), on(idle.rises)) {
                         (true, false) => &mut fall_idlers,
@@ -841,6 +881,7 @@ impl Simulator {
             });
             components.push(def.component);
             part_names.push(def.name);
+            word_parts.extend(word);
         }
 
         // The block's drivers come after the parts'.
@@ -873,7 +914,7 @@ impl Simulator {
         // Nets joined by parts that only join wires (two-way bus taps) are
         // kept as one: the parts are left out, and their drivers with them.
         let first_group = net_names.len();
-        let joined = if config.join_taps {
+        let mut joined = if config.join_taps {
             join_nets(
                 &components,
                 &mut parts,
@@ -885,6 +926,44 @@ impl Simulator {
         } else {
             JoinedNets { nets: Vec::new(), idle: Vec::new(), runs: Vec::new(), from: Vec::new() }
         };
+        // Then the nets that parts taking words drive together, and one
+        // driver for each run of such a part's outputs.
+        let first_bundle = net_names.len();
+        let bundles = words::bundle_nets(
+            &word_parts,
+            &parts,
+            (&pin_nets, &pin_drivers),
+            &pass_pairs,
+            &mut joined,
+            (&mut net_names, &mut net_widths, &mut net_private),
+            &mut drivers,
+        );
+        if !word_parts.is_empty() {
+            joined.idle.resize(drivers.len(), false);
+        }
+        let mut claimed: BTreeMap<u32, Vec<(u32, u64)>> = BTreeMap::new();
+        let mut words = Words::new(
+            &word_parts,
+            &parts,
+            (&pin_nets, &pin_drivers),
+            &mut drivers,
+            &mut joined.idle,
+            |driver, claims| {
+                claimed.insert(driver, claims);
+            },
+        );
+        let mut joined_from = Vec::with_capacity(joined.from.len());
+        let mut claims = Vec::new();
+        for (d, &from) in joined.from.iter().enumerate() {
+            let start = claims.len() as u32;
+            if from != NONE {
+                match claimed.remove(&(d as u32)) {
+                    Some(nets) => claims.extend(nets),
+                    None => claims.push((from, !0)),
+                }
+            }
+            joined_from.push((start, claims.len() as u32));
+        }
 
         // Group drivers and readers by net (counting sort, so no
         // per-net allocations).
@@ -964,7 +1043,7 @@ impl Simulator {
             wired_by[*net as usize] = *part;
         }
         debug_assert!(pieces.iter().all(|p| wired_by[p.net as usize] == NONE), "derived nets come in order");
-        let (derived_ranges, net_derived) = group_by_net(net_count, &derived_pairs);
+        let (derived_ranges, mut net_derived) = group_by_net(net_count, &derived_pairs);
         let mut net_derived_bits = vec![!0u64; net_derived.len()];
         for (source, &(d0, d1)) in derived_ranges.iter().enumerate() {
             if net_widths[source] > 64 {
@@ -979,11 +1058,59 @@ impl Simulator {
             }
         }
         let (wire_ranges, wire_readers) = group_by_net(net_count, &wire_pairs);
-        // Nets with a pin of a part that is simulated on them.
+        // Nets that a part that is simulated reads there. (One that only
+        // drives them, such as a pull-up on a bit of a bus, does not.)
         let mut pinned = vec![false; net_count];
-        for part in parts.iter().filter(|p| !p.wired) {
-            for &net in &pin_nets[part.pins.0 as usize..part.pins.1 as usize] {
-                pinned[net as usize] = true;
+        for (p, part) in parts.iter().enumerate().filter(|(_, p)| !p.wired) {
+            if words.port(p as u32).is_none() {
+                for pin in (part.pins.0 as usize..part.pins.1 as usize).filter(|&pin| pin_reads[pin]) {
+                    pinned[pin_nets[pin] as usize] = true;
+                }
+            }
+        }
+        // A part that takes words has each bit from the net it comes from.
+        let mut word_pairs = Vec::new();
+        for word in &word_parts {
+            let first = parts[word.part as usize].pins.0 as usize;
+            let mut inputs = Vec::with_capacity(word.pins.inputs.len());
+            for &(pin, bit) in &word.pins.inputs {
+                let own = pin_nets[first + pin];
+                let (s, e) = source_ranges[own as usize];
+                let (mut net, mut at) = (own, 0);
+                if s != e {
+                    (net, at) = (pieces[s as usize].net, pieces[s as usize].lo);
+                }
+                if net_widths[net as usize] > 64 {
+                    (net, at) = (own, 0);
+                    pinned[own as usize] = true;
+                }
+                let wakes = word.sampled >> pin & 1 == 0;
+                inputs.push((bit, net, at, wakes));
+                if wakes {
+                    word_pairs.push((own, word.part));
+                }
+            }
+            words.connect(word, &inputs);
+        }
+        let has_words = words.sort_inputs(net_count);
+        let (word_ranges, word_readers) = group_by_net(net_count, &word_pairs);
+        words.find_alone(|driver| {
+            let d = &drivers[driver as usize];
+            let (d0, d1) = driver_ranges[d.net as usize];
+            d1 - d0 == 1 && d.lo == 0 && d.value.width() == net_widths[d.net as usize]
+        });
+        // Lazy nets, and each net's list of those computed from it with the
+        // lazy ones last.
+        let lazy: Vec<bool> =
+            (0..net_count).map(|i| wired_by[i] != NONE && !pinned[i] && block.is_none()).collect();
+        let mut lazy_derived = Vec::with_capacity(net_count);
+        for &(d0, d1) in &derived_ranges {
+            let mut list: Vec<(u32, u64)> =
+                (d0 as usize..d1 as usize).map(|j| (net_derived[j], net_derived_bits[j])).collect();
+            list.sort_by_key(|&(net, _)| lazy[net as usize]);
+            lazy_derived.push(d0 + list.iter().filter(|&&(net, _)| !lazy[net as usize]).count() as u32);
+            for (j, (net, bits)) in (d0 as usize..).zip(list) {
+                (net_derived[j], net_derived_bits[j]) = (net, bits);
             }
         }
         // Nets with many strong drivers keep count of what they drive.
@@ -1025,17 +1152,18 @@ impl Simulator {
                 tally: net_tally[i],
                 readers: reader_ranges[i],
                 clock: idlers[i] != [0, 0],
+                words: has_words[i],
                 passes: pass_ranges[i],
                 source: source_ranges[i],
                 derived: derived_ranges[i],
+                lazy_derived: lazy_derived[i],
                 wired_by: wired_by[i],
                 has_weak,
                 dirty: false,
-                lazy: wired_by[i] != NONE && !pinned[i] && block.is_none(),
+                lazy: lazy[i],
                 stale: false,
                 watched: false,
                 in_contention: false,
-                contention_start: 0,
                 contention: NONE,
                 epoch: 0,
                 changes: 0,
@@ -1052,6 +1180,8 @@ impl Simulator {
             nets,
             net_drivers,
             net_readers,
+            word_ranges,
+            word_readers,
             net_passes,
             pieces,
             net_derived,
@@ -1074,16 +1204,21 @@ impl Simulator {
                     .map(|idlers| ClockNet { idlers, level: Logic::X, idled: [0; 2] })
                     .collect(),
                 tallies,
+                words,
             },
             config,
             epoch: 1,
             stamp: 0,
             dirty: Vec::new(),
+            dirty_derived: Vec::new(),
             stale: Vec::new(),
             eval_queue: Vec::new(),
             contention: Vec::new(),
             first_group,
-            joined_from: joined.from,
+            first_bundle,
+            bundles,
+            joined_from,
+            claims,
             fighting: Vec::new(),
             stats: SimStats::default(),
             block: block.map(|(code, layout)| BlockSlot {
@@ -1111,10 +1246,11 @@ impl Simulator {
         for p in 0..sim.parts.len() {
             if sim.parts[p].block_item != NONE {
                 sim.call_part_into(p as u32, &mut out, true);
-            } else if !sim.parts[p].wired {
+            } else if !sim.parts[p].wired && sim.sched.words.port(p as u32).is_none() {
                 sim.call_part(p as u32, false, true);
             }
         }
+        sim.init_words();
         if !out.is_empty() {
             for (driver, value) in out {
                 sim.sched.drivers[driver as usize].scheduled = value.clone();
@@ -1185,6 +1321,7 @@ impl Simulator {
                 EventKind::Drive { driver, generation, .. } => {
                     self.sched.drivers[driver as usize].generation != generation
                 }
+                EventKind::Word { port } => !self.sched.word_pending(port),
                 _ => true,
             })
     }
@@ -1273,14 +1410,16 @@ impl Simulator {
         self.components[part.index()].external_width()
     }
 
-    /// Non-fatal problems found so far.
+    /// Non-fatal problems found so far, in the order they first came up.
     pub fn diagnostics(&self) -> Vec<Diagnostic> {
-        self.contention
-            .iter()
+        let mut records: Vec<&ContentionRecord> = self.contention.iter().collect();
+        records.sort_by_key(|c| (c.first, c.net));
+        records
+            .into_iter()
             .map(|c| {
                 let net = &self.nets[c.net as usize];
                 let ongoing = net.in_contention;
-                let current = if ongoing { self.sched.now - net.contention_start } else { 0 };
+                let current = if ongoing { self.sched.now - c.began } else { 0 };
                 Diagnostic::Contention {
                     net: self.net_names[c.net as usize].clone(),
                     first: c.first,
@@ -1314,6 +1453,9 @@ impl Simulator {
     #[inline(never)]
     fn group_contention(&mut self, n: usize, contention: bool, t: Time) {
         self.nets[n].in_contention = contention;
+        if n >= self.first_bundle {
+            return self.bundle_contention(n, contention, t);
+        }
         let (d0, d1) = self.nets[n].drivers;
         let mut fighting = std::mem::take(&mut self.fighting);
         fighting.clear();
@@ -1333,12 +1475,21 @@ impl Simulator {
                 if driver.strength != Strength::Strong || !driver.value.has_known() {
                     continue;
                 }
+                let (c0, c1) = self.joined_from[d as usize];
+                let claims = &self.claims[c0 as usize..c1 as usize];
+                if claims.len() > 1 {
+                    // Of a part that takes words: its bits are in a row.
+                    let clash = clashes.slice(driver.lo, driver.value.width()).val_words()[0];
+                    let clash = clash & !driver.value.mask_words()[0];
+                    fighting.extend(claims.iter().filter(|(_, bits)| bits & clash != 0).map(|&(net, _)| net));
+                    continue;
+                }
                 let mut own = Resolver::new(width);
                 self.sched.add_driver(driver, &mut own, 0);
                 // The driver's `0`s and `1`s are its known bits.
                 let (value, _) = own.finish();
                 if value.mask_words().iter().zip(clashes.val_words()).any(|(&m, &c)| c & !m != 0) {
-                    fighting.push(self.joined_from[d as usize]);
+                    fighting.push(claims[0].0);
                 }
             }
         }
@@ -1346,14 +1497,42 @@ impl Simulator {
         for k in d0..d1 {
             let d = self.net_drivers[k as usize] as usize;
             if self.sched.drivers[d].strength == Strength::Strong {
-                let m = self.joined_from[d];
-                let now = fighting.contains(&m);
-                if now != self.nets[m as usize].in_contention {
-                    self.contention_changed(m as usize, now, t);
+                let (c0, c1) = self.joined_from[d];
+                for c in c0..c1 {
+                    let m = self.claims[c as usize].0;
+                    let now = fighting.contains(&m);
+                    if now != self.nets[m as usize].in_contention {
+                        self.contention_changed(m as usize, now, t);
+                    }
                 }
             }
         }
         self.fighting = fighting;
+    }
+
+    /// [`Simulator::note_contention`] for a bundle, each of whose bits is a
+    /// net.
+    fn bundle_contention(&mut self, n: usize, contention: bool, t: Time) {
+        let mut clashes = 0;
+        if contention {
+            let (d0, d1) = self.nets[n].drivers;
+            let mut all = Resolver::new(self.nets[n].value.width());
+            for &d in &self.net_drivers[d0 as usize..d1 as usize] {
+                let driver = &self.sched.drivers[d as usize];
+                if driver.strength == Strength::Strong {
+                    self.sched.add_driver(driver, &mut all, 0);
+                }
+            }
+            clashes = all.clashes().val_words()[0];
+        }
+        let bundle = n - self.first_bundle;
+        for bit in 0..self.bundles[bundle].len() {
+            let net = self.bundles[bundle][bit] as usize;
+            let now = clashes >> bit & 1 == 1;
+            if now != self.nets[net].in_contention {
+                self.contention_changed(net, now, t);
+            }
+        }
     }
 
     /// Records contention starting or ending on net `n` at time `t`.
@@ -1361,16 +1540,22 @@ impl Simulator {
         let state = &mut self.nets[n];
         state.in_contention = contention;
         if contention {
-            state.contention_start = t;
             if state.contention == NONE {
                 state.contention = self.contention.len() as u32;
-                self.contention.push(ContentionRecord { net: n as u32, first: t, count: 1, longest: 0 });
+                self.contention.push(ContentionRecord {
+                    net: n as u32,
+                    first: t,
+                    count: 1,
+                    longest: 0,
+                    began: t,
+                });
             } else {
-                self.contention[state.contention as usize].count += 1;
+                let record = &mut self.contention[state.contention as usize];
+                (record.count, record.began) = (record.count + 1, t);
             }
         } else {
             let record = &mut self.contention[state.contention as usize];
-            record.longest = record.longest.max(t - state.contention_start);
+            record.longest = record.longest.max(t - record.began);
         }
     }
 
@@ -1387,17 +1572,32 @@ impl Simulator {
     pub fn watch(&mut self, net: NetId) {
         let state = &mut self.nets[net.index()];
         state.watched = true;
-        state.lazy = false;
+        if !std::mem::take(&mut state.lazy) {
+            return;
+        }
+        // It moves in front of the lazy ones in the lists it is in.
+        let (s, e) = state.source;
+        for i in s as usize..e as usize {
+            let source = &mut self.nets[self.pieces[i].net as usize];
+            let (lazy, end) = (source.lazy_derived as usize, source.derived.1 as usize);
+            if let Some(j) = (lazy..end).find(|&j| self.net_derived[j] == net.0) {
+                self.net_derived.swap(lazy, j);
+                self.net_derived_bits.swap(lazy, j);
+                source.lazy_derived += 1;
+            }
+        }
     }
 
-    /// Computes the lazy nets that have changed, for a run method that is
-    /// about to return: outside one, every net has its value.
+    /// Computes the lazy nets that may have changed, for a run method that
+    /// is about to return: outside one, every net has its value.
     fn refresh(&mut self) {
         while let Some(net) = self.stale.pop() {
-            let value = self.derive(net as usize);
-            let state = &mut self.nets[net as usize];
-            state.value = value;
-            state.stale = false;
+            let source = &mut self.nets[net as usize];
+            source.stale = false;
+            for j in source.lazy_derived..source.derived.1 {
+                let lazy = self.net_derived[j as usize] as usize;
+                self.nets[lazy].value = self.derive(lazy);
+            }
         }
     }
 
@@ -1433,10 +1633,9 @@ impl Simulator {
         assert_eq!(snapshot.nets.len(), self.nets.len(), "a snapshot of another simulator");
         assert_eq!(snapshot.components.len(), self.components.len(), "a snapshot of another simulator");
         for (net, saved) in self.nets.iter_mut().zip(&snapshot.nets) {
-            let watched = net.watched;
+            let (watched, lazy, lazy_derived) = (net.watched, net.lazy, net.lazy_derived);
             *net = saved.clone();
-            net.watched = watched;
-            net.lazy &= !watched;
+            (net.watched, net.lazy, net.lazy_derived) = (watched, lazy, lazy_derived);
         }
         self.parts.clone_from(&snapshot.parts);
         for (part, saved) in self.components.iter_mut().zip(&snapshot.components) {
@@ -1451,6 +1650,7 @@ impl Simulator {
             block.data.set_state(state);
         }
         self.dirty.clear();
+        self.dirty_derived.clear();
         self.stale.clear();
         self.eval_queue.clear();
     }
@@ -1484,17 +1684,29 @@ impl Simulator {
     /// Processes every event up to and including time `end`, then sets the
     /// current time to `end`.
     pub fn run_until<O: Observer + ?Sized>(&mut self, end: Time, obs: &mut O) -> Result<(), SimError> {
-        let result = self.run_to(end, obs);
+        let result = if self.sched.words.is_empty() {
+            self.run_to::<false, O>(end, obs)
+        } else {
+            self.run_to::<true, O>(end, obs)
+        };
         self.refresh();
         result
     }
 
-    fn run_to<O: Observer + ?Sized>(&mut self, end: Time, obs: &mut O) -> Result<(), SimError> {
+    /// [`Simulator::run_until`], leaving lazy nets for later. `WORDS`: with
+    /// parts that take words ([`words`]). Most circuits have none; as code
+    /// of its own, theirs pays nothing for them.
+    #[inline(never)]
+    fn run_to<const WORDS: bool, O: Observer + ?Sized>(
+        &mut self,
+        end: Time,
+        obs: &mut O,
+    ) -> Result<(), SimError> {
         while let Some(t) = self.next_event_time() {
             if t > end {
                 break;
             }
-            self.step_on(obs)?;
+            self.step_by::<WORDS, O>(obs)?;
         }
         self.sched.now = self.sched.now.max(end);
         Ok(())
@@ -1590,6 +1802,10 @@ impl Simulator {
 
     /// [`Simulator::step`], leaving lazy nets for later.
     fn step_on<O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
+        if self.sched.words.is_empty() { self.step_by::<false, O>(obs) } else { self.step_by::<true, O>(obs) }
+    }
+
+    fn step_by<const WORDS: bool, O: Observer + ?Sized>(&mut self, obs: &mut O) -> Result<bool, SimError> {
         let Some(t) = self.next_event_time() else { return Ok(false) };
         self.sched.now = t;
         self.stats.timesteps += 1;
@@ -1599,12 +1815,17 @@ impl Simulator {
             if deltas > self.config.max_deltas {
                 return Err(self.delta_limit_error(t, deltas - 1));
             }
-            self.delta(t, obs)?;
+            self.delta::<WORDS, O>(t, obs)?;
         }
         Ok(true)
     }
 
-    fn delta<O: Observer + ?Sized>(&mut self, t: Time, obs: &mut O) -> Result<(), SimError> {
+    /// One delta cycle.
+    fn delta<const WORDS: bool, O: Observer + ?Sized>(
+        &mut self,
+        t: Time,
+        obs: &mut O,
+    ) -> Result<(), SimError> {
         self.stamp += 1;
 
         // 1. Apply every event at this time.
@@ -1632,9 +1853,15 @@ impl Simulator {
                         self.dirty.push(net);
                     }
                 }
+                EventKind::Word { port } if WORDS => self.apply_word(port, t, obs)?,
+                EventKind::Word { .. } => unreachable!("no part takes words"),
                 EventKind::Wake { part } => {
                     if self.components[part as usize].is_clock_source() {
                         self.epoch += 1;
+                    }
+                    if WORDS && let Some(port) = self.sched.words.port(part) {
+                        self.sched.words.wake(port);
+                        continue;
                     }
                     self.parts[part as usize].wake = true;
                     self.queue_eval(part);
@@ -1649,16 +1876,20 @@ impl Simulator {
         self.sched.queue.free_slot(slot);
 
         // 2. Re-resolve changed nets and queue their readers. Nets derived
-        // from a changed net are added to the list as it is walked.
+        // from a changed net are added to the list as it is walked, after
+        // those of the nets that words have changed already.
         let mut dirty = std::mem::take(&mut self.dirty);
+        if WORDS {
+            dirty.append(&mut self.dirty_derived);
+        }
         let mut i = 0;
         while i < dirty.len() {
-            let net = dirty[i];
+            let n = dirty[i] as usize;
             i += 1;
-            let n = net as usize;
             self.nets[n].dirty = false;
-            // The bits that changed, once the net has its new value; `None`
-            // if it is as it was.
+            // The bits that changed, once the net has its new value, and
+            // those that went from 0 to 1 or `Z`, for `WORDS`; `None` if it
+            // is as it was.
             let changed = if let Some(d) = self.only_driver(n) {
                 // The net has its only driver's value, compared and copied
                 // where they are.
@@ -1671,8 +1902,9 @@ impl Simulator {
                     None
                 } else {
                     let changed = net.value.changed_bits(value);
+                    let rises = if WORDS { net.value.risen_bits(value) } else { 0 };
                     net.value.copy_from(value);
-                    Some(changed)
+                    Some((changed, rises))
                 }
             } else {
                 let value = if self.nets[n].wired_by != NONE {
@@ -1687,11 +1919,12 @@ impl Simulator {
                     None
                 } else {
                     let changed = net.value.changed_bits(&value);
+                    let rises = if WORDS { net.value.risen_bits(&value) } else { 0 };
                     net.value.copy_from(&value);
-                    Some(changed)
+                    Some((changed, rises))
                 }
             };
-            let Some(changed) = changed else {
+            let Some((changed, rises)) = changed else {
                 // A driver changed but the net did not: a pass part on it
                 // still sees different "others", so it runs again.
                 self.sched.touched[n] = self.stamp;
@@ -1701,68 +1934,93 @@ impl Simulator {
                 }
                 continue;
             };
-            self.stats.net_changes += 1;
-            self.sched.touched[n] = self.stamp;
-            let state = &mut self.nets[n];
-            if state.epoch != self.epoch {
-                state.epoch = self.epoch;
-                state.changes = 0;
-            }
-            state.changes += 1;
-            if let Some(limit) = self.config.oscillation_limit
-                && state.changes > limit
-            {
-                return Err(SimError::Oscillation {
-                    time: t,
-                    net: self.net_names[n].clone(),
-                    changes: state.changes,
-                });
-            }
-            if state.watched {
-                obs.net_changed(t, NetId(net), &state.value);
-            }
-            let (r0, r1) = state.readers;
-            let (d0, d1) = state.derived;
-            if state.clock {
-                self.wake_by_edge(n);
-            } else {
-                for i in r0..r1 {
-                    let reader = self.net_readers[i as usize];
-                    self.queue_eval(reader);
-                }
-            }
-            for j in d0..d1 {
-                // A net made of bits that did not change is as it was.
-                if self.net_derived_bits[j as usize] & changed == 0 {
-                    continue;
-                }
-                let d = self.net_derived[j as usize];
-                let dn = &mut self.nets[d as usize];
-                if dn.lazy {
-                    if !dn.stale {
-                        dn.stale = true;
-                        self.stale.push(d);
-                    }
-                } else if !dn.dirty {
-                    dn.dirty = true;
-                    dirty.push(d);
-                }
-            }
-            if let Some(block) = &mut self.block {
-                block.data.touch(n);
-            }
+            self.net_changed::<WORDS, O>(n, changed, rises, t, obs, &mut dirty)?;
         }
         dirty.clear();
         self.dirty = dirty;
 
         // 3. Evaluate.
         self.evaluate_queued();
+        if WORDS {
+            self.evaluate_words();
+        }
 
         // 4. Compiled items, then the parts they woke.
         if self.block.as_ref().is_some_and(|b| b.data.pending) {
             self.stamp += 1;
             self.run_block(t, obs);
             self.evaluate_queued();
+            if WORDS {
+                self.evaluate_words();
+            }
+        }
+        Ok(())
+    }
+
+    /// Net `n` has a new value, which differs in the bits `changed`, those
+    /// in `rises` having gone from 0 to 1 or `Z` (told for `WORDS`): queues
+    /// its readers, and adds the nets derived from it to `dirty`.
+    #[inline(always)]
+    fn net_changed<const WORDS: bool, O: Observer + ?Sized>(
+        &mut self,
+        n: usize,
+        changed: u64,
+        rises: u64,
+        t: Time,
+        obs: &mut O,
+        dirty: &mut Vec<u32>,
+    ) -> Result<(), SimError> {
+        self.stats.net_changes += 1;
+        self.sched.touched[n] = self.stamp;
+        let state = &mut self.nets[n];
+        if state.epoch != self.epoch {
+            state.epoch = self.epoch;
+            state.changes = 0;
+        }
+        state.changes += 1;
+        // A bundle counts the changes of all its nets.
+        let counted = if WORDS && n >= self.first_bundle { state.value.width() } else { 1 };
+        if let Some(limit) = self.config.oscillation_limit
+            && state.changes > limit.saturating_mul(counted)
+        {
+            let changes = state.changes.div_ceil(counted);
+            return Err(self.oscillation(n, changed, changes, t));
+        }
+        if state.watched {
+            obs.net_changed(t, NetId(n as u32), &state.value);
+        }
+        let (r0, r1) = state.readers;
+        let (d0, d1) = (state.derived.0, state.lazy_derived);
+        if d1 != state.derived.1 && !state.stale {
+            state.stale = true;
+            self.stale.push(n as u32);
+        }
+        let words = WORDS && state.words;
+        if state.clock {
+            self.wake_by_edge(n);
+        } else {
+            for i in r0..r1 {
+                let reader = self.net_readers[i as usize];
+                self.queue_eval(reader);
+            }
+        }
+        if words {
+            self.change_inputs(n, changed, rises);
+        }
+        for j in d0..d1 {
+            // A net made of bits that did not change is as it was.
+            if self.net_derived_bits[j as usize] & changed == 0 {
+                continue;
+            }
+            let d = self.net_derived[j as usize];
+            let dn = &mut self.nets[d as usize];
+            if !dn.dirty {
+                dn.dirty = true;
+                dirty.push(d);
+            }
+        }
+        if let Some(block) = &mut self.block {
+            block.data.touch(n);
         }
         Ok(())
     }
@@ -2006,6 +2264,16 @@ impl Simulator {
         (value, contention)
     }
 
+    /// The error for net `n`, which changed `changes` times, just now in
+    /// the bits `changed`. For a bundle it names one of its nets.
+    #[cold]
+    #[inline(never)]
+    fn oscillation(&self, n: usize, changed: u64, changes: u32, time: Time) -> SimError {
+        let bundle = n.checked_sub(self.first_bundle).map(|bundle| &self.bundles[bundle]);
+        let net = bundle.map_or(n, |nets| nets[changed.trailing_zeros() as usize] as usize);
+        SimError::Oscillation { time, net: self.net_names[net].clone(), changes }
+    }
+
     fn delta_limit_error(&self, time: Time, deltas: u32) -> SimError {
         // Nets with changes waiting in the queue are the ones still moving.
         let mut nets: Vec<String> = self
@@ -2013,13 +2281,12 @@ impl Simulator {
             .queue
             .at(time)
             .iter()
-            .filter_map(|e| match e {
-                EventKind::Drive { driver, .. } => {
-                    let net = self.sched.drivers[*driver as usize].net as usize;
-                    Some(self.net_names[net].clone())
-                }
-                _ => None,
+            .flat_map(|e| match e {
+                EventKind::Drive { driver, .. } => vec![self.sched.drivers[*driver as usize].net],
+                EventKind::Word { port } => self.moving_nets(*port),
+                _ => Vec::new(),
             })
+            .map(|net| self.net_names[net as usize].clone())
             .collect();
         nets.sort();
         nets.dedup();
@@ -2064,9 +2331,11 @@ impl Simulator {
         nets.into_iter().flat_map(move |net| {
             let (r0, r1) = self.nets[net as usize].readers;
             let (w0, w1) = self.wire_ranges[net as usize];
+            let (p0, p1) = self.word_ranges[net as usize];
             self.net_readers[r0 as usize..r1 as usize]
                 .iter()
                 .chain(&self.wire_readers[w0 as usize..w1 as usize])
+                .chain(&self.word_readers[p0 as usize..p1 as usize])
                 .copied()
         })
     }

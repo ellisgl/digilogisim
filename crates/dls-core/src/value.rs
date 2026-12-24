@@ -59,8 +59,9 @@ impl Logic {
         matches!(self, Logic::Zero | Logic::One)
     }
 
+    /// The level as a bit of each of a [`Value`]'s two planes.
     #[inline]
-    fn planes(self) -> (bool, bool) {
+    pub fn planes(self) -> (bool, bool) {
         match self {
             Logic::Zero => (false, false),
             Logic::One => (true, false),
@@ -69,8 +70,9 @@ impl Logic {
         }
     }
 
+    /// The level whose [`Logic::planes`] these are.
     #[inline]
-    fn from_planes(val: bool, mask: bool) -> Logic {
+    pub fn from_planes(val: bool, mask: bool) -> Logic {
         match (val, mask) {
             (false, false) => Logic::Zero,
             (true, false) => Logic::One,
@@ -708,6 +710,18 @@ impl Value {
                 (val ^ ov) | (mask ^ om)
             }
             _ => !0,
+        }
+    }
+
+    /// The bits that are 0 in this value and 1 or `Z` in `next`, for values
+    /// of up to 64 bits; none for wider ones.
+    #[inline]
+    pub fn risen_bits(&self, next: &Value) -> u64 {
+        match (&self.storage, &next.storage) {
+            (Storage::Inline { val, mask }, Storage::Inline { val: nv, mask: nm }) => {
+                !(val | mask) & (nv ^ nm)
+            }
+            _ => 0,
         }
     }
 

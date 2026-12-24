@@ -250,18 +250,20 @@ Three changes to the interactive simulator; the compiled engine runs as before. 
 
 ## Where the time goes
 
-A profile of TTL-8 in the interactive simulator (`perf`, 2 s simulated), version 0.16.0:
+A profile of TTL-8 in the interactive simulator (`perf`, 1 s simulated), after 0.18.0, with the common 7400-series chips taking their pins as words:
 
 | Where | Share |
 |---|---|
-| The main loop (`Simulator::run_until`) | 23% |
-| Evaluating DIP chips (`DipChip::evaluate`, `clocks_moved`) | 22% |
-| Scheduling drives, the event queue and waking parts | 18% |
-| Resolving nets (`Simulator::resolve`) | 11% |
-| Derived nets (`Simulator::derive`) | 10% |
-| Calling parts (`Simulator::call_part`) | 8% |
+| The main loop (`Simulator::run_to`) | 23% |
+| Choosing which chips to evaluate, and scheduling what they drive (`evaluate_words`) | 17% |
+| Changes of chips' outputs (`apply_word`) | 11% |
+| Changes of chips' inputs (`change_inputs`) | 11% |
+| Waking, calling and scheduling the other parts | 13% |
+| The chips themselves (`DipChip::evaluate_word`) | 7% |
+| Derived nets (`Simulator::derive`) | 5% |
+| Resolving nets (`Simulator::resolve`) | 4% |
 
-Most of the time is the simulator's own work rather than the parts. Even free DIP chips would make TTL-8 at most about 1.3x faster ([#11](https://github.com/ellisgl/digilogisim/issues/11)). Of the time in the chips, about two thirds goes on reading their pins one at a time and a third on their outputs. Their logic takes hardly any (measured in 0.18.0).
+Before, with a pin at a time, the chips took 22%, and even free ones would have made TTL-8 at most about 1.3x faster ([#11](https://github.com/ellisgl/digilogisim/issues/11)). Taking words made it 2.2x as fast, as most of what a pin costs is not in the chip but in the simulator: its event, its net and its driver.
 
 ## Tried and dropped
 
@@ -276,7 +278,7 @@ In compiled programs, all with 0.18.0's engine and as the average of the eleven 
 In the interactive simulator:
 
 * **The compiled engine without generated code** (`kernel::Interpreted`), as a quick two-state mode for the editor that needs no build. It runs at 0.52x of the interactive simulator's speed on average, from 0.38x on BE-6502-LCD to 1.7x on EPROMMINT. A compiled program's speed comes from its generated code.
-* **Two-state code for DIP chips when nothing is unknown** ([#11](https://github.com/ellisgl/digilogisim/issues/11)). A prototype for TTL-8's combinational chips gave TTL-8 +2.7% and EPROMMINT nothing. The registers and counters would need two state layouts kept in step, for at most about 1% more. Closed as not worth it.
+* **Two-state code for DIP chips when nothing is unknown** ([#11](https://github.com/ellisgl/digilogisim/issues/11)). A prototype for TTL-8's combinational chips gave TTL-8 +2.7% and EPROMMINT nothing. The registers and counters would need two state layouts kept in step, for at most about 1% more. Closed as not worth it. That code still read and drove a pin at a time; with the simulator working on whole words as well, two-state code pays ([Where the time goes](#where-the-time-goes)).
 * **Telling a DIP chip which pins woke it** ([#22](https://github.com/ellisgl/digilogisim/issues/22)): a bitmask of woken pins. It was dropped in favour of a stamp of when each net last changed.
 * **Net change stamps kept on the simulator** (#22), reached through a field of the part's context. Machines without DIP chips ran 1.6–3% slower. Keeping the stamps in the scheduler, which the context reaches already, costs them no cycles (1.3% more instructions).
 * **Handing parts the stamp as an argument** rather than in their context (#22). No gain; reverted.

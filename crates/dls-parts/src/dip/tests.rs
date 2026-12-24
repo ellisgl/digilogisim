@@ -483,6 +483,16 @@ fn synchronous_counters() {
         ],
     );
     table("74163", &["~CLR=0", "~CLR=1 ~LOAD=1 ENP=1 ENT=1 pCLK => QA=1", "~CLR=0 => QA=1", "^CLK => QA=0"]);
+    // Only at the last count does the carry depend on ENT, known or not.
+    table(
+        "74160",
+        &[
+            "~CLR=0 ENT=x => RCO=0",
+            "~CLR=1 A=1 B=0 C=0 D=1 ~LOAD=0 ^CLK => QA=1 QD=1 RCO=x",
+            "ENT=1 => RCO=1",
+            "ENT=0 => RCO=0",
+        ],
+    );
 }
 
 #[test]
@@ -693,7 +703,10 @@ fn alu_74181() {
         row(0b1100, 0b1010, 3, 1, 1, 0, ""),         // 0
         row(0b1100, 0b1010, 12, 1, 1, 15, " A=B=z"), // 1: A=B open-collector high
     ];
-    table("74181", &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    let mut rows: Vec<&str> = rows.iter().map(String::as_str).collect();
+    // The logic functions have no carry in, known or not.
+    rows.extend(["Cn=x => F0=1 F1=1 F2=1 F3=1", "M=0 => F0=x F1=x F2=x F3=x"]);
+    table("74181", &rows);
 }
 
 #[test]
@@ -1048,4 +1061,385 @@ fn a_clock_fall_alone_is_skipped() {
     // That evaluation saw the clock low, too.
     dut.row("~1PRE=1 1D=0 => 1Q=1");
     dut.row("^1CLK => 1Q=0");
+}
+
+/// Random numbers, the same ones each time.
+fn random(seed: u64) -> impl FnMut(u64) -> u64 {
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    move |below| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 8) % below
+    }
+}
+
+/// A chip that takes its pins as words says which inputs matter until it is
+/// evaluated again. Whatever the others change to, known or not, it drives
+/// and holds what it did. The same when its clock rises while it says that
+/// this does nothing.
+#[test]
+fn inputs_a_chip_does_not_care_for_change_nothing() {
+    let mut r = random(1);
+    let (mut spared, mut idle) = (0, 0);
+    for def in all() {
+        let Some(code) = bits::code(def.name) else { continue };
+        let data = low(code.inputs.len()) & !code.clocks;
+        for family in [&TTL_FAMILIES[0], TTL_FAMILIES.iter().find(|f| !f.ttl_inputs).unwrap()] {
+            let mut chip = DipChip::new(def, family);
+            // Does the chip do nothing for inputs that change to `io`?
+            let unmoved = |chip: &DipChip, was: &WordIo, mut io: WordIo| {
+                let mut after = chip.clone();
+                if family.ttl_inputs {
+                    let open = io.mask & !io.val;
+                    (io.val, io.mask) = (io.val | open, io.mask ^ open);
+                }
+                after.evaluate_levels(code, (io.val, io.mask), &mut io);
+                let held = |c: &DipChip| (c.known, c.known.then_some(c.registers));
+                assert_eq!((io.out, io.off), (was.out, was.off), "{} for {io:x?} after {was:x?}", def.name);
+                assert_eq!(held(&after), held(chip), "{} for {io:x?} after {was:x?}", def.name);
+            };
+            for _ in 0..600 {
+                let mut io = WordIo { val: r(1 << 32) & data, ..WordIo::default() };
+                // Often with some inputs unknown, or open.
+                if r(3) == 0 {
+                    io.mask = r(1 << 32) & r(1 << 32) & r(1 << 32) & data;
+                }
+                io.rose = r(1 << 32) & code.clocks;
+                chip.evaluate_word(&mut io);
+                io.rose = 0;
+                let free = data & !io.care;
+                let (val, mask) = (r(1 << 32) & free, r(1 << 32) & r(1 << 32) & free);
+                unmoved(&chip, &io, WordIo { val: io.val ^ val, mask: io.mask ^ mask, ..io });
+                spared += (free != 0) as u32;
+                for &(of, are) in code.idle {
+                    let mut io = WordIo { val: r(1 << 32) & data & !of | are, ..WordIo::default() };
+                    io.mask = r(1 << 32) & r(1 << 32) & data & !of;
+                    chip.evaluate_word(&mut io);
+                    unmoved(&chip, &io, WordIo { rose: code.clocks, ..io });
+                    idle += 1;
+                }
+            }
+        }
+    }
+    assert!(spared > 10_000 && idle > 10_000, "{spared} and {idle}");
+}
+
+/// A random circuit of chips that have two-state code, joined by rows of
+/// eight wires. Each reads the switched inputs and the chips before it, and
+/// now and then any other. Most tri-state outputs go to two buses, where
+/// they fight at times, and which a part of another kind may drive too,
+/// through a bus tap or a splitter. Returns the circuit with its switched
+/// inputs.
+fn random_chips(seed: u64) -> (Circuit, Vec<PartId>) {
+    let mut r = random(seed);
+    let mut c = Circuit::new("chips");
+    let mut count = 0;
+    let mut wires = |c: &mut Circuit, n: usize| -> Vec<NetId> {
+        count += n;
+        (count - n..count).map(|i| c.add_net(format!("w{i}"), 1).unwrap()).collect()
+    };
+    let clocks = wires(&mut c, 2);
+    for (i, &wire) in clocks.iter().enumerate() {
+        let clock = crate::Clock::new([200, 340][i] * NS, 0.5, 0).unwrap();
+        c.add_part(format!("clock{i}"), Box::new(clock), &[("out", wire)]).unwrap();
+    }
+    let switched = wires(&mut c, 14);
+    let mut inputs = Vec::new();
+    for (i, &wire) in switched.iter().enumerate() {
+        let input = Input::new(bit(["0", "1"][r(2) as usize]));
+        inputs.push(c.add_part(format!("in{i}"), Box::new(input), &[("out", wire)]).unwrap());
+    }
+    let controls = &switched[8..];
+    let buses = [wires(&mut c, 8), wires(&mut c, 8)];
+    for (b, bus) in buses.iter().enumerate() {
+        let pull = [crate::Pull::up(1), crate::Pull::up(1), crate::Pull::down(1)][r(3) as usize].clone();
+        for (i, &wire) in bus.iter().enumerate().take(r(2) as usize * 8) {
+            c.add_part(format!("pull{b}{i}"), Box::new(pull.clone()), &[("out", wire)]).unwrap();
+        }
+    }
+    let mut rows = vec![switched[..8].to_vec(), buses[0].clone(), buses[1].clone()];
+
+    // The outputs of every chip first, so that any other can read them.
+    let defs: Vec<_> = all().filter(|d| bits::code(d.name).is_some()).collect();
+    let mut chips = Vec::new();
+    for _ in 0..16 {
+        let def = defs[r(defs.len() as u64) as usize];
+        let code = bits::code(def.name).unwrap();
+        let family = &TTL_FAMILIES[r(TTL_FAMILIES.len() as u64) as usize];
+        let before = rows.len();
+        let mut pins: BTreeMap<u8, NetId> = BTreeMap::new();
+        for run in code.outputs.chunks(8) {
+            let kind = def.pins()[run[0] as usize - 1].kind;
+            let shared = matches!(kind, DipPinKind::TriState | DipPinKind::Bidir) && r(4) > 0;
+            let mut row = if shared { buses[r(2) as usize].clone() } else { wires(&mut c, run.len()) };
+            if !shared {
+                rows.push(row.iter().copied().cycle().take(8).collect());
+            }
+            if r(6) == 0 {
+                row.reverse();
+            }
+            pins.extend(run.iter().copied().zip(row));
+        }
+        chips.push((DipChip::new(def, family), code, pins, before));
+    }
+    let wiring = r(3);
+    if wiring > 0 {
+        let row = &rows[r(rows.len() as u64) as usize];
+        let [read, wide] = ["read", "wide"].map(|name| c.add_net(name, 8).unwrap());
+        let mut add =
+            |name: &str, part: Box<dyn Component>, (all, net): (&str, NetId), each: &str, to: &[NetId]| {
+                let names: Vec<String> = (0..8).map(|i| format!("{each}{i}")).collect();
+                let mut pins: Vec<(&str, NetId)> =
+                    names.iter().map(|n| &**n).zip(to.iter().copied()).collect();
+                pins.push((all, net));
+                c.add_part(name, part, &pins).unwrap();
+            };
+        add("merge", Box::new(crate::Merge::new(vec![1; 8]).unwrap()), ("out", read), "in", row);
+        if wiring == 1 {
+            add("tap", Box::new(crate::BusTap::new(8)), ("bus", wide), "f", &buses[1]);
+        } else {
+            add("split", Box::new(crate::Split::new(vec![1; 8]).unwrap()), ("in", wide), "out", &buses[1]);
+        }
+        let pins = [("in", read), ("en", controls[0]), ("out", wide)];
+        c.add_part("tristate", Box::new(TriState::new(8)), &pins).unwrap();
+    }
+    if r(3) == 0 {
+        // A switch with real contacts, on wires that chips drive.
+        let pins = [("c", buses[0][3]), ("a", rows[rows.len() - 1][0]), ("b", buses[1][5])];
+        inputs.push(c.add_part("throw", Box::new(crate::Throw::new(1, 1, false)), &pins).unwrap());
+    }
+    for (n, (chip, code, mut pins, before)) in chips.into_iter().enumerate() {
+        let mut bit = 0;
+        while bit < code.inputs.len() {
+            let clock = (bit..code.inputs.len()).find(|&b| code.clocks >> b & 1 == 1);
+            let left = clock.unwrap_or(code.inputs.len()) - bit;
+            let known = if r(8) == 0 { rows.len() } else { before };
+            let row = &rows[r(known as u64) as usize];
+            let control = controls[r(controls.len() as u64) as usize];
+            let on: Vec<NetId> = match (left, r(12)) {
+                (0, 5..) => vec![clocks[r(2) as usize]],
+                (0, 3..) => vec![control],
+                (0, _) => vec![row[r(8) as usize]],
+                (4.., 2..) => row[..left.min([4, 8][r(2) as usize])].to_vec(),
+                (_, 0) => vec![],
+                (_, 1) => vec![control; left.min(4)],
+                (_, 2..10) => vec![control],
+                _ => vec![row[r(8) as usize]],
+            };
+            // None of them: a pin left open.
+            for (&pin, &wire) in code.inputs[bit..].iter().zip(&on) {
+                pins.entry(pin).or_insert(wire);
+            }
+            bit += on.len().max(1);
+        }
+        let name_of = |pin: u8| chip.pins.iter().find(|p| p.number == pin).unwrap().name;
+        let on: Vec<(&str, NetId)> = pins.iter().map(|(&pin, &wire)| (name_of(pin), wire)).collect();
+        let part = c.add_part(format!("chip{n}"), Box::new(chip.clone()), &on).unwrap();
+        if r(8) == 0 {
+            let (rise, fall) = ([0, 7 * NS][r(2) as usize], 7 * NS);
+            c.set_delay(part, Delay { rise, fall, ..Delay::default() });
+        }
+    }
+    (c, inputs)
+}
+
+/// Every change of every net that is watched.
+#[derive(Default)]
+struct Changes(BTreeMap<NetId, Vec<(Time, Value)>>);
+
+impl dls_core::Observer for Changes {
+    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
+        self.0.entry(net).or_default().push((time, value.clone()));
+    }
+}
+
+/// Chips that take their pins as words (`SimConfig::word_pins`) do exactly
+/// what they do pin by pin: every net of random circuits changes at the
+/// same times to the same levels, unknown and undriven ones included, with
+/// the same contention; also when no net is watched, when some are from
+/// some time on, and after going back to a snapshot.
+#[test]
+fn chips_do_the_same_by_words_as_pin_by_pin() {
+    let (mut changes, mut fights, mut events) = (0, 0, [0, 0]);
+    for seed in 1..=80 {
+        let mut r = random(seed + 1000);
+        let inputs = random_chips(seed).1;
+        // By words with every net watched and with none, and pin by pin.
+        let mut sims = [true, true, false].map(|word_pins| {
+            let config = dls_core::SimConfig { word_pins, oscillation_limit: None, ..Default::default() };
+            Simulator::with_config(random_chips(seed).0, config)
+        });
+        let nets: Vec<NetId> = sims[0].nets().collect();
+        for &net in &nets {
+            sims[0].watch(net);
+            sims[2].watch(net);
+        }
+        let mut seen = [Changes::default(), Changes::default(), Changes::default()];
+        let run = |sim: &mut Simulator, seen: &mut Changes, step: &(PartId, Value, Time)| {
+            sim.set_input(step.0, step.1.clone()).unwrap();
+            sim.run_for(step.2, seen).unwrap();
+        };
+        let mut late = Vec::new();
+        let mut back = None;
+        for n in 0..120 {
+            let level = bit(["0", "1", "0", "1", "0", "1", "0", "1", "x", "z"][r(10) as usize]);
+            let longest = [3, 30, 200, 700][r(4) as usize] * NS;
+            let step = (inputs[r(inputs.len() as u64) as usize], level, 1 + r(longest));
+            for (sim, seen) in sims.iter_mut().zip(&mut seen) {
+                run(sim, seen, &step);
+            }
+            // The second one goes back now and then, and comes here again.
+            match (&mut back, r(8)) {
+                (_, 0) => back = Some((sims[1].snapshot().unwrap(), Vec::new())),
+                (Some((snapshot, steps)), choice) => {
+                    steps.push(step);
+                    if choice == 1 && n < 80 {
+                        sims[1].restore(snapshot);
+                        for step in steps {
+                            run(&mut sims[1], &mut seen[1], step);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            let [watched, unwatched, by_pins] = &mut sims;
+            for &net in &nets {
+                let (name, now) = (by_pins.net_name(net), by_pins.now());
+                assert_eq!(watched.value(net), by_pins.value(net), "circuit {seed}, {name} at {now}");
+                assert_eq!(unwatched.value(net), by_pins.value(net), "circuit {seed}, {name} at {now}");
+            }
+            assert_eq!(watched.is_settled(), by_pins.is_settled(), "circuit {seed}");
+            if n == 80 || n == 119 {
+                let by_pins = std::mem::take(&mut seen[2].0);
+                assert_eq!(seen[0].0, by_pins, "circuit {seed}");
+                for net in &late {
+                    assert_eq!(seen[1].0.get(net), by_pins.get(net), "circuit {seed}");
+                }
+                changes += by_pins.values().map(Vec::len).sum::<usize>();
+                seen = Default::default();
+                late.extend(nets.iter().filter(|_| r(3) == 0));
+                for &net in &late {
+                    unwatched.watch(net);
+                }
+            }
+        }
+        let by_pins = sims[2].diagnostics();
+        assert_eq!(sims[0].diagnostics(), by_pins, "circuit {seed}");
+        assert_eq!(sims[1].diagnostics(), by_pins, "circuit {seed}");
+        fights += by_pins.len();
+        events[0] += sims[0].stats().events;
+        events[1] += sims[2].stats().events;
+    }
+    assert!(changes > 40_000 && fights > 80, "{changes} and {fights}");
+    assert!(events[0] < events[1], "{events:?}");
+}
+
+/// A wire that only one chip drives, clocking another: it rises from 0 to
+/// 1, and for a TTL input, which reads high while nothing drives it, from 0
+/// to being let go. No other change is a rise.
+#[test]
+fn a_chip_that_lets_go_of_a_clock() {
+    let ttl = &TTL_FAMILIES[0];
+    let cmos = TTL_FAMILIES.iter().find(|f| !f.ttl_inputs).unwrap();
+    for (family, word_pins) in [(ttl, true), (ttl, false), (cmos, true), (cmos, false)] {
+        let mut c = Circuit::new("clocked");
+        let input = |c: &mut Circuit, name: &str, level: &str| {
+            let net = c.add_net(name, 1).unwrap();
+            (c.add_part(name, Box::new(Input::new(bit(level))), &[("out", net)]).unwrap(), net)
+        };
+        let inputs = [("a", "0"), ("off", "0"), ("clear", "0"), ("preset", "1")];
+        let [a, off, clear, preset] = inputs.map(|(name, level)| input(&mut c, name, level));
+        let [clock, other, q, d] = ["clock", "other", "q", "d"].map(|name| c.add_net(name, 1).unwrap());
+        let mut chip = |name: &str, pins: &[(&str, NetId)]| {
+            let def = all().find(|d| d.name == name).unwrap();
+            c.add_part(name, Box::new(DipChip::new(def, family)), pins).unwrap();
+        };
+        let mut pins = vec![("~OE1", off.1), ("~OE2", off.1), ("Y1", clock), ("Y2", other)];
+        pins.extend(["A1", "A2", "A3", "A4", "A5", "A6", "A7", "A8"].map(|pin| (pin, a.1)));
+        chip("74541", &pins);
+        // It toggles at each rise.
+        let pins =
+            [("1CLK", clock), ("1D", d), ("1Q", q), ("~1Q", d), ("~1CLR", clear.1), ("~1PRE", preset.1)];
+        chip("7474", &pins);
+        let config = dls_core::SimConfig { word_pins, ..Default::default() };
+        let mut sim = Simulator::with_config(c, config);
+        let mut set = |levels: [(PartId, &str); 2]| {
+            for (input, level) in levels {
+                sim.set_input(input, bit(level)).unwrap();
+            }
+            sim.run_for(US, &mut NullObserver).unwrap();
+            (sim.value(clock).to_string(), sim.value(q).to_string())
+        };
+        set([(clear.0, "0"), (off.0, "0")]);
+        set([(clear.0, "1"), (off.0, "0")]);
+        let mut high = false;
+        for (level, let_go, clock, rises) in [
+            ("1", "0", "1", true),
+            ("1", "1", "Z", false),
+            ("1", "0", "1", false),
+            ("0", "0", "0", false),
+            ("0", "1", "Z", family.ttl_inputs),
+            ("1", "0", "1", false),
+            ("x", "0", "X", false),
+            ("1", "0", "1", false),
+            ("0", "0", "0", false),
+            ("x", "0", "X", false),
+            ("0", "0", "0", false),
+            ("1", "0", "1", true),
+        ] {
+            high ^= rises;
+            let expected = (clock.to_string(), if high { "1" } else { "0" }.to_string());
+            let found = set([(a.0, level), (off.0, let_go)]);
+            assert_eq!(found, expected, "{}, by words: {word_pins}", family.name);
+        }
+    }
+}
+
+/// A chip's outputs are kept as one net, whose changes are those of all its
+/// wires: together they may be more than a net's limit, and one of them
+/// that oscillates is still found, and named.
+#[test]
+fn the_oscillation_limit_is_for_each_wire_of_a_chip() {
+    // Inverters in a row, and three in a ring once `run` is high.
+    let circuit = |ring: bool| {
+        let mut c = Circuit::new("inverters");
+        let def = all().find(|d| d.name == "7404").unwrap();
+        let chip = DipChip::new(def, &TTL_FAMILIES[0]);
+        let nets: Vec<NetId> = (0..7).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        let input = c.add_part("run", Box::new(Input::new(bit("0"))), &[("out", nets[0])]).unwrap();
+        let names: Vec<String> = (1..7).flat_map(|i| [format!("{i}A"), format!("{i}Y")]).collect();
+        let mut pins: Vec<(&str, NetId)> =
+            (0..6).flat_map(|i| [(&*names[2 * i], nets[i]), (&*names[2 * i + 1], nets[i + 1])]).collect();
+        if ring {
+            // 4A comes from 6Y by way of a gate that `run` opens.
+            let gate = c.add_net("gate", 1).unwrap();
+            let and = crate::Gate::new(crate::GateOp::And, 2, 1);
+            c.add_part("and", Box::new(and), &[("in0", nets[0]), ("in1", nets[6]), ("out", gate)]).unwrap();
+            pins[6].1 = gate;
+        }
+        c.add_part("chip", Box::new(chip), &pins).unwrap();
+        (c, input)
+    };
+    for word_pins in [true, false] {
+        let config = dls_core::SimConfig { word_pins, oscillation_limit: Some(3), ..Default::default() };
+        // Six changes, one after the other, on six wires.
+        let (c, input) = circuit(false);
+        let mut sim = Simulator::with_config(c, config.clone());
+        sim.run_for(US, &mut NullObserver).unwrap();
+        sim.set_input(input, bit("1")).unwrap();
+        sim.run_for(US, &mut NullObserver).unwrap();
+        assert_eq!(sim.value(sim.net("n6").unwrap()), &bit("1"));
+
+        let (c, input) = circuit(true);
+        let mut sim = Simulator::with_config(c, config);
+        sim.run_for(US, &mut NullObserver).unwrap();
+        sim.set_input(input, bit("1")).unwrap();
+        match sim.run_for(US, &mut NullObserver).unwrap_err() {
+            dls_core::SimError::Oscillation { net, .. } => {
+                assert!(["n4", "n5", "n6", "gate"].contains(&&*net), "{net} is not in the ring");
+            }
+            other => panic!("{other}"),
+        }
+    }
 }
