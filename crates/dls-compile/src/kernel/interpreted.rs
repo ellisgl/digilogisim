@@ -21,14 +21,10 @@ pub struct Interpreted {
     /// Sequential parts to compute, once each.
     queued: Vec<u32>,
     in_queue: Vec<bool>,
-    /// Each part's clock pins as they were when it was last computed: a
-    /// DIP chip's inputs by pin number, another part's clocks by pin + 1.
-    /// A clock that falls is noted here without computing the part (see
-    /// [`Component::rising_clocks`]).
+    /// Each part's clock pins as they were when it was last computed, by
+    /// pin + 1. A clock that falls is noted here without computing the part
+    /// (see [`Component::rising_clocks`]).
     seen: Vec<u64>,
-    /// Each DIP part's input pins as they are, kept up to date as nets
-    /// change.
-    dip_now: Vec<u64>,
     /// Drives made in a step, applied at its end.
     pending: Vec<Drive>,
     /// Sequential parts' drives, waiting for the gates to settle, by
@@ -50,20 +46,10 @@ impl Interpreted {
             queued: Vec::new(),
             in_queue: vec![false; parts],
             seen: vec![0; parts],
-            dip_now: vec![0; parts],
             pending: Vec::new(),
             later: BTreeMap::new(),
             profile: None,
         }
-    }
-
-    /// Notes the levels part `p`'s clocks are at, as if it had been
-    /// computed with them.
-    fn note_clocks(&mut self, host: &Host, p: usize) {
-        self.seen[p] = match &host.parts[p].body {
-            Body::Dip { .. } => self.dip_now[p],
-            _ => self.clocks(host, p),
-        };
     }
 
     /// The levels of part `p`'s clocks, by pin + 1.
@@ -132,7 +118,6 @@ impl Interpreted {
         }
         self.values[n] = v;
         self.floating[n] = f;
-        self.update_dip_pins(host, n);
         let (s, e) = host.reader_ranges[n];
         for i in s as usize..e as usize {
             // Only the parts reading the bits that changed.
@@ -148,19 +133,6 @@ impl Interpreted {
                 continue;
             }
             self.wake_code(code);
-        }
-    }
-
-    /// Brings the DIP input pins on net `n` up to date. Floating bits
-    /// read high on a TTL chip.
-    fn update_dip_pins(&mut self, host: &Host, n: usize) {
-        let (v, f) = (self.values[n], self.floating[n]);
-        let (s, e) = host.dip_ranges[n];
-        for &entry in &host.dip_pins[s as usize..e as usize] {
-            let float = if entry & 1 == 1 { f } else { 0 };
-            let (pin, bit) = (entry >> 1 & 0x7f, entry >> 8 & 0x3f);
-            let word = &mut self.dip_now[(entry >> 16) as usize];
-            *word = *word & !(1 << pin) | ((v | float) >> bit & 1) << pin;
         }
     }
 
@@ -198,11 +170,12 @@ impl Interpreted {
         host.count(1);
         let pi = p as usize;
         let from = self.pending.len();
+        // Its clocks that have risen since it was last computed.
+        let now = self.clocks(host, pi);
+        let rose = if init { 0 } else { (now & !self.seen[pi]) >> 1 };
+        self.seen[pi] = now;
         // A part that runs its own code.
         if let Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) = &host.parts[pi].body {
-            let now = self.clocks(host, pi);
-            let rose = (now & !self.seen[pi]) >> 1;
-            self.seen[pi] = now;
             let nets = Nets {
                 values: &self.values,
                 floating: &self.floating,
@@ -273,23 +246,23 @@ impl Interpreted {
             Body::Constant(v) | Body::Input(v) => put(0, *v, !0),
             // Its timer toggles it (see `run`).
             Body::Clock { level, .. } => put(0, *level as u64, !0),
-            Body::Dip { code, pins, outputs, open_collector, out, enabled, .. } => {
-                let now = self.dip_now[pi];
-                pins.before = if init { now } else { self.seen[pi] };
-                self.seen[pi] = now;
-                pins.now = now;
-                (*code)(pins);
+            Body::Dip { code, inputs, outputs, open_collector, ttl, registers, out, enabled } => {
+                let (mut x, mut risen) = (0, 0);
+                for &(pin, bit) in inputs.iter() {
+                    x |= (input(pin) | if *ttl { float(pin) } else { 0 }) << bit;
+                    risen |= (rose >> pin & 1) << bit;
+                }
+                let (v, en) = (code.eval)(x, risen, registers);
                 // Open-collector outputs let go when high.
-                let en = pins.enabled & !(pins.out & *open_collector);
-                let changed = (pins.out ^ *out) | (en ^ *enabled);
-                *out = pins.out;
+                let en = en & !(v & *open_collector);
+                let changed = (v ^ *out) | (en ^ *enabled);
+                *out = v;
                 *enabled = en;
-                for (d, watch, pins) in outputs.iter() {
-                    if !init && changed & watch == 0 {
-                        continue;
+                for (d, bits, pins) in outputs.iter() {
+                    if init || changed & bits != 0 {
+                        let word = |x: u64| pins.iter().fold(0, |v, &(bit, at)| v | (x >> bit & 1) << at);
+                        self.pending.push((*d, word(v), word(en)));
                     }
-                    let gather = |x: u64| pins.iter().fold(0, |v, &(n, shift)| v | (x >> n & 1) << shift);
-                    self.pending.push((*d, gather(*out), gather(en)));
                 }
             }
             Body::Rom { mem } => {
@@ -299,15 +272,10 @@ impl Interpreted {
                 put(2, v, if on { !0 } else { 0 });
             }
             Body::Ram { mem } => {
-                // Written on the rising edge of `clk` (pin 3), whose level
-                // is kept in `seen` as the pin and one, so that a fall can
-                // be noted there without computing the RAM at all.
-                let now = input(3) & 1 == 1;
-                let before = self.seen[pi] >> 4 & 1 == 1;
-                self.seen[pi] = (now as u64) << 4;
+                // Written on the rising edge of `clk` (pin 3).
                 let words = &mut host.memories[*mem as usize];
                 let addr = input(0) as usize & (words.len() - 1);
-                if !init && !before && now && input(2) & 1 == 1 {
+                if rose >> 3 & 1 == 1 && input(2) & 1 == 1 {
                     words[addr] = input(1);
                 }
                 let on = (input(4) | float(4)) & 1 == 1;
@@ -399,7 +367,6 @@ impl Code for Interpreted {
         }
         for n in 0..self.values.len() {
             (self.values[n], self.floating[n]) = self.resolved(host, n);
-            self.update_dip_pins(host, n);
         }
         // What never changes is there from the start.
         let parts = host.parts.len() as u32;
@@ -423,7 +390,7 @@ impl Code for Interpreted {
             self.compute(host, host.order[rank] & !HELD, true, false);
         }
         for p in 0..parts {
-            self.note_clocks(host, p as usize);
+            self.seen[p as usize] = self.clocks(host, p as usize);
             // A part that reads nothing has nothing to look at.
             if !matches!(host.parts[p as usize].body, Body::Constant(_) | Body::Input(_) | Body::Clock { .. })
             {

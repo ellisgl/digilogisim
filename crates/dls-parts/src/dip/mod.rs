@@ -386,30 +386,36 @@ pub struct DipChip {
     /// Pins read and driven, as (index in [`Component::pins`], number).
     inputs: Vec<(u8, u8)>,
     outputs: Vec<(u8, u8, DipPinKind)>,
-    /// Two-state code, for the chips that have it, and its pins.
-    bits: Option<bits::BitEval>,
-    bit_pins: bits::BitPins,
+    /// Two-state code, for the chips that have it, and its registers.
+    code: Option<&'static bits::ChipCode>,
+    registers: u64,
 }
 
 impl DipChip {
     pub fn new(def: &'static DipDef, family: &Family) -> DipChip {
-        let pins: Vec<DipPin> = def
+        let pins = def
             .pins()
             .into_iter()
             .filter(|p| !matches!(p.kind, DipPinKind::Power | DipPinKind::NoConnect))
             .collect();
+        let mut chip = DipChip::with_pins(def, pins);
+        chip.delay = ((def.delay_ns as f64 * family.speed * NS as f64).round() as Time).max(1);
+        chip.ttl_inputs = family.ttl_inputs;
+        chip
+    }
+
+    fn with_pins(def: &'static DipDef, pins: Vec<DipPin>) -> DipChip {
         let mut state = Pins::new();
         for p in &pins {
             if p.kind == DipPinKind::Bidir || p.kind == DipPinKind::TriState {
                 state.out[p.number as usize] = Logic::Z;
             }
         }
-        let delay = (def.delay_ns as f64 * family.speed * NS as f64).round() as Time;
         let wakes = WAKES.iter().find(|(n, _)| *n == def.name).map(|(_, w)| *w);
         DipChip {
             def,
-            delay: delay.max(1),
-            ttl_inputs: family.ttl_inputs,
+            delay: 1,
+            ttl_inputs: false,
             wakes,
             state,
             mark: 0,
@@ -427,8 +433,8 @@ impl DipChip {
                 .map(|(i, p)| (i as u8, p.number, p.kind))
                 .collect(),
             pins,
-            bits: bits::code(def.name),
-            bit_pins: bits::BitPins::default(),
+            code: bits::code(def.name),
+            registers: 0,
         }
     }
 
@@ -437,15 +443,23 @@ impl DipChip {
     }
 
     /// The chip's two-state code, if it has some (see [`bits`]).
-    pub fn bit_code(&self) -> Option<bits::BitEval> {
-        self.bits
+    pub fn bit_code(&self) -> Option<&'static bits::ChipCode> {
+        self.code
     }
 
-    /// Clock pins whose falling edge changes nothing, as bits by pin
-    /// number (see [`bits::rising_clocks`]); [`Component::rising_clocks`]
-    /// gives them by index in [`Component::pins`].
-    pub fn rising_clock_numbers(&self) -> u64 {
-        bits::rising_clocks(self.def.name)
+    /// The chip with only the pins of some of the sections of its two-state
+    /// code, which it must have: these bits of the code's inputs and
+    /// outputs (see [`bits::ChipCode::sections`]).
+    pub fn sections(&self, inputs: u64, outputs: u64) -> DipChip {
+        let code = self.code.expect("a chip with two-state code");
+        let among = |list: &[u8], bits: u64, number: u8| {
+            list.iter().position(|&n| n == number).is_some_and(|bit| bits >> bit & 1 == 1)
+        };
+        let kept =
+            |p: &DipPin| among(code.inputs, inputs, p.number) || among(code.outputs, outputs, p.number);
+        let mut chip = DipChip::with_pins(self.def, self.pins.iter().filter(|p| kept(p)).cloned().collect());
+        (chip.delay, chip.ttl_inputs) = (self.delay, self.ttl_inputs);
+        chip
     }
 
     /// The simulated pins in [`Component::pins`] order.
@@ -458,24 +472,26 @@ impl DipChip {
         self.ttl_inputs
     }
 
-    /// [`Component::eval_bits`] through the chip's two-state code.
-    fn eval_code(&mut self, code: bits::BitEval, io: &mut BitIo<'_>, init: bool) {
-        let p = &mut self.bit_pins;
-        let mut now = 0;
+    /// [`Component::eval_bits`] through the chip's two-state code; no level
+    /// a clock starts at is an edge (`init`).
+    fn eval_code(&mut self, code: &bits::ChipCode, io: &mut BitIo<'_>, init: bool) {
+        let bit =
+            |pins: &[u8], number: u8| pins.iter().position(|&n| n == number).expect("a pin of its code");
+        let (mut x, mut rose) = (0, 0);
         for &(i, n) in &self.inputs {
-            let i = i as usize;
-            let high = io.input(i) | if self.ttl_inputs { io.floating(i) } else { 0 };
-            now |= (high & 1) << n;
+            let (i, bit) = (i as usize, bit(code.inputs, n));
+            let float = if self.ttl_inputs { io.floating(i) } else { 0 };
+            x |= ((io.input(i) | float) & 1) << bit;
+            rose |= ((io.rose(i) && !init) as u64) << bit;
         }
-        p.before = if init { now } else { p.now };
-        p.now = now;
-        code(p);
+        let (v, en) = (code.eval)(x, rose, &mut self.registers);
         for &(i, n, kind) in &self.outputs {
-            let (high, on) = (p.out >> n & 1 == 1, p.enabled >> n & 1 == 1);
-            if !on || (high && kind == DipPinKind::OpenCollector) {
+            let bit = bit(code.outputs, n);
+            let (high, on) = (v >> bit & 1, en >> bit & 1 == 1);
+            if !on || (high == 1 && kind == DipPinKind::OpenCollector) {
                 io.drive_enabled(i as usize, 0, 0);
             } else {
-                io.drive(i as usize, high as u64);
+                io.drive(i as usize, high);
             }
         }
     }
@@ -541,12 +557,10 @@ impl Component for DipChip {
     }
 
     fn rising_clocks(&self) -> u64 {
-        let clocks = self.rising_clock_numbers();
-        self.pins
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| clocks >> p.number & 1 == 1)
-            .fold(0, |m, (i, _)| m | 1 << i)
+        let Some(code) = self.code else { return 0 };
+        let clock =
+            |n: u8| code.inputs.iter().position(|&i| i == n).is_some_and(|bit| code.clocks >> bit & 1 == 1);
+        self.pins.iter().enumerate().filter(|(_, p)| clock(p.number)).fold(0, |m, (i, _)| m | 1 << i)
     }
 
     fn clocks_moved(&mut self, fell: u64, _rose: u64) {
@@ -563,14 +577,14 @@ impl Component for DipChip {
     }
 
     fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        match self.bits {
+        match self.code {
             Some(code) => self.eval_code(code, io, true),
             None => self.eval_bits(io),
         }
     }
 
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        if let Some(code) = self.bits {
+        if let Some(code) = self.code {
             return self.eval_code(code, io, false);
         }
         // This writes every input's level, from bits rather than nets: an

@@ -869,18 +869,67 @@ fn edge_triggered_chips_wake_on_their_own_inputs() {
     }
 }
 
-/// Generated code calls a chip's two-state code by its function's name.
+/// A chip's two-state code names every simulated pin once, by what it does,
+/// and has at least the chips it is meant for.
 #[test]
-fn chips_with_two_state_code_name_its_function() {
+fn two_state_code_names_each_pin_once() {
     let mut with_code = 0;
     for def in all() {
-        assert_eq!(bits::code(def.name).is_some(), bits::code_fn(def.name).is_some(), "{}", def.name);
-        if let Some(f) = bits::code_fn(def.name) {
-            assert_eq!(f, format!("chip_{}", def.name));
-            with_code += 1;
-        }
+        let Some(code) = bits::code(def.name) else { continue };
+        with_code += 1;
+        let named = |list: &[u8]| {
+            let mut pins = list.to_vec();
+            pins.sort_unstable();
+            pins
+        };
+        let of = |f: fn(DipPinKind) -> bool| -> Vec<u8> {
+            def.pins().iter().filter(|p| f(p.kind)).map(|p| p.number).collect()
+        };
+        let input = |k| matches!(k, DipPinKind::Input | DipPinKind::Bidir);
+        let output = |k| {
+            matches!(
+                k,
+                DipPinKind::Output | DipPinKind::TriState | DipPinKind::OpenCollector | DipPinKind::Bidir
+            )
+        };
+        assert_eq!(named(code.inputs), of(input), "{}'s inputs", def.name);
+        assert_eq!(named(code.outputs), of(output), "{}'s outputs", def.name);
     }
     assert!(with_code >= 31);
+}
+
+/// The sections of a chip work apart: each does the same with the others'
+/// inputs left out, and together they are the whole chip.
+#[test]
+fn a_chips_sections_work_apart() {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    for code in all().filter_map(|def| bits::code(def.name)) {
+        let all_of = |pins: &[u8]| (1u64 << pins.len()) - 1;
+        let (inputs, outputs) = (all_of(code.inputs), all_of(code.outputs));
+        let (mut read, mut driven) = (0, 0);
+        for &(i, o) in code.sections {
+            assert_eq!(driven & o & outputs, 0, "{}: an output of two sections", code.chip);
+            read |= i & inputs;
+            driven |= o & outputs;
+        }
+        assert_eq!((read, driven), (inputs, outputs), "{}", code.chip);
+        let mut whole = 0;
+        let mut apart = vec![0; code.sections.len()];
+        for _ in 0..1000 {
+            let (x, rose) = (random() & inputs, random() & random() & code.clocks);
+            let (v, en) = (code.eval)(x, rose, &mut whole);
+            for (&(i, o), state) in code.sections.iter().zip(&mut apart) {
+                let (v1, en1) = (code.eval)(x & i, rose & i, state);
+                assert_eq!((v1 & o, en1 & o), (v & o, en & o), "{} for {x:#x}", code.chip);
+            }
+        }
+    }
 }
 
 /// Every chip's two-state code drives what its simulation code does, for
@@ -905,6 +954,10 @@ fn two_state_code_matches_the_simulation() {
         let n = pins.len();
         let (mut values, floating) = (vec![0u64; n], vec![0u64; n]);
         let mut out = vec![(0u64, 0u64); n];
+        // The engine's part: the chip is told which of its rising clocks
+        // have risen (see `Component::rising_clocks`).
+        let clocks = two.rising_clocks();
+        let mut seen = 0u64;
         for step in 0..400 {
             for (i, p) in pins.iter().enumerate() {
                 if p.is_input() {
@@ -917,7 +970,9 @@ fn two_state_code_matches_the_simulation() {
                 }
             }
             let drives: Vec<(u32, Value)> = host.evaluate(&mut four, 0, step == 0).to_vec();
-            let mut io = BitIo::new(0, false, &values, &floating, &mut out);
+            let level = (0..n).filter(|i| clocks >> i & 1 == 1).fold(0, |m, i| m | values[i] << i);
+            let mut io = BitIo::new(0, false, &values, &floating, &mut out).with_rose(level & !seen);
+            seen = level;
             if step == 0 {
                 two.init_bits(&mut io);
             } else {
@@ -948,33 +1003,23 @@ fn two_state_code_matches_the_simulation() {
 fn a_falling_clock_changes_nothing() {
     use dls_core::BitIo;
     for def in all() {
-        let chip = DipChip::new(def, &TTL_FAMILIES[0]);
-        let clocks = chip.rising_clock_numbers();
+        let mut chip = DipChip::new(def, &TTL_FAMILIES[0]);
+        let clocks = chip.rising_clocks();
         if clocks == 0 {
             continue;
         }
-        let pins = chip.pins();
+        let n = chip.pins().len();
         for seed in 0..64u64 {
-            let mut c = DipChip::new(def, &TTL_FAMILIES[0]);
-            let n = pins.len();
             let mut values: Vec<u64> =
-                (0..n).map(|i| (seed.wrapping_mul(0x9e37_79b9) >> (i % 32)) & 1).collect();
-            for (i, p) in c.package_pins().iter().enumerate() {
-                if clocks >> p.number & 1 == 1 {
-                    values[i] = 1;
-                }
-            }
+                (0..n).map(|i| (seed.wrapping_mul(0x9e37_79b9) >> (i % 32) | clocks >> i) & 1).collect();
             let floating = vec![0u64; n];
             let mut out = vec![(0u64, 0u64); n];
-            c.init_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
+            chip.init_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
             let before = out.clone();
-            let numbers: Vec<u8> = c.package_pins().iter().map(|p| p.number).collect();
-            for (i, &num) in numbers.iter().enumerate() {
-                if clocks >> num & 1 == 1 {
-                    values[i] = 0;
-                }
+            for (i, value) in values.iter_mut().enumerate() {
+                *value &= !(clocks >> i);
             }
-            c.eval_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
+            chip.eval_bits(&mut BitIo::new(0, false, &values, &floating, &mut out));
             assert_eq!(out, before, "{}", def.name);
         }
     }

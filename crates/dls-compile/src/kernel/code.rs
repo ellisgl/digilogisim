@@ -18,6 +18,7 @@
 //! - `k1`, `c1`: make the drives of a combinational part that waited for
 //!   the end of the step, or of a sequential part;
 //! - `e1`: run a part's own two-state code;
+//! - `x1`: run a DIP chip's code on the word of its inputs;
 //! - `d1`: set driver 1; `n1`: set net 1, and wake what reads it;
 //! - `run`: the loop. The steps that come up most in a first run
 //!   ([`Profile`]) are written out in it as they are.
@@ -38,10 +39,6 @@ const USUAL_PARTS: usize = 512;
 
 /// The pins of a part that share a driver: (driver, pins).
 type Output = (u32, Vec<usize>);
-
-/// A DIP chip with input pins on a net: (part, whether a floating pin reads
-/// high, the pins as (bit of the net's word, pin)).
-type ChipPins = (u64, bool, Vec<(u32, u32)>);
 
 /// The code for what pins together drive, from that for each of them.
 type Join<'a> = dyn Fn(&[usize], &dyn Fn(usize) -> String) -> String + 'a;
@@ -65,9 +62,9 @@ fn or(terms: &[String], fixed: u64) -> String {
     all.join(" | ")
 }
 
-/// Bits of `x` moved: each of `moves` is (from, to). Bits that move as far
-/// move together.
-fn moved(x: &str, moves: &[(u32, u32)]) -> String {
+/// Bits of `x`, which has none but those of `all`, moved: each of `moves` is
+/// (from, to). Bits that move as far move together.
+fn moved(x: &str, all: u64, moves: &[(u32, u32)]) -> String {
     let mut by_shift: Vec<(i64, u64)> = Vec::new();
     for &(from, to) in moves {
         let shift = to as i64 - from as i64;
@@ -79,9 +76,12 @@ fn moved(x: &str, moves: &[(u32, u32)]) -> String {
     let terms: Vec<String> = by_shift
         .into_iter()
         .map(|(shift, bits)| match shift {
+            0 if all & !bits == 0 => x.to_string(),
             0 => format!("({x} & {bits:#x})"),
+            s if s > 0 && all & !bits == 0 => format!("({x} << {s})"),
             s if s > 0 => format!("(({x} & {bits:#x}) << {s})"),
             // Shifted first, the bits' mask is a smaller number.
+            s if (all & !bits) >> -s == 0 => format!("({x} >> {})", -s),
             s => format!("(({x} >> {}) & {:#x})", -s, bits >> -s),
         })
         .collect();
@@ -273,8 +273,28 @@ impl<'a> Writer<'a> {
             // whose drives are held makes them all at the start.
             let kept = |d: u32, at: u32| if p.held { 0 } else { self.pulled(d) >> at & 1 };
             match &p.body {
-                Body::Dip { chip, .. } => {
-                    field(&format!("{chip} {name}"), format!("s{i}"), "DipState", "DipState::default()");
+                Body::Dip { code, outputs, .. } => {
+                    let chip = code.chip;
+                    if p.sequential {
+                        field(&format!("{chip} {name}: its registers"), format!("s{i}"), "u64", "0");
+                    }
+                    if p.sequential || outputs.len() > 1 {
+                        let pins =
+                            outputs.iter().flat_map(|(d, _, pins)| pins.iter().map(move |pin| (*d, pin)));
+                        let v: u64 = pins.map(|(d, &(bit, at))| kept(d, at) << bit).sum();
+                        field(
+                            &format!("What {chip} {name} drives"),
+                            format!("o{i}"),
+                            "u64",
+                            &format!("{v:#x}"),
+                        );
+                        if !self.sure(p) {
+                            field("And which outputs it does.", format!("z{i}"), "u64", "0");
+                        }
+                    }
+                    if p.sequential && outputs.len() > 1 {
+                        field("The outputs it has new drives for.", format!("y{i}"), "u64", "0");
+                    }
                 }
                 Body::Clock { phase, .. } => {
                     field(
@@ -347,7 +367,7 @@ impl<'a> Writer<'a> {
 // Do not edit; generate it again when the circuit changes.
 #![allow(clippy::all, dead_code, non_snake_case, unreachable_code, unreachable_patterns, unused_imports, unused_mut, unused_parens, unused_variables)]
 
-use dls_compile::kernel::{{DipState, Drive, Host, Nets, SETTLE_LIMIT}};
+use dls_compile::kernel::{{Drive, Host, Nets, SETTLE_LIMIT}};
 use dls_core::{{BitCode, BitIo, Component, PinBits, Time}};
 use dls_parts::bits as parts;
 use dls_parts::dip::bits;
@@ -572,11 +592,6 @@ impl State {{
                 writeln!(o, "        w.{name}{i} = {v:#x};")?;
             }
         }
-        for (i, p) in h.parts.iter().enumerate() {
-            if let Body::Dip { .. } = &p.body {
-                writeln!(o, "        {}", self.look(i, p))?;
-            }
-        }
         writeln!(o, "        host.count({});", h.parts.len())?;
         writeln!(o, "        self.wake = w;\n        self.run(host, None)\n    }}\n")?;
         // The parts that are not combinational, but for the constants.
@@ -614,11 +629,12 @@ impl State {{
                 Body::Bits { .. } if !Self::hosted(p) => {
                     writeln!(o, "        self.i{i}(host);\n        self.c{i}(w);")?;
                 }
-                Body::Dip { .. } => {
-                    writeln!(o, "        {}", self.look(i, p))?;
-                    writeln!(o, "        self.s{i}(w);\n        self.c{i}(w);")?;
+                Body::Dip { inputs, ttl, .. } => {
+                    let x = self.chip_inputs(p, inputs, *ttl, true);
+                    writeln!(o, "        self.x{i}(w, {x}, 0);\n        self.c{i}(w);")?;
                 }
                 Body::Ram { .. } => {
+                    writeln!(o, "        {}", self.rose(i, &|pin| pin).1)?;
                     writeln!(o, "        self.x{i}(w, {});", self.high_or_undriven(p, 4))?;
                     writeln!(o, "        self.c{i}(w);")?;
                 }
@@ -646,10 +662,9 @@ impl State {{
                     writeln!(o, "        self.i{i}(host);\n        self.k{i}(w{new});")?;
                 }
                 body => {
-                    if let Body::Dip { .. } = body {
-                        writeln!(o, "        {}", self.look(i, p))?;
-                    }
-                    if let Some(pin) = enable(p) {
+                    if let Body::Dip { inputs, ttl, .. } = body {
+                        writeln!(o, "        self.x{i}(w, {}, 0);", self.chip_inputs(p, inputs, *ttl, true))?;
+                    } else if let Some(pin) = enable(p) {
                         writeln!(o, "        self.x{i}(w, {});", self.high_or_undriven(p, pin))?;
                     } else {
                         writeln!(o, "        self.p{i}(w);")?;
@@ -662,20 +677,6 @@ impl State {{
             self.write_driven(o, p)?;
         }
         writeln!(o, "        wake\n    }}\n")
-    }
-
-    /// At the start: DIP chip `i`'s input pins as its nets are, with none
-    /// of them changed.
-    fn look(&self, i: usize, p: &Part) -> String {
-        let Body::Dip { inputs, ttl, .. } = &p.body else { unreachable!("a DIP chip") };
-        let pins: Vec<String> = inputs
-            .iter()
-            .map(|&(n, pin, at)| {
-                let float = if *ttl { format!(" | self.f[{n}]") } else { String::new() };
-                format!("((self.v[{n}]{float}) >> {at} & 1) << {pin}")
-            })
-            .collect();
-        format!("self.s{i}.now = {};\n        self.s{i}.seen = self.s{i}.now;", or(&pins, 0))
     }
 
     /// At the start: the bits part `p` drives, if it never lets go of
@@ -1060,7 +1061,7 @@ impl State {{
             let runs = &self.h.slots[(place & !IN_RUNS) as usize].runs;
             let moves: Vec<(u32, u32)> =
                 runs.iter().flat_map(|r| (0..r.width).map(|k| (r.to + k, r.from + k))).collect();
-            format!("({})", moved(word, &moves))
+            format!("({})", moved(word, self.h.masks[p.nets[pin] as usize], &moves))
         } else if place == 0 && bits == self.h.masks[p.nets[pin] as usize] {
             word.to_string()
         } else if place == 0 {
@@ -1104,12 +1105,46 @@ impl State {{
             let runs = &self.h.slots[(place & !IN_RUNS) as usize].runs;
             let moves: Vec<(u32, u32)> =
                 runs.iter().flat_map(|r| (0..r.width).map(|k| (r.from + k, r.to + k))).collect();
-            format!("({})", moved(x, &moves))
+            format!("({})", moved(x, mask(p.widths[pin]), &moves))
         } else if place == 0 {
             x.to_string()
         } else {
             format!("(({x}) << {place})")
         }
+    }
+
+    /// The word that DIP chip `p`'s code reads: `inputs`, each with its bit
+    /// of the word. A floating input of a TTL chip (`ttl`) reads high; at
+    /// the `start`, a net floats until it is driven, whether it ever does
+    /// later or not.
+    fn chip_inputs(&self, p: &Part, inputs: &[(usize, u32)], ttl: bool, start: bool) -> String {
+        let mut nets: Vec<(usize, Vec<(u32, u32)>)> = Vec::new();
+        for &(pin, bit) in inputs {
+            let (n, from) = (p.nets[pin] as usize, p.shifts[pin]);
+            match nets.iter_mut().find(|net| net.0 == n) {
+                Some(net) => net.1.push((from, bit)),
+                None => nets.push((n, vec![(from, bit)])),
+            }
+        }
+        let terms: Vec<String> = nets
+            .iter()
+            .map(|(n, moves)| {
+                let word = if ttl && start {
+                    format!("({} | self.f[{n}])", self.word(*n))
+                } else if ttl && self.floats[*n] != 0 {
+                    format!("({} | {})", self.word(*n), self.float_word(*n))
+                } else {
+                    self.word(*n)
+                };
+                moved(&word, self.h.masks[*n], moves)
+            })
+            .collect();
+        or(&terms, 0)
+    }
+
+    /// True if part `p` never lets go of what it drives.
+    fn sure(&self, p: &Part) -> bool {
+        p.drivers.iter().all(|&d| d == NONE || self.h.driver_sure[d as usize])
     }
 
     /// The output pins of part `p` by driver.
@@ -1145,13 +1180,13 @@ impl State {{
         }
     }
 
-    /// Which clocks of part `i` have risen since it was last computed, by
-    /// pin; and code to forget them.
-    fn rose(&self, i: usize) -> (String, String) {
+    /// Which clocks of part `i` have risen since it was last computed, each
+    /// as the bit that `to` gives for its pin; and code to forget them.
+    fn rose(&self, i: usize, to: &dyn Fn(u32) -> u32) -> (String, String) {
         let mut moves: Vec<(usize, u32, u32)> = Vec::new();
         for pin in (0..64).filter(|pin| self.h.parts[i].clocks >> pin & 1 == 1) {
             let at = self.rises[&(i as u32, pin)];
-            moves.push((at as usize / WORD, at % 64, pin));
+            moves.push((at as usize / WORD, at % 64, to(pin)));
         }
         let mut terms = Vec::new();
         let mut forget = String::new();
@@ -1161,7 +1196,7 @@ impl State {{
             if here.is_empty() {
                 continue;
             }
-            terms.push(moved(&format!("w.r{word}"), &here));
+            terms.push(moved(&format!("w.r{word}"), !0, &here));
             let bits = here.iter().fold(0u64, |m, (from, _)| m | 1 << from);
             write!(forget, "w.r{word} &= !{bits:#x};").unwrap();
         }
@@ -1301,7 +1336,7 @@ impl State {{
             Body::Ram { mem } => {
                 self.open_enabled(o, i, "RAM")?;
                 let len = self.h.memory_lens[*mem as usize];
-                let (rose, forget) = self.rose(i);
+                let (rose, forget) = self.rose(i, &|pin| pin);
                 writeln!(o, "        let rose = ({rose}) != 0;\n        {forget}")?;
                 writeln!(o, "        let addr = {} as usize & {:#x};", val(0), len - 1)?;
                 writeln!(o, "        if rose && {} {{", high(2))?;
@@ -1320,49 +1355,68 @@ impl State {{
                 writeln!(o, "        {}", self.drive(p.drivers[5], &self.at(p, 5, "v"), "en"))?;
                 close(o)?;
             }
-            Body::Dip { chip, outputs, open_collector, .. } => {
-                let f = dls_parts::dip::bits::code_fn(chip).expect("a DIP chip with code names its function");
-                open(o, if p.sequential { 's' } else { 'p' }, chip)?;
-                writeln!(o, "        let s = &mut self.s{i};")?;
+            Body::Dip { code, inputs, outputs, open_collector, ttl, .. } => {
+                open(o, if p.sequential { 's' } else { 'p' }, code.chip)?;
+                let bit = |pin: u32| inputs.iter().find(|x| x.0 == pin as usize).expect("an input").1;
+                let (rose, forget) = self.rose(i, &bit);
+                writeln!(o, "        let x = {};", self.chip_inputs(p, inputs, *ttl, false))?;
+                writeln!(o, "        let rose = {rose};\n        {forget}\n        self.x{i}(w, x, rose);")?;
+                close(o)?;
+                writeln!(o, "    /// {} {name}: from its inputs, and its clocks that have risen", code.chip)?;
                 writeln!(
                     o,
-                    "        let mut p = bits::BitPins {{ now: s.now, before: s.seen, out: s.out, enabled: s.enabled, state: s.state }};"
+                    "    #[inline(always)]\n    fn x{i}(&mut self, w: &mut Wake, x: u64, rose: u64) {{"
                 )?;
-                writeln!(o, "        bits::{f}(&mut p);")?;
-                if p.sequential {
-                    writeln!(o, "        s.seen = s.now;\n        s.state = p.state;")?;
-                }
+                let registers = if p.sequential { format!("&mut self.s{i}") } else { "&mut 0".into() };
+                writeln!(o, "        let (v, en) = bits::{}(x, rose, {registers});", code.function)?;
                 if *open_collector != 0 {
                     writeln!(o, "        // Open-collector outputs let go when high.")?;
-                    writeln!(o, "        p.enabled &= !(p.out & {open_collector:#x});")?;
+                    writeln!(o, "        let en = en & !(v & {open_collector:#x});")?;
                 }
-                writeln!(o, "        let new = (p.out ^ s.out) | (p.enabled ^ s.enabled);")?;
-                writeln!(o, "        if new != 0 {{")?;
-                writeln!(o, "            s.out = p.out;\n            s.enabled = p.enabled;")?;
+                let sure = self.sure(p);
+                if !sure {
+                    writeln!(o, "        let v = v & en;")?;
+                }
+                // Drives those of the outputs that are `new`.
                 let drives = |o: &mut String| {
-                    for (k, (d, watch, pins)) in outputs.iter().enumerate() {
-                        let moves: Vec<(u32, u32)> = pins.iter().map(|&(n, at)| (n as u32, at)).collect();
-                        let (v, en) = (moved("v", &moves), moved("en", &moves));
+                    for (k, (d, bits, pins)) in outputs.iter().enumerate() {
+                        let (v, en) = (moved("v", !0, pins), moved("en", !0, pins));
                         let drive =
                             if p.sequential { self.drive(*d, &v, &en) } else { self.put(i, k, *d, &v, &en) };
-                        writeln!(o, "            if new & {watch:#x} != 0 {{ {drive} }}")?;
+                        if outputs.len() == 1 {
+                            writeln!(o, "        {drive}")?;
+                        } else {
+                            writeln!(o, "        if new & {bits:#x} != 0 {{ {drive} }}")?;
+                        }
                     }
                     Ok::<(), std::fmt::Error>(())
                 };
-                if p.sequential {
-                    writeln!(o, "            s.changed |= new;")?;
-                    new(o)?;
-                    close(o)?;
-                    open(o, 'c', chip)?;
-                    writeln!(o, "        let s = &mut self.s{i};")?;
-                    writeln!(o, "        let new = std::mem::take(&mut s.changed);")?;
-                    writeln!(o, "        let (v, en) = (s.out, s.enabled);")?;
-                    drives(o)?;
-                } else {
-                    writeln!(o, "            let (v, en) = (p.out, p.enabled);")?;
-                    drives(o)?;
-                    writeln!(o, "        }}")?;
+                // One driver knows by itself whether what it drives is new.
+                if p.sequential || outputs.len() > 1 {
+                    let (lets_go, keep) = if sure {
+                        (String::new(), String::new())
+                    } else {
+                        (format!(" | (en ^ self.z{i})"), format!(" self.z{i} = en;"))
+                    };
+                    writeln!(o, "        let new = (v ^ self.o{i}){lets_go};")?;
+                    writeln!(o, "        if new == 0 {{\n            return;\n        }}")?;
+                    writeln!(o, "        self.o{i} = v;{keep}")?;
+                    if p.sequential {
+                        let (word, bit) = self::bit('h', self.place[i]);
+                        if outputs.len() > 1 {
+                            writeln!(o, "        self.y{i} |= new;")?;
+                        }
+                        writeln!(o, "        {word} |= {bit:#x};")?;
+                        close(o)?;
+                        open(o, 'c', code.chip)?;
+                        if outputs.len() > 1 {
+                            writeln!(o, "        let new = std::mem::take(&mut self.y{i});")?;
+                        }
+                        let en = if sure { "!0u64".to_string() } else { format!("self.z{i}") };
+                        writeln!(o, "        let (v, en) = (self.o{i}, {en});")?;
+                    }
                 }
+                drives(o)?;
                 close(o)?;
             }
             Body::Bits { inline: Some(inline), .. } => {
@@ -1477,7 +1531,7 @@ impl State {{
         let f = if p.sequential { 's' } else { 'p' };
         writeln!(o, "    /// {kind} {}\n    #[inline(always)]", comment(&p.name))?;
         writeln!(o, "    fn {f}{i}(&mut self, w: &mut Wake, host: &mut Host) {{")?;
-        let (rose, forget) = self.rose(i);
+        let (rose, forget) = self.rose(i, &|pin| pin);
         writeln!(o, "        let rose = {rose};\n        {forget}")?;
         if hosted {
             writeln!(o, "        if self.e{i}(host, false, rose) {{")?;
@@ -1611,7 +1665,7 @@ impl PinBits for P{i}<'_> {{
         };
         // A part with a clock: whether it rose.
         let rose = |o: &mut String| {
-            let (rose, forget) = self.rose(i);
+            let (rose, forget) = self.rose(i, &|pin| pin);
             writeln!(o, "        let rose = ({rose}) != 0;\n        {forget}")
         };
         // Keeps the state `v`, to be driven if it is new.
@@ -1855,41 +1909,12 @@ impl PinBits for P{i}<'_> {{
             "    fn n{n}(&mut self, w: &mut Wake, v: u64{}) {{",
             if floats { ", f: u64" } else { "" }
         )?;
-        writeln!(o, "        let levels = v ^ self.v[{n}];")?;
-        if floats {
-            writeln!(o, "        let new = levels | (f ^ self.f[{n}]);")?;
-        } else {
-            writeln!(o, "        let new = levels;")?;
-        }
+        let f = if floats { format!(" | (f ^ self.f[{n}])") } else { String::new() };
+        writeln!(o, "        let new = (v ^ self.v[{n}]){f};")?;
         writeln!(o, "        if new == 0 {{\n            return;\n        }}")?;
-        // DIP chips' input pins on the net: those whose level is not what
-        // it was. A TTL chip reads a floating pin high.
-        let (s, e) = h.dip_ranges[n];
-        let mut chips: Vec<ChipPins> = Vec::new();
-        for &entry in &h.dip_pins[s as usize..e as usize] {
-            let (part, pin, at, ttl) =
-                (entry >> 16, (entry >> 1 & 0x7f) as u32, (entry >> 8 & 0x3f) as u32, entry & 1 == 1);
-            match chips.iter_mut().find(|c| c.0 == part) {
-                Some(c) => c.2.push((at, pin)),
-                None => chips.push((part, ttl, vec![(at, pin)])),
-            }
-        }
-        if floats && chips.iter().any(|c| c.1) {
-            writeln!(o, "        let highs = (v | f) ^ (self.v[{n}] | self.f[{n}]);")?;
-        }
         writeln!(o, "        self.v[{n}] = v;")?;
         if floats {
             writeln!(o, "        self.f[{n}] = f;")?;
-        }
-        for (part, ttl, moves) in chips {
-            let changed = if floats && ttl { "highs" } else { "levels" };
-            if m == 1 && !floats {
-                // The one bit has changed.
-                let pins = moves.iter().fold(0u64, |pins, (_, pin)| pins | 1 << pin);
-                writeln!(o, "        self.s{part}.now ^= {pins:#x};")?;
-            } else {
-                writeln!(o, "        self.s{part}.now ^= {};", moved(changed, &moves))?;
-            }
         }
         // What to wake, by the bits it reads: (word, bits) for a change,
         // and for a clock's rise and its fall.
@@ -1898,7 +1923,6 @@ impl PinBits for P{i}<'_> {{
             change: Vec<(String, u64)>,
             rise: Vec<(String, u64)>,
             fall: Vec<(String, u64)>,
-            seen: Vec<String>,
         }
         fn add(list: &mut Vec<(String, u64)>, (word, bit): (String, u64)) {
             match list.iter_mut().find(|(w, _)| *w == word) {
@@ -1931,13 +1955,9 @@ impl PinBits for P{i}<'_> {{
             }
             // A clock that falls is noted without computing the part.
             add(&mut to.rise, wake);
-            if let Body::Dip { .. } = h.parts[index as usize].body {
-                to.seen.push(format!("self.s{index}.seen &= !{:#x};", 1u64 << clock));
-            } else {
-                let risen = bit('r', self.rises[&(index, clock - 1)]);
-                add(&mut to.rise, risen.clone());
-                add(&mut to.fall, risen);
-            }
+            let risen = bit('r', self.rises[&(index, clock - 1)]);
+            add(&mut to.rise, risen.clone());
+            add(&mut to.fall, risen);
         }
         for (read, to) in wakes {
             let pad = if read == m { "        " } else { "            " };
@@ -1955,9 +1975,6 @@ impl PinBits for P{i}<'_> {{
                 writeln!(o, "{pad}}} else {{")?;
                 for (word, bits) in &to.fall {
                     writeln!(o, "{pad}    {word} &= !{bits:#x};")?;
-                }
-                for seen in &to.seen {
-                    writeln!(o, "{pad}    {seen}")?;
                 }
                 writeln!(o, "{pad}}}")?;
             }

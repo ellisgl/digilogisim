@@ -29,10 +29,10 @@
 //!    outputs only once the gates are quiet: a register is slower than a
 //!    gate.
 //!
-//! Gates, buffers, splits, merges, constants, clocks, inputs, ROMs and RAMs
-//! are computed by the kernel itself. Other parts run their own two-state code
-//! ([`Component::eval_bits`]) if they have it, or else their simulation
-//! code in a [`PartHost`].
+//! Gates, buffers, splits, merges, constants, clocks, inputs, ROMs, RAMs
+//! and the chips with [`ChipCode`] are computed by the kernel itself. Other
+//! parts run their own two-state code ([`Component::eval_bits`]) if they
+//! have it, or else their simulation code in a [`PartHost`].
 //!
 //! Two kinds of [`Code`] do the work. [`Interpreted`] runs any circuit, and
 //! looks up what each part reads and drives. What [`emit_code`] writes runs
@@ -49,8 +49,8 @@ use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Codegen, Component, PinDir, PinSpec, Strength, Time, Value};
-use dls_format::{Netlist, PartKind};
-use dls_parts::dip::bits::{BitEval, BitPins};
+use dls_format::{Netlist, NetlistPart, PartKind};
+use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
 use dls_parts::{FlipFlopKind, GateOp, LatchKind, Ram, Rom};
 
@@ -67,8 +67,8 @@ const NONE: u32 = u32::MAX;
 /// In a wake code: a sequential part (the low bits are its index; a
 /// combinational part's are its rank).
 const SEQUENTIAL: u32 = 1 << 31;
-/// In a wake code: the reader's pin number, for a DIP chip's clock pin
-/// whose fall changes nothing.
+/// In a wake code: the reader's pin and one, for a clock pin whose fall
+/// changes nothing; else 0.
 const CLOCK_SHIFT: u32 = 24;
 const INDEX: u32 = (1 << CLOCK_SHIFT) - 1;
 /// In `order`: a part whose drives wait for the end of the step (see
@@ -92,9 +92,9 @@ pub const SETTLE_LIMIT: u32 = 1000;
 /// the kernel computes them all with one copy of its own.
 pub const CODEGEN_PARTS: usize = 16;
 
-/// A DIP chip's output pins that share a driver: (driver, the pins of
-/// its outputs it drives, each pin's (number, bit of the net)).
-type DipDrive = (u32, u64, Vec<(u8, u32)>);
+/// A DIP chip's output pins that share a driver: (driver, the bits of the
+/// chip's code's outputs it drives, each one's (bit, bit of the net)).
+type DipDrive = (u32, u64, Vec<(u32, u32)>);
 
 /// What computes a part.
 enum Body {
@@ -129,19 +129,20 @@ enum Body {
         phase: Time,
         level: bool,
     },
-    /// A DIP chip's two-state code, its pins as bits by pin number: input
-    /// pins' (net, number, bit of the net) and output pins by driver:
-    /// (driver, the pins it drives, each pin's (number, bit of the net)),
-    /// the open-collector pins, and whether floating inputs read high.
+    /// A DIP chip's two-state code, for all of the chip or for some of its
+    /// sections.
     Dip {
-        chip: &'static str,
-        code: BitEval,
-        pins: BitPins,
-        inputs: Vec<(u32, u8, u32)>,
+        code: &'static ChipCode,
+        /// The input pins, each with its bit of the word the code reads.
+        inputs: Vec<(usize, u32)>,
         outputs: Vec<DipDrive>,
+        /// The outputs that are open collectors.
         open_collector: u64,
+        /// Whether floating inputs read high.
         ttl: bool,
-        /// Outputs as last driven, and their enabled bits.
+        /// Its registers, its outputs as last driven, and which of them
+        /// were.
+        registers: u64,
         out: u64,
         enabled: u64,
     },
@@ -249,8 +250,8 @@ struct Part {
     drivers: Vec<u32>,
     widths: Vec<u32>,
     /// The pins that are clocks acting on their rising edge only
-    /// ([`Component::rising_clocks`]), by pin; none for a DIP chip, whose
-    /// code finds its own edges.
+    /// ([`Component::rising_clocks`]), by pin: the kernel notes a fall
+    /// without computing the part, and tells it which have risen.
     clocks: u64,
     sequential: bool,
     /// Place in the combinational order, or `NONE` for a sequential part.
@@ -333,19 +334,6 @@ pub trait Code {
     }
 }
 
-/// A DIP chip's state in generated code: its input pins as they are and as
-/// they were when it was last computed, its outputs as last computed, which
-/// of them are not driven yet, and its registers.
-#[derive(Clone, Debug, Default)]
-pub struct DipState {
-    pub now: u64,
-    pub seen: u64,
-    pub out: u64,
-    pub enabled: u64,
-    pub changed: u64,
-    pub state: [u64; 2],
-}
-
 /// A circuit, running two-state, with generated code `C` if it has some.
 pub struct Kernel<C: Code = Interpreted> {
     code: C,
@@ -385,10 +373,6 @@ pub struct Host {
     watchers: Vec<(u32, u32)>,
     /// Each part's wake code.
     codes: Vec<u32>,
-    /// Range into `dip_pins`: the DIP input pins on each net, as
-    /// `part << 16 | bit of the net << 8 | pin << 1 | ttl`.
-    dip_ranges: Vec<(u32, u32)>,
-    dip_pins: Vec<u64>,
     /// Each driver's net; true for a weak one; and the bits of the net's
     /// word it drives. A driver's value and enabled bits are those of the
     /// word, not of the pin: a pin above the word's first bit drives
@@ -771,6 +755,55 @@ impl<C: Code> Kernel<C> {
     }
 }
 
+/// What part `p` is to the kernel: itself, or if it is a DIP chip with
+/// sections that work apart, such as the gates of a 7400, a part for each
+/// of them. Those that drive bits of the same word stay together, to drive
+/// them at once, and those that drive nothing are left out.
+fn sections(p: NetlistPart, slots: &[Slot]) -> Vec<NetlistPart> {
+    let chip = p.component.as_any().and_then(|a| a.downcast_ref::<DipChip>());
+    let Some((chip, code)) = chip.and_then(|c| Some((c, c.bit_code()?))) else { return vec![p] };
+    if code.sections.len() == 1 {
+        return vec![p];
+    }
+    let wired = |name: &str| p.pins.iter().find(|(n, _)| n == name).map(|&(_, net)| net);
+    // Each part: the words it drives, its name, and its bits of the code's
+    // inputs and outputs.
+    let mut parts: Vec<(Vec<u32>, String, u64, u64)> = Vec::new();
+    for &(inputs, outputs) in code.sections {
+        let bit = |number: u8| code.outputs.iter().position(|&n| n == number);
+        let driven: Vec<(&str, u32)> = chip
+            .package_pins()
+            .iter()
+            .filter(|pin| bit(pin.number).is_some_and(|bit| outputs >> bit & 1 == 1))
+            .filter_map(|pin| Some((pin.name, slots[wired(pin.name)?].word)))
+            .collect();
+        let Some((first, _)) = driven.first() else { continue };
+        let words: Vec<u32> = driven.iter().map(|d| d.1).collect();
+        match parts.iter_mut().find(|part| part.0.iter().any(|w| words.contains(w))) {
+            Some(part) => {
+                part.0.extend(words);
+                part.2 |= inputs;
+                part.3 |= outputs;
+            }
+            None => parts.push((words, format!("{}.{first}", p.name), inputs, outputs)),
+        }
+    }
+    parts
+        .into_iter()
+        .map(|(_, name, inputs, outputs)| {
+            let component = chip.sections(inputs, outputs);
+            let has = |name: &str| component.package_pins().iter().any(|pin| pin.name == name);
+            NetlistPart {
+                name,
+                kind: p.kind.clone(),
+                pins: p.pins.iter().filter(|(name, _)| has(name)).cloned().collect(),
+                component: Box::new(component),
+                delay: p.delay,
+            }
+        })
+        .collect()
+}
+
 impl Host {
     /// Lays out a flattened circuit.
     fn build(netlist: Netlist) -> Result<Host, KernelError> {
@@ -900,10 +933,12 @@ impl Host {
         let mut reads: Vec<(u32, (u32, u64))> = Vec::new();
         // Every bus tap's pin: (net, (part, its driver)).
         let mut watches: Vec<(u32, (u32, u32))> = Vec::new();
-        for (i, mut p) in netlist.parts.into_iter().enumerate() {
-            if left_out[i] {
-                continue;
-            }
+        let mut left_out = left_out.into_iter();
+        let kept: Vec<NetlistPart> = (netlist.parts.into_iter())
+            .filter(|_| !left_out.next().unwrap_or(false))
+            .flat_map(|p| sections(p, &slots))
+            .collect();
+        for mut p in kept {
             let pins = p.component.pins();
             let mut nets = Vec::with_capacity(pins.len());
             let mut shifts = Vec::with_capacity(pins.len());
@@ -938,30 +973,17 @@ impl Host {
             let merge = match &body {
                 Some(Body::Split(_)) => true,
                 Some(_) => false,
-                None => {
-                    p.component.has_bits()
-                        || p.component
-                            .as_any()
-                            .and_then(|a| a.downcast_ref::<DipChip>())
-                            .is_some_and(|c| c.bit_code().is_some())
-                }
+                None => p.component.has_bits(),
             };
             // The output pin before this one, if its driver can take more
             // bits: (net, weak, driver).
             let mut group: Option<(u32, bool, u32)> = None;
-            // Any other part's clocks that act on their rising edge only
-            // (a DIP chip's are below: its two-state code finds its own
-            // edges): the kernel notes a fall without computing the part,
-            // which reads its edges with `BitIo::rose`.
-            let rising = if dip.is_none() && p.component.is_sequential() && p.component.has_bits() {
+            // Its clocks that act on their rising edge only.
+            let rising = if p.component.is_sequential() && p.component.has_bits() {
                 p.component.rising_clocks()
             } else {
                 0
             };
-            // A DIP chip's clocks that act on their rising edge only.
-            let clocks: Option<(u64, Vec<u8>)> = dip
-                .filter(|c| c.is_sequential())
-                .map(|c| (c.rising_clock_numbers(), c.package_pins().iter().map(|p| p.number).collect()));
             for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
@@ -1021,21 +1043,11 @@ impl Host {
                 if matches!(body, Some(Body::Tap(_))) {
                     watches.push((net, (parts.len() as u32, drivers[pin])));
                 } else if spec.is_input() && !spec.sampled {
-                    let clock = match &clocks {
-                        Some((mask, numbers)) if mask >> numbers[pin] & 1 == 1 => numbers[pin] as u32,
-                        // Its place in `Core::seen` is its pin and one, so
-                        // that nought can mean "not a clock".
-                        _ if rising >> pin & 1 == 1 => {
-                            if spec.width != 1 {
-                                return Err(err(format!(
-                                    "{}: clock pin {} is not one bit wide",
-                                    p.name, spec.name
-                                )));
-                            }
-                            pin as u32 + 1
-                        }
-                        _ => 0,
-                    };
+                    let clock = rising >> pin & 1 == 1;
+                    if clock && spec.width != 1 {
+                        return Err(err(format!("{}: clock pin {} is not one bit wide", p.name, spec.name)));
+                    }
+                    let clock = if clock { pin as u32 + 1 } else { 0 };
                     wakes.push((net, (parts.len() as u32 | clock << CLOCK_SHIFT, bits)));
                 }
             }
@@ -1059,37 +1071,40 @@ impl Host {
                 }
                 None if dip.is_some() => {
                     let chip = dip.unwrap();
+                    let code = chip.bit_code().unwrap();
+                    let bit = |list: &[u8], number: u8| {
+                        list.iter().position(|&n| n == number).expect("the code has all its pins") as u32
+                    };
                     let mut inputs = Vec::new();
-                    let mut outputs = Vec::new();
+                    let mut outputs: Vec<DipDrive> = Vec::new();
                     let mut open_collector = 0;
                     // A package pin is one bit, so always in a row: its
                     // place is its bit of the net's word.
                     for (i, pin) in chip.package_pins().iter().enumerate() {
                         debug_assert!(shifts[i] & IN_RUNS == 0, "a package pin is one bit");
                         if matches!(pin.kind, DipPinKind::Input | DipPinKind::Bidir) {
-                            inputs.push((nets[i], pin.number, shifts[i]));
+                            inputs.push((i, bit(code.inputs, pin.number)));
                         }
                         if pin.kind != DipPinKind::Input {
-                            let d = drivers[i];
-                            if !outputs.last().is_some_and(|g: &DipDrive| g.0 == d) {
+                            let (d, bit) = (drivers[i], bit(code.outputs, pin.number));
+                            if outputs.last().is_none_or(|g| g.0 != d) {
                                 outputs.push((d, 0, Vec::new()));
                             }
                             let g = outputs.last_mut().unwrap();
-                            g.1 |= 1 << pin.number;
-                            g.2.push((pin.number, shifts[i]));
-                        }
-                        if pin.kind == DipPinKind::OpenCollector {
-                            open_collector |= 1 << pin.number;
+                            g.1 |= 1 << bit;
+                            g.2.push((bit, shifts[i]));
+                            if pin.kind == DipPinKind::OpenCollector {
+                                open_collector |= 1 << bit;
+                            }
                         }
                     }
                     Body::Dip {
-                        chip: chip.def().name,
-                        code: chip.bit_code().unwrap(),
-                        pins: BitPins::default(),
+                        code,
                         inputs,
                         outputs,
                         open_collector,
                         ttl: chip.ttl_inputs(),
+                        registers: 0,
                         out: 0,
                         enabled: 0,
                     }
@@ -1232,18 +1247,6 @@ impl Host {
             *part = codes[*part as usize];
         }
 
-        let mut dip_list = Vec::new();
-        for (i, p) in parts.iter().enumerate() {
-            if let Body::Dip { inputs, ttl, .. } = &p.body {
-                for &(net, pin, shift) in inputs {
-                    let entry =
-                        (i as u64) << 16 | u64::from(shift) << 8 | u64::from(pin) << 1 | u64::from(*ttl);
-                    dip_list.push((net, entry));
-                }
-            }
-        }
-        let (dip_ranges, dip_pins) = group(n_nets, &dip_list);
-
         let mut constant = vec![false; driver_net.len()];
         for p in parts.iter().filter(|p| matches!(p.body, Body::Constant(_))) {
             constant[p.drivers[0] as usize] = true;
@@ -1274,8 +1277,6 @@ impl Host {
             watcher_ranges,
             watchers,
             codes,
-            dip_ranges,
-            dip_pins,
             driver_net,
             driver_weak,
             driver_mask,
