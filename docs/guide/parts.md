@@ -689,6 +689,7 @@ Keypad: a grid of push buttons, as on trainer boards, wired as a matrix to scan 
 | `wiring` | `matrix` | matrix (a held key joins row to col; scan the rows, read the columns, which float otherwise) or encoded (code: the last key; pressed: 1 while one is held). |
 | `codes` | `place` | encoded, the code each key gives: place (counting from 0 at the top left) or labels (each label read as a hex number). |
 | `size` | `medium` | how big the keys are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
+| `typing` | `0` | 1: a computer's keyboard, which typing into a monitor window works. A label's first character is the key, its second the key with SHIFT; ENTER, SPACE, DEL, BREAK (Escape) and SHIFT are those keys, and SPACE/BREAK is BREAK with SHIFT. One of `0`, `1`. |
 
 ### joystick
 

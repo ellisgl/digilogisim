@@ -15,8 +15,22 @@
 //! One key is held at a time, as the pointer holds it. A test script
 //! holds one by setting the keypad to the key's place plus 1, counting
 //! from 0 at the top left, and lets go with 0.
+//!
+//! A keypad can also be a computer's keyboard, worked by typing: each key
+//! typed is held down for a while, with the shift key if it needs that.
+//! See [`Keypad::with_typing`].
 
-use dls_core::{Component, EvalContext, Logic, PinSpec, Value};
+use std::collections::VecDeque;
+
+use dls_core::{Component, Device, EvalContext, Logic, MS, PinSpec, Time, Value};
+
+/// How long a typed key is held, and then the time before the next: more
+/// than a picture's 20 ms each, for a computer that looks at its keyboard
+/// once a picture.
+const TYPED: Time = 25 * MS;
+
+/// Keys typed ahead, more than a pasted program's.
+const BUFFER: usize = 4096;
 
 /// How the keys reach the circuit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +51,17 @@ pub struct Keypad {
     held: Option<usize>,
     /// The code of the last key pressed.
     last: u64,
+    typing: Option<Typing>,
+}
+
+/// The keys typed on a keypad.
+#[derive(Clone, Default)]
+struct Typing {
+    /// Each a key's place, and whether SHIFT is held with it.
+    waiting: VecDeque<(usize, bool)>,
+    held: Option<(usize, bool)>,
+    /// When the next is due to go down, or the one held to come up.
+    due: Option<Time>,
 }
 
 /// The labels a keypad of `cols` by `rows` has unless it is given some:
@@ -87,7 +112,76 @@ impl Keypad {
         };
         let top = codes.iter().copied().max().unwrap_or(0);
         let code_width = (64 - top.leading_zeros()).max(1);
-        Ok(Keypad { cols, rows, labels, wiring, codes, code_width, held: None, last: 0 })
+        Ok(Keypad { cols, rows, labels, wiring, codes, code_width, held: None, last: 0, typing: None })
+    }
+
+    /// Lets the keypad be typed on. A label of one character is that
+    /// character's key, and one of two has the second with SHIFT. `ENTER`,
+    /// `SPACE`, `DEL`, `BREAK` (Escape and Ctrl+C) and `SHIFT` are those
+    /// keys; two such names with a `/` between them are a key's own and
+    /// the one it has with SHIFT.
+    pub fn with_typing(mut self) -> Keypad {
+        self.typing = Some(Typing::default());
+        self
+    }
+
+    /// The key that types ASCII code `code`, and whether SHIFT goes with it.
+    fn key_for(&self, code: u8) -> Option<(usize, bool)> {
+        let name = match code {
+            b'\r' => "ENTER",
+            b' ' => "SPACE",
+            0x08 | 0x7f => "DEL",
+            0x1b | 0x03 => "BREAK",
+            _ => "",
+        };
+        let c = (code as char).to_ascii_uppercase();
+        self.labels.iter().enumerate().find_map(|(place, label)| {
+            let mut chars = label.chars();
+            let shifted = match (chars.next(), chars.next(), chars.next()) {
+                (Some(one), None, _) if name.is_empty() => (one == c).then_some(false),
+                (Some(one), Some(two), None) if name.is_empty() => {
+                    if one == c {
+                        Some(false)
+                    } else {
+                        (two == c).then_some(true)
+                    }
+                }
+                (Some(_), Some(_), Some(_)) if !name.is_empty() => {
+                    label.split('/').position(|l| l == name).map(|i| i > 0)
+                }
+                _ => None,
+            };
+            shifted.map(|shift| (place, shift))
+        })
+    }
+
+    /// Goes on with the typing at `now`; how long until there is more to
+    /// do, if there is.
+    fn type_on(&mut self, now: Time) -> Option<Time> {
+        let t = self.typing.as_mut()?;
+        if t.due.is_none_or(|due| due <= now) {
+            if t.held.take().is_some() {
+                // The gap before the next key.
+                t.due = Some(now + TYPED);
+            } else {
+                t.held = t.waiting.pop_front();
+                t.due = t.held.map(|_| now + TYPED);
+                if let Some((key, _)) = t.held {
+                    self.last = self.codes[key];
+                }
+            }
+        }
+        t.due.map(|due| due - now)
+    }
+
+    /// The keys down: the pointer's, or the one being typed and SHIFT.
+    fn down(&self) -> [Option<usize>; 2] {
+        match (self.held, self.typing.as_ref().and_then(|t| t.held)) {
+            (None, Some((key, shift))) => {
+                [Some(key), self.labels.iter().position(|l| l == "SHIFT").filter(|_| shift)]
+            }
+            (held, _) => [held, None],
+        }
     }
 
     /// Keys across and down.
@@ -110,7 +204,7 @@ impl Keypad {
 
     /// The key held down, if any.
     pub fn held(&self) -> Option<usize> {
-        self.held
+        self.down()[0]
     }
 }
 
@@ -144,20 +238,26 @@ impl Component for Keypad {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        if let Some(after) = self.type_on(ctx.now()) {
+            ctx.wake_after(after);
+        }
         match self.wiring {
             Wiring::Matrix => {
                 let mut cols = Value::z(self.cols as u32);
-                if let Some(k) = self.held {
+                for k in self.down().into_iter().flatten() {
                     let level = ctx.input(0).get((k / self.cols) as u32);
-                    if level.is_known() && level != Logic::Z {
-                        cols.set((k % self.cols) as u32, level);
+                    let col = (k % self.cols) as u32;
+                    // Of two rows on one column, the low one wins, as with
+                    // a diode in each row.
+                    if level.is_known() && level != Logic::Z && cols.get(col) != Logic::Zero {
+                        cols.set(col, level);
                     }
                 }
                 ctx.drive(1, cols);
             }
             Wiring::Encoded => {
                 ctx.drive(0, Value::from_u64(self.code_width, self.last));
-                ctx.drive(1, Value::from_u64(1, self.held.is_some() as u64));
+                ctx.drive(1, Value::from_u64(1, self.held().is_some() as u64));
             }
         }
     }
@@ -168,6 +268,30 @@ impl Component for Keypad {
 
     fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
+    }
+
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        match self.typing {
+            Some(_) => Some(self),
+            None => None,
+        }
+    }
+}
+
+impl Device for Keypad {
+    fn takes_keys(&self) -> bool {
+        true
+    }
+
+    /// Types the key for `code`, if there is one and not too many are
+    /// waiting.
+    fn key(&mut self, code: u8) {
+        let key = self.key_for(code);
+        if let Some(t) = &mut self.typing
+            && t.waiting.len() < BUFFER
+        {
+            t.waiting.extend(key);
+        }
     }
 }
 
@@ -235,6 +359,30 @@ mod tests {
         b.sim.set_input(id, Value::from_u64(5, 0)).unwrap();
         b.run(dls_core::US);
         assert_eq!(b.get("pressed"), "0");
+    }
+
+    #[test]
+    fn typing_holds_keys_down_one_after_another() {
+        let labels = "1! 2\" ENTER SHIFT A/ SPACE/BREAK".split(' ').map(str::to_string).collect();
+        let pad = Keypad::new(3, 2, Some(labels), Wiring::Matrix, false).unwrap().with_typing();
+        let mut b = Bench::new(pad, &[]);
+        let id = b.sim.part("dut").unwrap();
+        assert_eq!(b.sim.devices(), [id]);
+        b.set(&[("row", "0b10")]);
+        // `2`, a double quote, a letter that has no key, `A`, Escape.
+        for code in *b"2\"xa\x1b" {
+            b.sim.device(id).unwrap().key(code);
+        }
+        b.sim.wake(id);
+        let mut seen = Vec::new();
+        for _ in 0..9 {
+            b.run(dls_core::MS);
+            seen.push(b.get("col"));
+            b.run(TYPED - dls_core::MS);
+        }
+        // The first column comes last. SHIFT is on it, on the high row.
+        assert_eq!(seen, ["z0z", "zzz", "z01", "zzz", "z1z", "zzz", "1z1", "zzz", "zzz"]);
+        assert!(Keypad::new(3, 2, None, Wiring::Matrix, false).unwrap().device().is_none());
     }
 
     #[test]
