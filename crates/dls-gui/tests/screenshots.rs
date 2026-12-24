@@ -8,6 +8,7 @@
 use std::path::PathBuf;
 
 use dls_gui::app::EditorApp;
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
 use egui_kittest::Harness;
 
 /// The name of an example's pictures: its path without `.ron`, folders
@@ -21,8 +22,44 @@ fn shot_name(example: &str) -> String {
     }
 }
 
+/// An example's path as the pictures' status bars show it. The test runs in
+/// the repository's folder.
 fn example(name: &str) -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples")).join(name)
+    PathBuf::from("examples").join(name)
+}
+
+/// Clicks at `at`.
+fn click(h: &mut Harness<'_, EditorApp>, at: Pos2) {
+    h.event(Event::PointerMoved(at));
+    for pressed in [true, false] {
+        h.event(Event::PointerButton {
+            pos: at,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.step();
+    }
+}
+
+/// Types `text` in the screen window, running the circuit for `each` after
+/// every character.
+fn type_on_screen(h: &mut Harness<'_, EditorApp>, text: &str, each: u64) {
+    use egui_kittest::kittest::Queryable;
+    // The picture is above its hint; a click on it takes the typing.
+    let hint = h.get_by_label("Click the picture to type on the circuit's keyboard.").rect();
+    click(h, hint.left_top() + vec2(40.0, -40.0));
+    h.run();
+    for c in text.chars() {
+        match c {
+            '\n' => h.key_press(Key::Enter),
+            c => h.event(Event::Text(c.to_string())),
+        }
+        h.run();
+        h.state_mut().run_for(each).unwrap();
+    }
+    // The pointer out of the picture.
+    h.event(Event::PointerGone);
 }
 
 fn shoot(name: &str, mut app: EditorApp, setup: impl FnOnce(&mut Harness<'_, EditorApp>)) {
@@ -46,6 +83,7 @@ fn shoot(name: &str, mut app: EditorApp, setup: impl FnOnce(&mut Harness<'_, Edi
 #[test]
 #[ignore = "needs a GPU; run explicitly for visual review"]
 fn screenshots() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
     for ex in [
         "counter.ron",
         "two_clocks.ron",
@@ -251,29 +289,47 @@ fn screenshots() {
     app.open_path(&example("micro6502/micro6502.ron"));
     app.run_for(100 * dls_core::MS).unwrap();
     shoot("micro6502", app, |h| {
+        type_on_screen(h, "HELLO, WORLD!", 5 * dls_core::MS);
+        // Time for the last letters.
+        h.state_mut().run_for(20 * dls_core::MS).unwrap();
+        h.run();
+    });
+    // The EGL80, running a program typed into its BASIC.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("egl80/egl80.ron"));
+    app.run_for(500 * dls_core::MS).unwrap();
+    shoot("egl80", app, |h| {
+        let program = "10 FOR N=1 TO 5\n20 PRINT N;\" SQUARED IS \";N*N\n30 NEXT N\nRUN\n";
+        type_on_screen(h, program, 100 * dls_core::MS);
+        h.state_mut().run_for(500 * dls_core::MS).unwrap();
+        h.run();
+    });
+    // The Altair 8800's front panel, started with its RUN switch.
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("altair8800/altair8800.ron"));
+    shoot("altair8800", app, |h| {
         use egui_kittest::kittest::Queryable;
-        // The picture is above its hint; a click on it takes the typing.
-        let hint = h.get_by_label("Click the picture to type on the circuit's keyboard.").rect();
-        let at = hint.left_top() + eframe::egui::vec2(40.0, -40.0);
-        h.event(eframe::egui::Event::PointerMoved(at));
+        // Its terminal would cover the lamps.
+        h.get_by_label("Close window").click();
+        h.run();
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+        h.key_press(Key::I);
+        h.run();
+        let run_key = h.state().screen_pos(dls_gui::symbol::GridPos::new(8, 33));
+        h.event(Event::PointerMoved(run_key));
         for pressed in [true, false] {
-            h.event(eframe::egui::Event::PointerButton {
-                pos: at,
-                button: eframe::egui::PointerButton::Primary,
+            h.event(Event::PointerButton {
+                pos: run_key,
+                button: PointerButton::Primary,
                 pressed,
-                modifiers: Default::default(),
+                modifiers: Modifiers::NONE,
             });
             h.step();
+            h.state_mut().run_for(80 * dls_core::MS).unwrap();
         }
-        h.run();
-        for c in "HELLO, WORLD!".chars() {
-            h.event(eframe::egui::Event::Text(c.to_string()));
-            h.run();
-            h.state_mut().run_for(5 * dls_core::MS).unwrap();
-        }
-        // The pointer out of the picture, and time for the last letters.
-        h.event(eframe::egui::Event::PointerGone);
-        h.state_mut().run_for(20 * dls_core::MS).unwrap();
+        h.event(Event::PointerGone);
         h.run();
     });
     // A monitor showing a test pattern.
