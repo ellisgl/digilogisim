@@ -581,3 +581,108 @@ fn run_cpm(path: &str) {
     assert!(upper.contains("TESTS COMPLETE"), "{path}");
     assert!(!upper.contains("ERROR"), "{path}");
 }
+
+/// The EGL80 example's ROM on the processor alone, with 16K of memory and
+/// no picture: its keys go straight into the queue it keeps for them.
+struct Egl80(Board);
+
+impl Egl80 {
+    // Where the ROM (examples/egl80/rom.asm) keeps the place of the
+    // last key typed, BREAK, that place at BREAK, the queue of keys and the
+    // picture's text.
+    const KIN: usize = 0x400f;
+    const BRK: usize = 0x4011;
+    const KBRK: usize = 0x40a7;
+    const KQ: usize = 0x40a8;
+    const DFILE: usize = 0x40b8;
+
+    fn new() -> Egl80 {
+        let rom = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/egl80/rom.bin");
+        let mut m = Egl80(Board::new(&std::fs::read(rom).unwrap()));
+        m.wait(400_000);
+        m
+    }
+
+    /// Runs until the ROM waits for a key, or for `states` at most.
+    fn wait(&mut self, states: usize) {
+        for _ in 0..states / 500 {
+            self.0.cycles.clear();
+            self.0.run(500);
+            if self.0.cycles.iter().filter(|c| **c == ('R', Self::KIN as u16)).count() > 3 {
+                break;
+            }
+        }
+    }
+
+    /// Types `text`, each key as the one before it is taken, a `|` being
+    /// BREAK; and waits for the answer, though not for ever.
+    fn typed(&mut self, text: &str) -> &mut Egl80 {
+        for c in text.bytes() {
+            let b = &mut self.0;
+            if c == b'|' {
+                b.mem[Self::KBRK] = b.mem[Self::KIN];
+                b.mem[Self::BRK] = 3;
+            } else {
+                let next = (b.mem[Self::KIN] + 1) % 16;
+                b.mem[Self::KQ + next as usize] = if c == b'\n' { 13 } else { c };
+                b.mem[Self::KIN] = next;
+            }
+            self.wait(300_000);
+        }
+        self
+    }
+
+    /// The last `n` lines of the picture above the cursor's.
+    fn last(&self, n: usize) -> Vec<String> {
+        let mut rows = self.0.mem[Self::DFILE..].split(|&b| b == HLT);
+        let mut shown: Vec<String> = Vec::new();
+        for row in rows.by_ref().take(24) {
+            let row: String = row.iter().map(|b| ((b & 0x3f) + b' ') as char).collect();
+            shown.push(row.trim_end().into());
+        }
+        while shown.last().is_some_and(|r| r.is_empty()) {
+            shown.pop();
+        }
+        shown.split_off(shown.len() - n)
+    }
+}
+
+#[test]
+fn the_egl80_does_sums() {
+    let mut m = Egl80::new();
+    assert_eq!(m.last(3), ["EGL80 BASIC", "16161 BYTES FREE", "READY"]);
+    for (sum, answer) in [
+        ("2+3*4", "14"),
+        ("(2+3)*4-1", "19"),
+        ("-7/2", "-3"),
+        ("17%5", "2"),
+        ("3<4 AND 5>=6", "0"),
+        ("ABS(-9)", "9"),
+    ] {
+        m.typed(&format!("PRINT {sum}\n"));
+        assert_eq!(m.last(2), [answer, "READY"], "{sum}");
+    }
+}
+
+#[test]
+fn the_egl80_runs_programs() {
+    let mut m = Egl80::new();
+    // The lines are put in order.
+    m.typed("20 PRINT N*N;\" \";\n10 FOR N=1 TO 5\n30 NEXT N\n40 GOSUB 100\n50 GOTO 50\n");
+    m.typed("100 IF N>5 THEN PRINT \"DONE\"\n110 RETURN\nRUN\n");
+    assert_eq!(m.last(1), ["1 4 9 16 25 DONE"]);
+    m.typed("|");
+    assert_eq!(m.last(3), ["1 4 9 16 25 DONE", "BREAK IN 50", "READY"]);
+    // A number alone takes its line out.
+    m.typed("50\n40\nLIST\n");
+    let left = [
+        "10 FOR N=1 TO 5",
+        "20 PRINT N*N;\" \";",
+        "30 NEXT N",
+        "100 IF N>5 THEN PRINT \"DONE\"",
+        "110 RETURN",
+    ];
+    assert_eq!(m.last(6)[..5], left);
+    m.typed("NEW\n10 INPUT X\n20 POKE 24576,X\n30 PRINT PEEK(24576)+1\nRUN\n41\n");
+    assert_eq!(m.last(3), ["? 41", "42", "READY"]);
+}
