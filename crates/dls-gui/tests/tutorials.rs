@@ -246,16 +246,15 @@ fn tutorial_2_a_counter() {
     h.key_press(Key::Escape);
     h.run();
     h.key_press(Key::Space);
-    for _ in 0..400 {
+    // The run keeps to the clock on the wall, however fast frames are drawn.
+    let start = std::time::Instant::now();
+    while h.query_by_label_contains("count changed to").is_none() {
+        assert!(start.elapsed().as_secs() < 30, "the breakpoint did not stop the run");
         h.step();
-        if count(&h) == Some(9) {
-            break;
-        }
     }
     h.run();
     assert_eq!(count(&h), Some(9));
     assert!(h.query_by_label("Run").is_some(), "paused");
-    assert!(h.query_by_label_contains("count changed to").is_some(), "says why it stopped");
 
     // A script that runs it 5 us and checks the count.
     h.key_press_modifiers(Modifiers::COMMAND, Key::T);

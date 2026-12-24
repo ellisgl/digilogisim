@@ -973,16 +973,15 @@ fn breakpoint_pauses_the_run() {
     h.run();
     assert!(h.query_by_label_contains("no net named").is_none());
     h.get_by_label("Run").click();
-    for _ in 0..200 {
+    // The run keeps to the clock on the wall, however fast frames are drawn.
+    let start = std::time::Instant::now();
+    while h.query_by_label_contains("count changed to").is_none() {
+        assert!(start.elapsed().as_secs() < 30, "the breakpoint did not stop the run");
         h.step();
-        if h.state().net_value("count").and_then(|v| v.to_u64()) == Some(3) {
-            break;
-        }
     }
     h.run();
     assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
     assert!(h.query_by_label("Run").is_some(), "paused");
-    assert!(h.query_by_label_contains("count changed to").is_some(), "says why it stopped");
 }
 
 #[test]
