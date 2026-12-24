@@ -1185,10 +1185,35 @@ impl<C: Code> Kernel<C> {
         for i in 0..self.parts.len() {
             self.compute(i as u32, true, false);
         }
+        // The gates settle before any clocked part looks, and no level a
+        // clock starts at is an edge: everything was unknown before.
+        for i in 0..self.order.len() {
+            self.compute(self.order[i] & !HELD, false, false);
+        }
+        for i in 0..self.parts.len() {
+            self.note_clocks(i);
+        }
         for i in 0..self.parts.len() as u32 {
             self.wake(i);
         }
         self.settle()
+    }
+
+    /// Notes the levels part `p`'s clocks are at, as if it had been
+    /// computed with them.
+    fn note_clocks(&mut self, p: usize) {
+        let part = &self.parts[p];
+        let (nets, shifts, slots) = (&part.nets, &part.shifts, &self.slots);
+        let core = self.code.core();
+        let level = |pin: usize| from_word::<true>(core.values[nets[pin] as usize], shifts[pin], slots) & 1;
+        core.seen[p] = match &part.body {
+            Body::Dip { .. } => self.dip_now[p],
+            Body::Ram { .. } => level(3) << 4,
+            Body::Bits { clocks, .. } if *clocks != 0 => {
+                (0..63).filter(|pin| clocks >> pin & 1 == 1).fold(0, |m, pin| m | level(pin) << (pin + 1))
+            }
+            _ => return,
+        };
     }
 
     /// The value net `n` resolves to from its drivers, and its floating

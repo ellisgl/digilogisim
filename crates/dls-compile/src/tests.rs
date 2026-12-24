@@ -1166,6 +1166,34 @@ fn an_8080_circuit_runs_in_the_kernel() {
     assert!((50..=53).contains(&shown), "{shown} rounds in 2 ms");
 }
 
+/// A clock that starts high is no edge, whatever order the parts start in:
+/// here a decoder, computed before the counter it decodes, clocks a
+/// register and a RAM.
+#[test]
+fn a_clock_that_starts_high_is_no_edge() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "start",
+            nets: { "clk": 1, "count": 2, "third": 1, "one": 1, "zero": 1, "reg": 1, "ram": 1 },
+            parts: {
+                "a_decoder": (kind: Decoder(select: 2), pins: { "in": "count", "out3": "third" }),
+                "b_counter": (kind: Counter(width: 2, initial: "3"), pins: { "clk": "clk", "q": "count" }),
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "one": (kind: Constant(value: "1"), pins: { "out": "one" }),
+                "zero": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+                "reg": (kind: Register(width: 1, initial: "0"), pins: { "d": "one", "clk": "third", "q": "reg" }),
+                "ram": (kind: Ram(addr_width: 1, data_width: 1, contents: "0 0"), pins: {
+                    "addr": "zero", "d": "one", "we": "one", "clk": "third", "q": "ram" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let shown = |k: &kernel::Kernel| ["reg", "ram"].map(|n| k.value(k.net(n).unwrap()));
+    assert_eq!(shown(&k), [0, 0]);
+    let verified = verify(&file, &mut k, 10 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert_eq!(shown(&k), [1, 1], "the counter has come round to 3");
+}
+
 /// A small Z80 circuit runs in the kernel as in the simulator, alike at
 /// every clock edge: a ROM and a RAM, a timer that interrupts it, and an
 /// output port.
