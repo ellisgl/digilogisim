@@ -40,6 +40,22 @@ pub static I8008: DipDef = DipDef {
     eval: none,
 };
 
+pub static I8080: DipDef = DipDef {
+    name: "i8080",
+    description: "Intel 8080 8-bit CPU",
+    pinout: "}a10 GND =d4 =d5 =d6 =d7 =d3 =d2 =d1 =d0 -vbb reset hold int phi2 >inte >dbin >wr_n >sync VCC >hlda phi1 ready >wait }a0 }a1 }a2 VDD }a3 }a4 }a5 }a6 }a7 }a8 }a9 }a15 }a12 }a13 }a14 }a11",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static Z80: DipDef = DipDef {
+    name: "z80",
+    description: "Zilog Z80 8-bit CPU",
+    pinout: "}a11 }a12 }a13 }a14 }a15 clk =d4 =d3 =d5 =d6 VCC =d2 =d7 =d0 =d1 int_n nmi_n >halt_n }mreq_n }iorq_n }rd_n }wr_n >busak_n wait_n busrq_n reset_n >m1_n >rfsh_n GND }a0 }a1 }a2 }a3 }a4 }a5 }a6 }a7 }a8 }a9 }a10",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static I4004: DipDef = DipDef {
     name: "i4004",
     description: "Intel 4004 4-bit CPU",

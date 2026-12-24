@@ -38,6 +38,7 @@ pub mod contact;
 pub mod dip;
 mod flipflop;
 pub mod i8008;
+pub mod i8080;
 pub mod io;
 pub mod library;
 pub mod mcs4;
@@ -45,6 +46,7 @@ mod memory;
 pub mod mos6502;
 mod sequential;
 pub mod timer555;
+pub mod z80;
 
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
@@ -53,10 +55,12 @@ pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
 pub use contact::{BusTap, Throw};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use i8008::I8008;
+pub use i8080::I8080;
 pub use mcs4::{I4001, I4002, I4003, I4004};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;
 pub use sequential::{Counter, Register};
+pub use z80::Z80;
 
 /// Default propagation delay for logic, roughly a 74LS gate.
 pub const GATE_DELAY: Time = 10 * NS;

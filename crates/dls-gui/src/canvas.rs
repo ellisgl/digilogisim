@@ -942,11 +942,15 @@ impl Scene<'_> {
                     egui::StrokeKind::Inside,
                 );
                 if let Some(text) = labels.get(k) {
-                    let size = pitch * if text.chars().count() > 2 { 0.3 } else { 0.42 };
+                    // A long one goes on a line for each name, sized to fit.
+                    let long = text.chars().count() > 2;
+                    let text = if long { text.replace('/', "\n") } else { text.clone() };
+                    let across = text.lines().map(|l| l.chars().count()).max().unwrap_or(1);
+                    let size = pitch * if long { 0.3f32.min(1.05 / across as f32) } else { 0.42 };
                     self.label(
                         painter,
                         rect.center(),
-                        text,
+                        &text,
                         Align2::CENTER_CENTER,
                         size,
                         Color32::from_gray(0xee),

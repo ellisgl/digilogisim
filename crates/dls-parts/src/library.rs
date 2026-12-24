@@ -177,6 +177,24 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::I8008::new())),
     },
     ChipInfo {
+        name: "i8080",
+        category: "Processors",
+        description: "Intel 8080 processor: 8 bits with a 16-bit address bus, two clock phases, and each \
+                      machine cycle's kind sent on the data bus with SYNC",
+        params: &[],
+        dip: Some(&dip::bus::I8080),
+        build: |_| Ok(Box::new(crate::I8080::new())),
+    },
+    ChipInfo {
+        name: "z80",
+        category: "Processors",
+        description: "Zilog Z80 processor: 8 bits with a 16-bit address bus, the 8080's instructions and more, \
+                      and refresh for dynamic memory",
+        params: &[],
+        dip: Some(&dip::bus::Z80),
+        build: |_| Ok(Box::new(crate::Z80::new())),
+    },
+    ChipInfo {
         name: "i4004",
         category: "Processors",
         description: "Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a \
@@ -787,6 +805,15 @@ static CHIPS: &[ChipInfo] = &[
                               squares. Only the editor reads it",
                 choices: &["small", "medium", "large"],
             },
+            ParamInfo {
+                name: "typing",
+                default: "0",
+                description: "1: a computer's keyboard, which typing into a monitor window works. A label's \
+                              first character is the key, its second the key with SHIFT; ENTER, SPACE, \
+                              DEL, BREAK (Escape) and SHIFT are those keys, and SPACE/BREAK is BREAK with \
+                              SHIFT",
+                choices: &["0", "1"],
+            },
         ],
         dip: None,
         build: |p| {
@@ -804,7 +831,8 @@ static CHIPS: &[ChipInfo] = &[
             let labels = p.get("labels").split_whitespace().map(str::to_string).collect::<Vec<_>>();
             let labels = (!labels.is_empty()).then_some(labels);
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
-            Ok(Box::new(crate::io::Keypad::new(cols, rows, labels, wiring, label_codes)?))
+            let pad = crate::io::Keypad::new(cols, rows, labels, wiring, label_codes)?;
+            Ok(Box::new(if p.get("typing") == "1" { pad.with_typing() } else { pad }))
         },
     },
     ChipInfo {

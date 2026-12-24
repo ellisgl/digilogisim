@@ -474,6 +474,26 @@ Intel 8008 processor: 8 bits, its address, data and I/O multiplexed on one bus i
 * Outputs: `sync` (1), `s` (3)
 * Both ways: `d` (8)
 
+### i8080
+
+Intel 8080 processor: 8 bits with a 16-bit address bus, two clock phases, and each machine cycle's kind sent on the data bus with SYNC.
+
+`Chip(name: "i8080")`
+
+* Inputs: `phi1` (1), `phi2` (1), `ready` (1), `hold` (1), `int` (1), `reset` (1)
+* Outputs: `a` (16), `sync` (1), `dbin` (1), `wr_n` (1), `wait` (1), `hlda` (1), `inte` (1)
+* Both ways: `d` (8)
+
+### z80
+
+Zilog Z80 processor: 8 bits with a 16-bit address bus, the 8080's instructions and more, and refresh for dynamic memory.
+
+`Chip(name: "z80")`
+
+* Inputs: `clk` (1), `wait_n` (1), `busrq_n` (1), `int_n` (1), `nmi_n` (1), `reset_n` (1)
+* Outputs: `a` (16), `m1_n` (1), `mreq_n` (1), `iorq_n` (1), `rd_n` (1), `wr_n` (1), `rfsh_n` (1), `halt_n` (1), `busak_n` (1)
+* Both ways: `d` (8)
+
 ### i4004
 
 Intel 4004 processor: 4 bits, an instruction cycle of eight clock periods on a 4-bit multiplexed bus, for the 4001 ROM and 4002 RAM.
@@ -669,6 +689,7 @@ Keypad: a grid of push buttons, as on trainer boards, wired as a matrix to scan 
 | `wiring` | `matrix` | matrix (a held key joins row to col; scan the rows, read the columns, which float otherwise) or encoded (code: the last key; pressed: 1 while one is held). |
 | `codes` | `place` | encoded, the code each key gives: place (counting from 0 at the top left) or labels (each label read as a hex number). |
 | `size` | `medium` | how big the keys are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
+| `typing` | `0` | 1: a computer's keyboard, which typing into a monitor window works. A label's first character is the key, its second the key with SHIFT; ENTER, SPACE, DEL, BREAK (Escape) and SHIFT are those keys, and SPACE/BREAK is BREAK with SHIFT. One of `0`, `1`. |
 
 ### joystick
 

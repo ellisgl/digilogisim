@@ -1121,6 +1121,169 @@ fn the_8008_board_runs_in_the_kernel() {
     assert!([0x02, 0x04, 0x08].contains(&leds), "the light moved on: {leds:#x}");
 }
 
+/// A small 8080 circuit runs in the kernel as in the simulator, alike at
+/// every clock edge: a ROM, a RAM from 8000 with the stack in it, and a
+/// register at 8040 that a subroutine writes a growing number to.
+#[test]
+fn an_8080_circuit_runs_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "i8080",
+            nets: { "clk": 1, "phase": 2, "phi1": 1, "phi2": 1, "a": 16, "d": 8, "dbin": 1, "wr_n": 1, "wr": 1,
+                "low": 5, "a5": 1, "a6": 1, "rest": 8, "high": 1, "not_high": 1,
+                "rom_oe": 1, "ram_oe": 1, "ram_we": 1, "shown": 8 },
+            parts: {
+                "clock": (kind: Clock(frequency: "8MHz"), pins: { "out": "clk" }),
+                "count": (kind: Counter(width: 2, initial: "0"), pins: { "clk": "clk", "q": "phase" }),
+                "phases": (kind: Decoder(select: 2), pins: { "in": "phase", "out0": "phi1", "out2": "phi2" }),
+                "cpu": (kind: Chip(name: "i8080"), pins: {
+                    "d": "d", "phi1": "phi1", "phi2": "phi2", "a": "a", "dbin": "dbin", "wr_n": "wr_n" }),
+                "split": (kind: Tap(fields: [5, 1, 1, 8, 1]), pins: {
+                    "bus": "a", "f0": "low", "f1": "a5", "f2": "a6", "f3": "rest", "f4": "high" }),
+                "not_high": (kind: Not(), pins: { "in": "high", "out": "not_high" }),
+                "not_wr": (kind: Not(), pins: { "in": "wr_n", "out": "wr" }),
+                "rom_oe": (kind: And(), pins: { "in0": "dbin", "in1": "not_high", "out": "rom_oe" }),
+                "ram_oe": (kind: And(), pins: { "in0": "dbin", "in1": "high", "out": "ram_oe" }),
+                "ram_we": (kind: And(), pins: { "in0": "wr", "in1": "high", "out": "ram_we" }),
+                // LXI SP,8020; MVI B,0; loop: INR B; MOV A,B; CALL 10;
+                // JMP loop; 10: STA 8040; LDA 8001; DAA; RET
+                "rom": (kind: Rom(addr_width: 5, data_width: 8, contents:
+                    "31 20 80 06 00 04 78 cd 10 00 c3 05 00 00 00 00 32 40 80 3a 01 80 27 c9"),
+                    pins: { "addr": "low", "data": "d", "oe": "rom_oe" }),
+                "ram": (kind: Ram(addr_width: 5, data_width: 8), pins: {
+                    "addr": "low", "d": "d", "we": "ram_we", "clk": "phi2", "oe": "ram_oe", "q": "d" }),
+                "port": (kind: Register(width: 8, initial: "0"), pins: {
+                    "d": "d", "clk": "wr_n", "en": "a6", "q": "shown" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("i8080"), ["cpu"]);
+    let verified = verify(&file, &mut k, 2 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 10_000, "{verified:?}");
+    // 77 states to a round of the loop, at 2 MHz.
+    let shown = k.value(k.net("shown").unwrap());
+    assert!((50..=53).contains(&shown), "{shown} rounds in 2 ms");
+}
+
+/// A clock that starts high is no edge, whatever order the parts start in:
+/// here a decoder, computed before the counter it decodes, clocks a
+/// register and a RAM.
+#[test]
+fn a_clock_that_starts_high_is_no_edge() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "start",
+            nets: { "clk": 1, "count": 2, "third": 1, "one": 1, "zero": 1, "reg": 1, "ram": 1 },
+            parts: {
+                "a_decoder": (kind: Decoder(select: 2), pins: { "in": "count", "out3": "third" }),
+                "b_counter": (kind: Counter(width: 2, initial: "3"), pins: { "clk": "clk", "q": "count" }),
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "one": (kind: Constant(value: "1"), pins: { "out": "one" }),
+                "zero": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+                "reg": (kind: Register(width: 1, initial: "0"), pins: { "d": "one", "clk": "third", "q": "reg" }),
+                "ram": (kind: Ram(addr_width: 1, data_width: 1, contents: "0 0"), pins: {
+                    "addr": "zero", "d": "one", "we": "one", "clk": "third", "q": "ram" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let shown = |k: &kernel::Kernel| ["reg", "ram"].map(|n| k.value(k.net(n).unwrap()));
+    assert_eq!(shown(&k), [0, 0]);
+    let verified = verify(&file, &mut k, 10 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert_eq!(shown(&k), [1, 1], "the counter has come round to 3");
+}
+
+/// A small Z80 circuit runs in the kernel as in the simulator, alike at
+/// every clock edge: a ROM and a RAM, a timer that interrupts it, and an
+/// output port.
+#[test]
+fn a_z80_circuit_runs_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "z80",
+            nets: { "clk": 1, "a": 16, "d": 8, "mreq_n": 1, "iorq_n": 1, "rd_n": 1, "wr_n": 1, "rfsh_n": 1,
+                "low": 6, "rest": 9, "high": 1, "not_high": 1, "mem": 1, "rd": 1, "wr": 1, "io_wr": 1,
+                "rom_oe": 1, "ram_oe": 1, "ram_we": 1, "int_n": 1, "ticks": 10, "tens": 5,
+                "t0": 1, "t1": 1, "t2": 1, "t3": 1, "t4": 1, "shown": 8 },
+            parts: {
+                "clock": (kind: Clock(frequency: "4MHz"), pins: { "out": "clk" }),
+                "cpu": (kind: Chip(name: "z80"), pins: {
+                    "d": "d", "clk": "clk", "a": "a", "mreq_n": "mreq_n", "iorq_n": "iorq_n", "rd_n": "rd_n",
+                    "wr_n": "wr_n", "rfsh_n": "rfsh_n", "int_n": "int_n" }),
+                "timer": (kind: Counter(width: 10, initial: "0"), pins: { "clk": "clk", "q": "ticks" }),
+                // Low for 32 clocks in 1024.
+                "timer_split": (kind: Tap(fields: [5, 5]), pins: { "bus": "ticks", "f1": "tens" }),
+                "timed": (kind: Nand(inputs: 5), pins: {
+                    "in0": "t0", "in1": "t1", "in2": "t2", "in3": "t3", "in4": "t4", "out": "int_n" }),
+                "tens_split": (kind: Tap(fields: [1, 1, 1, 1, 1]), pins: {
+                    "bus": "tens", "f0": "t0", "f1": "t1", "f2": "t2", "f3": "t3", "f4": "t4" }),
+                "split": (kind: Tap(fields: [6, 9, 1]), pins: { "bus": "a", "f0": "low", "f1": "rest", "f2": "high" }),
+                "not_high": (kind: Not(), pins: { "in": "high", "out": "not_high" }),
+                "mem": (kind: Not(), pins: { "in": "mreq_n", "out": "mem" }),
+                "rd": (kind: Not(), pins: { "in": "rd_n", "out": "rd" }),
+                "wr": (kind: Not(), pins: { "in": "wr_n", "out": "wr" }),
+                "rom_oe": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "rd", "in2": "not_high", "out": "rom_oe" }),
+                "ram_oe": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "rd", "in2": "high", "out": "ram_oe" }),
+                "ram_we": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "wr", "in2": "high", "out": "ram_we" }),
+                "io_wr": (kind: Nor(), pins: { "in0": "iorq_n", "in1": "wr_n", "out": "io_wr" }),
+                // LD SP,8040; LD HL,8000; LD (HL),0; IM 1; EI; loop: HALT;
+                // JR loop; 38: INC (HL); LD A,(HL); OUT (0),A; EI; RETI
+                "rom": (kind: Rom(addr_width: 6, data_width: 8, contents:
+                    "31 40 80 21 00 80 36 00 ed 56 fb 76 18 fd 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 34 7e d3 00 fb ed 4d"),
+                    pins: { "addr": "low", "data": "d", "oe": "rom_oe" }),
+                "ram": (kind: Ram(addr_width: 6, data_width: 8), pins: {
+                    "addr": "low", "d": "d", "we": "ram_we", "clk": "clk", "oe": "ram_oe", "q": "d" }),
+                "port": (kind: Register(width: 8, initial: "0"), pins: {
+                    "d": "d", "clk": "io_wr", "q": "shown" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("z80"), ["cpu"]);
+    let verified = verify(&file, &mut k, 2 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 5_000, "{verified:?}");
+    // An interrupt every 256 us.
+    assert_eq!(k.value(k.net("shown").unwrap()), 7);
+}
+
+/// The Altair 8800 runs in the kernel as in the simulator, alike at every
+/// clock edge, with its RUN key held; and its front panel stops it, looks
+/// at memory and changes it there too.
+#[test]
+fn the_altair_runs_in_the_kernel() {
+    let mut file = example("altair8800/altair8800.ron");
+    let netlist = file.netlist().unwrap();
+    file.parts.get_mut("run_key").unwrap().kind =
+        dls_format::PartKind::Input { width: 1, initial: Some("1".into()) };
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("i8080"), ["cpu"]);
+    let verified = verify(&file, &mut k, dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 5_000, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(netlist).unwrap();
+    let mut now = 0;
+    let mut press = |k: &mut kernel::Kernel, key: &str| {
+        for level in [1, 0] {
+            k.set_input(key, level).unwrap();
+            now += 20 * dls_core::US;
+            k.run_until(now).unwrap();
+        }
+    };
+    let lamps = |k: &kernel::Kernel| (k.value(k.net("addr").unwrap()), k.value(k.net("data").unwrap()));
+    for key in ["run_key", "stop_key"] {
+        press(&mut k, key);
+    }
+    assert_eq!(k.value(k.net("m1").unwrap()), 1);
+    k.set_input("switches", 0x0100).unwrap();
+    press(&mut k, "examine_key");
+    assert_eq!(lamps(&k), (0x0100, 0x31));
+    k.set_input("switches", 0x005a).unwrap();
+    press(&mut k, "deposit_next_key");
+    assert_eq!(lamps(&k), (0x0101, 0x5a));
+}
+
 /// Verification finds the kernel and the simulator alike at every rising
 /// clock edge, with one clock and with two.
 #[test]
@@ -1176,4 +1339,59 @@ fn a_simulator_with_a_block_runs_again_the_same_from_a_snapshot() {
         let now: Vec<_> = nets.iter().map(|&n| sim.value(n).clone()).collect();
         assert!(&now == before, "differs {k} steps after the snapshot");
     }
+}
+
+fn monitor(k: &mut kernel::Kernel) -> &mut dls_parts::io::Monitor {
+    k.component_mut("screen").unwrap().as_any_mut().unwrap().downcast_mut().unwrap()
+}
+
+/// What a picture of the EGL80 says: its characters are 8 dots square, and
+/// their patterns the last 512 bytes of the ROM, from the space on. One in
+/// inverse, the cursor, is a `#`.
+fn egl80_text(k: &mut kernel::Kernel) -> Vec<String> {
+    let rom = std::fs::read(format!("{}/../../examples/egl80/rom.bin", env!("CARGO_MANIFEST_DIR"))).unwrap();
+    let frame = monitor(k).frame();
+    let dark = |x: usize, y: usize| frame.pixels[y * frame.width + x] & 0xff < 128;
+    let character = |row: usize, col: usize| {
+        let line = |y| (0..8).fold(0, |b, x| b << 1 | dark(80 + 8 * col + x, 45 + 8 * row + y) as u8);
+        let shape: [u8; 8] = std::array::from_fn(line);
+        rom[0x1e00..].chunks(8).position(|c| c == shape).map_or('#', |c| (b' ' + c as u8) as char)
+    };
+    let mut rows: Vec<String> =
+        (0..24).map(|r| (0..32).map(|c| character(r, c)).collect::<String>().trim_end().into()).collect();
+    rows.truncate(rows.iter().rposition(|r| !r.is_empty()).map_or(0, |r| r + 1));
+    rows
+}
+
+/// The EGL80 runs in the kernel as in the simulator, alike at every clock
+/// edge until the processor is drawing its first picture; and it says
+/// hello there, and shows what is typed. It has its 1K of memory alone,
+/// which it finds and clears sooner.
+#[test]
+fn the_egl80_runs_in_the_kernel() {
+    use dls_core::MS;
+    let mut file = example("egl80/egl80.ron");
+    file.parts.get_mut("pack_switch").unwrap().kind =
+        dls_format::PartKind::Input { width: 1, initial: Some("0".into()) };
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let verified = verify(&file, &mut k, 8 * MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 20_000, "{verified:?}");
+
+    k.run_until(30 * MS).unwrap();
+    let hello = ["EGL80 BASIC", "801 BYTES FREE", "READY"];
+    k.component_mut("keyboard").unwrap().device().unwrap().key(b'7');
+    k.wake_part("keyboard").unwrap();
+    k.run_until(80 * MS).unwrap();
+    // The next picture, just drawn.
+    let drawn = monitor(&mut k).frames();
+    for ms in 81..110 {
+        k.run_until(ms * MS).unwrap();
+        if monitor(&mut k).frames() > drawn {
+            break;
+        }
+    }
+    let text = egl80_text(&mut k);
+    assert_eq!(text[..3], hello);
+    assert_eq!(text[3..], ["7#"]);
 }

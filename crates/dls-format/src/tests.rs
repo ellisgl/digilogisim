@@ -1036,6 +1036,66 @@ fn the_cosmac_elf_draws_its_picture() {
     }
 }
 
+/// The Altair 8800 example's monitor, started from the front panel and
+/// typed to at the terminal: it stores a program, shows it, and runs it.
+/// The serial line is four times as fast as the example's, to save time.
+#[test]
+fn the_altairs_monitor_stores_shows_and_runs() {
+    use dls_core::US;
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/altair8800");
+    let mut file = CircuitFile::load(format!("{dir}/altair8800.ron")).unwrap();
+    for (part, param, value) in [("sio_chip", "clock", "614.4kHz"), ("terminal", "baud", "38400")] {
+        let PartKind::Chip { params, .. } = &mut file.parts.get_mut(part).unwrap().kind else {
+            panic!("{part}")
+        };
+        params.insert(param.into(), value.into());
+    }
+    let mut sim = Simulator::new(file.build().unwrap());
+    fn set(sim: &mut Simulator, part: &str, width: u32, value: u64) {
+        let part = sim.part(part).unwrap();
+        sim.set_input(part, dls_core::Value::from_u64(width, value)).unwrap();
+        sim.run_for(20 * US, &mut NullObserver).unwrap();
+    }
+    // Types `text`, and runs until the terminal has heard `end`: what it
+    // has heard.
+    fn converse(sim: &mut Simulator, text: &str, end: &str) -> String {
+        let id = sim.part("terminal").unwrap();
+        let mut heard = String::new();
+        let mut typed = text.bytes();
+        for _ in 0..200 {
+            let port = sim.component_mut(id).unwrap().downcast_mut::<dls_parts::io::SerialPort>().unwrap();
+            heard.extend(port.take_received().iter().map(|&c| c as char));
+            if let Some(at) = heard.find(end) {
+                return heard[..at + end.len()].to_string();
+            }
+            port.send(&typed.by_ref().take(1).collect::<Vec<_>>());
+            sim.wake(id);
+            sim.run_for(600 * US, &mut NullObserver).unwrap();
+        }
+        panic!("no {end:?} in {heard:?}");
+    }
+    fn start(sim: &mut Simulator) {
+        for key in ["stop_key", "examine_key", "run_key"] {
+            set(sim, key, 1, 1);
+            set(sim, key, 1, 0);
+        }
+    }
+    set(&mut sim, "switches", 16, 0x0100);
+    start(&mut sim);
+    assert_eq!(converse(&mut sim, "", "."), "\r\nALTAIR 8800 MONITOR\r\n.");
+    // MVI A,'!'; OUT 11; HLT
+    assert_eq!(converse(&mut sim, "s 1000 3e 21 d3 11 76\r", "."), "S 1000 3E 21 D3 11 76\r\r\n.");
+    assert_eq!(converse(&mut sim, "x", "."), "X?\r\n.");
+    // Eight lines of sixteen bytes: one will do.
+    let shown = converse(&mut sim, "d 1000\r", " 76 00 00 00 00 00 00 00 00 00 00 00");
+    assert_eq!(shown, "D 1000\r\r\n1000 3E 21 D3 11 76 00 00 00 00 00 00 00 00 00 00 00");
+    start(&mut sim);
+    // The panel cuts the list off, in the middle of a character.
+    converse(&mut sim, "", "MONITOR\r\n.");
+    assert_eq!(converse(&mut sim, "g 1000\r", "!"), "G 1000\r!");
+    assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+}
+
 /// Two runs of a circuit report the same changes in the same order, also
 /// within a timestamp, so that their VCD files are the same. An order that
 /// came from a hash map would differ even within a process.
