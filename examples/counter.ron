@@ -1,3 +1,5 @@
+// A 4-bit counter clocked at 1 MHz: register -> adder (+1) -> register.
+//   dls run examples/counter.ron --until 20us --vcd counter.vcd
 Circuit(
     format_version: 5,
     name: "counter",
