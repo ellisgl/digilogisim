@@ -30,6 +30,7 @@ macro_rules! bits_by_type {
     };
 }
 
+pub mod bits;
 mod bus_memory;
 pub mod cdp1802;
 pub mod cdp1861;

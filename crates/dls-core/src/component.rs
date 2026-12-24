@@ -169,7 +169,7 @@ pub struct IdleEdges {
 /// Pins are addressed by their index in [`Component::pins`]. A part reads
 /// its inputs and schedules output changes through the [`EvalContext`] it
 /// is given; it never touches nets directly.
-pub trait Component: Send {
+pub trait Component: std::any::Any + Send {
     /// Short type name used in messages, for example `"and"`.
     fn type_name(&self) -> &'static str;
 
@@ -397,6 +397,7 @@ pub struct BitIo<'a> {
     values: &'a [u64],
     floating: &'a [u64],
     out: &'a mut [(u64, u64)],
+    driven: bool,
     wake_at: Option<Time>,
 }
 
@@ -411,7 +412,7 @@ impl<'a> BitIo<'a> {
         floating: &'a [u64],
         out: &'a mut [(u64, u64)],
     ) -> BitIo<'a> {
-        BitIo { now, wakeup, rose: 0, values, floating, out, wake_at: None }
+        BitIo { now, wakeup, rose: 0, values, floating, out, driven: false, wake_at: None }
     }
 
     /// The same, told which of the part's [`Component::rising_clocks`]
@@ -455,12 +456,19 @@ impl<'a> BitIo<'a> {
     #[inline]
     pub fn drive(&mut self, pin: usize, value: u64) {
         self.out[pin] = (value, !0);
+        self.driven = true;
     }
 
     /// Drives the `enabled` bits of output `pin` and lets go of the rest.
     #[inline]
     pub fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64) {
         self.out[pin] = (value, enabled);
+        self.driven = true;
+    }
+
+    /// True if any output was driven, changed or not.
+    pub fn driven(&self) -> bool {
+        self.driven
     }
 
     /// Asks to be evaluated again after `delay`, with
