@@ -191,9 +191,11 @@ impl Observer for NullObserver {
 
 const NONE: u32 = u32::MAX;
 
+mod assembled;
 pub mod gates;
 pub mod host;
 mod words;
+use assembled::Assembled;
 use gates::{BlockData, BlockLayout, BlockSlot};
 use words::{WordPart, Words};
 
@@ -686,6 +688,10 @@ pub struct Simulator {
     word_readers: Vec<u32>,
     net_passes: Vec<u32>,
     pieces: Vec<Piece>,
+    /// Derived nets of several pieces, in a circuit with parts that take
+    /// words: chips' pins are what makes for nets of many pieces. Others
+    /// gain nothing from it.
+    assembled: Box<Assembled>,
     net_derived: Vec<u32>,
     /// For each entry of `net_derived`: the bits of the source net that
     /// the derived net is made of, or all bits for a source wider than a
@@ -1113,6 +1119,10 @@ impl Simulator {
                 (net_derived[j], net_derived_bits[j]) = (net, bits);
             }
         }
+        let no_sources = vec![(0, 0); net_count];
+        let sources = if !word_parts.is_empty() { &source_ranges } else { &no_sources };
+        let assembled =
+            Box::new(Assembled::new(&net_widths, sources, &pieces, &derived_ranges, &net_derived));
         // Nets with many strong drivers keep count of what they drive.
         let mut tallies = Vec::new();
         let mut net_tally = vec![NONE; net_count];
@@ -1184,6 +1194,7 @@ impl Simulator {
             word_readers,
             net_passes,
             pieces,
+            assembled,
             net_derived,
             net_derived_bits,
             wire_ranges,
@@ -1238,7 +1249,9 @@ impl Simulator {
             sim.nets[n].value = value;
         }
         for &(net, _, _) in &derived_nets.nets {
-            sim.nets[net as usize].value = sim.derive(net as usize);
+            let value = sim.derive(net as usize);
+            sim.assembled.set(net as usize, &value);
+            sim.nets[net as usize].value = value;
         }
         // Initialize parts. Parts in the block drive their initial values
         // at once.
@@ -1583,9 +1596,12 @@ impl Simulator {
             if let Some(j) = (lazy..end).find(|&j| self.net_derived[j] == net.0) {
                 self.net_derived.swap(lazy, j);
                 self.net_derived_bits.swap(lazy, j);
+                self.assembled.swap(lazy, j);
                 source.lazy_derived += 1;
             }
         }
+        // Its sources have not kept it up to date so far.
+        self.assembled.set(net.index(), &self.nets[net.index()].value);
     }
 
     /// Computes the lazy nets that may have changed, for a run method that
@@ -1636,6 +1652,9 @@ impl Simulator {
             let (watched, lazy, lazy_derived) = (net.watched, net.lazy, net.lazy_derived);
             *net = saved.clone();
             (net.watched, net.lazy, net.lazy_derived) = (watched, lazy, lazy_derived);
+        }
+        for (n, net) in self.nets.iter().enumerate() {
+            self.assembled.set(n, &net.value);
         }
         self.parts.clone_from(&snapshot.parts);
         for (part, saved) in self.components.iter_mut().zip(&snapshot.components) {
@@ -1908,7 +1927,9 @@ impl Simulator {
                 }
             } else {
                 let value = if self.nets[n].wired_by != NONE {
-                    self.derive(n)
+                    let width = self.nets[n].value.width();
+                    let kept = if WORDS { self.assembled.value(n, width) } else { None };
+                    kept.unwrap_or_else(|| self.derive(n))
                 } else {
                     let (value, contention) = self.resolve(n);
                     self.note_contention(n, contention, t);
@@ -2011,6 +2032,9 @@ impl Simulator {
             // A net made of bits that did not change is as it was.
             if self.net_derived_bits[j as usize] & changed == 0 {
                 continue;
+            }
+            if WORDS {
+                self.assembled.put(j as usize, &self.nets[n].value);
             }
             let d = self.net_derived[j as usize];
             let dn = &mut self.nets[d as usize];

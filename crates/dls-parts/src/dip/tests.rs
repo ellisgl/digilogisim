@@ -1396,6 +1396,64 @@ fn a_chip_that_lets_go_of_a_clock() {
     }
 }
 
+/// Nets put together from scattered wires, whose sources each change only
+/// their own bits of them: from the start, with a wire that nothing drives
+/// among them, and when they are watched only later on.
+#[test]
+fn nets_of_many_pieces_follow_their_wires() {
+    let mut c = Circuit::new("assembled");
+    let wire = |c: &mut Circuit, name: String| c.add_net(name, 1).unwrap();
+    let a: Vec<NetId> = (1..=8).map(|i| wire(&mut c, format!("a{i}"))).collect();
+    let y: Vec<NetId> = (1..=8).map(|i| wire(&mut c, format!("y{i}"))).collect();
+    let open = wire(&mut c, "open".into());
+    let inputs: Vec<PartId> = (0..8)
+        .map(|i| c.add_part(format!("in{i}"), Box::new(Input::new(bit("0"))), &[("out", a[i])]).unwrap())
+        .collect();
+    let def = all().find(|d| d.name == "74541").unwrap();
+    let names: Vec<[String; 2]> = (1..=8).map(|i| [format!("A{i}"), format!("Y{i}")]).collect();
+    let mut pins: Vec<(&str, NetId)> = vec![("~OE1", a[7]), ("~OE2", a[7])];
+    for (i, [input, output]) in names.iter().enumerate() {
+        pins.extend([(&**input, a[i]), (&**output, y[i])]);
+    }
+    c.add_part("chip", Box::new(DipChip::new(def, &TTL_FAMILIES[0])), &pins).unwrap();
+    // The same wires in three orders.
+    let orders = [
+        [y[2], a[0], y[0], open, y[5], a[3], y[1], y[6]],
+        [a[3], y[6], open, y[1], a[0], y[0], y[5], y[2]],
+        [y[0], y[5], a[3], y[2], y[6], a[0], open, y[1]],
+    ];
+    let wide: Vec<NetId> = (0..3).map(|i| c.add_net(format!("wide{i}"), 8).unwrap()).collect();
+    for (i, wires) in orders.iter().enumerate() {
+        let names: Vec<String> = (0..8).map(|i| format!("in{i}")).collect();
+        let mut pins: Vec<(&str, NetId)> = names.iter().map(|n| &**n).zip(wires.iter().copied()).collect();
+        pins.push(("out", wide[i]));
+        c.add_part(format!("merge{i}"), Box::new(crate::Merge::new(vec![1; 8]).unwrap()), &pins).unwrap();
+    }
+    // A part reads the first, so it is followed from the start; the last is
+    // watched after a while, and then the one between them.
+    let read = c.add_net("read", 8).unwrap();
+    c.add_part("buffer", Box::new(crate::Buffer::new(8)), &[("in", wide[0]), ("out", read)]).unwrap();
+    let mut sim = Simulator::new(c);
+    let mut r = random(7);
+    for step in 0..120 {
+        match step {
+            40 => sim.watch(wide[2]),
+            80 => sim.watch(wide[1]),
+            _ => {}
+        }
+        sim.run_for(US, &mut NullObserver).unwrap();
+        for (net, wires) in wide.iter().zip(&orders) {
+            for (i, &wire) in wires.iter().enumerate() {
+                let (found, expected) = (sim.value(*net).get(i as u32), sim.value(wire).get(0));
+                assert_eq!(found, expected, "bit {i} of {}, step {step}", sim.net_name(*net));
+            }
+        }
+        // The last input, which lets the chip's outputs go, less often.
+        let input = inputs[r(if step % 8 == 0 { 8 } else { 7 }) as usize];
+        sim.set_input(input, bit(["0", "1"][r(2) as usize])).unwrap();
+    }
+}
+
 /// A chip's outputs are kept as one net, whose changes are those of all its
 /// wires: together they may be more than a net's limit, and one of them
 /// that oscillates is still found, and named.
