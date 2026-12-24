@@ -19,14 +19,22 @@
 //!   the end of the step, or of a sequential part;
 //! - `e1`: run a part's own two-state code;
 //! - `d1`: set driver 1; `n1`: set net 1, and wake what reads it;
-//! - `run`: the loop.
+//! - `run`: the loop. The steps that come up most in a first run
+//!   ([`Profile`]) are written out in it as they are.
 
 use std::fmt::Write;
 
+use super::profile::Profile;
 use super::*;
 
 /// How many parts a word of `Wake` has bits for.
 const WORD: usize = 64;
+
+/// How many of the usual sets of parts are written out, and how many parts
+/// between them.
+const USUAL_STEPS: usize = 32;
+const USUAL_COMMITS: usize = 16;
+const USUAL_PARTS: usize = 512;
 
 /// The pins of a part that share a driver: (driver, pins).
 type Output = (u32, Vec<usize>);
@@ -91,15 +99,17 @@ fn enable(p: &Part) -> Option<usize> {
 }
 
 impl Host {
-    /// The hash of the code generated for this circuit.
+    /// The hash of the code generated for this circuit, but for what is
+    /// written out in it because it is done often.
     pub(super) fn fingerprint(&self) -> u64 {
-        super::emit::hash(&self.code_text())
+        super::emit::hash(&self.code_text(None))
     }
 
-    /// The generated code, but for its fingerprint.
-    pub(super) fn code_text(&self) -> String {
+    /// The generated code, but for its fingerprint, with what `profile` says
+    /// is done often written out.
+    pub(super) fn code_text(&self, profile: Option<&Profile>) -> String {
         let mut o = String::new();
-        Writer::new(self).write(&mut o).expect("writing to a string");
+        Writer::new(self, profile).write(&mut o).expect("writing to a string");
         o
     }
 }
@@ -129,6 +139,7 @@ struct Writer<'a> {
     /// The combinational parts whose drives wait for the end of the step,
     /// by their bit of `c`.
     late: Vec<u32>,
+    profile: Option<&'a Profile>,
 }
 
 /// The parts that wait in words of one kind, by their bit.
@@ -144,7 +155,7 @@ struct Waiting {
 }
 
 impl<'a> Writer<'a> {
-    fn new(h: &'a Host) -> Writer<'a> {
+    fn new(h: &'a Host, profile: Option<&'a Profile>) -> Writer<'a> {
         let nets = h.masks.len();
         let drivers = h.driver_net.len();
         let on_net = |n: usize| {
@@ -220,7 +231,7 @@ impl<'a> Writer<'a> {
         for (i, &p) in late.iter().enumerate() {
             place[p as usize] = i as u32;
         }
-        Writer { h, floats, initial, fixed, constant, others, kept, sequential, place, rises, late }
+        Writer { h, floats, initial, fixed, constant, others, kept, sequential, place, rises, late, profile }
     }
 
     /// The words `Wake` needs of each kind.
@@ -785,6 +796,7 @@ impl State {{
             any(&['g', 'q']),
         )?;
         let pad = "                    ";
+        self.write_usual_steps(o, pad)?;
         // Taken together: what is computed in this step wakes parts for
         // the next.
         self.write_take(o, pad, 'q')?;
@@ -805,6 +817,7 @@ impl State {{
         writeln!(o, "                }}")?;
         let pad = "                ";
         writeln!(o, "{pad}if !({}) {{\n{pad}    break;\n{pad}}}", any(&['h']))?;
+        self.write_usual_commits(o, pad)?;
         self.write_take(o, pad, 'h')?;
         self.write_waiting(o, pad, &commits)?;
         writeln!(o, "            }}")?;
@@ -881,12 +894,122 @@ impl State {{
 
     /// The call that makes the drives of part `p` that have waited.
     fn commit(&self, p: u32) -> String {
-        format!("self.{}{p}(&mut w);", if self.h.parts[p as usize].sequential { 'c' } else { 'k' })
+        let part = &self.h.parts[p as usize];
+        match (Self::hosted(part), part.sequential) {
+            (true, true) => self.host_drives("later"),
+            (true, false) => self.host_drives("pending"),
+            (false, true) => format!("self.c{p}(&mut w);"),
+            (false, false) => format!("self.k{p}(&mut w);"),
+        }
     }
 
     /// The call that makes the drives in the host's list `list`.
     fn host_drives(&self, list: &str) -> String {
         format!("w = self.drive_{list}(w);")
+    }
+
+    /// The bit of `h` or `c` for the drives of part `p` that wait.
+    fn waiting(&self, name: char, p: u32) -> (String, u64) {
+        if Self::hosted(&self.h.parts[p as usize]) {
+            self.hosts_bit(name)
+        } else {
+            bit(name, self.place[p as usize])
+        }
+    }
+
+    /// The pattern that the words of `names` match when just `bits` are set
+    /// in them, and the code to clear them.
+    fn exactly(&self, names: &[char], bits: &[(String, u64)]) -> (String, String) {
+        let mut values = Vec::new();
+        let mut clear = String::new();
+        for word in self.names(names) {
+            let value = bits.iter().filter(|b| b.0 == word).fold(0, |v, b| v | b.1);
+            if value != 0 {
+                write!(clear, "{word} = 0; ").unwrap();
+            }
+            values.push(format!("{value:#x}"));
+        }
+        (values.join(", "), clear)
+    }
+
+    /// The bit of `q` or `g` for part `p` to be computed.
+    fn to_compute(&self, p: u32) -> (String, u64) {
+        let part = &self.h.parts[p as usize];
+        if part.sequential { bit('q', self.place[p as usize]) } else { bit('g', part.rank) }
+    }
+
+    /// Steps that compute the same parts as many others do, written out.
+    fn write_usual_steps(&self, o: &mut String, pad: &str) -> std::fmt::Result {
+        let Some(profile) = self.profile else { return Ok(()) };
+        let usual = Profile::usual(&profile.steps, USUAL_STEPS, USUAL_PARTS);
+        if usual.is_empty() {
+            return Ok(());
+        }
+        let all = self.names(&['g', 'q']).join(", ");
+        writeln!(o, "{pad}// The usual sets of parts.\n{pad}match ({all},) {{")?;
+        for (parts, share) in usual {
+            let bits: Vec<(String, u64)> = parts.iter().map(|&p| self.to_compute(p)).collect();
+            let (values, clear) = self.exactly(&['g', 'q'], &bits);
+            writeln!(o, "{pad}    // {:.1}%\n{pad}    ({values},) => {{", share * 100.0)?;
+            writeln!(o, "{pad}        {clear}\n{pad}        computed += {};", parts.len())?;
+            self.write_step(o, &format!("{pad}        "), parts)?;
+            writeln!(o, "{pad}        continue;\n{pad}    }}")?;
+        }
+        writeln!(o, "{pad}    _ => {{}}\n{pad}}}")
+    }
+
+    /// Computes `parts`, those of a step.
+    fn write_step(&self, o: &mut String, pad: &str, parts: &[u32]) -> std::fmt::Result {
+        let part = |p: u32| &self.h.parts[p as usize];
+        for &p in parts.iter().filter(|&&p| part(p).sequential) {
+            writeln!(o, "{pad}{}", self.compute(p))?;
+        }
+        let mut gates: Vec<u32> = parts.iter().copied().filter(|&p| !part(p).sequential).collect();
+        gates.sort_by_key(|&p| std::cmp::Reverse(part(p).rank));
+        for &p in &gates {
+            writeln!(o, "{pad}{}", self.compute(p))?;
+        }
+        // The drives that waited for the end of the step.
+        let mut late: Vec<u32> = gates.into_iter().filter(|&p| part(p).held).collect();
+        late.sort_by_key(|&p| (Self::hosted(part(p)), self.place[p as usize]));
+        late.dedup_by_key(|p| if Self::hosted(part(*p)) { NONE } else { *p });
+        for p in late {
+            let (word, bit) = self.waiting('c', p);
+            writeln!(o, "{pad}if {word} & {bit:#x} != 0 {{ {word} &= !{bit:#x}; {} }}", self.commit(p))?;
+        }
+        Ok(())
+    }
+
+    /// Makes the drives of `parts`, those of a round.
+    fn write_commit(&self, o: &mut String, pad: &str, parts: &[u32]) -> std::fmt::Result {
+        // The host's come last, all together.
+        let hosted = |p: &&u32| Self::hosted(&self.h.parts[**p as usize]);
+        for &p in parts.iter().filter(|p| !hosted(p)).chain(parts.iter().find(hosted)) {
+            writeln!(o, "{pad}{}", self.commit(p))?;
+        }
+        Ok(())
+    }
+
+    /// The drives sequential parts often make together, written out.
+    fn write_usual_commits(&self, o: &mut String, pad: &str) -> std::fmt::Result {
+        let Some(profile) = self.profile else { return Ok(()) };
+        let usual = Profile::usual(&profile.commits, USUAL_COMMITS, USUAL_PARTS);
+        if usual.is_empty() {
+            return Ok(());
+        }
+        writeln!(o, "{pad}match ({},) {{", self.names(&['h']).join(", "))?;
+        for (parts, share) in usual {
+            let bits: Vec<(String, u64)> = parts.iter().map(|&p| self.waiting('h', p)).collect();
+            let (values, clear) = self.exactly(&['h'], &bits);
+            writeln!(
+                o,
+                "{pad}    // {:.1}%\n{pad}    ({values},) => {{\n{pad}        {clear}",
+                share * 100.0
+            )?;
+            self.write_commit(o, &format!("{pad}        "), parts)?;
+            writeln!(o, "{pad}        continue;\n{pad}    }}")?;
+        }
+        writeln!(o, "{pad}    _ => {{}}\n{pad}}}")
     }
 
     /// The drives the host makes for the parts it computes.

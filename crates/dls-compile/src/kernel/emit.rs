@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use super::profile::Profile;
 use super::*;
 
 /// FNV-1a: stable across Rust versions.
@@ -17,8 +18,11 @@ pub(super) fn hash(text: &str) -> u64 {
 /// Code for circuit `netlist`: a module with a `Code` for
 /// [`Kernel::with_code`].
 pub fn emit_code(netlist: Netlist) -> Result<String, KernelError> {
-    let body = Host::build(netlist)?.code_text();
-    Ok(format!("{body}\npub const FINGERPRINT: u64 = {:#018x};\n", hash(&body)))
+    let host = Host::build(netlist)?;
+    let fingerprint = host.fingerprint();
+    let (host, profile) = Profile::of(host);
+    let body = host.code_text(Some(&profile));
+    Ok(format!("{body}\npub const FINGERPRINT: u64 = {fingerprint:#018x};\n"))
 }
 
 /// A crate name from a circuit name: lower case letters, digits and `-`.

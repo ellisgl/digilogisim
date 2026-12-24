@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 
+use super::profile::Profile;
 use super::*;
 
 /// No generated code: the state in vectors, and everything computed by
@@ -33,6 +34,8 @@ pub struct Interpreted {
     /// Sequential parts' drives, waiting for the gates to settle, by
     /// driver: a part computed twice before then drives what it came to.
     later: BTreeMap<u32, (u64, u64)>,
+    /// What it did, if that is to be counted.
+    pub(super) profile: Option<Profile>,
 }
 
 impl Interpreted {
@@ -50,6 +53,7 @@ impl Interpreted {
             dip_now: vec![0; parts],
             pending: Vec::new(),
             later: BTreeMap::new(),
+            profile: None,
         }
     }
 
@@ -160,8 +164,37 @@ impl Interpreted {
         }
     }
 
-    /// Computes part `p`. Its drives wait in `pending` if `hold`.
-    fn compute(&mut self, host: &mut Host, p: u32, init: bool, hold: bool) {
+    /// Counts the parts woken for the next step.
+    fn count_step(&mut self, host: &Host) {
+        let Some(profile) = &mut self.profile else { return };
+        let mut parts = self.queued.clone();
+        parts.sort_unstable();
+        for (word, &bits) in self.dirty.iter().enumerate() {
+            let ranks = (0..64).filter(|bit| bits >> bit & 1 == 1).map(|bit| word * 64 + bit);
+            parts.extend(ranks.map(|rank| host.order[rank] & !HELD));
+        }
+        *profile.steps.entry(parts).or_default() += 1;
+    }
+
+    /// Notes that sequential part `p`, just computed, has something to drive
+    /// once the gates are quiet, if generated code would have it drive: if
+    /// that is new, or if the part's own code drove it (`driven`), new or
+    /// not.
+    fn count_drives(&mut self, host: &Host, p: u32, driven: bool, from: usize) {
+        let Some(profile) = &mut self.profile else { return };
+        let inline = matches!(host.parts[p as usize].body, Body::Bits { inline: Some(_), .. });
+        let new = |&(d, v, en): &Drive| {
+            let (d, bits) = (d as usize, host.driver_mask[d as usize]);
+            v & en & bits != self.driver_value[d] || (en ^ self.driver_enable[d]) & bits != 0
+        };
+        if driven && !inline || self.pending[from..].iter().any(new) {
+            profile.driving.insert(p);
+        }
+    }
+
+    /// Computes part `p`. Its drives wait in `pending` if `hold`. True if it
+    /// runs its own code, and drove something.
+    fn compute(&mut self, host: &mut Host, p: u32, init: bool, hold: bool) -> bool {
         host.count(1);
         let pi = p as usize;
         let from = self.pending.len();
@@ -176,11 +209,11 @@ impl Interpreted {
                 driver_value: &self.driver_value,
                 driver_enable: &self.driver_enable,
             };
-            host.compute(p, init, rose, nets, &mut self.pending);
+            let driven = host.compute(p, init, rose, nets, &mut self.pending);
             if !hold {
                 self.drain(host, from);
             }
-            return;
+            return driven;
         }
         let part = &mut host.parts[pi];
         let slots = &host.slots;
@@ -287,6 +320,7 @@ impl Interpreted {
         if !hold {
             self.drain(host, from);
         }
+        false
     }
 
     /// Makes the drives in `pending` from `from` on, in order.
@@ -309,12 +343,15 @@ impl Interpreted {
                 if steps > SETTLE_LIMIT {
                     return Err(last);
                 }
+                self.count_step(host);
                 // Sequential parts sample first; they drive once the gates
                 // have settled, as a register is slower than a gate.
                 let queued = std::mem::take(&mut self.queued);
                 for &p in &queued {
                     self.in_queue[p as usize] = false;
-                    self.compute(host, p, false, true);
+                    let from = self.pending.len();
+                    let driven = self.compute(host, p, false, true);
+                    self.count_drives(host, p, driven, from);
                     last = p;
                 }
                 self.later.extend(self.pending.drain(..).map(|(d, v, en)| (d, (v, en))));
@@ -336,6 +373,10 @@ impl Interpreted {
             }
             if self.later.is_empty() {
                 break;
+            }
+            if let Some(profile) = &mut self.profile {
+                let parts = std::mem::take(&mut profile.driving).into_iter().collect();
+                *profile.commits.entry(parts).or_default() += 1;
             }
             for (d, (v, en)) in std::mem::take(&mut self.later) {
                 self.drive(host, (d, v, en));

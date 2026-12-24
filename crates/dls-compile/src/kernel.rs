@@ -57,6 +57,7 @@ use dls_parts::{FlipFlopKind, GateOp, LatchKind, Ram, Rom};
 mod code;
 mod emit;
 mod interpreted;
+mod profile;
 
 pub use emit::{WEB_BUILD, WEB_MODULE, emit_code, emit_program, emit_web_program};
 pub use interpreted::Interpreted;
@@ -1359,8 +1360,17 @@ impl Host {
 
     /// Computes part `p`, which runs its own code or is a bus tap, from
     /// `nets`, and adds its drives to `drives`, changed or not. `rose` are
-    /// its clocks that have risen since it was last computed, by pin.
-    pub fn compute(&mut self, p: u32, init: bool, rose: u64, nets: Nets<'_>, drives: &mut Vec<Drive>) {
+    /// its clocks that have risen since it was last computed, by pin. False
+    /// if it drove nothing, not even what it did before.
+    pub fn compute(
+        &mut self,
+        p: u32,
+        init: bool,
+        rose: u64,
+        nets: Nets<'_>,
+        drives: &mut Vec<Drive>,
+    ) -> bool {
+        let before = drives.len();
         let part = &mut self.parts[p as usize];
         let slots = &self.slots;
         let (widths, shifts, drivers) = (&part.widths, &part.shifts, &part.drivers);
@@ -1383,7 +1393,7 @@ impl Host {
                 } else {
                     component.eval_bits(&mut io);
                 }
-                let wake = io.wake_at();
+                let (wake, driven) = (io.wake_at(), io.driven());
                 // Pins that share a driver are driven together.
                 let from = drives.len();
                 for (pin, &(v, en)) in out.iter().enumerate() {
@@ -1405,6 +1415,7 @@ impl Host {
                 if let Some(t) = wake {
                     self.wake_at(t, p);
                 }
+                return driven;
             }
             Body::Hosted { component, host, seen } => {
                 // Every pin reads what its net carries (a bidirectional
@@ -1462,5 +1473,6 @@ impl Host {
             }
             _ => unreachable!("{} has no code of its own", part.name),
         }
+        drives.len() > before
     }
 }
