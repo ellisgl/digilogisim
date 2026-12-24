@@ -1118,7 +1118,8 @@ fn every_example_reports_its_changes_in_the_same_order() {
 
 /// Leaving a part alone when only a rising-edge clock of its fell
 /// (`SimConfig::skip_falls`) changes nothing: every net of every example
-/// is the same as when every part is computed on both edges.
+/// is the same as when every part is computed on both edges. Pin by pin,
+/// as chips that take words are never told of a fall.
 #[test]
 fn skipping_falling_clocks_changes_no_example() {
     let mut skipped = 0;
@@ -1126,9 +1127,8 @@ fn skipping_falling_clocks_changes_no_example() {
         let mut file = CircuitFile::load(&path).unwrap();
         file.resolve_subcircuits();
         let mut sims = [true, false].map(|skip| {
-            let mut sim = Simulator::new(file.build().unwrap());
-            sim.config_mut().skip_falls = skip;
-            sim
+            let config = SimConfig { skip_falls: skip, word_pins: false, ..SimConfig::default() };
+            Simulator::with_config(file.build().unwrap(), config)
         });
         let nets: Vec<NetId> = sims[0].nets().collect();
         for step in 1..=100 {
@@ -1156,14 +1156,16 @@ fn skipping_falling_clocks_changes_no_example() {
 /// Letting a part look only at the nets that changed since its last
 /// evaluation (`SimConfig::net_history`) changes nothing: every net of
 /// every example is the same as when every part looks at all of its nets
-/// each time, and the same parts are evaluated.
+/// each time, and the same parts are evaluated. Pin by pin, as it is the
+/// chips that ask, and those that take words need not.
 #[test]
 fn looking_only_at_changed_nets_changes_no_example() {
     for path in example_files() {
         let mut file = CircuitFile::load(&path).unwrap();
         file.resolve_subcircuits();
         let mut sims = [true, false].map(|net_history| {
-            Simulator::with_config(file.build().unwrap(), SimConfig { net_history, ..SimConfig::default() })
+            let config = SimConfig { net_history, word_pins: false, ..SimConfig::default() };
+            Simulator::with_config(file.build().unwrap(), config)
         });
         let nets: Vec<NetId> = sims[0].nets().collect();
         for step in 1..=100 {
@@ -1195,14 +1197,16 @@ fn looking_only_at_changed_nets_changes_no_example() {
 /// Resolving a net with many drivers from a running count of what they
 /// drive (`SimConfig::tally_drivers`) changes nothing: every net of every
 /// example is the same as when each net is resolved from its drivers, and
-/// the same parts are evaluated.
+/// the same parts are evaluated. Pin by pin, as chips that take words have
+/// a driver for many pins.
 #[test]
 fn tallying_drivers_changes_no_example() {
     for path in example_files() {
         let mut file = CircuitFile::load(&path).unwrap();
         file.resolve_subcircuits();
         let mut sims = [true, false].map(|tally_drivers| {
-            Simulator::with_config(file.build().unwrap(), SimConfig { tally_drivers, ..SimConfig::default() })
+            let config = SimConfig { tally_drivers, word_pins: false, ..SimConfig::default() };
+            Simulator::with_config(file.build().unwrap(), config)
         });
         let nets: Vec<NetId> = sims[0].nets().collect();
         for step in 1..=100 {
@@ -1228,6 +1232,40 @@ fn tallying_drivers_changes_no_example() {
             path.display()
         );
     }
+}
+
+/// Having chips take their pins as words (`SimConfig::word_pins`) changes
+/// nothing: every net of every example is the same as when they read and
+/// drive pin by pin, and so is the contention.
+#[test]
+fn chips_taking_words_changes_no_example() {
+    let mut fewer = false;
+    for path in example_files() {
+        let mut file = CircuitFile::load(&path).unwrap();
+        file.resolve_subcircuits();
+        let mut sims = [true, false].map(|word_pins| {
+            Simulator::with_config(file.build().unwrap(), SimConfig { word_pins, ..SimConfig::default() })
+        });
+        let nets: Vec<NetId> = sims[0].nets().collect();
+        for step in 1..=100 {
+            let t = step * 10 * US;
+            for sim in &mut sims {
+                sim.run_until(t, &mut NullObserver).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            }
+            for &net in &nets {
+                assert_eq!(
+                    sims[0].value(net),
+                    sims[1].value(net),
+                    "{}: net {} at {t} ps",
+                    path.display(),
+                    sims[0].net_name(net)
+                );
+            }
+        }
+        assert_eq!(sims[0].diagnostics(), sims[1].diagnostics(), "{}", path.display());
+        fewer |= sims[0].stats().events < sims[1].stats().events;
+    }
+    assert!(fewer, "some example has chips that take words");
 }
 
 /// Keeping the nets that two-way bus taps join as one net

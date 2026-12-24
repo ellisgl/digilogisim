@@ -10,7 +10,7 @@ pub mod bus;
 mod cmos;
 mod ttl;
 
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value};
+use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value, WordIo, WordPins};
 
 pub use cmos::CMOS;
 pub use ttl::TTL;
@@ -135,6 +135,11 @@ impl Pins {
             self.set(n, level);
         }
     }
+}
+
+/// The `n` low bits.
+fn low(n: usize) -> u64 {
+    !0 >> (64 - n)
 }
 
 /// NOT of a level; X and Z give X.
@@ -389,6 +394,21 @@ pub struct DipChip {
     /// Two-state code, for the chips that have it, and its registers.
     code: Option<&'static bits::ChipCode>,
     registers: u64,
+    /// For [`Component::evaluate_word`]: false while what the registers
+    /// hold is not known, and is in `state` instead; how it is there; and
+    /// the code's outputs that are open-collector.
+    known: bool,
+    held: Held,
+    open_collector: u64,
+}
+
+/// How [`Pins::state`] has the registers of a chip's two-state code.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    /// A value, and a word that is not 0 while it is unknown.
+    Value,
+    /// Two flip-flops, a word each: [`FF_UNKNOWN`] while unknown.
+    FlipFlops,
 }
 
 impl DipChip {
@@ -432,9 +452,15 @@ impl DipChip {
                 .filter(|(_, p)| p.kind != DipPinKind::Input)
                 .map(|(i, p)| (i as u8, p.number, p.kind))
                 .collect(),
+            open_collector: bits::code(def.name).map_or(0, |code| {
+                let open = |n: u8| pins.iter().any(|p| p.number == n && p.kind == DipPinKind::OpenCollector);
+                code.outputs.iter().enumerate().fold(0, |bits, (i, &n)| bits | (open(n) as u64) << i)
+            }),
             pins,
             code: bits::code(def.name),
             registers: 0,
+            known: true,
+            held: if def.name == "7474" { Held::FlipFlops } else { Held::Value },
         }
     }
 
@@ -472,6 +498,45 @@ impl DipChip {
         self.ttl_inputs
     }
 
+    /// [`Component::evaluate_word`] when it matters that some of its
+    /// inputs, whose planes are `val` and `mask`, or what it holds is not
+    /// known: level by level.
+    #[cold]
+    #[inline(never)]
+    fn evaluate_levels(&mut self, code: &bits::ChipCode, (val, mask): (u64, u64), io: &mut WordIo) {
+        let s = &mut self.state;
+        for (bit, &n) in code.inputs.iter().enumerate() {
+            let of = |word: u64| word >> bit & 1 == 1;
+            let level = if of(code.clocks) {
+                Logic::from(of(io.rose))
+            } else {
+                Logic::from_planes(of(val), of(mask))
+            };
+            s.now[n as usize] = level;
+            s.before[n as usize] = if of(code.clocks) { Logic::Zero } else { level };
+        }
+        let (q, held) = (self.registers, self.held);
+        if self.known {
+            (s.state[0], s.state[1]) = match held {
+                Held::Value => (q, 0),
+                Held::FlipFlops => (q & 1, q >> 1),
+            };
+        }
+        (self.def.eval)(s);
+        (self.registers, self.known) = match held {
+            Held::Value => (s.state[0], s.state[1] == 0),
+            Held::FlipFlops => (s.state[0] | s.state[1] << 1, s.state[0].max(s.state[1]) < FF_UNKNOWN),
+        };
+        (io.out, io.off) = (0, 0);
+        for &(_, n, kind) in &self.outputs {
+            let bit = code.outputs.iter().position(|&o| o == n).expect("a pin of its code");
+            let (v, m) = out_level(s.out[n as usize], kind).planes();
+            io.out |= (v as u64) << bit;
+            io.off |= (m as u64) << bit;
+        }
+        io.care = !0;
+    }
+
     /// [`Component::eval_bits`] through the chip's two-state code; no level
     /// a clock starts at is an edge (`init`).
     fn eval_code(&mut self, code: &bits::ChipCode, io: &mut BitIo<'_>, init: bool) {
@@ -494,6 +559,16 @@ impl DipChip {
                 io.drive(i as usize, high);
             }
         }
+    }
+}
+
+/// What a pin of kind `kind` drives when the chip sets it to `level`.
+#[inline]
+fn out_level(level: Logic, kind: DipPinKind) -> Logic {
+    match kind {
+        DipPinKind::OpenCollector if level == Logic::One => Logic::Z,
+        DipPinKind::Output | DipPinKind::OpenCollector if level == Logic::Z => Logic::X,
+        _ => level,
     }
 }
 
@@ -526,6 +601,40 @@ impl Component for DipChip {
         Delay::uniform(self.delay)
     }
 
+    fn word_pins(&self) -> Option<WordPins> {
+        let code = self.code?;
+        let bit = |list: &[u8], n: u8| list.iter().position(|&p| p == n).expect("a pin of its code") as u32;
+        Some(WordPins {
+            inputs: self.inputs.iter().map(|&(i, n)| (i as usize, bit(code.inputs, n))).collect(),
+            outputs: self.outputs.iter().map(|&(i, n, _)| (i as usize, bit(code.outputs, n))).collect(),
+            clocks: code.clocks,
+            open_high: self.ttl_inputs,
+            idle: code.idle.to_vec(),
+        })
+    }
+
+    #[inline]
+    fn evaluate_word(&mut self, io: &mut WordIo) {
+        let code = self.code.expect("only a chip with two-state code says that its pins are words");
+        let (mut val, mut mask) = (io.val, io.mask);
+        if self.ttl_inputs {
+            // What floats reads high.
+            let open = mask & !val;
+            (val, mask) = (val | open, mask ^ open);
+        }
+        let (mut q, mut care) = (self.registers, 0);
+        let (out, on) = (code.step)(val, io.rose, &mut q, &mut care);
+        // An unknown level is no matter if the chip does not care for it;
+        // when a clock rises, it may for any.
+        if !self.known || mask != 0 && (io.rose != 0 || mask & care != 0) {
+            return self.evaluate_levels(code, (val, mask), io);
+        }
+        self.registers = q;
+        let on = on & !(out & self.open_collector);
+        (io.out, io.off) = (out & on, !on & low(code.outputs.len()));
+        io.care = care;
+    }
+
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let s = &mut self.state;
         s.before = s.now;
@@ -542,12 +651,7 @@ impl Component for DipChip {
         }
         (self.def.eval)(s);
         for &(i, n, kind) in &self.outputs {
-            let mut level = s.out[n as usize];
-            match kind {
-                DipPinKind::OpenCollector if level == Logic::One => level = Logic::Z,
-                DipPinKind::Output | DipPinKind::OpenCollector if level == Logic::Z => level = Logic::X,
-                _ => {}
-            }
+            let level = out_level(s.out[n as usize], kind);
             let driven = &mut self.driven[n as usize];
             if *driven != Some(level) {
                 *driven = Some(level);
