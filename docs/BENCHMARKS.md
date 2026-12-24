@@ -20,21 +20,21 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.18.0. Interactive: `dls run --until 100ms`. Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms.
+Version 0.19.0. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is 0.18.0's, and so are the figures for it; TTL-8 and EPROMMINT were verified again, beside the new simulator.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
-| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 4.61x | 190x | yes |
-| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 0.78x | 13.4x | yes |
-| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.26x | 8.45x | yes |
-| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.157x | 5.96x | no, from 22.5 µs (below) |
-| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 0.78x | 6.81x | yes |
-| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.27x | 13.1x | yes |
-| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.65x | 13.5x | yes |
-| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 0.84x | 21.6x | yes |
-| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 0.92x | 10.5x | yes |
-| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.190x | 4.62x | yes |
-| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.135x | 2.38x | yes |
+| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 4.74x | 190x | yes |
+| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 0.80x | 13.4x | yes |
+| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.62x | 8.45x | yes |
+| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.341x | 5.96x | no, from 22.5 µs (below) |
+| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 0.86x | 6.81x | yes |
+| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.48x | 13.1x | yes |
+| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.69x | 13.5x | yes |
+| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 0.86x | 21.6x | yes |
+| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 0.96x | 10.5x | yes |
+| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.193x | 4.62x | yes |
+| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.136x | 2.38x | yes |
 
 TTL-8, EPROMMINT and the SAP-1 build their CPUs from parts: 7400-series chips and EPROMs, or the editor's registers, counters and ROMs. The others have a CPU written in Rust, with chips around it.
 
@@ -42,33 +42,33 @@ The Altair is measured with its RUN switch held, as it otherwise waits for someo
 
 EPROMMINT's compiled program goes its own way from 22.5 µs of its run. Its circuit has timing races that the compiled engine, whose gates all take the same time, settles differently from the simulator. The first is at the 21.5 µs clock edge, where the address register latches the data bus while the splash ROM's address changes: the simulator gives the ROM its 100 ns access time, so the register catches the old byte, while compiled the new byte comes first. Up to 0.12.0 the compiled engine delayed the ROM's address by a step through a bus tap it ran as a part, and the first race was the one at 24.5 µs, between an address decoder's enable and its select lines ([#9](https://github.com/ellisgl/digilogisim/issues/9#issuecomment-7971456352)). Its compiled speed is for that run.
 
-Compiled programs run 4.6 to 12.7 times as fast as in 0.17.0 ([below](#0180)). The interactive simulator runs as before: alternated with 0.17.0's build on the same day, every machine was within 3%, about what runs of one build differ by.
+The interactive simulator runs TTL-8 2.2x and EPROMMINT 2.1x as fast as in 0.18.0, and the others within 6% ([below](#0190)). This was a faster day for the computer than the one 0.18.0's figures are from: compare the two releases there.
 
 ## Engine benchmarks
 
-`cargo bench -p dls-parts --bench engine`: the interactive simulator on circuits built for the purpose, version 0.18.0.
+`cargo bench -p dls-parts --bench engine`: the interactive simulator on circuits built for the purpose, version 0.19.0.
 
 | Benchmark | Measures | Run | Events a second | Evaluations a second |
 |---|---|---|---|---|
-| Inverter chain: 1,000,000 inverters, 4 edges through them | Raw event throughput | 305 ms | 16.4 M | 16.4 M |
-| Inverter chain: 1,000 inverters, 2,000 edges | The same, in a small circuit | 153 ms | 13.1 M | 13.1 M |
-| 64-bit accumulator (a register and an adder), 200,000 clocks | A small clocked circuit | 64 ms | 18.7 M | 12.4 M |
-| 2048-bit accumulator, 200,000 clocks | Wide values | 119 ms | 10.1 M | 6.7 M |
-| 65,536-bit accumulator, 5,000 clocks | Very wide values | 33 ms | 0.92 M | 0.61 M |
+| Inverter chain: 1,000,000 inverters, 4 edges through them | Raw event throughput | 307 ms | 16.3 M | 16.3 M |
+| Inverter chain: 1,000 inverters, 2,000 edges | The same, in a small circuit | 156 ms | 12.8 M | 12.8 M |
+| 64-bit accumulator (a register and an adder), 200,000 clocks | A small clocked circuit | 63 ms | 18.9 M | 12.6 M |
+| 2048-bit accumulator, 200,000 clocks | Wide values | 117 ms | 10.3 M | 6.8 M |
+| 65,536-bit accumulator, 5,000 clocks | Very wide values | 33 ms | 0.91 M | 0.61 M |
 
-Building the million-inverter circuit takes 1.4 s; the others build in under a millisecond. Run alternately with 0.17.0's benchmark on the same day, all were within 3%.
+Building the million-inverter circuit takes 1.4 s; the others build in under a millisecond. Run alternately with 0.18.0's benchmark on the same day, all were within 3%.
 
 ## Example computers benchmark
 
-`cargo bench -p dls-format --bench circuits`: three example machines in the interactive simulator and as a four-state block, version 0.18.0.
+`cargo bench -p dls-format --bench circuits`: three example machines in the interactive simulator and as a four-state block, version 0.19.0.
 
 | Machine | Simulated | Interactive simulator | Four-state block |
 |---|---|---|---|
-| SAP-1 | 200 ms | 4.65x (85 parts, 10.8 M events a second) | 4.28x (67 parts outside the block) |
-| micro6502 | 100 ms | 0.77x (37 parts, 10.0 M events a second) | 0.76x (21 parts outside the block) |
-| TTL-8 | 20 ms | 0.24x (106 parts, 8.5 M events a second) | 0.17x (106 parts outside the block) |
+| SAP-1 | 200 ms | 4.55x (85 parts, 10.6 M events a second) | 4.18x (67 parts outside the block) |
+| micro6502 | 100 ms | 0.74x (37 parts, 9.6 M events a second) | 0.75x (21 parts outside the block) |
+| TTL-8 | 20 ms | 0.56x (106 parts, 9.9 M events a second) | 0.17x (106 parts outside the block) |
 
-Run alternately with 0.17.0's benchmark on the same day, all were within 3%. The interactive simulator is the faster of the two on all three. A gate in the block is not an event, so the two compare by speed only. TTL-8 keeps all 106 of its parts outside the block, and runs slower as a block than without one.
+Run alternately with 0.18.0's benchmark on the same day, TTL-8 in the interactive simulator was 2.2x as fast and the rest within 4%. The interactive simulator is much the faster of the two on TTL-8, whose chips take their pins as words only there; on the others they are close. A gate in the block is not an event, so the two compare by speed only. TTL-8 keeps all 106 of its parts outside the block, and gains nothing from it.
 
 ## History
 
@@ -98,6 +98,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.16.0 | 4.5x | 0.77x | 0.26x | 1.3x | 0.16x | 0.67x | 0.85x | 0.91x | 0.77x | – | – |
 | 0.17.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.66x | 0.86x | 0.91x | 0.77x | 0.19x | 0.13x |
 | 0.18.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.65x | 0.84x | 0.92x | 0.78x | 0.19x | 0.14x |
+| 0.19.0 | 4.7x | 0.80x | 0.62x | 1.5x | 0.34x | 0.69x | 0.86x | 0.96x | 0.86x | 0.19x | 0.14x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -109,9 +110,32 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.16.0** stops the event loop stalling on values it has just written, and no longer wakes parts for clock edges that do nothing to them ([below](#0160)): 8–26% faster on every machine. Its row comes from a local build before the release, run alternately with a build of 0.15.0.
 * **0.17.0** adds the Altair 8800 and the EGL80; the others run as before. Its row comes from a local build before the release, run alternately with a build of 0.16.0.
 * **0.18.0** speeds up compiled programs, which this table does not show ([below](#0180)). Its row comes from a local build before the release, run alternately with a build of 0.17.0.
+* **0.19.0** simulates the common 7400-series chips a word of pins at a time ([below](#0190)): TTL-8 2.2x and EPROMMINT 2.1x as fast. Its row comes from a local build before the release, run alternately with a build of 0.18.0. That one ran up to 11% above its own row that day, so compare the two in [0.19.0](#0190).
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.19.0
+
+The interactive simulator runs machines built from 7400-series chips about twice as fast. The compiled engine runs as before. Measured against a build of 0.18.0 on the same day, the two run alternately, 100 ms simulated (the SAP-1 400 ms), five runs each, the highest and lowest dropped and the middle three averaged:
+
+| Machine | 0.18.0 | 0.19.0 | Speed |
+|---|---|---|---|
+| TTL-8 | 0.276x | 0.618x | **2.24x as fast** |
+| EPROMMINT | 0.165x | 0.341x | **2.06x** |
+| BE-6502-LCD | 1.389x | 1.477x | 1.06x |
+| BE-6502-SER | 0.842x | 0.861x | 1.02x |
+| micro6502 | 0.801x | 0.804x | 1.00x |
+| COSMAC ELF | 0.974x | 0.955x | 0.98x |
+| i8008 | 0.881x | 0.861x | 0.98x |
+| EGL80 | 0.140x | 0.136x | 0.97x |
+| SAP-1 | 4.889x | 4.743x | 0.97x |
+| Altair 8800 | 0.200x | 0.193x | 0.97x |
+| MCS-4 | 0.722x | 0.689x | 0.96x |
+
+* **The common 7400-series chips take their pins as the bits of words** ([#58](https://github.com/ellisgl/digilogisim/pull/58)): TTL-8 2.2x, EPROMMINT 1.8x. Most of what a pin cost was in the simulator: an event, a net and a driver each. Now the wires that the same chips drive are one net, the outputs that change together are one event, and a chip is evaluated only for inputs that matter to it at the time.
+* **Nets put together from scattered pins are kept up to date a source at a time** ([#59](https://github.com/ellisgl/digilogisim/pull/59)): EPROMMINT 1.1x. Its memory addresses are made of about 14 pieces, and were worked out from all of them whenever one changed.
+* **The nine others have no such chips**, and run within 1% of the same number of instructions but for the two BE-6502 machines, which run 2–3% fewer. Most of their differences are where code and data land in memory ([Measuring](#measuring)): over eight random layouts they averaged within 1% of 0.18.0, with MCS-4 and the i8008 1.5–2% slower.
 
 ### 0.18.0
 
