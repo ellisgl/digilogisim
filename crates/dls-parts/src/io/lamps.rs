@@ -6,37 +6,84 @@
 //! simulated time depends on how fast the simulation is shown, so callers
 //! pass the window: at real time, [`PERSISTENCE`].
 
-use dls_core::{Component, EvalContext, Logic, MS, PinSpec, Time};
+use dls_core::{BitCode, Component, EvalContext, Logic, MS, PinBits, PinSpec, Time};
 
 /// How long a lamp still looks lit after it goes off, at real time.
 pub const PERSISTENCE: Time = 20 * MS;
 
-/// Lamps with their last-on times.
+/// Rows of lamps, up to 64 in each, and when each last went off.
 #[derive(Clone, Debug)]
 struct Lamps {
-    /// Simulation time each lamp was last seen on; `None` if never.
-    last_on: Vec<Option<Time>>,
-    /// Lamps on right now.
-    on: Vec<bool>,
+    /// Lamps to a row.
+    cols: usize,
+    /// Each row's lamps that are on right now, the first in bit 0.
+    on: Vec<u64>,
+    /// Simulation time each lamp last went off; `NEVER` if it has not.
+    off: Vec<Time>,
 }
 
+const NEVER: Time = Time::MAX;
+
 impl Lamps {
-    fn new(n: usize) -> Lamps {
-        Lamps { last_on: vec![None; n], on: vec![false; n] }
+    fn new(cols: usize, rows: usize) -> Lamps {
+        Lamps { cols, on: vec![0; rows], off: vec![NEVER; cols * rows] }
     }
 
-    fn set(&mut self, i: usize, on: bool, now: Time) {
-        if self.on[i] || on {
-            self.last_on[i] = Some(now);
+    /// `lamps` in a line, 64 to a row.
+    fn line(lamps: usize) -> Lamps {
+        Lamps { cols: 64, on: vec![0; lamps.div_ceil(64)], off: vec![NEVER; lamps] }
+    }
+
+    /// Turns on the lamps `on` of row `row`, the first in bit 0, and the
+    /// rest of it off.
+    #[inline]
+    fn set(&mut self, row: usize, on: u64, now: Time) {
+        let mut went_off = self.on[row] & !on;
+        self.on[row] = on;
+        while went_off != 0 {
+            self.off[row * self.cols + went_off.trailing_zeros() as usize] = now;
+            went_off &= went_off - 1;
         }
-        self.on[i] = on;
     }
 
     /// Lamps that look lit at `now`: on, or on within `window` before.
     fn lit(&self, now: Time, window: Time) -> Vec<bool> {
-        (0..self.on.len())
-            .map(|i| self.on[i] || self.last_on[i].is_some_and(|t| now.saturating_sub(t) < window))
-            .collect()
+        let on = |i: usize| self.on[i / self.cols] >> (i % self.cols) & 1 == 1;
+        let glows = |off: Time| off != NEVER && now.saturating_sub(off) < window;
+        self.off.iter().enumerate().map(|(i, &off)| on(i) || glows(off)).collect()
+    }
+}
+
+/// The levels of a part's pins of one bit each, a bit for each pin: those
+/// that are high, and those that are low. A pin that is floating or unknown
+/// is neither.
+#[derive(Clone, Copy, Default)]
+struct Levels {
+    high: u64,
+    low: u64,
+}
+
+impl Levels {
+    fn read(ctx: &EvalContext<'_>, pins: usize) -> Levels {
+        let mut levels = Levels::default();
+        for pin in 0..pins {
+            match ctx.input(pin).get(0) {
+                Logic::One => levels.high |= 1 << pin,
+                Logic::Zero => levels.low |= 1 << pin,
+                _ => {}
+            }
+        }
+        levels
+    }
+
+    #[inline(always)]
+    fn of_bits(io: &impl PinBits, pins: usize) -> Levels {
+        let mut levels = Levels::default();
+        for pin in 0..pins {
+            levels.high |= io.input(pin) << pin;
+            levels.low |= (!(io.input(pin) | io.floating(pin)) & 1) << pin;
+        }
+        levels
     }
 }
 
@@ -67,13 +114,13 @@ pub struct SevenSegment {
     color: u32,
     digits: usize,
     colon: bool,
-    /// Eight lamps a digit, then the colon's.
+    /// A row of eight lamps for each digit, then one for the colon.
     lamps: Lamps,
 }
 
 impl SevenSegment {
     pub fn new(common_anode: bool, color: u32) -> SevenSegment {
-        SevenSegment { common_anode, color, digits: 1, colon: false, lamps: Lamps::new(8) }
+        SevenSegment { common_anode, color, digits: 1, colon: false, lamps: Lamps::new(8, 1) }
     }
 
     /// A display of `digits` digits, with a colon between the middle two
@@ -87,7 +134,7 @@ impl SevenSegment {
         }
         self.digits = digits;
         self.colon = colon;
-        self.lamps = Lamps::new(8 * digits + colon as usize);
+        self.lamps = Lamps::new(8, digits + colon as usize);
         Ok(self)
     }
 
@@ -115,12 +162,33 @@ impl SevenSegment {
     pub fn color(&self) -> u32 {
         self.color
     }
+
+    /// Its pins: the segments, a digit select each if it has more than one,
+    /// and the colon.
+    #[inline(always)]
+    fn pin_count(&self) -> usize {
+        8 + if self.digits > 1 { self.digits } else { 0 } + self.colon as usize
+    }
+
+    #[inline(always)]
+    fn light(&mut self, pins: Levels, now: Time) {
+        // A digit's common pin is at the opposite level of a lit segment's.
+        let (lit, common) = if self.common_anode { (pins.low, pins.high) } else { (pins.high, pins.low) };
+        for d in 0..self.digits {
+            let selected = self.digits == 1 || common >> (8 + d) & 1 == 1;
+            self.lamps.set(d, if selected { lit & 0xff } else { 0 }, now);
+        }
+        if self.colon {
+            self.lamps.set(self.digits, lit >> (8 + self.digits) & 1, now);
+        }
+    }
 }
 
 const SEGMENT_PINS: [&str; 8] = ["a", "b", "c", "d", "e", "f", "g", "dp"];
 
 impl Component for SevenSegment {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::SevenSegment");
 
     fn type_name(&self) -> &'static str {
         "7seg"
@@ -138,29 +206,14 @@ impl Component for SevenSegment {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let lit_level = if self.common_anode { Logic::Zero } else { Logic::One };
-        let now = ctx.now();
-        for d in 0..self.digits {
-            // A digit's common pin is the opposite of a lit segment's.
-            let select_level = if self.common_anode { Logic::One } else { Logic::Zero };
-            let selected = self.digits == 1 || ctx.input(8 + d).get(0) == select_level;
-            for i in 0..8 {
-                let on = selected && ctx.input(i).get(0) == lit_level;
-                self.lamps.set(8 * d + i, on, now);
-            }
-        }
-        if self.colon {
-            let on = ctx.input(8 + self.digits).get(0) == lit_level;
-            self.lamps.set(8 * self.digits, on, now);
-        }
+        self.light(Levels::read(ctx, self.pin_count()), ctx.now());
     }
+}
 
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+impl BitCode for SevenSegment {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.light(Levels::of_bits(io, self.pin_count()), io.now());
     }
 }
 
@@ -174,7 +227,7 @@ pub struct RgbLed {
 
 impl RgbLed {
     pub fn new(common_anode: bool) -> RgbLed {
-        RgbLed { common_anode, lamps: Lamps::new(3) }
+        RgbLed { common_anode, lamps: Lamps::new(3, 1) }
     }
 
     /// The red, green and blue dies (bits 0, 1, 2) that look lit at `now`;
@@ -182,10 +235,16 @@ impl RgbLed {
     pub fn lit(&self, now: Time, window: Time) -> u8 {
         self.lamps.lit(now, window).iter().enumerate().fold(0, |acc, (i, &l)| acc | (l as u8) << i)
     }
+
+    #[inline(always)]
+    fn light(&mut self, pins: Levels, now: Time) {
+        self.lamps.set(0, if self.common_anode { pins.low } else { pins.high }, now);
+    }
 }
 
 impl Component for RgbLed {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::RgbLed");
 
     fn type_name(&self) -> &'static str {
         "rgb_led"
@@ -196,19 +255,14 @@ impl Component for RgbLed {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let lit_level = if self.common_anode { Logic::Zero } else { Logic::One };
-        for i in 0..3 {
-            let on = ctx.input(i).get(0) == lit_level;
-            self.lamps.set(i, on, ctx.now());
-        }
+        self.light(Levels::read(ctx, 3), ctx.now());
     }
+}
 
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+impl BitCode for RgbLed {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.light(Levels::of_bits(io, 3), io.now());
     }
 }
 
@@ -226,6 +280,7 @@ pub struct LedMatrix {
     scanned: bool,
     msb_first: bool,
     color: u32,
+    /// In the order of the pins' bits: in a line, or if scanned, by row.
     lamps: Lamps,
 }
 
@@ -234,7 +289,8 @@ impl LedMatrix {
         if cols == 0 || rows == 0 || cols > 64 || rows > 64 {
             return Err("from 1 to 64 columns and rows".into());
         }
-        Ok(LedMatrix { cols, rows, scanned, msb_first: false, color, lamps: Lamps::new(cols * rows) })
+        let lamps = if scanned { Lamps::new(cols, rows) } else { Lamps::line(cols * rows) };
+        Ok(LedMatrix { cols, rows, scanned, msb_first: false, color, lamps })
     }
 
     /// Puts the most significant bit at the top left.
@@ -249,7 +305,11 @@ impl LedMatrix {
 
     /// LEDs that look lit at `now`, row by row; see [`SevenSegment::lit`].
     pub fn lit(&self, now: Time, window: Time) -> Vec<bool> {
-        self.lamps.lit(now, window)
+        let mut lit = self.lamps.lit(now, window);
+        if self.msb_first {
+            lit.reverse();
+        }
+        lit
     }
 
     pub fn color(&self) -> u32 {
@@ -259,6 +319,7 @@ impl LedMatrix {
 
 impl Component for LedMatrix {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::LedMatrix", |m: &LedMatrix| m.scanned || m.rows * m.cols <= 64);
 
     fn type_name(&self) -> &'static str {
         "led_matrix"
@@ -274,31 +335,37 @@ impl Component for LedMatrix {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let now = ctx.now();
-        for r in 0..self.rows {
-            for c in 0..self.cols {
-                let i = r * self.cols + c;
-                // The bits for this LED, reversed when the top bit is first.
-                let (br, bc, bi) = if self.msb_first {
-                    (self.rows - 1 - r, self.cols - 1 - c, self.rows * self.cols - 1 - i)
-                } else {
-                    (r, c, i)
-                };
-                let on = if self.scanned {
-                    ctx.input(0).get(br as u32) == Logic::One && ctx.input(1).get(bc as u32) == Logic::Zero
-                } else {
-                    ctx.input(0).get(bi as u32) == Logic::One
-                };
-                self.lamps.set(i, on, now);
+        let high = |pin: usize, bit: usize| ctx.input(pin).get(bit as u32) == Logic::One;
+        let low = |pin: usize, bit: usize| ctx.input(pin).get(bit as u32) == Logic::Zero;
+        if self.scanned {
+            for r in 0..self.rows {
+                let selected = high(0, r);
+                let row = (0..self.cols).fold(0, |row, c| row | ((selected && low(1, c)) as u64) << c);
+                self.lamps.set(r, row, now);
+            }
+        } else {
+            let leds = self.rows * self.cols;
+            for from in (0..leds).step_by(64) {
+                let row =
+                    (from..leds.min(from + 64)).fold(0, |row, i| row | (high(0, i) as u64) << (i - from));
+                self.lamps.set(from / 64, row, now);
             }
         }
     }
+}
 
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+impl BitCode for LedMatrix {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        let now = io.now();
+        if !self.scanned {
+            return self.lamps.set(0, io.input(0), now);
+        }
+        let columns = !(io.input(1) | io.floating(1)) & (!0 >> (64 - self.cols));
+        for r in 0..self.rows {
+            let row = if io.input(0) >> r & 1 == 1 { columns } else { 0 };
+            self.lamps.set(r, row, now);
+        }
     }
 }
 

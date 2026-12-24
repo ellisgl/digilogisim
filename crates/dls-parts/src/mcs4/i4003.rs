@@ -1,7 +1,7 @@
 //! The Intel 4003 shift register.
 
-use crate::io::bus::{Pins, drive_changed, high};
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_changed, high};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
 const CP: usize = 0;
 const DATA_IN: usize = 1;
@@ -39,6 +39,7 @@ impl I4003 {
         self.bits
     }
 
+    #[inline(always)]
     fn drive(&mut self, pins: &mut impl Pins) {
         let q = if high(pins, E, true) { self.bits } else { 0 };
         drive_changed(pins, Q, 10, &mut self.shown_q, q as u64, 0x3ff);
@@ -50,7 +51,7 @@ impl I4003 {
         self.drive(pins);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         let cp = pins.level(CP);
         if self.cp.replace(cp) == Some(Logic::Zero) && cp == Logic::One {
@@ -63,7 +64,7 @@ impl I4003 {
 
 impl Component for I4003 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I4003");
+    bit_code!("I4003");
 
     fn is_timeless(&self) -> bool {
         true
@@ -98,17 +99,16 @@ impl Component for I4003 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I4003 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

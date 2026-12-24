@@ -11,7 +11,7 @@ mod tests;
 
 pub use self::core::{Access, Bus, Core, State};
 
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec, Value};
 
 /// Hands the core a byte and notes the access it made. One machine cycle
 /// makes exactly one access, so this both probes a cycle (on a clone of
@@ -274,7 +274,7 @@ fn perform<B: Bus>(core: &mut Core, cycle: Cycle, bus: &mut B) {
 
 impl Component for Cdp1802 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("Cdp1802");
+    bit_code!("Cdp1802");
 
     fn is_timeless(&self) -> bool {
         true
@@ -338,12 +338,11 @@ impl Component for Cdp1802 {
             ctx.drive(pin, value);
         }
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+impl BitCode for Cdp1802 {
+    #[inline]
+    fn init_code(&mut self, io: &mut impl PinBits) {
         self.prev_clk = Logic::from(io.input(CLK) & 1 == 1);
         let inputs = read_inputs_bits(io);
         self.begin_cycle(&inputs);
@@ -352,7 +351,8 @@ impl Component for Cdp1802 {
 
     /// As [`Component::evaluate`]; bits of `bus` that nothing drives read
     /// as 1.
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
         let clk = Logic::from(io.input(CLK) & 1 == 1);
         let prev = std::mem::replace(&mut self.prev_clk, clk);
         if !(prev == Logic::Zero && clk == Logic::One) {
@@ -365,7 +365,8 @@ impl Component for Cdp1802 {
 }
 
 impl Cdp1802 {
-    fn drive_bits(&self, io: &mut BitIo<'_>) {
+    #[inline(always)]
+    fn drive_bits(&self, io: &mut impl PinBits) {
         let p = self.levels();
         io.drive(MA, p.ma as u64);
         io.drive(MRD, p.mrd as u64);
@@ -419,7 +420,8 @@ fn read_inputs(ctx: &mut EvalContext<'_>) -> Inputs {
     }
 }
 
-fn read_inputs_bits(io: &BitIo<'_>) -> Inputs {
+#[inline(always)]
+fn read_inputs_bits(io: &impl PinBits) -> Inputs {
     Inputs {
         bus: (io.input(BUS) | io.floating(BUS)) as u8,
         ef: (!(io.input(EF) | io.floating(EF)) & 0xf) as u8,
@@ -437,6 +439,7 @@ fn low(l: Logic) -> bool {
 }
 
 /// True if 1-bit input `pin` is driven low: unconnected is high.
-fn driven_low(io: &BitIo<'_>, pin: usize) -> bool {
+#[inline(always)]
+fn driven_low(io: &impl PinBits, pin: usize) -> bool {
     (io.input(pin) | io.floating(pin)) & 1 == 0
 }

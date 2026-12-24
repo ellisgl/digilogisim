@@ -1,8 +1,8 @@
 //! The Intel 4002 RAM.
 
 use super::{A1, Count, Edge, M2, Phases, X2, X3, nibble, one};
-use crate::io::bus::{Pins, drive_changed};
-use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_changed};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -111,6 +111,7 @@ impl I4002 {
         }
     }
 
+    #[inline(always)]
     fn end_period(&mut self, pins: &impl Pins) {
         let bus = nibble(pins, D);
         let cm = one(pins, CM);
@@ -160,7 +161,7 @@ impl I4002 {
         drive_changed(pins, O, 4, &mut self.shown_o, self.out as u64, 0xf);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         match self.phases.edge(pins, PHI1, PHI2) {
             Edge::Start if !one(pins, RESET) => match self.bus() {
@@ -179,7 +180,7 @@ impl I4002 {
 
 impl Component for I4002 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I4002");
+    bit_code!("I4002");
 
     fn is_timeless(&self) -> bool {
         true
@@ -225,17 +226,16 @@ impl Component for I4002 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I4002 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

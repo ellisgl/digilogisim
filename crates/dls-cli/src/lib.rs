@@ -370,8 +370,7 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
             println!(
                 "built: in {},\n  `cargo run --release` runs it in a window,\n  \
                  `cargo run --release -- 1s` times a second of it,\n  \
-                 `cargo run --release -- --verify` compares it with the simulator at its clock edges,\n  \
-                 `--at-once` settles the gates in one pass instead of a gate delay at a time: faster, no glitches",
+                 `cargo run --release -- --verify` compares it with the simulator at its clock edges",
                 args.out.display()
             );
         }

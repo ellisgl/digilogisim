@@ -71,7 +71,7 @@ impl Default for Phases {
 
 impl Phases {
     /// Looks at the clock pins `phi1` and `phi2`.
-    #[inline]
+    #[inline(always)]
     pub(crate) fn edge(&mut self, pins: &impl Pins, phi1: usize, phi2: usize) -> Edge {
         let (one, two) = (pins.level(phi1), pins.level(phi2));
         let (was1, was2) = (std::mem::replace(&mut self.phi1, one), std::mem::replace(&mut self.phi2, two));
@@ -103,6 +103,7 @@ impl Phases {
     }
 
     /// Notes the clock levels without taking them as edges.
+    #[inline(always)]
     pub(crate) fn note(&mut self, pins: &impl Pins, phi1: usize, phi2: usize) {
         self.phi1 = pins.level(phi1);
         self.phi2 = pins.level(phi2);
@@ -129,13 +130,13 @@ impl Count {
 }
 
 /// The 4 bits on the data bus `d`; bits nothing drives read as 1.
-#[inline]
+#[inline(always)]
 pub(crate) fn nibble(pins: &impl Pins, d: usize) -> u8 {
     (pins.pulled_up(d) & 0xf) as u8
 }
 
 /// True if 1-bit input `pin` is at 1; unconnected reads as 0.
-#[inline]
+#[inline(always)]
 pub(crate) fn one(pins: &impl Pins, pin: usize) -> bool {
     pins.level(pin) == Logic::One
 }

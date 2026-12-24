@@ -25,8 +25,8 @@ mod tests;
 
 pub use self::core::Core;
 
-use crate::io::bus::{Pins, drive_changed, high};
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_changed, high};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, Logic, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -327,6 +327,7 @@ impl I8008 {
     }
 
     /// The state is over: what the processor read, and where it goes.
+    #[inline(always)]
     fn end_state(&mut self, pins: &impl Pins) {
         let ready = high(pins, READY, true);
         let interrupt = high(pins, INTERRUPT, false);
@@ -373,6 +374,7 @@ impl I8008 {
         }
     }
 
+    #[inline(always)]
     fn drive(&mut self, pins: &mut impl Pins) {
         match self.bus() {
             Some(v) => drive_changed(pins, D, 8, &mut self.shown_d, v as u64, 0xff),
@@ -388,7 +390,7 @@ impl I8008 {
         drive_changed(pins, SYNC, 1, &mut self.shown_sync, self.sync as u64, 1);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         let (one, two) = (pins.level(PHI1), pins.level(PHI2));
         let fell1 = self.phi1 == Logic::One && one == Logic::Zero;
@@ -413,7 +415,7 @@ impl I8008 {
 
 impl Component for I8008 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I8008");
+    bit_code!("I8008");
 
     fn is_timeless(&self) -> bool {
         true
@@ -421,6 +423,15 @@ impl Component for I8008 {
 
     fn is_sequential(&self) -> bool {
         true
+    }
+
+    /// Nothing happens as φ1 rises.
+    fn idle_edges(&self) -> IdleEdges {
+        IdleEdges { falls: 0, rises: 1 << PHI1 }
+    }
+
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        self.phi1 = Logic::One;
     }
 
     fn type_name(&self) -> &'static str {
@@ -450,17 +461,16 @@ impl Component for I8008 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I8008 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

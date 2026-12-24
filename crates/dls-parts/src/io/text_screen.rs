@@ -8,7 +8,7 @@
 //! pixel is simulated as a signal, so it costs nothing between frames.
 
 use dls_core::{
-    BitIo, Codegen, Component, Device, EvalContext, Logic, MS, Picture, PinSpec, SEC, Time, Value,
+    BitCode, Component, Device, EvalContext, Logic, MS, Picture, PinBits, PinSpec, SEC, Time, Value,
 };
 
 use super::Frame;
@@ -103,6 +103,7 @@ impl TextScreen {
 
 impl Component for TextScreen {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::TextScreen");
 
     fn type_name(&self) -> &'static str {
         "text_screen"
@@ -164,18 +165,21 @@ impl Component for TextScreen {
         self.prev_clk = Logic::Zero; // its one rising clock
     }
 
-    fn has_bits(&self) -> bool {
-        true
+    fn device(&mut self) -> Option<&mut dyn Device> {
+        Some(self)
     }
+}
 
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+impl BitCode for TextScreen {
+    #[inline]
+    fn init_code(&mut self, io: &mut impl PinBits) {
         self.prev_clk = Logic::from(io.input(CLK) & 1 == 1);
         io.drive(VBLANK_PIN, 0);
         io.wake_after(FRAME_PERIOD);
     }
 
-    #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
         if io.is_wakeup() {
             let into = io.now() % FRAME_PERIOD;
             if into < VBLANK {
@@ -198,23 +202,6 @@ impl Component for TextScreen {
         {
             *cell = io.input(DATA) as u8;
         }
-    }
-
-    /// A compiled circuit calls `eval_bits` as the type's own.
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::TextScreen"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn device(&mut self) -> Option<&mut dyn Device> {
-        Some(self)
     }
 }
 

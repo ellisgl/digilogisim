@@ -5,9 +5,9 @@
 //! `phi2` falls, so the other inputs never wake the part. See
 //! [`Riot6532`].
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
-use super::bus::{BusCycle, Pins, bus_cycle, drive_changed, drive_irq, high};
+use super::bus::{Bits, BusCycle, Pins, bus_cycle, drive_changed, drive_irq, high};
 
 const PHI2: usize = 0;
 const CS1: usize = 1;
@@ -96,6 +96,7 @@ impl Riot6532 {
         (self.timer_irq, self.pa7_irq, self.pa7_rising) = (false, false, false);
     }
 
+    #[inline(always)]
     fn read(&mut self, ctx: &impl Pins, ram: bool, a: u8) -> u8 {
         if ram {
             return self.ram[a as usize & 0x7f];
@@ -159,6 +160,7 @@ impl Riot6532 {
     }
 
     /// Once a cycle, as phi2 falls.
+    #[inline(always)]
     fn cycle(&mut self, ctx: &impl Pins, timer_loaded: bool) {
         if !timer_loaded {
             if self.flags & FLAG_TIMER != 0 {
@@ -183,6 +185,7 @@ impl Riot6532 {
 
     /// Drives the ports if they have changed: this runs every cycle, and
     /// they seldom do.
+    #[inline(always)]
     fn drive_outputs(&mut self, ctx: &mut impl Pins) {
         drive_changed(ctx, PA, 8, &mut self.shown[0], self.ora.into(), self.ddra.into());
         drive_changed(ctx, PB, 8, &mut self.shown[1], self.orb.into(), self.ddrb.into());
@@ -199,7 +202,7 @@ impl Riot6532 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
         let read = high(ctx, RW, true);
@@ -238,6 +241,7 @@ impl Default for Riot6532 {
 
 impl Component for Riot6532 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Riot6532");
 
     fn type_name(&self) -> &'static str {
         "6532"
@@ -275,30 +279,17 @@ impl Component for Riot6532 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Riot6532 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Riot6532"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 

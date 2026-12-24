@@ -165,7 +165,7 @@ fn speed_against_the_simulator() {
         let kt = t0.elapsed();
         eprintln!(
             "{path}: interactive {a:?}, compiled {b:?}, kernel {kt:?} ({} evaluations) for 100 ms\n  sim {:?}\n  compiled {:?}",
-            k.evaluations,
+            k.evaluations(),
             sim.stats(),
             c.stats()
         );
@@ -444,41 +444,6 @@ fn the_kernel_runs_two_way_bus_taps_as_the_simulator() {
     compare_kernel_at("crossed taps", crossed, &times, |_| true);
 }
 
-/// Settling at once must reach the same place as stepping a gate delay
-/// at a time, wherever no glitch is what the circuit runs on, and must
-/// never compute more parts to get there.
-#[test]
-fn settling_at_once_lands_where_stepping_does() {
-    for (name, file) in [
-        ("counter.ron", example("counter.ron")),
-        ("gate_counter", gate_counter(16)),
-        ("two_clocks.ron", example("two_clocks.ron")),
-        ("sap1", example("sap1/sap1.ron")),
-    ] {
-        let netlist = file.netlist().unwrap();
-        let names: Vec<String> = netlist.nets.iter().map(|n| n.name.clone()).collect();
-        let mut stepped = kernel::Kernel::new(netlist).unwrap();
-        let mut at_once = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
-        at_once.settle_at_once(true);
-        assert!(at_once.settles_at_once() && !stepped.settles_at_once());
-        for k in 1..200 {
-            let t = 450 * NS + 500 * NS * k as Time;
-            stepped.run_until(t).unwrap();
-            at_once.run_until(t).unwrap();
-            for n in &names {
-                let (a, b) = (stepped.net(n).unwrap(), at_once.net(n).unwrap());
-                assert_eq!(at_once.value(b), stepped.value(a), "{name}: net {n} at {t} ps");
-            }
-        }
-        assert!(
-            at_once.evaluations <= stepped.evaluations,
-            "{name}: settling at once computed {} parts, stepping {}",
-            at_once.evaluations,
-            stepped.evaluations
-        );
-    }
-}
-
 /// A tap whose nets the block drives must be told they have moved: it
 /// keeps what its fields drive between evaluations, so a net the block
 /// changed behind its back would leave it holding a stale field. Two-way
@@ -625,6 +590,56 @@ fn the_kernel_runs_parts_on_crossed_wires_as_the_simulator() {
     compare_kernel_at("parts on crossed wires", file, &times, |_| true);
 }
 
+/// Parts whose pins nothing drives yet when the circuit starts, and nets
+/// that are pulled up until then: a decoder and a ROM that keep themselves
+/// enabled, as a floating enable reads high; a RAM and a full counter that
+/// turn out not to be; a flip-flop that is not set, and one that is, by a
+/// net that two parts drive at once, which starts at 0; and a decoder, a
+/// chip and a clock that start with a 0.
+fn starting_text() -> String {
+    r#"Circuit(format_version: 2, name: "starting", nets: {
+        "clk": 1, "zero": 1, "one": 1, "a": 2, "own": 1, "held": 1, "word": 4, "bit": 1, "kept": 1,
+        "off": 1, "bus": 4, "nbus": 4, "count": 4, "carry": 1, "ncarry": 1, "y1": 1, "ny1": 1,
+        "set_n": 1, "q": 1, "nq": 1, "sel_n": 1, "nsel": 1, "both": 1, "q2": 1,
+    }, parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "low": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+        "high": (kind: Constant(value: "1"), pins: { "out": "one" }),
+        "first": (kind: Constant(width: 2, value: "0"), pins: { "out": "a" }),
+        "decode": (kind: Decoder(select: 2), pins: { "in": "a", "en": "held", "out0": "own", "out1": "y1" }),
+        "hold": (kind: Or(), pins: { "in0": "own", "in1": "zero", "out": "held" }),
+        "rom": (kind: Rom(addr_width: 2, data_width: 4, contents: "5 6 7 8"),
+            pins: { "addr": "a", "oe": "kept", "data": "word" }),
+        "bits": (kind: Split(fields: [1, 3]), pins: { "in": "word", "out0": "bit" }),
+        "keep": (kind: Or(), pins: { "in0": "bit", "in1": "zero", "out": "kept" }),
+        "never": (kind: Buffer(), pins: { "in": "zero", "out": "off" }),
+        "ram": (kind: Ram(addr_width: 2, data_width: 4, contents: "9 a b c"),
+            pins: { "addr": "a", "clk": "clk", "oe": "off", "q": "bus" }),
+        "see_bus": (kind: Not(width: 4), pins: { "in": "bus", "out": "nbus" }),
+        "counter": (kind: Counter(width: 4, initial: "15"),
+            pins: { "clk": "clk", "en": "off", "q": "count", "carry": "carry" }),
+        "see_carry": (kind: Not(), pins: { "in": "carry", "out": "ncarry" }),
+        "always": (kind: Buffer(), pins: { "in": "one", "out": "set_n" }),
+        "flip": (kind: Chip(name: "7474", params: { "family": "HC" }),
+            pins: { "~1PRE": "set_n", "~1CLR": "one", "1D": "zero", "1CLK": "zero", "1Q": "q", "~1Q": "nq" }),
+        "select": (kind: Chip(name: "74138"), pins: {
+            "A": "zero", "B": "zero", "C": "zero", "G1": "one", "~G2A": "zero", "~G2B": "zero", "~Y0": "sel_n" }),
+        "see_y1": (kind: Not(), pins: { "in": "y1", "out": "ny1" }),
+        "see_sel": (kind: Not(), pins: { "in": "sel_n", "out": "nsel" }),
+        "ram2": (kind: Ram(addr_width: 2, data_width: 1, contents: "0 0 0 0"),
+            pins: { "addr": "a", "clk": "zero", "oe": "one", "q": "both" }),
+        "gate2": (kind: Not(), pins: { "in": "zero", "out": "both" }),
+        "set2": (kind: Chip(name: "7474"),
+            pins: { "~1PRE": "both", "~1CLR": "one", "1D": "zero", "1CLK": "zero", "1Q": "q2" }),
+        "pull_clk": (kind: PullUp(), pins: { "out": "clk" }),
+        "pull_y1": (kind: PullUp(), pins: { "out": "y1" }),
+        "pull_set": (kind: PullUp(), pins: { "out": "set_n" }),
+        "pull_q": (kind: PullUp(), pins: { "out": "q" }),
+        "pull_sel": (kind: PullUp(), pins: { "out": "sel_n" }),
+    })"#
+    .to_string()
+}
+
 /// A count cut into fields by a splitter; the fields joined again the
 /// other way round by one merger, and the clock and a constant joined by
 /// another; and a splitter with a delay.
@@ -698,8 +713,106 @@ fn kernel_dump<C: kernel::Code>(k: &kernel::Kernel<C>) -> String {
         .enumerate()
         .map(|(n, name)| format!("{name} {:#x}\n", k.value(n as u32)))
         .collect();
-    out += &format!("evaluations {}\n", k.evaluations);
+    out += &format!("evaluations {}\n", k.evaluations());
     out
+}
+
+/// A circuit so large that each word of its generated code is a function
+/// of its own: counters of gates and flip-flops that start out of step,
+/// with latches of cross-coupled gates on them, and more chips and ROMs of
+/// a type than are called by it.
+fn large_text() -> String {
+    let (mut nets, mut parts) = (String::new(), String::new());
+    let mut net = |name: &str, width: u32| {
+        nets += &format!("\"{name}\": {width}, ");
+        name.to_string()
+    };
+    let mut part = |name: String, kind: &str, pins: &[(&str, &str)]| {
+        let pins: Vec<String> = pins.iter().map(|(pin, net)| format!("\"{pin}\": \"{net}\"")).collect();
+        parts += &format!("\"{name}\": (kind: {kind}, pins: {{ {} }}),\n", pins.join(", "));
+    };
+    for name in ["clk", "one", "zero"] {
+        net(name, 1);
+    }
+    part("clock".into(), "Clock(frequency: \"1MHz\")", &[("out", "clk")]);
+    part("high".into(), "Constant(value: \"1\")", &[("out", "one")]);
+    part("low".into(), "Constant(value: \"0\")", &[("out", "zero")]);
+    for c in 0..12usize {
+        let mut carry = "one".to_string();
+        for b in 0..16 {
+            let [q, d, k] = ["q", "d", "k"].map(|n| net(&format!("{n}{c}_{b}"), 1));
+            part(format!("sum{c}_{b}"), "Xor()", &[("in0", &q), ("in1", &carry), ("out", &d)]);
+            part(format!("carry{c}_{b}"), "And()", &[("in0", &q), ("in1", &carry), ("out", &k)]);
+            // Bits 1 and 2 start high, which puts the latch in one state.
+            let start =
+                format!("DFlipFlop(initial: \"{}\")", ((c * 40503) >> b | (b == 1 || b == 2) as usize) & 1);
+            part(format!("bit{c}_{b}"), &start, &[("d", &d), ("clk", "clk"), ("q", &q)]);
+            carry = k;
+        }
+        // Set while both bits are high, reset while both are low.
+        let (q1, q2) = (format!("q{c}_1"), format!("q{c}_2"));
+        let [both, none, r, s] = ["both", "none", "r", "s"].map(|n| net(&format!("{n}{c}"), 1));
+        part(format!("set{c}"), "And()", &[("in0", &q1), ("in1", &q2), ("out", &both)]);
+        part(format!("reset{c}"), "Nor()", &[("in0", &q1), ("in1", &q2), ("out", &none)]);
+        part(format!("off{c}"), "Nor()", &[("in0", &both), ("in1", &s), ("out", &r)]);
+        part(format!("on{c}"), "Nor()", &[("in0", &none), ("in1", &r), ("out", &s)]);
+    }
+    for i in 0..17usize {
+        let [q, out, a, d] =
+            [("lq", 15), ("lo", 1), ("a", 4), ("w", 4)].map(|(n, width)| net(&format!("{n}{i}"), width));
+        let bit = |b: usize| format!("q{}_{b}", i % 12);
+        part(format!("noise{i}"), "Chip(name: \"lfsr\")", &[("clk", &bit(0)), ("q", &q), ("out", &out)]);
+        let (a0, a1, a2) = (bit(1), bit(2), bit(3));
+        let fields = [("in0", a0.as_str()), ("in1", &a1), ("in2", &a2), ("in3", &out), ("out", &a)];
+        part(format!("address{i}"), "Merge(fields: [1, 1, 1, 1])", &fields);
+        let rom = "Rom(addr_width: 4, data_width: 4, interface: Bus, \
+                   contents: \"3 1 4 1 5 9 2 6 5 3 5 8 9 7 9 3\")";
+        let selected = [("a", a.as_str()), ("d", &d), ("ce_n", "zero"), ("oe_n", &bit(4))];
+        part(format!("rom{i}"), rom, &selected);
+    }
+    format!("Circuit(format_version: 2, name: \"large\", nets: {{ {nets} }}, parts: {{ {parts} }})")
+}
+
+/// Circuits that never settle: a gate that reads what it drives, once
+/// `start` is high, and a flip-flop that sets and resets itself.
+const UNSETTLED: [(&str, &str); 2] = [
+    (
+        "gate",
+        r#"Circuit(format_version: 2, name: "gate", nets: { "start": 1, "q": 1 }, parts: {
+            "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "start" }),
+            "gate": (kind: Nand(), pins: { "in0": "q", "in1": "start", "out": "q" }),
+        })"#,
+    ),
+    (
+        "flip",
+        r#"Circuit(format_version: 2, name: "flip", nets: { "zero": 1, "q": 1, "nq": 1 }, parts: {
+            "low": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+            "flip": (kind: DFlipFlop(initial: "0"), pins: {
+                "d": "zero", "clk": "zero", "set": "nq", "reset": "q", "q": "q", "nq": "nq" }),
+        })"#,
+    ),
+];
+
+/// What a run of `file` until 2 ms ends with: [`kernel_dump`], or the
+/// error that stopped it.
+fn kernel_run(file: &CircuitFile) -> String {
+    let run = kernel::Kernel::new(file.netlist().unwrap()).and_then(|mut k| {
+        k.run_until(2 * dls_core::MS)?;
+        Ok(kernel_dump(&k))
+    });
+    run.unwrap_or_else(|e| format!("{e}\n"))
+}
+
+/// The kernel gives up on a circuit that never settles, and names a part
+/// that is why, whether its loop is of gates or goes through a flip-flop.
+#[test]
+fn the_kernel_stops_at_a_loop_that_oscillates() {
+    let error = |i: usize| kernel_run(&CircuitFile::from_ron(UNSETTLED[i].1).unwrap());
+    let says = |time: u32, part: &str| {
+        format!("the circuit does not settle at {time} ps (a loop oscillates); last computed: {part}\n")
+    };
+    assert_eq!(error(0), says(500_000, "gate"));
+    assert_eq!(error(1), says(0, "flip"));
 }
 
 /// Writes kernel code for the examples, and the circuits with two-way bus
@@ -715,6 +828,9 @@ fn generated_kernel_code_runs_as_the_kernel() {
         "two_clocks.ron",
         "counter.ron",
         "plugins/lfsr-noise/noise.ron",
+        // Parts that ignore a clock's rise, and its fall.
+        "mcs4/mcs4.ron",
+        "altair8800/altair8800.ron",
     ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -728,13 +844,37 @@ fn generated_kernel_code_runs_as_the_kernel() {
     std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
     std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
     std::fs::write(dir.join("crossed_parts.ron"), crossed_parts_text()).unwrap();
+    std::fs::write(dir.join("large.ron"), large_text()).unwrap();
+    // And one that tries how a circuit starts, and one with nothing to
+    // compute.
+    std::fs::write(dir.join("starting.ron"), starting_text()).unwrap();
+    let clock = r#"Circuit(format_version: 2, name: "clock", nets: { "clk": 1 }, parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+    })"#;
+    std::fs::write(dir.join("clock.ron"), clock).unwrap();
+    // And ones that stop at a loop that oscillates.
+    let unsettled = UNSETTLED.map(|(name, text)| {
+        let path = dir.join(format!("{name}.ron"));
+        std::fs::write(&path, text).unwrap();
+        path
+    });
     let paths: Vec<std::path::PathBuf> = examples
         .iter()
         .map(|path| workspace.join("examples").join(path))
         .chain(
-            ["taps.ron", "crossed.ron", "shared.ron", "wiring.ron", "crossed_parts.ron"]
-                .map(|name| dir.join(name)),
+            [
+                "taps.ron",
+                "crossed.ron",
+                "shared.ron",
+                "wiring.ron",
+                "crossed_parts.ron",
+                "large.ron",
+                "starting.ron",
+                "clock.ron",
+            ]
+            .map(|name| dir.join(name)),
         )
+        .chain(unsettled.clone())
         .collect();
     dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
@@ -756,21 +896,27 @@ fn generated_kernel_code_runs_as_the_kernel() {
     let mut main = String::from(
         "use dls_compile::kernel::{Code, Kernel};\n\n\
          fn run<C: Code>(file: dls_format::CircuitFile, code: C, until: dls_core::Time, verify: bool) {\n\
-         \x20   let mut k = Kernel::with_code(file.netlist().unwrap(), code).unwrap();\n\
+         \x20   let mut k = match Kernel::with_code(file.netlist().unwrap(), code) {\n\
+         \x20       Ok(k) => k,\n\
+         \x20       Err(e) => return println!(\"{e}\"),\n\
+         \x20   };\n\
          \x20   if verify {\n\
          \x20       println!(\"{}\", dls_compile::verify(&file, &mut k, until).unwrap());\n\
          \x20       return;\n\
          \x20   }\n\
-         \x20   k.run_until(until).unwrap();\n\
+         \x20   if let Err(e) = k.run_until(until) {\n\
+         \x20       return println!(\"{e}\");\n\
+         \x20   }\n\
          \x20   for (n, name) in k.net_names().iter().enumerate() {\n\
          \x20       println!(\"{name} {:#x}\", k.value(n as u32));\n\
          \x20   }\n\
-         \x20   println!(\"evaluations {}\", k.evaluations);\n\
+         \x20   println!(\"evaluations {}\", k.evaluations());\n\
          }\n\n",
     );
     for (i, path) in paths.iter().enumerate() {
         main += &format!("mod c{i};\n");
         let code = kernel::emit_code(load(path).netlist().unwrap()).unwrap();
+        assert_eq!(code.contains("fn all_g0"), path.ends_with("large.ron"), "{}", path.display());
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
@@ -804,9 +950,14 @@ fn generated_kernel_code_runs_as_the_kernel() {
             .output()
             .unwrap();
         assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
-        let mut k = kernel::Kernel::new(load(circuit).netlist().unwrap()).unwrap();
-        k.run_until(2 * dls_core::MS).unwrap();
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), kernel_dump(&k), "{path}");
+        let (ran, dump) = (String::from_utf8(out.stdout).unwrap(), kernel_run(&load(circuit)));
+        let differ: Vec<_> = ran.lines().zip(dump.lines()).filter(|(a, b)| a != b).collect();
+        assert!(ran == dump, "{path}: (generated, interpreted) {differ:?}");
+        let stops = dump.contains("does not settle");
+        assert_eq!(stops, unsettled.contains(circuit), "{path}: {dump}");
+        if stops {
+            continue;
+        }
         // And as the simulator does, at every clock edge.
         let out = std::process::Command::new(&exe)
             .args([&i.to_string(), circuit.to_str().unwrap(), "1ms", "verify"])
@@ -923,7 +1074,7 @@ fn generated_code_calls_a_few_parts_by_their_type() {
         dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
         kernel::emit_code(CircuitFile::from_ron(&text).unwrap().netlist().unwrap()).unwrap()
     };
-    let called = |code: &str| code.matches("run_bits::<lfsr_noise::Lfsr>").count();
+    let called = |code: &str| code.matches(": lfsr_noise::Lfsr,").count();
     assert_eq!(called(&code(kernel::CODEGEN_PARTS)), kernel::CODEGEN_PARTS);
     assert_eq!(called(&code(kernel::CODEGEN_PARTS + 1)), 0);
     assert_eq!(
@@ -935,46 +1086,22 @@ fn generated_code_calls_a_few_parts_by_their_type() {
 /// Kernel code generated for another circuit is refused.
 #[test]
 fn kernel_code_for_another_circuit_is_refused() {
-    #[derive(Default)]
-    struct Stale {
-        none: Vec<u64>,
-        seen: Vec<u64>,
-        no_parts: Vec<bool>,
-        queued: Vec<u32>,
-        pending: Vec<(u32, u64, u64)>,
-        memories: Vec<Vec<u64>>,
-    }
+    struct Stale;
     impl kernel::Code for Stale {
-        const FINGERPRINT: u64 = 0x1234;
-        fn core(&mut self) -> kernel::Core<'_> {
-            let (a, rest) = self.none.split_at_mut(0);
-            let (b, rest) = rest.split_at_mut(0);
-            let (c, rest) = rest.split_at_mut(0);
-            let (d, e) = rest.split_at_mut(0);
-            kernel::Core {
-                values: a,
-                floating: b,
-                driver_value: c,
-                driver_enable: d,
-                dirty: e,
-                queued: &mut self.queued,
-                in_queue: &mut self.no_parts,
-                seen: &mut self.seen,
-                pending: &mut self.pending,
-                memories: &mut self.memories,
-            }
-        }
+        const FINGERPRINT: Option<u64> = Some(0x1234);
         fn values(&self) -> &[u64] {
             &[]
         }
-        fn start(&mut self) {}
-        fn compute(&mut self, _: u32, _: bool, _: bool) -> bool {
-            false
+        fn start(&mut self, _: &mut kernel::Host) -> Result<(), u32> {
+            unreachable!("refused before it starts")
         }
-        fn drive(&mut self, _: u32, _: u64, _: u64) {}
+        fn run(&mut self, _: &mut kernel::Host, _: Option<Time>) -> Result<(), u32> {
+            unreachable!("refused before it starts")
+        }
+        fn wake(&mut self, _: &kernel::Host, _: u32) {}
+        fn set_input(&mut self, _: &mut kernel::Host, _: u32, _: u64) {}
     }
-    let err =
-        kernel::Kernel::with_code(example("counter.ron").netlist().unwrap(), Stale::default()).err().unwrap();
+    let err = kernel::Kernel::with_code(example("counter.ron").netlist().unwrap(), Stale).err().unwrap();
     assert!(err.to_string().contains("generate it again"), "{err}");
 }
 

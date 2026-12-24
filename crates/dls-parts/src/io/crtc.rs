@@ -3,9 +3,9 @@
 //! of each character (`ma`) and the scanline within its row (`ra`), and the
 //! circuit's RAM and character ROM do the rest. See [`Crtc6845`].
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
-use super::bus::{BusCycle, Pins, bus_cycle, high};
+use super::bus::{Bits, BusCycle, Pins, bus_cycle, high};
 
 const CLK: usize = 0;
 const E: usize = 1;
@@ -153,6 +153,7 @@ impl Crtc6845 {
         (ma, if self.adjust { self.sl & 0x1f } else { self.sl }, flags)
     }
 
+    #[inline(always)]
     fn drive_outputs(&mut self, ctx: &mut impl Pins) {
         let now = self.outputs();
         let was = self.shown.replace(now);
@@ -197,7 +198,7 @@ impl Crtc6845 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = !high(ctx, CS, false);
         let read = high(ctx, RW, true);
@@ -228,6 +229,7 @@ impl Crtc6845 {
 
 impl Component for Crtc6845 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Crtc6845");
 
     fn type_name(&self) -> &'static str {
         if self.rockwell { "6545" } else { "6845" }
@@ -266,30 +268,17 @@ impl Component for Crtc6845 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Crtc6845 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Crtc6845"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 

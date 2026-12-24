@@ -8,7 +8,7 @@
 //! busy flag is set and further writes are lost, as on the chip.
 //! Characters 0x20 to 0x7F come from the A00 character ROM.
 
-use dls_core::{BitIo, Codegen, Component, EvalContext, Logic, MS, PinSpec, Time, US, Value};
+use dls_core::{BitCode, Component, EvalContext, Logic, MS, PinBits, PinSpec, Time, US, Value};
 
 use super::font5x8::FONT5X8;
 use super::i2c::{I2cDevice, I2cSlave};
@@ -508,6 +508,7 @@ fn high(v: &Value, bit: u32) -> bool {
 
 impl Component for CharLcd {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::CharLcd");
 
     fn type_name(&self) -> &'static str {
         "char_lcd"
@@ -565,16 +566,16 @@ impl Component for CharLcd {
             }
         }
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+impl BitCode for CharLcd {
+    #[inline]
+    fn init_code(&mut self, io: &mut impl PinBits) {
         io.drive_enabled(self.data_pin(), 0, 0);
     }
 
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
         let now = io.now();
         match &mut self.bus {
             Bus::Parallel => {
@@ -603,19 +604,6 @@ impl Component for CharLcd {
                 io.drive_enabled(SDA, 0, pull as u64);
             }
         }
-    }
-
-    /// A compiled circuit calls `eval_bits` as the type's own.
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::CharLcd"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
     }
 }
 

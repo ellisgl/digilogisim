@@ -9,9 +9,11 @@
 //! A part simulates in [`Component::evaluate`], with `X` and `Z` and its
 //! delays. For compiled circuits it can also have two-state code,
 //! [`Component::eval_bits`], which a compiled program runs instead; with
-//! [`Component::codegen`], the program calls it directly, written out for
-//! the part's pins, rather than through `dyn Component`. A compiled
-//! program builds in the plugins its circuit uses, from their source.
+//! [`Component::codegen`], the program calls it directly rather than
+//! through `dyn Component`. For a part with many pins, that code is faster
+//! as a [`BitCode`], which the program has compiled for each part's own
+//! pins. A compiled program builds in the plugins its circuit uses, from
+//! their source.
 //!
 //! A part that is `Clone` should say so with [`snapshot_by_clone!`]: the
 //! editor copies the parts to rewind a simulation, and cannot rewind a
@@ -107,9 +109,9 @@
 pub mod module;
 
 pub use dls_core::{
-    BitIo, Codegen, Component, Delay, DelayMode, Device, EvalContext, Logic, MS, NS, PS, Picture, PinDir,
-    PinSpec, SEC, Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time,
-    snapshot_by_clone,
+    BitCode, BitIo, Codegen, Component, Delay, DelayMode, Device, EvalContext, IdleEdges, Logic, MS, NS, PS,
+    Picture, PinBits, PinDir, PinSpec, SEC, Strength, Time, US, Value, Wire, format_time, parse_frequency,
+    parse_time, snapshot_by_clone,
 };
 pub use dls_parts::dip::DipDef;
 pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chips, install, installed};

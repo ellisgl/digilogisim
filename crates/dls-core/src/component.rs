@@ -156,7 +156,7 @@ impl Delay {
 }
 
 /// Edges that change nothing: see [`Component::idle_edges`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IdleEdges {
     /// Pins whose change to 0 does nothing.
     pub falls: u64,
@@ -169,7 +169,7 @@ pub struct IdleEdges {
 /// Pins are addressed by their index in [`Component::pins`]. A part reads
 /// its inputs and schedules output changes through the [`EvalContext`] it
 /// is given; it never touches nets directly.
-pub trait Component: Send {
+pub trait Component: std::any::Any + Send {
     /// Short type name used in messages, for example `"and"`.
     fn type_name(&self) -> &'static str;
 
@@ -233,23 +233,24 @@ pub trait Component: Send {
         0
     }
 
-    /// For the interactive simulator: clean edges, from 1 to 0 or from 0
-    /// to 1, that do nothing to the part whatever its other inputs are, so
-    /// that it need not be woken for them. The pins must be one bit wide
-    /// and not [`PinSpec::sampled`]; a change from or to `X` or `Z` always
-    /// wakes the part. By default the falls of
-    /// [`Component::rising_clocks`]. A part that names any must have
-    /// [`Component::clocks_moved`].
+    /// Clean edges, from 1 to 0 or from 0 to 1, that do nothing to the
+    /// part whatever its other inputs are, so that it need not be woken
+    /// for them. The pins must be one bit wide and not
+    /// [`PinSpec::sampled`]; a change from or to `X` or `Z` always wakes
+    /// the part. By default the falls of [`Component::rising_clocks`]. A
+    /// part that names any must have [`Component::clocks_moved`].
     fn idle_edges(&self) -> IdleEdges {
         IdleEdges { falls: self.rising_clocks(), rises: 0 }
     }
 
-    /// For the interactive simulator: of the part's
-    /// [`Component::idle_edges`], those in `fell` (a bit for each pin) have
-    /// changed from 1 to 0 since the part was last evaluated, and those in
-    /// `rose` from 0 to 1, without waking it. Called just before its next
-    /// evaluation, for a part that remembers its clocks' levels to note
-    /// the ones it missed: a clock may have moved back since.
+    /// Of the part's [`Component::idle_edges`], those in `fell` (a bit for
+    /// each pin) have changed from 1 to 0 since the part was last
+    /// evaluated, and those in `rose` from 0 to 1, without waking it.
+    /// Called just before its next evaluation, for a part that remembers
+    /// its clocks' levels to note the ones it missed: a clock may have
+    /// moved back since. Compiled simulation does not call it for the
+    /// falls of [`Component::rising_clocks`], which two-state code reads
+    /// with [`BitIo::rose`].
     fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
         unimplemented!("{} names idle edges, and does not note them", self.type_name());
     }
@@ -379,12 +380,73 @@ pub struct Picture<'a> {
 pub struct Codegen {
     /// The type's path, such as `"my_parts::Lfsr"`.
     pub path: Cow<'static, str>,
+    /// Whether the type's two-state code is a [`BitCode`].
+    pub bit_code: bool,
 }
 
 impl Codegen {
+    /// A type whose two-state code is its [`Component::eval_bits`].
     pub fn new(path: impl Into<Cow<'static, str>>) -> Codegen {
-        Codegen { path: path.into() }
+        Codegen { path: path.into(), bit_code: false }
     }
+
+    /// A type whose two-state code is a [`BitCode`], which the program has
+    /// compiled for each part's own pins.
+    pub fn bit_code(path: impl Into<Cow<'static, str>>) -> Codegen {
+        Codegen { path: path.into(), bit_code: true }
+    }
+}
+
+/// Two-state code for any [`PinBits`]: a compiled program has it compiled
+/// for each part's own pins, each read or driven where its net is kept.
+/// That is faster than [`Component::eval_bits`], whose [`BitIo`] looks a pin
+/// up as it runs, for a part that reads or drives many. A part that has it
+/// calls it from [`Component::init_bits`] and [`Component::eval_bits`] too,
+/// and says so with [`Codegen::bit_code`].
+pub trait BitCode: Component {
+    /// See [`Component::init_bits`].
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.eval_code(io);
+    }
+
+    /// See [`Component::eval_bits`].
+    fn eval_code(&mut self, io: &mut impl PinBits);
+}
+
+/// A part's pins as two-state words, for its two-state code to read and
+/// drive: a [`BitIo`], or what a compiled program has for one part. Pins
+/// are addressed by their index in [`Component::pins`]; a pin's bits are
+/// the low bits of its word (pins are at most 64 bits).
+pub trait PinBits {
+    /// Current simulation time.
+    fn now(&self) -> Time;
+
+    /// True if this evaluation is a wake-up the part asked for.
+    fn is_wakeup(&self) -> bool;
+
+    /// True if pin `pin`, one of the part's
+    /// [`Component::rising_clocks`], has risen since the part was last
+    /// computed.
+    fn rose(&self, pin: usize) -> bool;
+
+    /// The bits on pin `pin`; floating bits read 0.
+    fn input(&self, pin: usize) -> u64;
+
+    /// The bits of pin `pin` that nothing drives.
+    fn floating(&self, pin: usize) -> u64;
+
+    /// Drives the `enabled` bits of output `pin` and lets go of the rest.
+    fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64);
+
+    /// Drives every bit of output `pin`.
+    #[inline(always)]
+    fn drive(&mut self, pin: usize, value: u64) {
+        self.drive_enabled(pin, value, !0);
+    }
+
+    /// Asks to be evaluated again after `delay`, with
+    /// [`PinBits::is_wakeup`] true.
+    fn wake_after(&mut self, delay: Time);
 }
 
 /// A part's pins as two-state words, for [`Component::eval_bits`]. Pins
@@ -397,6 +459,7 @@ pub struct BitIo<'a> {
     values: &'a [u64],
     floating: &'a [u64],
     out: &'a mut [(u64, u64)],
+    driven: bool,
     wake_at: Option<Time>,
 }
 
@@ -411,11 +474,12 @@ impl<'a> BitIo<'a> {
         floating: &'a [u64],
         out: &'a mut [(u64, u64)],
     ) -> BitIo<'a> {
-        BitIo { now, wakeup, rose: 0, values, floating, out, wake_at: None }
+        BitIo { now, wakeup, rose: 0, values, floating, out, driven: false, wake_at: None }
     }
 
     /// The same, told which of the part's [`Component::rising_clocks`]
     /// have risen since it was last computed (a bit for each pin).
+    #[inline(always)]
     pub fn with_rose(mut self, rose: u64) -> BitIo<'a> {
         self.rose = rose;
         self
@@ -455,12 +519,19 @@ impl<'a> BitIo<'a> {
     #[inline]
     pub fn drive(&mut self, pin: usize, value: u64) {
         self.out[pin] = (value, !0);
+        self.driven = true;
     }
 
     /// Drives the `enabled` bits of output `pin` and lets go of the rest.
     #[inline]
     pub fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64) {
         self.out[pin] = (value, enabled);
+        self.driven = true;
+    }
+
+    /// True if any output was driven, changed or not.
+    pub fn driven(&self) -> bool {
+        self.driven
     }
 
     /// Asks to be evaluated again after `delay`, with
@@ -473,6 +544,43 @@ impl<'a> BitIo<'a> {
     /// The wake-up asked for, if any.
     pub fn wake_at(&self) -> Option<Time> {
         self.wake_at
+    }
+}
+
+impl PinBits for BitIo<'_> {
+    #[inline]
+    fn now(&self) -> Time {
+        BitIo::now(self)
+    }
+
+    #[inline]
+    fn is_wakeup(&self) -> bool {
+        BitIo::is_wakeup(self)
+    }
+
+    #[inline]
+    fn rose(&self, pin: usize) -> bool {
+        BitIo::rose(self, pin)
+    }
+
+    #[inline]
+    fn input(&self, pin: usize) -> u64 {
+        BitIo::input(self, pin)
+    }
+
+    #[inline]
+    fn floating(&self, pin: usize) -> u64 {
+        BitIo::floating(self, pin)
+    }
+
+    #[inline]
+    fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64) {
+        BitIo::drive_enabled(self, pin, value, enabled);
+    }
+
+    #[inline]
+    fn wake_after(&mut self, delay: Time) {
+        BitIo::wake_after(self, delay);
     }
 }
 

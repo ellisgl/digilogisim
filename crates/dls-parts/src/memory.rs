@@ -36,21 +36,25 @@ impl Cells {
     }
 
     pub(crate) fn get(&self, addr: usize) -> Value {
-        if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 {
-            Value::x(self.data_width)
-        } else {
-            Value::from_u64(self.data_width, self.words[addr])
-        }
+        self.known(addr).map_or_else(|| Value::x(self.data_width), |v| Value::from_u64(self.data_width, v))
+    }
+
+    /// The word at `addr`, if it is known.
+    #[inline]
+    pub(crate) fn known(&self, addr: usize) -> Option<u64> {
+        if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 { None } else { Some(self.words[addr]) }
     }
 
     /// The word at `addr`, two-state: an unknown word reads 0.
     #[inline]
     pub(crate) fn word(&self, addr: usize) -> u64 {
-        if self.unknown[addr / 64] >> (addr % 64) & 1 == 1 { 0 } else { self.words[addr] }
+        self.known(addr).unwrap_or(0)
     }
 
-    pub(crate) fn set(&mut self, addr: usize, value: &Value) {
-        match value.to_u64() {
+    /// Writes `value`, or a word that is not known.
+    #[inline]
+    pub(crate) fn set(&mut self, addr: usize, value: Option<u64>) {
+        match value {
             Some(v) => {
                 self.words[addr] = v;
                 self.unknown[addr / 64] &= !(1 << (addr % 64));
@@ -68,7 +72,7 @@ impl Cells {
             if w & !mask != 0 {
                 return Err(format!("word {addr} ({w:#x}) does not fit in {} bits", self.data_width));
             }
-            self.set(addr, &Value::from_u64(self.data_width, w));
+            self.set(addr, Some(w));
         }
         Ok(())
     }
@@ -237,13 +241,13 @@ impl Component for Ram {
         if edge {
             let we = ctx.input(2).get(0);
             match (we, ctx.input(0).to_u64()) {
-                (Logic::One, Some(a)) => self.cells.set(a as usize, ctx.input(1)),
+                (Logic::One, Some(a)) => self.cells.set(a as usize, ctx.input(1).to_u64()),
                 (Logic::One | Logic::X, None) => {
                     // Unknown address: any word may have changed.
                     self.cells = Cells::new(self.addr_width, self.cells.data_width, true);
                 }
                 (Logic::X, Some(a)) if self.cells.get(a as usize) != *ctx.input(1) => {
-                    self.cells.set(a as usize, &Value::x(self.cells.data_width));
+                    self.cells.set(a as usize, None);
                 }
                 _ => {}
             }
