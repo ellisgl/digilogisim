@@ -15,7 +15,7 @@
 //! tears, exactly as on the real thing. `COMP SYNC` and `VIDEO` go to a
 //! [`monitor`](crate::io::monitor) set to `ntsc`.
 
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Value};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec, Value};
 
 /// Machine cycles in one television line.
 const CYCLES_PER_LINE: u32 = 14;
@@ -235,7 +235,7 @@ impl Cdp1861 {
 
 impl Component for Cdp1861 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("Cdp1861");
+    bit_code!("Cdp1861");
 
     fn is_timeless(&self) -> bool {
         true
@@ -294,12 +294,11 @@ impl Component for Cdp1861 {
             ctx.drive(pin, value);
         }
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
+impl BitCode for Cdp1861 {
+    #[inline]
+    fn init_code(&mut self, io: &mut impl PinBits) {
         let i = read_inputs_bits(io);
         self.prev_clk = i.clk;
         self.prev_tpa = i.tpa;
@@ -310,7 +309,8 @@ impl Component for Cdp1861 {
         self.drive_bits(io, i.reset);
     }
 
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
         let i = read_inputs_bits(io);
         if !self.step(&i) {
             return;
@@ -337,7 +337,8 @@ impl Cdp1861 {
         out
     }
 
-    fn drive_bits(&self, io: &mut BitIo<'_>, reset: bool) {
+    #[inline(always)]
+    fn drive_bits(&self, io: &mut impl PinBits, reset: bool) {
         io.drive(EFX, !(self.efx() && !reset) as u64);
         io.drive(COMP_SYNC, !(self.comp_sync() && !reset) as u64);
         io.drive(VIDEO, if reset { 0 } else { self.video() });
@@ -368,7 +369,8 @@ fn read_inputs(ctx: &mut EvalContext<'_>) -> Inputs {
     }
 }
 
-fn read_inputs_bits(io: &BitIo<'_>) -> Inputs {
+#[inline(always)]
+fn read_inputs_bits(io: &impl PinBits) -> Inputs {
     let high = |pin: usize| io.input(pin) & 1 == 1 && io.floating(pin) & 1 == 0;
     Inputs {
         clk: Logic::from(io.input(CLK) & 1 == 1),

@@ -5,9 +5,9 @@
 //! falls, so the part runs on the bus clock and the other inputs never
 //! wake it. See [`Pia6821`].
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
-use super::bus::{BusCycle, Pins, bus_cycle, drive_changed, drive_irq, high};
+use super::bus::{Bits, BusCycle, Pins, bus_cycle, drive_changed, drive_irq, high};
 
 const E: usize = 0;
 const CS0: usize = 1;
@@ -152,6 +152,7 @@ impl Pia6821 {
         Pia6821 { a: Side::new(), b: Side::new(), prev_e: Logic::X }
     }
 
+    #[inline(always)]
     fn read(&self, ctx: &impl Pins, rs: u8) -> u8 {
         // A port's pins: unknown and floating bits read 1.
         let pins = |pin| ctx.pulled_up(pin) as u8;
@@ -192,6 +193,7 @@ impl Pia6821 {
 
     /// Drives the ports and control lines that have changed: this runs
     /// every cycle, and they seldom do.
+    #[inline(always)]
     fn drive_outputs(&mut self, ctx: &mut impl Pins) {
         for (side, port, c2) in [(&mut self.a, PA, CA2), (&mut self.b, PB, CB2)] {
             drive_changed(ctx, port, 8, &mut side.shown_port, side.or.into(), side.ddr.into());
@@ -212,7 +214,7 @@ impl Pia6821 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS0, true) && high(ctx, CS1, true) && !high(ctx, CS2, false);
         let read = high(ctx, RW, true);
@@ -253,6 +255,7 @@ impl Default for Pia6821 {
 
 impl Component for Pia6821 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Pia6821");
 
     fn type_name(&self) -> &'static str {
         "6821"
@@ -295,30 +298,17 @@ impl Component for Pia6821 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Pia6821 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Pia6821"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 

@@ -30,6 +30,40 @@ macro_rules! bits_by_type {
     };
 }
 
+/// Inside `impl Component for` a part of this crate that is a
+/// [`dls_core::BitCode`]: that is its two-state code, always or if the
+/// closure given says so.
+macro_rules! bit_code {
+    ($name:literal) => {
+        bit_code!($name, |_: &Self| true);
+    };
+    ($name:literal, $has:expr) => {
+        fn has_bits(&self) -> bool {
+            ($has)(self)
+        }
+
+        fn init_bits(&mut self, io: &mut dls_core::BitIo<'_>) {
+            dls_core::BitCode::init_code(self, io);
+        }
+
+        fn eval_bits(&mut self, io: &mut dls_core::BitIo<'_>) {
+            dls_core::BitCode::eval_code(self, io);
+        }
+
+        fn codegen(&self) -> Option<dls_core::Codegen> {
+            Some(dls_core::Codegen::bit_code(concat!("dls_parts::", $name)))
+        }
+
+        fn as_any(&self) -> Option<&dyn std::any::Any> {
+            Some(self)
+        }
+
+        fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
+            Some(self)
+        }
+    };
+}
+
 pub mod bits;
 mod bus_memory;
 pub mod cdp1802;

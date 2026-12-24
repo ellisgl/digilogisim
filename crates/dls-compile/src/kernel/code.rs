@@ -297,7 +297,7 @@ impl<'a> Writer<'a> {
                     }
                     _ => {}
                 },
-                Body::Bits { inline: None, codegen: Some(Codegen { path }), .. } => {
+                Body::Bits { inline: None, codegen: Some(Codegen { path, .. }), .. } => {
                     let pins = p.nets.len();
                     field(&name, format!("b{i}"), path, &format!("host.take({i})"));
                     field(
@@ -337,7 +337,7 @@ impl<'a> Writer<'a> {
 #![allow(clippy::all, dead_code, non_snake_case, unreachable_code, unreachable_patterns, unused_imports, unused_mut, unused_parens, unused_variables)]
 
 use dls_compile::kernel::{{DipState, Drive, Host, Nets, SETTLE_LIMIT}};
-use dls_core::{{BitIo, Component, Time}};
+use dls_core::{{BitCode, BitIo, Component, PinBits, Time}};
 use dls_parts::bits as parts;
 use dls_parts::dip::bits;
 
@@ -474,7 +474,11 @@ impl State {{
         for n in 0..h.masks.len() {
             self.write_net(o, n)?;
         }
-        writeln!(o, "}}")
+        writeln!(o, "}}")?;
+        for i in 0..h.parts.len() {
+            self.write_pins(o, i)?;
+        }
+        Ok(())
     }
 
     /// `woken`: what is waiting once a part is to be computed.
@@ -1241,7 +1245,7 @@ impl State {{
             Body::Bits { inline: Some(inline), .. } => {
                 self.write_inline(o, i, *inline, &outputs, &join, &open)?;
             }
-            Body::Bits { inline: None, codegen: Some(Codegen { path }), .. } => {
+            Body::Bits { inline: None, codegen: Some(Codegen { path, bit_code }), .. } => {
                 let pins = p.nets.len();
                 let list = |f: &dyn Fn(usize) -> String| (0..pins).map(f).collect::<Vec<_>>().join(", ");
                 // Its pins as words of their own; at the start a net floats
@@ -1272,14 +1276,23 @@ impl State {{
                 writeln!(o, "    /// {path} {name}: the pins it drives\n    #[inline(never)]")?;
                 writeln!(o, "    fn e{i}(&mut self, host: &mut Host, rose: u64) -> u64 {{")?;
                 writeln!(o, "        let wakeup = std::mem::take(&mut self.u{i});")?;
-                writeln!(o, "{words}")?;
-                writeln!(
-                    o,
-                    "        let mut io = BitIo::new(host.now(), wakeup, &values, &floating, &mut self.o{i}).with_rose(rose);"
-                )?;
-                writeln!(o, "        self.b{i}.eval_bits(&mut io);")?;
-                writeln!(o, "        let driven = if io.driven() {{ !0 }} else {{ 0 }};")?;
-                writeln!(o, "        let wake_at = io.wake_at().unwrap_or(Time::MAX);")?;
+                if *bit_code {
+                    writeln!(
+                        o,
+                        "        let mut io = P{i} {{ now: host.now(), wakeup, rose, v: &self.v, f: &self.f, out: &mut self.o{i}, driven: 0, wake_at: Time::MAX }};"
+                    )?;
+                    writeln!(o, "        self.b{i}.eval_code(&mut io);")?;
+                    writeln!(o, "        let (driven, wake_at) = (io.driven, io.wake_at);")?;
+                } else {
+                    writeln!(o, "{words}")?;
+                    writeln!(
+                        o,
+                        "        let mut io = BitIo::new(host.now(), wakeup, &values, &floating, &mut self.o{i}).with_rose(rose);"
+                    )?;
+                    writeln!(o, "        self.b{i}.eval_bits(&mut io);")?;
+                    writeln!(o, "        let driven = if io.driven() {{ !0 }} else {{ 0 }};")?;
+                    writeln!(o, "        let wake_at = io.wake_at().unwrap_or(Time::MAX);")?;
+                }
                 writeln!(
                     o,
                     "        if wake_at != Time::MAX {{\n            host.wake_at(wake_at, {i});\n        }}"
@@ -1361,6 +1374,80 @@ impl State {{
             writeln!(o, "            self.k{i}(w, new);")?;
         }
         writeln!(o, "        }}\n    }}\n")
+    }
+
+    /// The pins of part `i`, for its [`BitCode`] to be compiled for: each
+    /// is read where its net is kept.
+    fn write_pins(&self, o: &mut String, i: usize) -> std::fmt::Result {
+        let p = &self.h.parts[i];
+        let Body::Bits { inline: None, codegen: Some(Codegen { bit_code: true, .. }), .. } = &p.body else {
+            return Ok(());
+        };
+        let pins = p.nets.len();
+        let arms = |f: &dyn Fn(usize) -> String| -> String {
+            (0..pins).map(|pin| format!("            {pin} => {},\n", f(pin))).collect()
+        };
+        write!(
+            o,
+            r#"
+/// The pins of {name}.
+struct P{i}<'a> {{
+    now: Time,
+    wakeup: bool,
+    rose: u64,
+    v: &'a [u64; NETS],
+    f: &'a [u64; NETS],
+    out: &'a mut [(u64, u64); {pins}],
+    driven: u64,
+    wake_at: Time,
+}}
+
+impl PinBits for P{i}<'_> {{
+    #[inline(always)]
+    fn now(&self) -> Time {{
+        self.now
+    }}
+
+    #[inline(always)]
+    fn is_wakeup(&self) -> bool {{
+        self.wakeup
+    }}
+
+    #[inline(always)]
+    fn rose(&self, pin: usize) -> bool {{
+        self.rose >> pin & 1 == 1
+    }}
+
+    #[inline(always)]
+    fn input(&self, pin: usize) -> u64 {{
+        match pin {{
+{values}            _ => 0,
+        }}
+    }}
+
+    #[inline(always)]
+    fn floating(&self, pin: usize) -> u64 {{
+        match pin {{
+{floating}            _ => 0,
+        }}
+    }}
+
+    #[inline(always)]
+    fn drive_enabled(&mut self, pin: usize, value: u64, enabled: u64) {{
+        self.out[pin] = (value, enabled);
+        self.driven |= 1 << pin;
+    }}
+
+    #[inline(always)]
+    fn wake_after(&mut self, delay: Time) {{
+        self.wake_at = self.wake_at.min(self.now + delay);
+    }}
+}}
+"#,
+            name = comment(&p.name),
+            values = arms(&|pin| self.value(p, pin)),
+            floating = arms(&|pin| self.floating(p, pin)),
+        )
     }
 
     /// Part `i`'s computation, if it is simple enough to be written out.

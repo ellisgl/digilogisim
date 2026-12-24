@@ -28,8 +28,8 @@ mod tests;
 
 pub use self::core::{Core, Index};
 
-use crate::io::bus::{Pins, drive_bit, drive_changed, high};
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_bit, drive_changed, high};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const CLK: usize = 1;
@@ -971,6 +971,7 @@ impl Z80 {
     // ---- T states -------------------------------------------------------
 
     /// Drives MREQ, IORQ, RD or WR, which float with the buses.
+    #[inline(always)]
     fn strobe(&mut self, pins: &mut impl Pins, pin: usize, active: bool) {
         let shown = match pin {
             MREQ => &mut self.shown_mreq,
@@ -981,22 +982,26 @@ impl Z80 {
         drive_changed(pins, pin, 1, shown, !active as u64, 1);
     }
 
+    #[inline(always)]
     fn drive_address(&mut self, pins: &mut impl Pins, v: u16) {
         drive_changed(pins, A, 16, &mut self.shown_a, v as u64, 0xffff);
     }
 
+    #[inline(always)]
     fn drive_data(&mut self, pins: &mut impl Pins, v: Option<u8>) {
         let enabled = if v.is_some() { 0xff } else { 0 };
         drive_changed(pins, D, 8, &mut self.shown_d, v.unwrap_or(0) as u64, enabled);
     }
 
     /// Lets go of the address and data buses.
+    #[inline(always)]
     fn float(&mut self, pins: &mut impl Pins) {
         drive_changed(pins, A, 16, &mut self.shown_a, 0, 0);
         self.drive_data(pins, None);
     }
 
     /// RESET, as the clock rises.
+    #[inline(always)]
     fn reset(&mut self, pins: &mut impl Pins) {
         self.core.reset();
         self.begin(Task::Start);
@@ -1008,6 +1013,7 @@ impl Z80 {
     }
 
     /// The buses float, and nothing is asked for.
+    #[inline(always)]
     fn idle(&mut self, pins: &mut impl Pins) {
         self.float(pins);
         for pin in [MREQ, IORQ, RD, WR] {
@@ -1028,6 +1034,7 @@ impl Z80 {
     }
 
     /// Gives the buses away, between two machine cycles.
+    #[inline(always)]
     fn give(&mut self, pins: &mut impl Pins) {
         self.given = true;
         self.float(pins);
@@ -1044,6 +1051,7 @@ impl Z80 {
     }
 
     /// The clock rises: a T state begins.
+    #[inline(always)]
     fn rise(&mut self, pins: &mut impl Pins) {
         if !high(pins, RESET, true) {
             self.reset(pins);
@@ -1118,6 +1126,7 @@ impl Z80 {
     }
 
     /// The clock falls: the middle of a T state.
+    #[inline(always)]
     fn fall(&mut self, pins: &mut impl Pins) {
         if self.given {
             if self.returned {
@@ -1168,7 +1177,7 @@ impl Z80 {
         self.idle(pins);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         let (clk, nmi) = (pins.level(CLK), pins.level(NMI));
         self.nmi_fell |= self.nmi == Logic::One && nmi == Logic::Zero;
@@ -1183,7 +1192,7 @@ impl Z80 {
 
 impl Component for Z80 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("Z80");
+    bit_code!("Z80");
 
     fn is_timeless(&self) -> bool {
         true
@@ -1231,17 +1240,16 @@ impl Component for Z80 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Z80 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

@@ -1,8 +1,8 @@
 //! The Intel 4004 processor.
 
 use super::{A1, A2, A3, Edge, M1, M2, Phases, X1, X2, X3, nibble, one};
-use crate::io::bus::{Pins, drive_changed};
-use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_changed};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, NS, PinBits, PinSpec};
 
 /// The 4004's registers, and its instructions carried out on them.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -364,6 +364,7 @@ impl I4004 {
     }
 
     /// The end of a clock period: what the bus brought in that period.
+    #[inline(always)]
     fn end_period(&mut self, pins: &impl Pins) {
         let reset = one(pins, RESET);
         let bus = nibble(pins, D);
@@ -430,6 +431,7 @@ impl I4004 {
         (bus, sync, rom, ram)
     }
 
+    #[inline(always)]
     fn drive(&mut self, pins: &mut impl Pins) {
         let (bus, sync, rom, ram) = self.levels();
         match bus {
@@ -446,7 +448,7 @@ impl I4004 {
         self.drive(pins);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         match self.phases.edge(pins, PHI1, PHI2) {
             Edge::Start => self.drive(pins),
@@ -462,7 +464,7 @@ impl I4004 {
 
 impl Component for I4004 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I4004");
+    bit_code!("I4004");
 
     fn is_timeless(&self) -> bool {
         true
@@ -508,17 +510,16 @@ impl Component for I4004 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I4004 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

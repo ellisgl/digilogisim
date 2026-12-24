@@ -15,9 +15,9 @@
 //! when an interrupt is pending and is undriven otherwise, so several
 //! chips can share a line with a pull-up.
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec, SEC, Time};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec, SEC, Time};
 
-use super::bus::{BusCycle, Pins, bus_cycle, drive_bit, drive_irq, high};
+use super::bus::{Bits, BusCycle, Pins, bus_cycle, drive_bit, drive_irq, high};
 use super::serial::{Parity, Receiver, RxError, Transmitter, UartConfig};
 
 /// A UART's two halves and the wake-ups they asked for.
@@ -53,6 +53,7 @@ impl Line {
     /// Follows `rxd` and sends what is queued, unless `hold` (no clear to
     /// send) keeps a new frame from starting. `force` overrides the line
     /// level (a break). Returns a received byte, if one finished.
+    #[inline(always)]
     fn service(
         &mut self,
         ctx: &mut impl Pins,
@@ -184,6 +185,7 @@ impl Acia6850 {
         !self.in_reset && self.line.tx.queued() == 0 && !cts_high
     }
 
+    #[inline(always)]
     fn status(&self, ctx: &impl Pins) -> u8 {
         let dcd = high(ctx, DCD, false);
         let cts = high(ctx, CTS, false);
@@ -197,6 +199,7 @@ impl Acia6850 {
             | (self.irq_active(ctx) as u8) << 7
     }
 
+    #[inline(always)]
     fn irq_active(&self, ctx: &impl Pins) -> bool {
         let rx = self.control & 0x80 != 0 && (self.rdrf || self.overrun || high(ctx, DCD, false));
         let tx = (self.control >> 5) & 3 == 1 && self.tdre(high(ctx, CTS, false));
@@ -230,7 +233,7 @@ impl Acia6850 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS0, true) && high(ctx, CS1, true) && !high(ctx, CS2, false);
         let read = high(ctx, RW, true);
@@ -272,6 +275,7 @@ impl Acia6850 {
 
 impl Component for Acia6850 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Acia6850");
 
     fn type_name(&self) -> &'static str {
         "6850"
@@ -304,30 +308,17 @@ impl Component for Acia6850 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Acia6850 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Acia6850"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 
@@ -433,6 +424,7 @@ impl Acia6551 {
         self.w65c51 || self.line.tx.queued() == 0
     }
 
+    #[inline(always)]
     fn status(&self, ctx: &impl Pins) -> u8 {
         (self.parity as u8)
             | (self.framing as u8) << 1
@@ -483,7 +475,7 @@ impl Acia6551 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS0_51, true) && !high(ctx, CS1_51, false);
         let read = high(ctx, RW, true);
@@ -547,6 +539,7 @@ impl Acia6551 {
 
 impl Component for Acia6551 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Acia6551");
 
     fn type_name(&self) -> &'static str {
         if self.w65c51 { "w65c51" } else { "6551" }
@@ -580,30 +573,17 @@ impl Component for Acia6551 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Acia6551 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Acia6551"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 

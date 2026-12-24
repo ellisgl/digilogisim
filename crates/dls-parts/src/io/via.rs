@@ -6,9 +6,9 @@
 //! so the part is evaluated every cycle and the other inputs never wake
 //! it. See [`Via6522`].
 
-use dls_core::{BitIo, Codegen, Component, Delay, EvalContext, Logic, NS, PinSpec};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
-use super::bus::{BusCycle, Pins, bus_cycle, drive_bit, drive_changed, drive_irq, high};
+use super::bus::{Bits, BusCycle, Pins, bus_cycle, drive_bit, drive_changed, drive_irq, high};
 
 const PHI2: usize = 0;
 const CS1: usize = 1;
@@ -144,6 +144,7 @@ impl Via6522 {
     }
 
     /// A port's pins: unknown and floating bits read 1.
+    #[inline(always)]
     fn pins(ctx: &impl Pins, pin: usize) -> u8 {
         ctx.pulled_up(pin) as u8
     }
@@ -162,6 +163,7 @@ impl Via6522 {
         (self.pcr >> 5) & 7
     }
 
+    #[inline(always)]
     fn read(&self, ctx: &impl Pins, rs: u8) -> u8 {
         match rs {
             0 => {
@@ -352,6 +354,7 @@ impl Via6522 {
     }
 
     /// Everything that happens once a cycle, as phi2 falls.
+    #[inline(always)]
     fn cycle(&mut self, ctx: &impl Pins, t1_loaded: bool, t2_loaded: bool) {
         let level = |pin| high(ctx, pin, true);
         let now = [level(CA1), level(CA2), level(CB1), level(CB2), Via6522::pins(ctx, PB) & 0x40 != 0];
@@ -438,6 +441,7 @@ impl Via6522 {
 
     /// Drives the ports and control lines that have changed: this runs
     /// every cycle, and they seldom do.
+    #[inline(always)]
     fn drive_outputs(&mut self, ctx: &mut impl Pins) {
         drive_changed(ctx, PA, 8, &mut self.shown[0], self.ora.into(), self.ddra.into());
         let (ddrb, orb) = if self.acr & 0x80 != 0 {
@@ -486,7 +490,7 @@ impl Via6522 {
     }
 
     /// [`Component::evaluate`], four-state or two-state.
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins) {
         let selected = high(ctx, CS1, true) && !high(ctx, CS2, false);
         let read = high(ctx, RW, true);
@@ -521,6 +525,7 @@ impl Via6522 {
 
 impl Component for Via6522 {
     dls_core::snapshot_by_clone!();
+    bit_code!("io::Via6522");
 
     fn type_name(&self) -> &'static str {
         "6522"
@@ -561,30 +566,17 @@ impl Component for Via6522 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for Via6522 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
     }
 
-    fn codegen(&self) -> Option<Codegen> {
-        Some(Codegen::new("dls_parts::io::Via6522"))
-    }
-
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        Some(self)
-    }
-
-    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
-        Some(self)
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
 

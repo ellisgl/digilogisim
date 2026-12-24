@@ -1,8 +1,8 @@
 //! The Intel 4001 ROM.
 
 use super::{A1, A2, A3, Count, Edge, M1, M2, Phases, X2, nibble, one};
-use crate::io::bus::{Pins, drive_changed};
-use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_changed};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -93,6 +93,7 @@ impl I4001 {
         self.out = 0;
     }
 
+    #[inline(always)]
     fn end_period(&mut self, pins: &impl Pins) {
         let bus = nibble(pins, D);
         let cm = one(pins, CM);
@@ -119,6 +120,7 @@ impl I4001 {
     }
 
     /// What this chip drives on the bus in the period now.
+    #[inline(always)]
     fn bus(&self, pins: &impl Pins) -> Option<u8> {
         let byte = self.rom[self.addr as usize];
         match self.count.period()? {
@@ -132,6 +134,7 @@ impl I4001 {
         }
     }
 
+    #[inline(always)]
     fn drive_port(&mut self, pins: &mut impl Pins) {
         if one(pins, CL) {
             self.out = 0;
@@ -146,7 +149,7 @@ impl I4001 {
         self.drive_port(pins);
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         match self.phases.edge(pins, PHI1, PHI2) {
             Edge::Start if !one(pins, RESET) => match self.bus(pins) {
@@ -165,7 +168,7 @@ impl I4001 {
 
 impl Component for I4001 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I4001");
+    bit_code!("I4001");
 
     fn is_timeless(&self) -> bool {
         true
@@ -211,17 +214,16 @@ impl Component for I4001 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I4001 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }

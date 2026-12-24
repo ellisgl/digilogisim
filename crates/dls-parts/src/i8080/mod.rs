@@ -21,8 +21,8 @@ mod tests;
 
 pub use self::core::Core;
 
-use crate::io::bus::{Pins, drive_bit, drive_changed, high};
-use dls_core::{BitIo, Component, Delay, EvalContext, IdleEdges, Logic, NS, PinSpec};
+use crate::io::bus::{Bits, Pins, drive_bit, drive_changed, high};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, Logic, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -508,6 +508,7 @@ impl I8080 {
     }
 
     /// φ2 falls: the control inputs are read, and the next state chosen.
+    #[inline(always)]
     fn end_state(&mut self, pins: &impl Pins) {
         let int = high(pins, INT, false);
         let hold = high(pins, HOLD, false);
@@ -555,17 +556,20 @@ impl I8080 {
         }
     }
 
+    #[inline(always)]
     fn drive_address(&mut self, pins: &mut impl Pins, v: Option<u16>) {
         let enabled = if v.is_some() { 0xffff } else { 0 };
         drive_changed(pins, A, 16, &mut self.shown_a, v.unwrap_or(0) as u64, enabled);
     }
 
+    #[inline(always)]
     fn drive_data(&mut self, pins: &mut impl Pins, v: Option<u8>) {
         let enabled = if v.is_some() { 0xff } else { 0 };
         drive_changed(pins, D, 8, &mut self.shown_d, v.unwrap_or(0) as u64, enabled);
     }
 
     /// φ1 rises: a state begins, with the outputs that follow φ1.
+    #[inline(always)]
     fn begin_state(&mut self, pins: &mut impl Pins) {
         let halted = self.state == State::Halted || self.state == State::Hold && self.cycle == Cycle::Halt;
         drive_bit(pins, WAIT, &mut self.shown_wait, halted || self.state == State::Tw);
@@ -577,6 +581,7 @@ impl I8080 {
     }
 
     /// φ2 rises: the buses, and the outputs that follow φ2.
+    #[inline(always)]
     fn middle(&mut self, pins: &mut impl Pins) {
         let used = self.cycle != Cycle::Internal;
         match self.state {
@@ -645,7 +650,7 @@ impl I8080 {
         }
     }
 
-    #[inline]
+    #[inline(always)]
     fn run(&mut self, pins: &mut impl Pins) {
         let (one, two) = (pins.level(PHI1), pins.level(PHI2));
         let rose1 = self.phi1 == Logic::Zero && one == Logic::One;
@@ -666,7 +671,7 @@ impl I8080 {
 
 impl Component for I8080 {
     dls_core::snapshot_by_clone!();
-    bits_by_type!("I8080");
+    bit_code!("I8080");
 
     fn is_timeless(&self) -> bool {
         true
@@ -719,17 +724,16 @@ impl Component for I8080 {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         self.run(ctx);
     }
+}
 
-    fn has_bits(&self) -> bool {
-        true
-    }
-
-    fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.start(io);
-    }
-
+impl BitCode for I8080 {
     #[inline]
-    fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        self.run(io);
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.start(&mut Bits(io));
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        self.run(&mut Bits(io));
     }
 }
