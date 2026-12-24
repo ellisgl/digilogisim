@@ -206,8 +206,10 @@ struct NetState {
     /// `pieces`, which are of nets that are not computed themselves.
     /// Empty otherwise.
     source: (u32, u32),
-    /// Range into `net_derived`: nets computed from this one.
+    /// Range into `net_derived`: nets computed from this one, the lazy
+    /// ones last, from `lazy_derived`.
     derived: (u32, u32),
+    lazy_derived: u32,
     /// The wiring part that computes this net, `JOINED` for a net that is
     /// bits of the net standing for those it is joined with, or `NONE`.
     wired_by: u32,
@@ -217,7 +219,7 @@ struct NetState {
     /// it is only looked at from outside, so it is computed when a run
     /// method returns (see `Simulator::refresh`), not at every change.
     lazy: bool,
-    /// A lazy net waiting to be computed.
+    /// It has changed, and the lazy nets computed from it wait to be.
     stale: bool,
     watched: bool,
     in_contention: bool,
@@ -685,7 +687,7 @@ pub struct Simulator {
     epoch: u64,
     stamp: u64,
     dirty: Vec<u32>,
-    /// Lazy nets waiting to be computed.
+    /// Nets whose lazy nets wait to be computed.
     stale: Vec<u32>,
     eval_queue: Vec<u32>,
     /// Nets that have had contention.
@@ -749,6 +751,8 @@ impl Simulator {
         let mut rise_idlers: Vec<(u32, u32)> = Vec::new();
         let mut pin_nets = Vec::new();
         let mut pin_drivers = Vec::new();
+        // The pins through which a part sees their net.
+        let mut pin_reads = Vec::new();
         let mut parts = Vec::with_capacity(part_defs.len());
         let mut components = Vec::with_capacity(part_defs.len());
         let mut part_names = Vec::with_capacity(part_defs.len());
@@ -783,6 +787,7 @@ impl Simulator {
                     }
                 };
                 pin_nets.push(net);
+                pin_reads.push(pin.is_input() || pin.dir == PinDir::Pass);
                 if pin.is_input() && !pin.sampled {
                     let on = |edges: u64| k < 64 && edges >> k & 1 == 1;
                     let list = match (on(idle.falls), on(idle.rises)) {
@@ -964,7 +969,7 @@ impl Simulator {
             wired_by[*net as usize] = *part;
         }
         debug_assert!(pieces.iter().all(|p| wired_by[p.net as usize] == NONE), "derived nets come in order");
-        let (derived_ranges, net_derived) = group_by_net(net_count, &derived_pairs);
+        let (derived_ranges, mut net_derived) = group_by_net(net_count, &derived_pairs);
         let mut net_derived_bits = vec![!0u64; net_derived.len()];
         for (source, &(d0, d1)) in derived_ranges.iter().enumerate() {
             if net_widths[source] > 64 {
@@ -979,11 +984,26 @@ impl Simulator {
             }
         }
         let (wire_ranges, wire_readers) = group_by_net(net_count, &wire_pairs);
-        // Nets with a pin of a part that is simulated on them.
+        // Nets that a part that is simulated reads there. (One that only
+        // drives them, such as a pull-up on a bit of a bus, does not.)
         let mut pinned = vec![false; net_count];
         for part in parts.iter().filter(|p| !p.wired) {
-            for &net in &pin_nets[part.pins.0 as usize..part.pins.1 as usize] {
-                pinned[net as usize] = true;
+            for pin in (part.pins.0 as usize..part.pins.1 as usize).filter(|&pin| pin_reads[pin]) {
+                pinned[pin_nets[pin] as usize] = true;
+            }
+        }
+        // Lazy nets, and each net's list of those computed from it with the
+        // lazy ones last.
+        let lazy: Vec<bool> =
+            (0..net_count).map(|i| wired_by[i] != NONE && !pinned[i] && block.is_none()).collect();
+        let mut lazy_derived = Vec::with_capacity(net_count);
+        for &(d0, d1) in &derived_ranges {
+            let mut list: Vec<(u32, u64)> =
+                (d0 as usize..d1 as usize).map(|j| (net_derived[j], net_derived_bits[j])).collect();
+            list.sort_by_key(|&(net, _)| lazy[net as usize]);
+            lazy_derived.push(d0 + list.iter().filter(|&&(net, _)| !lazy[net as usize]).count() as u32);
+            for (j, (net, bits)) in (d0 as usize..).zip(list) {
+                (net_derived[j], net_derived_bits[j]) = (net, bits);
             }
         }
         // Nets with many strong drivers keep count of what they drive.
@@ -1028,10 +1048,11 @@ impl Simulator {
                 passes: pass_ranges[i],
                 source: source_ranges[i],
                 derived: derived_ranges[i],
+                lazy_derived: lazy_derived[i],
                 wired_by: wired_by[i],
                 has_weak,
                 dirty: false,
-                lazy: wired_by[i] != NONE && !pinned[i] && block.is_none(),
+                lazy: lazy[i],
                 stale: false,
                 watched: false,
                 in_contention: false,
@@ -1394,17 +1415,32 @@ impl Simulator {
     pub fn watch(&mut self, net: NetId) {
         let state = &mut self.nets[net.index()];
         state.watched = true;
-        state.lazy = false;
+        if !std::mem::take(&mut state.lazy) {
+            return;
+        }
+        // It moves in front of the lazy ones in the lists it is in.
+        let (s, e) = state.source;
+        for i in s as usize..e as usize {
+            let source = &mut self.nets[self.pieces[i].net as usize];
+            let (lazy, end) = (source.lazy_derived as usize, source.derived.1 as usize);
+            if let Some(j) = (lazy..end).find(|&j| self.net_derived[j] == net.0) {
+                self.net_derived.swap(lazy, j);
+                self.net_derived_bits.swap(lazy, j);
+                source.lazy_derived += 1;
+            }
+        }
     }
 
-    /// Computes the lazy nets that have changed, for a run method that is
-    /// about to return: outside one, every net has its value.
+    /// Computes the lazy nets that may have changed, for a run method that
+    /// is about to return: outside one, every net has its value.
     fn refresh(&mut self) {
         while let Some(net) = self.stale.pop() {
-            let value = self.derive(net as usize);
-            let state = &mut self.nets[net as usize];
-            state.value = value;
-            state.stale = false;
+            let source = &mut self.nets[net as usize];
+            source.stale = false;
+            for j in source.lazy_derived..source.derived.1 {
+                let lazy = self.net_derived[j as usize] as usize;
+                self.nets[lazy].value = self.derive(lazy);
+            }
         }
     }
 
@@ -1440,10 +1476,9 @@ impl Simulator {
         assert_eq!(snapshot.nets.len(), self.nets.len(), "a snapshot of another simulator");
         assert_eq!(snapshot.components.len(), self.components.len(), "a snapshot of another simulator");
         for (net, saved) in self.nets.iter_mut().zip(&snapshot.nets) {
-            let watched = net.watched;
+            let (watched, lazy, lazy_derived) = (net.watched, net.lazy, net.lazy_derived);
             *net = saved.clone();
-            net.watched = watched;
-            net.lazy &= !watched;
+            (net.watched, net.lazy, net.lazy_derived) = (watched, lazy, lazy_derived);
         }
         self.parts.clone_from(&snapshot.parts);
         for (part, saved) in self.components.iter_mut().zip(&snapshot.components) {
@@ -1729,7 +1764,11 @@ impl Simulator {
                 obs.net_changed(t, NetId(net), &state.value);
             }
             let (r0, r1) = state.readers;
-            let (d0, d1) = state.derived;
+            let (d0, d1) = (state.derived.0, state.lazy_derived);
+            if d1 != state.derived.1 && !state.stale {
+                state.stale = true;
+                self.stale.push(net);
+            }
             if state.clock {
                 self.wake_by_edge(n);
             } else {
@@ -1745,12 +1784,7 @@ impl Simulator {
                 }
                 let d = self.net_derived[j as usize];
                 let dn = &mut self.nets[d as usize];
-                if dn.lazy {
-                    if !dn.stale {
-                        dn.stale = true;
-                        self.stale.push(d);
-                    }
-                } else if !dn.dirty {
+                if !dn.dirty {
                     dn.dirty = true;
                     dirty.push(d);
                 }

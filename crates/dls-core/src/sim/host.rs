@@ -85,6 +85,7 @@ impl PartHost {
                 passes: (0, 0),
                 source: (0, 0),
                 derived: (0, 0),
+                lazy_derived: 0,
                 wired_by: NONE,
                 has_weak: pin.strength == Strength::Weak,
                 dirty: false,
