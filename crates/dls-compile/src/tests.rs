@@ -1166,6 +1166,59 @@ fn an_8080_circuit_runs_in_the_kernel() {
     assert!((50..=53).contains(&shown), "{shown} rounds in 2 ms");
 }
 
+/// A small Z80 circuit runs in the kernel as in the simulator, alike at
+/// every clock edge: a ROM and a RAM, a timer that interrupts it, and an
+/// output port.
+#[test]
+fn a_z80_circuit_runs_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "z80",
+            nets: { "clk": 1, "a": 16, "d": 8, "mreq_n": 1, "iorq_n": 1, "rd_n": 1, "wr_n": 1, "rfsh_n": 1,
+                "low": 6, "rest": 9, "high": 1, "not_high": 1, "mem": 1, "rd": 1, "wr": 1, "io_wr": 1,
+                "rom_oe": 1, "ram_oe": 1, "ram_we": 1, "int_n": 1, "ticks": 10, "tens": 5,
+                "t0": 1, "t1": 1, "t2": 1, "t3": 1, "t4": 1, "shown": 8 },
+            parts: {
+                "clock": (kind: Clock(frequency: "4MHz"), pins: { "out": "clk" }),
+                "cpu": (kind: Chip(name: "z80"), pins: {
+                    "d": "d", "clk": "clk", "a": "a", "mreq_n": "mreq_n", "iorq_n": "iorq_n", "rd_n": "rd_n",
+                    "wr_n": "wr_n", "rfsh_n": "rfsh_n", "int_n": "int_n" }),
+                "timer": (kind: Counter(width: 10, initial: "0"), pins: { "clk": "clk", "q": "ticks" }),
+                // Low for 32 clocks in 1024.
+                "timer_split": (kind: Tap(fields: [5, 5]), pins: { "bus": "ticks", "f1": "tens" }),
+                "timed": (kind: Nand(inputs: 5), pins: {
+                    "in0": "t0", "in1": "t1", "in2": "t2", "in3": "t3", "in4": "t4", "out": "int_n" }),
+                "tens_split": (kind: Tap(fields: [1, 1, 1, 1, 1]), pins: {
+                    "bus": "tens", "f0": "t0", "f1": "t1", "f2": "t2", "f3": "t3", "f4": "t4" }),
+                "split": (kind: Tap(fields: [6, 9, 1]), pins: { "bus": "a", "f0": "low", "f1": "rest", "f2": "high" }),
+                "not_high": (kind: Not(), pins: { "in": "high", "out": "not_high" }),
+                "mem": (kind: Not(), pins: { "in": "mreq_n", "out": "mem" }),
+                "rd": (kind: Not(), pins: { "in": "rd_n", "out": "rd" }),
+                "wr": (kind: Not(), pins: { "in": "wr_n", "out": "wr" }),
+                "rom_oe": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "rd", "in2": "not_high", "out": "rom_oe" }),
+                "ram_oe": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "rd", "in2": "high", "out": "ram_oe" }),
+                "ram_we": (kind: And(inputs: 3), pins: { "in0": "mem", "in1": "wr", "in2": "high", "out": "ram_we" }),
+                "io_wr": (kind: Nor(), pins: { "in0": "iorq_n", "in1": "wr_n", "out": "io_wr" }),
+                // LD SP,8040; LD HL,8000; LD (HL),0; IM 1; EI; loop: HALT;
+                // JR loop; 38: INC (HL); LD A,(HL); OUT (0),A; EI; RETI
+                "rom": (kind: Rom(addr_width: 6, data_width: 8, contents:
+                    "31 40 80 21 00 80 36 00 ed 56 fb 76 18 fd 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 34 7e d3 00 fb ed 4d"),
+                    pins: { "addr": "low", "data": "d", "oe": "rom_oe" }),
+                "ram": (kind: Ram(addr_width: 6, data_width: 8), pins: {
+                    "addr": "low", "d": "d", "we": "ram_we", "clk": "clk", "oe": "ram_oe", "q": "d" }),
+                "port": (kind: Register(width: 8, initial: "0"), pins: {
+                    "d": "d", "clk": "io_wr", "q": "shown" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("z80"), ["cpu"]);
+    let verified = verify(&file, &mut k, 2 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 5_000, "{verified:?}");
+    // An interrupt every 256 us.
+    assert_eq!(k.value(k.net("shown").unwrap()), 7);
+}
+
 /// The Altair 8800 runs in the kernel as in the simulator, alike at every
 /// clock edge, with its RUN key held; and its front panel stops it, looks
 /// at memory and changes it there too.
