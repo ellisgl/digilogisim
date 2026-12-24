@@ -347,8 +347,7 @@ def io_section(b, x, y):
 
 def build_circuit():
     b = Board()
-    gap = 6
-    rows = [
+    b.sections([
         [("Clock: two phases of 2 MHz", clock_section), ("Processor", processor_section),
          ("Lamps", lamps_section)],
         [("Front panel: switches and keys", switches_section),
@@ -356,15 +355,7 @@ def build_circuit():
         [("Front panel: examine and deposit", jam_section)],
         [("Memory: 8 KiB, and its protection", memory_section)],
         [("Sense switches and serial port", io_section)],
-    ]
-    y = 0
-    for row in rows:
-        x, low = 0, 0
-        for title, build in row:
-            right, bottom = b.section(title, lambda x, y: build(b, x, y), x, y)
-            x, low = right + gap, max(low, bottom)
-        y = low + gap
-    b.check()
+    ])
     return b
 
 

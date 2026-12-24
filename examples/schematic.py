@@ -71,7 +71,7 @@ def register(name, d, clk, q, en=None):
     conns = {"d": d, "clk": clk, "q": q}
     if en:
         conns["en"] = en
-    return Part(name, f'Register(width: {WIDTHS[q]}, initial: "0")', (5, 4), pins, conns, "", ["q"])
+    return Part(name, f'Register(width: {WIDTHS.get(q, 1)}, initial: "0")', (5, 4), pins, conns, "", ["q"])
 
 
 def source(name, kind, out, h=2, **kw):
@@ -86,7 +86,7 @@ def key(name, out, color):
 
 
 def constant(name, value, out):
-    w = WIDTHS[out]
+    w = WIDTHS.get(out, 1)
     return source(name, f'Constant(width: {w}, value: "{value}")', out, extra=", label: Hidden")
 
 
@@ -176,8 +176,24 @@ class Board:
         self.drawings.append(f'(shape: Rect(size: ({right - x}, {bottom - y - 3})), pos: ({x}, {y + 3}), color: "grey")')
         return right, bottom
 
+    def sections(self, rows, gap=6):
+        """Lays out rows of sections, each (title, build), where
+        `build(board, x, y)` builds one, and checks them all."""
+        y = 0
+        for row in rows:
+            x, low = 0, 0
+            for title, build in row:
+                right, bottom = self.section(title, lambda x, y: build(self, x, y), x, y)
+                x, low = right + gap, max(low, bottom)
+            y = low + gap
+        self.check()
+
     def check(self):
-        """Fails if any two parts overlap."""
+        """Fails if any two parts overlap or have the same name."""
+        names = [p[0] for p in self.parts]
+        twice = {n for n in names if names.count(n) > 1}
+        if twice:
+            raise SystemExit(f"more than one part named {', '.join(sorted(twice))}")
         boxes = sorted(self.boxes, key=lambda b: b[1])
         for i, a in enumerate(boxes):
             for b in boxes[i + 1:]:
