@@ -12,6 +12,10 @@ The 6502 computer from [`examples/micro6502`](examples/micro6502), booted and ty
 
 ![The micro6502 example running, its text screen showing a title and typed text over the schematic](docs/images/micro6502.png)
 
+The EGL80 from [`examples/egl80`](examples/egl80), a Z80 home computer that draws its own picture, running a program typed into its BASIC.
+
+![The EGL80 example's screen, with a short BASIC program that prints the squares of 1 to 5, over the schematic](docs/images/egl80.png)
+
 The same kind of circuit compiled and run on its own: `dls compile examples/ttl8/ttl8.ron --out ttl8 --build` writes a Rust program, and running it opens this window. TTL-8 is an 8-bit computer whose CPU is 7400-series chips; compiled, it keeps to real time, takes what is typed and says how it is doing.
 
 ![The compiled TTL-8 program in its own window, its screen showing a title and typed text, with the speed in the status bar](docs/images/compiled-app.png)
@@ -20,9 +24,9 @@ Debugging: the waveform viewer, following nets of the 8-bit computer from [`exam
 
 ![The sap1 computer in the editor with a waveform viewer below it](docs/images/waveforms.png)
 
-A front panel hides the logic behind switches, lamps and buttons, and can be exported as a standalone app.
+A front panel hides the logic behind switches, lamps and buttons, as on the Altair 8800 from [`examples/altair8800`](examples/altair8800), and can be exported as a standalone app.
 
-![A minicomputer-style front panel with an accumulator lamp row, switch register and run, load and clear buttons](docs/images/front_panel.png)
+![The Altair 8800's front panel, running, with its status, data and address lamps above rows of switches](docs/images/altair8800.png)
 
 A high-contrast theme at a larger UI scale, one of the accessibility settings.
 
