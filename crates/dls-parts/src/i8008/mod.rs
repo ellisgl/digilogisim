@@ -26,7 +26,7 @@ mod tests;
 pub use self::core::Core;
 
 use crate::io::bus::{Bits, Pins, drive_changed, high};
-use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
+use dls_core::{BitCode, Component, Delay, EvalContext, IdleEdges, Logic, NS, PinBits, PinSpec};
 
 const D: usize = 0;
 const PHI1: usize = 1;
@@ -423,6 +423,15 @@ impl Component for I8008 {
 
     fn is_sequential(&self) -> bool {
         true
+    }
+
+    /// Nothing happens as φ1 rises.
+    fn idle_edges(&self) -> IdleEdges {
+        IdleEdges { falls: 0, rises: 1 << PHI1 }
+    }
+
+    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
+        self.phi1 = Logic::One;
     }
 
     fn type_name(&self) -> &'static str {

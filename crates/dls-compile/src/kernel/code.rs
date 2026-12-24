@@ -6,8 +6,9 @@
 //! loop keeps in registers: a combinational part to compute (`g`, by rank),
 //! a sequential part to compute (`q`) or with something new to drive once
 //! the gates are quiet (`h`), a clock that has risen since its part was
-//! last computed (`r`), and a combinational part whose drives wait for the
-//! end of the step (`c`).
+//! last computed (`r`), an edge that does nothing to its part, which is to
+//! be told of it when it is next computed (`i`), and a combinational part
+//! whose drives wait for the end of the step (`c`).
 //!
 //! It does what [`Interpreted`] does, step for step, so both reach the same
 //! values; the tests hold them side by side.
@@ -136,6 +137,9 @@ struct Writer<'a> {
     place: Vec<u32>,
     /// The bit of `r` of each part's clock: (part, pin).
     rises: HashMap<(u32, u32), u32>,
+    /// The bit of `i` of each part's other clocks with an edge that changes
+    /// nothing.
+    idles: HashMap<(u32, u32), u32>,
     /// The combinational parts whose drives wait for the end of the step,
     /// by their bit of `c`.
     late: Vec<u32>,
@@ -217,6 +221,7 @@ impl<'a> Writer<'a> {
         let mut place = vec![NONE; h.parts.len()];
         let mut sequential = Vec::new();
         let mut rises = HashMap::new();
+        let mut idles = HashMap::new();
         for (i, p) in h.parts.iter().enumerate() {
             let computed = !matches!(p.body, Body::Constant(_) | Body::Input(_) | Body::Clock { .. });
             if p.sequential && computed {
@@ -226,16 +231,33 @@ impl<'a> Writer<'a> {
             for pin in (0..64).filter(|pin| p.clocks >> pin & 1 == 1) {
                 rises.insert((i as u32, pin), rises.len() as u32);
             }
+            for pin in (0..64).filter(|pin| (p.idle.falls | p.idle.rises) >> pin & 1 == 1) {
+                idles.insert((i as u32, pin), idles.len() as u32);
+            }
         }
         let late: Vec<u32> = h.order.iter().filter(|&&e| e & HELD != 0).map(|e| e & !HELD).collect();
         for (i, &p) in late.iter().enumerate() {
             place[p as usize] = i as u32;
         }
-        Writer { h, floats, initial, fixed, constant, others, kept, sequential, place, rises, late, profile }
+        Writer {
+            h,
+            floats,
+            initial,
+            fixed,
+            constant,
+            others,
+            kept,
+            sequential,
+            place,
+            rises,
+            idles,
+            late,
+            profile,
+        }
     }
 
     /// The words `Wake` needs of each kind.
-    fn words(&self) -> [(char, usize); 5] {
+    fn words(&self) -> [(char, usize); 6] {
         let words = |n: usize| n.div_ceil(WORD);
         // One more of `h` and of `c` for the drives of parts the host
         // computes.
@@ -244,6 +266,7 @@ impl<'a> Writer<'a> {
             ('q', words(self.sequential.len())),
             ('h', words(self.sequential.len() + 1)),
             ('r', words(self.rises.len())),
+            ('i', words(self.idles.len())),
             ('c', words(self.late.len() + 1)),
         ]
     }
@@ -1561,6 +1584,29 @@ impl State {{
         writeln!(o, "    fn {f}{i}(&mut self, w: &mut Wake, host: &mut Host) {{")?;
         let (rose, forget) = self.rose(i, &|pin| pin);
         writeln!(o, "        let rose = {rose};\n        {forget}")?;
+        // The edges that changed nothing, noted since.
+        if p.idle != IdleEdges::default() {
+            let (mut falls, mut rises, mut bits) = (Vec::new(), Vec::new(), Vec::<(String, u64)>::new());
+            for pin in 0..64 {
+                let Some(&at) = self.idles.get(&(i as u32, pin)) else { continue };
+                let (word, bit) = bit('i', at);
+                let list = if p.idle.falls >> pin & 1 == 1 { &mut falls } else { &mut rises };
+                list.push(moved(&word, !0, &[(at % 64, pin)]));
+                match bits.iter_mut().find(|b| b.0 == word) {
+                    Some(b) => b.1 |= bit,
+                    None => bits.push((word, bit)),
+                }
+            }
+            let any: Vec<String> = bits.iter().map(|(word, bits)| format!("{word} & {bits:#x}")).collect();
+            writeln!(o, "        if ({}) != 0 {{", any.join(" | "))?;
+            let part =
+                if hosted { format!("host.clocks_moved({i}, ") } else { format!("self.b{i}.clocks_moved(") };
+            writeln!(o, "            {part}{}, {});", or(&falls, 0), or(&rises, 0))?;
+            for (word, bits) in &bits {
+                writeln!(o, "            {word} &= !{bits:#x};")?;
+            }
+            writeln!(o, "        }}")?;
+        }
         if hosted {
             writeln!(o, "        if self.e{i}(host, false, rose) {{")?;
         } else {
@@ -1944,13 +1990,18 @@ impl PinBits for P{i}<'_> {{
         if floats {
             writeln!(o, "        self.f[{n}] = f;")?;
         }
-        // What to wake, by the bits it reads: (word, bits) for a change,
-        // and for a clock's rise and its fall.
+        // What to wake or note, by the bits it reads, as (word, bits): to
+        // set for a change, for a clock's rise, for its fall, for a fall to
+        // 0 and for one to floating, if they differ; and to clear for a
+        // fall.
         #[derive(Default)]
         struct Wakes {
             change: Vec<(String, u64)>,
             rise: Vec<(String, u64)>,
             fall: Vec<(String, u64)>,
+            idle_fall: Vec<(String, u64)>,
+            let_go: Vec<(String, u64)>,
+            forget: Vec<(String, u64)>,
         }
         fn add(list: &mut Vec<(String, u64)>, (word, bit): (String, u64)) {
             match list.iter_mut().find(|(w, _)| *w == word) {
@@ -1981,11 +2032,25 @@ impl PinBits for P{i}<'_> {{
                 add(&mut to.change, wake);
                 continue;
             }
-            // A clock that falls is noted without computing the part.
-            add(&mut to.rise, wake);
-            let risen = bit('r', self.rises[&(index, clock - 1)]);
-            add(&mut to.rise, risen.clone());
-            add(&mut to.fall, risen);
+            // An edge that changes nothing is noted without computing the
+            // part.
+            match code & (IDLE_FALL | IDLE_RISE) {
+                IDLE_FALL => {
+                    add(&mut to.rise, wake.clone());
+                    add(&mut to.idle_fall, bit('i', self.idles[&(index, clock - 1)]));
+                    add(&mut to.let_go, wake);
+                }
+                IDLE_RISE => {
+                    add(&mut to.fall, wake);
+                    add(&mut to.rise, bit('i', self.idles[&(index, clock - 1)]));
+                }
+                _ => {
+                    let risen = bit('r', self.rises[&(index, clock - 1)]);
+                    add(&mut to.rise, wake);
+                    add(&mut to.rise, risen.clone());
+                    add(&mut to.forget, risen);
+                }
+            }
         }
         for (read, to) in wakes {
             let pad = if read == m { "        " } else { "            " };
@@ -2001,7 +2066,19 @@ impl PinBits for P{i}<'_> {{
                     writeln!(o, "{pad}    {word} |= {bits:#x};")?;
                 }
                 writeln!(o, "{pad}}} else {{")?;
-                for (word, bits) in &to.fall {
+                let set = |list: &[(String, u64)]| -> String {
+                    list.iter().map(|(word, bits)| format!("{word} |= {bits:#x}; ")).collect()
+                };
+                if !to.fall.is_empty() {
+                    writeln!(o, "{pad}    {}", set(&to.fall))?;
+                }
+                if !to.idle_fall.is_empty() && floats {
+                    let (idle, wake) = (set(&to.idle_fall), set(&to.let_go));
+                    writeln!(o, "{pad}    if f & {read:#x} == 0 {{ {idle}}} else {{ {wake}}}")?;
+                } else if !to.idle_fall.is_empty() {
+                    writeln!(o, "{pad}    {}", set(&to.idle_fall))?;
+                }
+                for (word, bits) in &to.forget {
                     writeln!(o, "{pad}    {word} &= !{bits:#x};")?;
                 }
                 writeln!(o, "{pad}}}")?;

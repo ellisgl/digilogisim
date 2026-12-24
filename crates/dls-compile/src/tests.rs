@@ -730,6 +730,9 @@ fn generated_kernel_code_runs_as_the_kernel() {
         "two_clocks.ron",
         "counter.ron",
         "plugins/lfsr-noise/noise.ron",
+        // Parts that ignore a clock's rise, and its fall.
+        "mcs4/mcs4.ron",
+        "altair8800/altair8800.ron",
     ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();

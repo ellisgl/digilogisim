@@ -109,9 +109,9 @@
 pub mod module;
 
 pub use dls_core::{
-    BitCode, BitIo, Codegen, Component, Delay, DelayMode, Device, EvalContext, Logic, MS, NS, PS, Picture,
-    PinBits, PinDir, PinSpec, SEC, Strength, Time, US, Value, Wire, format_time, parse_frequency, parse_time,
-    snapshot_by_clone,
+    BitCode, BitIo, Codegen, Component, Delay, DelayMode, Device, EvalContext, IdleEdges, Logic, MS, NS, PS,
+    Picture, PinBits, PinDir, PinSpec, SEC, Strength, Time, US, Value, Wire, format_time, parse_frequency,
+    parse_time, snapshot_by_clone,
 };
 pub use dls_parts::dip::DipDef;
 pub use dls_parts::library::{ChipInfo, ChipParams, ParamInfo, Plugin, chip, chips, install, installed};

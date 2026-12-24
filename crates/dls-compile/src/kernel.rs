@@ -48,7 +48,7 @@ use std::collections::{BinaryHeap, HashMap};
 use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
-use dls_core::{BitIo, Codegen, Component, PinDir, PinSpec, Strength, Time, Value};
+use dls_core::{BitIo, Codegen, Component, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, NetlistPart, PartKind};
 use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
@@ -67,10 +67,12 @@ const NONE: u32 = u32::MAX;
 /// In a wake code: a sequential part (the low bits are its index; a
 /// combinational part's are its rank).
 const SEQUENTIAL: u32 = 1 << 31;
-/// In a wake code: the reader's pin and one, for a clock pin whose fall
-/// changes nothing; else 0.
-const CLOCK_SHIFT: u32 = 24;
+/// In a wake code: for a clock pin with an edge that changes nothing, the
+/// reader's pin and one, and which edge; else 0.
+const CLOCK_SHIFT: u32 = 22;
 const INDEX: u32 = (1 << CLOCK_SHIFT) - 1;
+const IDLE_FALL: u32 = 1 << 29;
+const IDLE_RISE: u32 = 2 << 29;
 /// In `order`: a part whose drives wait for the end of the step (see
 /// [`Part::held`]).
 const HELD: u32 = 1 << 31;
@@ -253,6 +255,10 @@ struct Part {
     /// ([`Component::rising_clocks`]), by pin: the kernel notes a fall
     /// without computing the part, and tells it which have risen.
     clocks: u64,
+    /// The other clock edges that change nothing, by pin
+    /// ([`Component::idle_edges`]): the kernel notes them without computing
+    /// the part, and tells it of them before it next does.
+    idle: IdleEdges,
     sequential: bool,
     /// Place in the combinational order, or `NONE` for a sequential part.
     rank: u32,
@@ -978,12 +984,16 @@ impl Host {
             // The output pin before this one, if its driver can take more
             // bits: (net, weak, driver).
             let mut group: Option<(u32, bool, u32)> = None;
-            // Its clocks that act on their rising edge only.
-            let rising = if p.component.is_sequential() && p.component.has_bits() {
-                p.component.rising_clocks()
-            } else {
-                0
-            };
+            // Its clocks that act on their rising edge only, and its other
+            // edges that do nothing.
+            let clocked = p.component.is_sequential() && p.component.has_bits();
+            let rising = if clocked { p.component.rising_clocks() } else { 0 };
+            let mut idle = if clocked { p.component.idle_edges() } else { IdleEdges::default() };
+            let a_clock = |spec: &PinSpec| spec.is_input() && !spec.sampled && spec.width == 1;
+            let clock_pins =
+                pins.iter().take(64).enumerate().fold(0, |m, (i, s)| m | (a_clock(s) as u64) << i);
+            idle.falls &= clock_pins & !rising;
+            idle.rises &= clock_pins & !idle.falls;
             for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
@@ -1043,12 +1053,18 @@ impl Host {
                 if matches!(body, Some(Body::Tap(_))) {
                     watches.push((net, (parts.len() as u32, drivers[pin])));
                 } else if spec.is_input() && !spec.sampled {
-                    let clock = rising >> pin & 1 == 1;
-                    if clock && spec.width != 1 {
+                    let is = |edges: u64| pin < 64 && edges >> pin & 1 == 1;
+                    let clock = (pin as u32 + 1) << CLOCK_SHIFT;
+                    let clock = match () {
+                        _ if is(rising) => clock,
+                        _ if is(idle.falls) => clock | IDLE_FALL,
+                        _ if is(idle.rises) => clock | IDLE_RISE,
+                        _ => 0,
+                    };
+                    if clock != 0 && spec.width != 1 {
                         return Err(err(format!("{}: clock pin {} is not one bit wide", p.name, spec.name)));
                     }
-                    let clock = if clock { pin as u32 + 1 } else { 0 };
-                    wakes.push((net, (parts.len() as u32 | clock << CLOCK_SHIFT, bits)));
+                    wakes.push((net, (parts.len() as u32 | clock, bits)));
                 }
             }
             let sequential = match &body {
@@ -1133,6 +1149,7 @@ impl Host {
                 drivers,
                 widths: pins.iter().map(|s| s.width).collect(),
                 clocks: rising,
+                idle,
                 sequential,
                 rank: NONE,
                 held: false,
@@ -1357,6 +1374,14 @@ impl Host {
     pub fn take_memory<const N: usize>(&mut self, mem: u32) -> Box<[u64; N]> {
         let words = std::mem::take(&mut self.memories[mem as usize]).into_boxed_slice();
         words.try_into().unwrap_or_else(|_| unreachable!("the memory has {N} words"))
+    }
+
+    /// Tells part `p`, which runs its own two-state code, of the edges that
+    /// changed nothing since it was last computed.
+    pub fn clocks_moved(&mut self, p: u32, fell: u64, rose: u64) {
+        if let Body::Bits { component, .. } = &mut self.parts[p as usize].body {
+            component.clocks_moved(fell, rose);
+        }
     }
 
     /// Computes part `p`, which runs its own code or is a bus tap, from

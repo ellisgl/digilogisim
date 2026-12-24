@@ -156,7 +156,7 @@ impl Delay {
 }
 
 /// Edges that change nothing: see [`Component::idle_edges`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct IdleEdges {
     /// Pins whose change to 0 does nothing.
     pub falls: u64,
@@ -233,23 +233,24 @@ pub trait Component: std::any::Any + Send {
         0
     }
 
-    /// For the interactive simulator: clean edges, from 1 to 0 or from 0
-    /// to 1, that do nothing to the part whatever its other inputs are, so
-    /// that it need not be woken for them. The pins must be one bit wide
-    /// and not [`PinSpec::sampled`]; a change from or to `X` or `Z` always
-    /// wakes the part. By default the falls of
-    /// [`Component::rising_clocks`]. A part that names any must have
-    /// [`Component::clocks_moved`].
+    /// Clean edges, from 1 to 0 or from 0 to 1, that do nothing to the
+    /// part whatever its other inputs are, so that it need not be woken
+    /// for them. The pins must be one bit wide and not
+    /// [`PinSpec::sampled`]; a change from or to `X` or `Z` always wakes
+    /// the part. By default the falls of [`Component::rising_clocks`]. A
+    /// part that names any must have [`Component::clocks_moved`].
     fn idle_edges(&self) -> IdleEdges {
         IdleEdges { falls: self.rising_clocks(), rises: 0 }
     }
 
-    /// For the interactive simulator: of the part's
-    /// [`Component::idle_edges`], those in `fell` (a bit for each pin) have
-    /// changed from 1 to 0 since the part was last evaluated, and those in
-    /// `rose` from 0 to 1, without waking it. Called just before its next
-    /// evaluation, for a part that remembers its clocks' levels to note
-    /// the ones it missed: a clock may have moved back since.
+    /// Of the part's [`Component::idle_edges`], those in `fell` (a bit for
+    /// each pin) have changed from 1 to 0 since the part was last
+    /// evaluated, and those in `rose` from 0 to 1, without waking it.
+    /// Called just before its next evaluation, for a part that remembers
+    /// its clocks' levels to note the ones it missed: a clock may have
+    /// moved back since. Compiled simulation does not call it for the
+    /// falls of [`Component::rising_clocks`], which two-state code reads
+    /// with [`BitIo::rose`].
     fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
         unimplemented!("{} names idle edges, and does not note them", self.type_name());
     }

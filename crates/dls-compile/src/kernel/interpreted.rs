@@ -25,6 +25,9 @@ pub struct Interpreted {
     /// pin + 1. A clock that falls is noted here without computing the part
     /// (see [`Component::rising_clocks`]).
     seen: Vec<u64>,
+    /// The other edges that changed nothing, since each part was last
+    /// computed (see [`Component::idle_edges`]).
+    idled: Vec<IdleEdges>,
     /// Drives made in a step, applied at its end.
     pending: Vec<Drive>,
     /// Sequential parts' drives, waiting for the gates to settle, by
@@ -46,6 +49,7 @@ impl Interpreted {
             queued: Vec::new(),
             in_queue: vec![false; parts],
             seen: vec![0; parts],
+            idled: vec![IdleEdges::default(); parts],
             pending: Vec::new(),
             later: BTreeMap::new(),
             profile: None,
@@ -127,12 +131,15 @@ impl Interpreted {
             }
             let code = host.net_readers[i];
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
-            if clock != 0 && v & bits == 0 {
-                // A clock falling: the chip only notes it.
-                self.seen[(code & INDEX) as usize] &= !(1 << clock);
-                continue;
+            let (p, high) = ((code & INDEX) as usize, v & bits != 0);
+            // An edge that changes nothing is only noted.
+            match code & (IDLE_FALL | IDLE_RISE) {
+                _ if clock == 0 => self.wake_code(code),
+                0 if !high => self.seen[p] &= !(1 << clock),
+                IDLE_FALL if !high && f & bits == 0 => self.idled[p].falls |= 1 << (clock - 1),
+                IDLE_RISE if high => self.idled[p].rises |= 1 << (clock - 1),
+                _ => self.wake_code(code),
             }
-            self.wake_code(code);
         }
     }
 
@@ -176,6 +183,10 @@ impl Interpreted {
         self.seen[pi] = now;
         // A part that runs its own code.
         if let Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) = &host.parts[pi].body {
+            let idled = std::mem::take(&mut self.idled[pi]);
+            if !init && idled != IdleEdges::default() {
+                host.clocks_moved(p, idled.falls, idled.rises);
+            }
             let nets = Nets {
                 values: &self.values,
                 floating: &self.floating,
@@ -391,6 +402,7 @@ impl Code for Interpreted {
         }
         for p in 0..parts {
             self.seen[p as usize] = self.clocks(host, p as usize);
+            self.idled[p as usize] = IdleEdges::default();
             // A part that reads nothing has nothing to look at.
             if !matches!(host.parts[p as usize].body, Body::Constant(_) | Body::Input(_) | Body::Clock { .. })
             {
