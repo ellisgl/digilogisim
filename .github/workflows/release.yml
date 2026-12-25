@@ -1,7 +1,8 @@
 name: Release
 
-# Pushing a tag such as v0.2.0 builds the binaries for each platform and
-# publishes them as a GitHub release. The tag must match the workspace
+# Pushing a tag such as v0.2.0 builds the binaries for each platform, guided
+# by a profile of them running the example computers (scripts/build-pgo.sh),
+# and publishes them as a GitHub release. The tag must match the workspace
 # version in Cargo.toml. Run by hand (workflow_dispatch), it only builds,
 # as a check that a release would.
 on:
@@ -26,7 +27,8 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           # Both Macs build on the Apple silicon runner; Intel is a cross
-          # build, which the macOS SDK supports.
+          # build, which the macOS SDK supports, and Rosetta runs it for
+          # its profile.
           - { os: macos-latest, target: aarch64-apple-darwin }
           - { os: macos-latest, target: x86_64-apple-darwin }
     steps:
@@ -46,10 +48,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          key: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }} -p dls-cli -p dls-gui
+          components: llvm-tools
+      - name: Install Rosetta (to run Intel programs)
+        if: matrix.target == 'x86_64-apple-darwin'
+        run: arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
+      # No cache: hardly any of it could be used again, as each profile
+      # is new.
+      - name: Build, guided by a profile
+        shell: bash
+        run: scripts/build-pgo.sh ${{ matrix.target }}
       - name: Package
         shell: bash
         run: |
@@ -57,7 +64,8 @@ jobs:
           mkdir "$name"
           exe=""
           [[ "${{ matrix.target }}" == *windows* ]] && exe=".exe"
-          cp target/${{ matrix.target }}/release/dls$exe target/${{ matrix.target }}/release/digilogisim$exe "$name"/
+          built=target/pgo/${{ matrix.target }}/release
+          cp "$built/dls$exe" "$built/digilogisim$exe" "$name"/
           cp -r README.md LICENSE docs examples "$name"/
           if [[ -n "$exe" ]]; then
             7z a "$name.zip" "$name" > /dev/null

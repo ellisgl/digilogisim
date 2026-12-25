@@ -324,7 +324,7 @@ In the interactive simulator:
 
 ## Measuring
 
-Measure on a quiet computer, plugged in, with nothing else heavy running (a build in the background slows a run several times over), from a release build. Run the build being measured alternately with the one it is compared with, the release before for a release's figures, five runs each; drop each figure's highest and lowest run and average the other three. Measure every example machine, not a few: a change can cost machines it was not aimed at. When adding results, say which version or commit they come from.
+Measure on a quiet computer, plugged in, with nothing else heavy running (a build in the background slows a run several times over), from a release build. A build from `scripts/build-pgo.sh`, as the released binaries are from 0.20.0, is faster than one from `cargo build --release`: compare two of the same kind, and say which they are. Run the build being measured alternately with the one it is compared with, the release before for a release's figures, five runs each; drop each figure's highest and lowest run and average the other three. Measure every example machine, not a few: a change can cost machines it was not aimed at. When adding results, say which version or commit they come from.
 
 **Interactive simulator.** `dls run` prints the speed of the run itself, not counting loading:
 
