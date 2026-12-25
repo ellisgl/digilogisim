@@ -155,6 +155,9 @@ impl Component for Rom {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let oe = ctx.input(1).get(0);
         let off = oe == Logic::Zero;
+        if off {
+            ctx.hold(1, 1);
+        }
         if std::mem::replace(&mut self.off, off) && off {
             return; // Whatever `addr` does.
         }

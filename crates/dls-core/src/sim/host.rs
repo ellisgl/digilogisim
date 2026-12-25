@@ -171,6 +171,7 @@ impl PartHost {
                 stamp: 0,
                 delay: Delay::ZERO,
                 part: 0,
+                held: [super::NONE; 2],
                 wake: std::mem::take(&mut self.wake),
                 capture: Some(&mut out),
                 capture_delays: Some(&mut self.delays),

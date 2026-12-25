@@ -289,6 +289,9 @@ struct PartState {
     delay: Delay,
     /// Equal to the simulator's stamp when queued for evaluation.
     queued_stamp: u64,
+    /// The nets that alone matter to the part until it is evaluated again
+    /// ([`EvalContext::hold`]); `NONE` first if all of them do.
+    held: [u32; 2],
     wake: bool,
     /// A wiring part whose outputs are computed as derived nets.
     wired: bool,
@@ -490,6 +493,8 @@ pub struct EvalContext<'a> {
     delay: Delay,
     part: u32,
     wake: bool,
+    /// See [`PartState::held`].
+    held: [u32; 2],
     /// In a compiled block: the part's drives, as (driver, value), instead
     /// of events.
     capture: Option<&'a mut Vec<(u32, Value)>>,
@@ -509,6 +514,15 @@ impl EvalContext<'_> {
     /// True if this evaluation was caused by a wake-up the part requested.
     pub fn is_wakeup(&self) -> bool {
         self.wake
+    }
+
+    /// Tells the simulator that until the net on pin `a` or `b` changes, or
+    /// the part is woken, evaluating it again would do nothing, so that it
+    /// need not be: an AND gate with a 0 on `a` stays 0. Good until the next
+    /// evaluation.
+    #[inline(always)]
+    pub fn hold(&mut self, a: usize, b: usize) {
+        self.held = [self.pin_nets[a], self.pin_nets[b]];
     }
 
     /// The current value of the net on input pin `pin`.
@@ -879,6 +893,7 @@ impl Simulator {
                 pins: (start, pin_nets.len() as u32),
                 delay: def.delay,
                 queued_stamp: 0,
+                held: [NONE; 2],
                 wake: false,
                 wired: false,
                 block_item: NONE,
@@ -2059,7 +2074,7 @@ impl Simulator {
         } else {
             for i in r0..r1 {
                 let reader = self.net_readers[i as usize];
-                self.queue_eval(reader);
+                self.queue_reader(reader, n as u32);
             }
         }
         if words {
@@ -2121,10 +2136,20 @@ impl Simulator {
         clock.level = level;
         self.stats.falls_skipped += (to - from) as u64;
         for i in r0..from {
-            self.queue_eval(self.net_readers[i as usize]);
+            self.queue_reader(self.net_readers[i as usize], n as u32);
         }
         for i in to..r1 {
-            self.queue_eval(self.net_readers[i as usize]);
+            self.queue_reader(self.net_readers[i as usize], n as u32);
+        }
+    }
+
+    /// Queues `part`, a reader of net `n`, which has changed, unless
+    /// another net holds the part as it is.
+    #[inline(always)]
+    fn queue_reader(&mut self, part: u32, n: u32) {
+        let [a, b] = self.parts[part as usize].held;
+        if a == NONE || a == n || b == n {
+            self.queue_eval(part);
         }
     }
 
@@ -2166,6 +2191,7 @@ impl Simulator {
             delay,
             part,
             wake,
+            held: [NONE; 2],
             capture: None,
             capture_delays: None,
             hosted: false,
@@ -2176,6 +2202,7 @@ impl Simulator {
         } else {
             self.stats.evaluations += 1;
             component.evaluate(&mut ctx);
+            self.parts[part as usize].held = ctx.held;
         }
     }
 
@@ -2220,6 +2247,7 @@ impl Simulator {
             delay,
             part,
             wake,
+            held: [NONE; 2],
             capture: Some(out),
             capture_delays: None,
             hosted: false,

@@ -299,7 +299,7 @@ impl Gates<'_> {
             let reader = sim.net_readers[i as usize];
             let item = sim.parts[reader as usize].block_item;
             if item == NONE {
-                sim.queue_eval(reader);
+                sim.queue_reader(reader, n as u32);
             } else {
                 self.data.mark(item as usize);
             }

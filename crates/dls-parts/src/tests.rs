@@ -892,3 +892,75 @@ fn two_state_code_matches_the_simulation() {
         assert!(compared > 1000 || unknown, "{name}: only {compared} known bits to compare");
     }
 }
+
+/// Parts that say which inputs hold them as they are
+/// ([`dls_core::EvalContext::hold`]) still put out what a part does that
+/// looks at all its inputs each time, and are evaluated less often.
+#[test]
+fn held_parts_miss_nothing() {
+    use dls_core::Component;
+    use dls_core::sim::host::PartHost;
+    let gate = |op, width| Box::new(move || Box::new(Gate::new(op, 3, width)) as Box<dyn Component>);
+    let mut parts: Vec<Box<dyn Fn() -> Box<dyn Component>>> = Vec::new();
+    for op in [GateOp::And, GateOp::Or, GateOp::Nand, GateOp::Nor, GateOp::Xor, GateOp::Xnor] {
+        for width in [1, 2, 64, 65] {
+            parts.push(gate(op, width));
+        }
+    }
+    parts.push(Box::new(|| Box::new(TriState::new(2))));
+    parts.push(Box::new(|| Box::new(Mux::new(2, 2).unwrap())));
+    parts.push(Box::new(|| Box::new(Rom::new(2, 2, &[1, 2, 3, 0]).unwrap())));
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for make in &parts {
+        let pins = make().pins();
+        let out = pins.len() - 1;
+        let mut c = Circuit::new("t");
+        let nets: Vec<NetId> = pins.iter().map(|p| c.add_net(p.name.to_string(), p.width).unwrap()).collect();
+        let inputs: Vec<PartId> = (0..out)
+            .map(|i| {
+                let input = Box::new(Input::new(Value::zero(pins[i].width)));
+                c.add_part(format!("input{i}"), input, &[("out", nets[i])]).unwrap()
+            })
+            .collect();
+        let connected: Vec<(&str, NetId)> =
+            pins.iter().zip(&nets).map(|(p, &net)| (p.name.as_ref(), net)).collect();
+        c.add_part("part", make(), &connected).unwrap();
+        let mut sim = Simulator::new(c);
+        sim.run_for(US, &mut NullObserver).unwrap();
+        let (steps, before) = (3000, sim.stats().evaluations);
+        for step in 0..steps {
+            let pin = random(out as u64) as usize;
+            let width = pins[pin].width;
+            // Mostly all zeros or all ones, which are what holds a gate.
+            let value = match random(8) {
+                0..3 => Value::zero(width),
+                3..6 => Value::ones(width),
+                6 => Value::from_u64(width.min(64), random(4) & ((1 << width.min(2)) - 1)),
+                _ => [Value::x(width), Value::z(width)][random(2) as usize].clone(),
+            };
+            if value.width() == width {
+                sim.set_input(inputs[pin], value).unwrap();
+            }
+            sim.run_for(US, &mut NullObserver).unwrap();
+            let mut host = PartHost::new(&pins);
+            for (i, &net) in nets[..out].iter().enumerate() {
+                host.set_input(i, sim.value(net).clone());
+            }
+            let mut fresh = make();
+            let name = fresh.type_name();
+            let expected = host.evaluate(fresh.as_mut(), 0, true)[0].1.clone();
+            assert_eq!(sim.value(nets[out]), &expected, "{name} {} step {step}", pins[out].width);
+        }
+        // Each step evaluates the input that was set, and the part only if
+        // it is not held.
+        let runs = sim.stats().evaluations - before;
+        let always = matches!(make().type_name(), "xor" | "xnor") || pins[out].width > 64;
+        assert!(always || runs < steps * 9 / 5, "{} {}: {runs}", make().type_name(), pins[out].width);
+    }
+}

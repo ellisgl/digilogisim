@@ -141,6 +141,21 @@ impl Gate {
         assert!(inputs >= 1, "a gate needs at least one input");
         Gate { op, inputs, width }
     }
+
+    /// An input that decides the output whatever the others are.
+    #[inline(always)]
+    fn decided_by(&self, ctx: &EvalContext<'_>) -> Option<usize> {
+        let ones = !0 >> (64 - self.width.min(64));
+        let wanted = match self.op {
+            GateOp::And | GateOp::Nand => 0,
+            GateOp::Or | GateOp::Nor => ones,
+            GateOp::Xor | GateOp::Xnor => return None,
+        };
+        (0..self.inputs).find(|&i| {
+            let v = ctx.input(i);
+            self.width <= 64 && v.val_words()[0] == wanted && v.mask_words()[0] == 0
+        })
+    }
 }
 
 impl Component for Gate {
@@ -173,6 +188,12 @@ impl Component for Gate {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        if let Some(pin) = self.decided_by(ctx) {
+            ctx.hold(pin, pin);
+            let one = matches!(self.op, GateOp::Or | GateOp::Nand);
+            ctx.drive(self.inputs, if one { Value::ones(self.width) } else { Value::zero(self.width) });
+            return;
+        }
         let mut acc = ctx.input(0).clone();
         for i in 1..self.inputs {
             let v = ctx.input(i);
@@ -308,7 +329,10 @@ impl Component for TriState {
                 v.and_assign(&Value::ones(self.width));
                 v
             }
-            Logic::Zero => Value::z(self.width),
+            Logic::Zero => {
+                ctx.hold(1, 1);
+                Value::z(self.width)
+            }
             _ => Value::x(self.width),
         };
         ctx.drive(2, out);
