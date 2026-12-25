@@ -79,6 +79,9 @@ pub struct EditorApp {
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
     terminals: serial::Terminals,
+    /// When the last frame began, in a window.
+    #[cfg(not(target_arch = "wasm32"))]
+    frame_began: Option<std::time::Instant>,
     midi: midi::MidiWindows,
     controls: controls::Controls,
     /// Sound output, opened when a running circuit has a speaker.
@@ -170,6 +173,8 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            frame_began: None,
             midi: midi::MidiWindows::default(),
             controls: controls::Controls::default(),
             audio: None,
@@ -230,6 +235,8 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            frame_began: None,
             midi: midi::MidiWindows::default(),
             controls: controls::Controls::default(),
             audio: None,
@@ -1006,7 +1013,22 @@ impl eframe::App for EditorApp {
         }
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // A browser does not say how often the screen refreshes.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(work) = frame.info().cpu_usage
+            && let Some(monitor) = frame.winit_window().and_then(|w| w.current_monitor())
+            && let Some(rate) = monitor.refresh_rate_millihertz().filter(|&r| r > 0)
+        {
+            let refresh = std::time::Duration::from_secs_f64(1e3 / f64::from(rate));
+            let took = self.frame_began.map_or(refresh, |t| t.elapsed());
+            self.session.fit_frame(std::time::Duration::from_secs_f32(work.max(0.0)), took, refresh);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.frame_began = Some(std::time::Instant::now());
+        }
         self.frame(ui);
     }
 }
