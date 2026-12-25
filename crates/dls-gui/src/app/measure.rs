@@ -50,7 +50,9 @@ pub fn measure(file: &Path, time: Duration, panel: bool) -> Result<Measured, Str
             time: Some(start.elapsed().as_secs_f64()),
             ..Default::default()
         };
-        let out = ctx.run_ui(input, |ui| app.frame(ui));
+        let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+        // There is no graphics card to give them to.
+        out.textures_delta.clear();
         ctx.tessellate(out.shapes, out.pixels_per_point).len()
     };
     for _ in 0..SETTLING {
@@ -75,4 +77,19 @@ pub fn measure(file: &Path, time: Duration, panel: bool) -> Result<Measured, Str
     let simulated = app.session.now().unwrap_or(0) - from;
     let speed = simulated as f64 / dls_core::SEC as f64 / running.elapsed().as_secs_f64();
     Ok(Measured { speed, frame: drawn })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn measures_an_example_and_reports_a_missing_file() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for panel in [false, true] {
+            let found = measure(&examples.join("sap1/sap1.ron"), Duration::from_millis(50), panel).unwrap();
+            assert!(found.speed > 0.0 && found.frame > Duration::ZERO);
+        }
+        assert!(measure(&examples.join("missing.ron"), Duration::ZERO, false).is_err());
+    }
 }
