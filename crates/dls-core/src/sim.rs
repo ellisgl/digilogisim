@@ -1731,6 +1731,43 @@ impl Simulator {
         Ok(())
     }
 
+    /// [`Simulator::run_until`], asking `go_on` after each time step whether
+    /// to run on. Returns false if it was stopped; the time is then that of
+    /// the last step. For a run that may have to stop, this is much faster
+    /// than calling [`Simulator::step`], which leaves every net up to date
+    /// each time.
+    pub fn run_while<O: Observer + ?Sized>(
+        &mut self,
+        end: Time,
+        obs: &mut O,
+        mut go_on: impl FnMut(&mut O) -> bool,
+    ) -> Result<bool, SimError> {
+        let result = if self.sched.words.is_empty() {
+            self.run_to_while::<false, O>(end, obs, &mut go_on)
+        } else {
+            self.run_to_while::<true, O>(end, obs, &mut go_on)
+        };
+        self.refresh();
+        result
+    }
+
+    /// [`Simulator::run_while`], leaving lazy nets for later.
+    fn run_to_while<const WORDS: bool, O: Observer + ?Sized>(
+        &mut self,
+        end: Time,
+        obs: &mut O,
+        go_on: &mut impl FnMut(&mut O) -> bool,
+    ) -> Result<bool, SimError> {
+        while self.next_event_time().is_some_and(|t| t <= end) {
+            self.step_by::<WORDS, O>(obs)?;
+            if !go_on(obs) {
+                return Ok(false);
+            }
+        }
+        self.sched.now = self.sched.now.max(end);
+        Ok(true)
+    }
+
     /// Runs for `duration` from the current time.
     pub fn run_for<O: Observer + ?Sized>(&mut self, duration: Time, obs: &mut O) -> Result<(), SimError> {
         self.run_until(self.sched.now + duration, obs)
