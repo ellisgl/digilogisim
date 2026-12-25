@@ -70,7 +70,10 @@ impl Component for Register {
         self.prev_clk = clk;
         let before = self.state.clone();
         match ctx.input(4).get(0) {
-            Logic::One => self.state = Value::zero(self.width),
+            Logic::One => {
+                self.state = Value::zero(self.width);
+                ctx.settle(1 << 4);
+            }
             Logic::X => {
                 if self.state != Value::zero(self.width) {
                     self.state = Value::x(self.width);
@@ -81,8 +84,11 @@ impl Component for Register {
                     let mut d = ctx.input(0).clone();
                     d.and_assign(&Value::ones(self.width)); // Z on d latches as X
                     match ctx.input(3).get(0) {
-                        Logic::One | Logic::Z => self.state = d,
-                        Logic::Zero => {}
+                        Logic::One | Logic::Z => {
+                            self.state = d;
+                            ctx.settle(1 << 0 | 1 << 3 | 1 << 4);
+                        }
+                        Logic::Zero => ctx.settle(1 << 3 | 1 << 4),
                         Logic::X => {
                             if d != self.state {
                                 self.state = Value::x(self.width);
@@ -112,8 +118,8 @@ impl Component for Register {
         1 << 1
     }
 
-    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
-        self.prev_clk = Logic::Zero; // its one rising clock
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.prev_clk = Logic::from(rose != 0); // its one rising clock
     }
 
     #[inline]
@@ -235,12 +241,16 @@ impl Component for Counter {
                 let incremented = self.state.add(&Value::zero(w), Logic::One).0;
                 self.state = match (load, en) {
                     (Logic::One, _) => {
+                        ctx.settle(1 << 0 | 1 << 4 | 1 << 5 | 1 << 6);
                         let mut d = ctx.input(0).clone();
                         d.and_assign(&Value::ones(w));
                         d
                     }
                     (Logic::Zero | Logic::Z, Logic::One | Logic::Z) => incremented,
-                    (Logic::Zero | Logic::Z, Logic::Zero) => self.state.clone(),
+                    (Logic::Zero | Logic::Z, Logic::Zero) => {
+                        ctx.settle(1 << 4 | 1 << 5 | 1 << 6);
+                        self.state.clone()
+                    }
                     _ => Value::x(w),
                 };
             }
@@ -266,8 +276,8 @@ impl Component for Counter {
         1 << 1
     }
 
-    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
-        self.prev_clk = Logic::Zero; // its one rising clock
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.prev_clk = Logic::from(rose != 0); // its one rising clock
     }
 
     #[inline]

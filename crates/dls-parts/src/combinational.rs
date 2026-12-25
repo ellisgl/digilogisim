@@ -64,6 +64,7 @@ impl Component for Mux {
         let n = 1usize << self.select;
         let out = match ctx.input(n).to_u64() {
             Some(sel) => {
+                ctx.hold(n, sel as usize);
                 let mut v = ctx.input(sel as usize).clone();
                 v.and_assign(&Value::ones(self.width)); // Z passes as X
                 v

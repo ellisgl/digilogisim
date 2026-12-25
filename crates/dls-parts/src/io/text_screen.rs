@@ -147,6 +147,11 @@ impl Component for TextScreen {
         let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
         self.prev_clk = clk;
         let selected = ctx.input(CS).get(0) != Logic::Zero;
+        if ctx.input(WE).get(0) != Logic::One {
+            ctx.settle(1 << WE);
+        } else if !selected {
+            ctx.settle(1 << CS);
+        }
         if edge
             && selected
             && ctx.input(WE).get(0) == Logic::One
@@ -161,8 +166,8 @@ impl Component for TextScreen {
         1 << CLK
     }
 
-    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
-        self.prev_clk = Logic::Zero; // its one rising clock
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.prev_clk = Logic::from(rose != 0); // its one rising clock
     }
 
     fn device(&mut self) -> Option<&mut dyn Device> {

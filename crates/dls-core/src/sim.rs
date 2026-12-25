@@ -289,6 +289,15 @@ struct PartState {
     delay: Delay,
     /// Equal to the simulator's stamp when queued for evaluation.
     queued_stamp: u64,
+    /// The nets that alone matter to the part until it is evaluated again
+    /// ([`EvalContext::hold`]); `NONE` first if all of them do.
+    held: [u32; 2],
+    /// The pins of which one must change before a rise of its clock does
+    /// anything to the part ([`EvalContext::settle`]), a bit for each; 0 if
+    /// any rise may.
+    settled: u64,
+    /// The stamp of the last rise it was not evaluated for because of that.
+    rose: u64,
     wake: bool,
     /// A wiring part whose outputs are computed as derived nets.
     wired: bool,
@@ -490,6 +499,10 @@ pub struct EvalContext<'a> {
     delay: Delay,
     part: u32,
     wake: bool,
+    /// See [`PartState::held`].
+    held: [u32; 2],
+    /// See [`PartState::settled`].
+    settled: u64,
     /// In a compiled block: the part's drives, as (driver, value), instead
     /// of events.
     capture: Option<&'a mut Vec<(u32, Value)>>,
@@ -509,6 +522,27 @@ impl EvalContext<'_> {
     /// True if this evaluation was caused by a wake-up the part requested.
     pub fn is_wakeup(&self) -> bool {
         self.wake
+    }
+
+    /// Tells the simulator that until the net on pin `a` or `b` changes, or
+    /// the part is woken, evaluating it again would do nothing, so that it
+    /// need not be: an AND gate with a 0 on `a` stays 0. Good until the next
+    /// evaluation.
+    #[inline(always)]
+    pub fn hold(&mut self, a: usize, b: usize) {
+        self.held = [self.pin_nets[a], self.pin_nets[b]];
+    }
+
+    /// Tells the simulator that until one of `pins` (a bit for each) has
+    /// changed, or the part is woken, a rise of its clock does nothing to
+    /// it: a flip-flop has already taken what is on its input. For a part
+    /// with one of [`Component::rising_clocks`]; `pins` must have every
+    /// other pin that evaluates the part, but for those
+    /// [`EvalContext::hold`] leaves out. [`Component::clocks_moved`] tells
+    /// the part of a rise it missed. Good until the next evaluation.
+    #[inline(always)]
+    pub fn settle(&mut self, pins: u64) {
+        self.settled = pins;
     }
 
     /// The current value of the net on input pin `pin`.
@@ -879,6 +913,9 @@ impl Simulator {
                 pins: (start, pin_nets.len() as u32),
                 delay: def.delay,
                 queued_stamp: 0,
+                held: [NONE; 2],
+                settled: 0,
+                rose: 0,
                 wake: false,
                 wired: false,
                 block_item: NONE,
@@ -2059,7 +2096,7 @@ impl Simulator {
         } else {
             for i in r0..r1 {
                 let reader = self.net_readers[i as usize];
-                self.queue_eval(reader);
+                self.queue_reader(reader, n as u32);
             }
         }
         if words {
@@ -2089,11 +2126,32 @@ impl Simulator {
     fn evaluate_queued(&mut self) {
         let mut queue = std::mem::take(&mut self.eval_queue);
         for &part in &queue {
-            let wake = std::mem::take(&mut self.parts[part as usize].wake);
+            let p = &mut self.parts[part as usize];
+            let wake = std::mem::take(&mut p.wake);
+            if p.settled != 0 && !wake && self.stays_settled(part) {
+                self.parts[part as usize].rose = self.stamp;
+                continue;
+            }
             self.call_part(part, wake, false);
         }
         queue.clear();
         self.eval_queue = queue;
+    }
+
+    /// Whether `part`, which is settled ([`EvalContext::settle`]) and
+    /// queued, was queued for a rise of its clock alone.
+    #[inline(always)]
+    fn stays_settled(&self, part: u32) -> bool {
+        let p = &self.parts[part as usize];
+        let net = |pin: u32| self.pin_nets[(p.pins.0 + pin) as usize] as usize;
+        let mut rest = p.settled;
+        while rest != 0 {
+            if self.sched.touched[net(rest.trailing_zeros())] > p.evaluated {
+                return false;
+            }
+            rest &= rest - 1;
+        }
+        self.sched.clocks[net(p.idle.falls.trailing_zeros())].level == Logic::One
     }
 
     /// Queues the readers of net `n`, which has changed and is a clock to
@@ -2121,10 +2179,20 @@ impl Simulator {
         clock.level = level;
         self.stats.falls_skipped += (to - from) as u64;
         for i in r0..from {
-            self.queue_eval(self.net_readers[i as usize]);
+            self.queue_reader(self.net_readers[i as usize], n as u32);
         }
         for i in to..r1 {
-            self.queue_eval(self.net_readers[i as usize]);
+            self.queue_reader(self.net_readers[i as usize], n as u32);
+        }
+    }
+
+    /// Queues `part`, a reader of net `n`, which has changed, unless
+    /// another net holds the part as it is.
+    #[inline(always)]
+    fn queue_reader(&mut self, part: u32, n: u32) {
+        let [a, b] = self.parts[part as usize].held;
+        if a == NONE || a == n || b == n {
+            self.queue_eval(part);
         }
     }
 
@@ -2166,6 +2234,8 @@ impl Simulator {
             delay,
             part,
             wake,
+            held: [NONE; 2],
+            settled: 0,
             capture: None,
             capture_delays: None,
             hosted: false,
@@ -2176,6 +2246,11 @@ impl Simulator {
         } else {
             self.stats.evaluations += 1;
             component.evaluate(&mut ctx);
+            let (held, settled) = (ctx.held, ctx.settled);
+            if self.config.skip_falls {
+                let p = &mut self.parts[part as usize];
+                (p.held, p.settled) = (held, settled);
+            }
         }
     }
 
@@ -2194,6 +2269,16 @@ impl Simulator {
                 rest &= rest - 1;
                 let net = self.pin_nets[first + pin as usize] as usize;
                 moved[k] |= ((self.sched.clocks[net].idled[k] > last) as u64) << pin;
+            }
+        }
+        if p.rose > last {
+            // It was settled for a rise. If that was the last edge, it is
+            // the one to tell of.
+            let pin = p.idle.falls.trailing_zeros();
+            let net = self.pin_nets[first + pin as usize] as usize;
+            if p.rose > self.sched.clocks[net].idled[0] {
+                moved[0] &= !(1 << pin);
+                moved[1] |= 1 << pin;
             }
         }
         if moved != [0, 0] {
@@ -2220,6 +2305,8 @@ impl Simulator {
             delay,
             part,
             wake,
+            held: [NONE; 2],
+            settled: 0,
             capture: Some(out),
             capture_delays: None,
             hosted: false,

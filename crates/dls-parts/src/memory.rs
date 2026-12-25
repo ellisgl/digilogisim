@@ -155,6 +155,9 @@ impl Component for Rom {
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let oe = ctx.input(1).get(0);
         let off = oe == Logic::Zero;
+        if off {
+            ctx.hold(1, 1);
+        }
         if std::mem::replace(&mut self.off, off) && off {
             return; // Whatever `addr` does.
         }
@@ -259,7 +262,18 @@ impl Component for Ram {
                 _ => {}
             }
         }
-        let out = read(&self.cells, ctx.input(0), ctx.input(4).get(0));
+        let oe = ctx.input(4).get(0);
+        if !matches!(ctx.input(2).get(0), Logic::One | Logic::X) {
+            // Not written, and while it is off, not read either.
+            let mut pins = 1 << 2 | 1 << 4;
+            if oe == Logic::Zero {
+                ctx.hold(3, 4);
+            } else {
+                pins |= 1 << 0;
+            }
+            ctx.settle(pins);
+        }
+        let out = read(&self.cells, ctx.input(0), oe);
         ctx.drive(5, out);
     }
 
@@ -271,8 +285,8 @@ impl Component for Ram {
         1 << 3
     }
 
-    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
-        self.prev_clk = Logic::Zero; // its one rising clock
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.prev_clk = Logic::from(rose != 0); // its one rising clock
     }
 
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
