@@ -152,7 +152,16 @@ impl Component for FlipFlop {
                     _ => Logic::X,
                 },
             };
+            let toggles = match self.kind {
+                FlipFlopKind::D => false,
+                FlipFlopKind::T => input(0) != Logic::Zero,
+                FlipFlopKind::Jk => input(0) != Logic::Zero && input(1) != Logic::Zero,
+            };
             self.drive(ctx, self.state, not(self.state), None);
+            if !toggles {
+                let data = (1 << n) - 1;
+                ctx.settle(data | 1 << (n + 1) | 1 << (n + 2));
+            }
         }
     }
 
@@ -172,8 +181,8 @@ impl Component for FlipFlop {
         1 << self.data_pins()
     }
 
-    fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
-        self.prev_clk = Logic::Zero; // its one rising clock
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.prev_clk = Logic::from(rose != 0); // its one rising clock
     }
 
     /// An unknown state is 0 here.

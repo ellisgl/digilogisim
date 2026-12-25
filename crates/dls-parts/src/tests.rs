@@ -964,3 +964,82 @@ fn held_parts_miss_nothing() {
         assert!(always || runs < steps * 9 / 5, "{} {}: {runs}", make().type_name(), pins[out].width);
     }
 }
+
+/// Clocked parts that say a rise of their clock will do nothing
+/// ([`dls_core::EvalContext::settle`]) do the same as when they are
+/// evaluated on every edge, whatever their pins do, at once or in turn, and
+/// are evaluated less often.
+#[test]
+fn settled_parts_miss_nothing() {
+    use dls_core::{Component, SimConfig};
+    type Make = fn() -> Box<dyn Component>;
+    let parts: [Make; 8] = [
+        || Box::new(Register::new(2, Some(Value::zero(2)))),
+        || Box::new(Register::new(2, None)),
+        || Box::new(Counter::new(2, None)),
+        || Box::new(FlipFlop::new(FlipFlopKind::D, None)),
+        || Box::new(FlipFlop::new(FlipFlopKind::T, Some(true))),
+        || Box::new(FlipFlop::new(FlipFlopKind::Jk, Some(false))),
+        || Box::new(Ram::new(2, 2, &[1, 2]).unwrap()),
+        || Box::new(Ram::new(1, 1, &[]).unwrap()),
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for make in parts {
+        let pins = make().pins();
+        let name = make().type_name();
+        let clock = make().rising_clocks().trailing_zeros() as usize;
+        let mut sims = [true, false].map(|skip_falls| {
+            let mut c = Circuit::new("t");
+            let nets: Vec<NetId> =
+                pins.iter().map(|p| c.add_net(p.name.to_string(), p.width).unwrap()).collect();
+            for (p, &net) in pins.iter().zip(&nets).filter(|(p, _)| p.is_input()) {
+                let input = Box::new(Input::new(Value::zero(p.width)));
+                c.add_part(format!("set_{}", p.name), input, &[("out", net)]).unwrap();
+            }
+            let connected: Vec<(&str, NetId)> =
+                pins.iter().zip(&nets).map(|(p, &net)| (p.name.as_ref(), net)).collect();
+            c.add_part("part", make(), &connected).unwrap();
+            let mut sim = Simulator::with_config(c, SimConfig { skip_falls, ..SimConfig::default() });
+            for net in nets {
+                sim.watch(net);
+            }
+            sim
+        });
+        let mut logs = [Recorder::default(), Recorder::default()];
+        for _ in 0..20_000 {
+            // Mostly the clock alone; at times others, with it or not.
+            let mut set = vec![];
+            if random(4) != 0 {
+                set.push(clock);
+            }
+            if random(4) == 0 {
+                set.extend((0..pins.len()).filter(|&i| i != clock && pins[i].is_input() && random(3) == 0));
+            }
+            for i in set {
+                let p = &pins[i];
+                let value = match random(40) {
+                    0 => Value::x(p.width),
+                    1 => Value::z(p.width),
+                    r => Value::from_u64(p.width, r & ((1 << p.width) - 1)),
+                };
+                for sim in &mut sims {
+                    let input = sim.part(&format!("set_{}", p.name)).unwrap();
+                    sim.set_input(input, value.clone()).unwrap();
+                }
+            }
+            for (sim, log) in sims.iter_mut().zip(&mut logs) {
+                sim.run_for(US, log).unwrap();
+            }
+        }
+        assert!(logs[0].0.len() > 1000, "{name}");
+        assert!(logs[0].0 == logs[1].0, "{name} does otherwise when settled");
+        let [skipping, every] = sims.map(|sim| sim.stats().evaluations);
+        assert!(skipping < every, "{name}: {skipping} of {every}");
+    }
+}

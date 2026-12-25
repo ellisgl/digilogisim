@@ -291,7 +291,9 @@ pub trait Component: std::any::Any + Send {
     /// evaluated, and those in `rose` from 0 to 1, without waking it.
     /// Called just before its next evaluation, for a part that remembers
     /// its clocks' levels to note the ones it missed: a clock may have
-    /// moved back since. Compiled simulation does not call it for the
+    /// moved back since. A rise the part was settled for
+    /// ([`EvalContext::settle`]) is told of too, if its clock has not
+    /// fallen again. Compiled simulation does not call it for the
     /// falls of [`Component::rising_clocks`], which two-state code reads
     /// with [`BitIo::rose`].
     fn clocks_moved(&mut self, _fell: u64, _rose: u64) {
