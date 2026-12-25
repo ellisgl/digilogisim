@@ -26,15 +26,18 @@ pub(crate) trait Pins {
 }
 
 impl Pins for EvalContext<'_> {
+    #[inline]
     fn level(&self, pin: usize) -> Logic {
         self.input(pin).get(0)
     }
 
+    #[inline]
     fn pulled_up(&self, pin: usize) -> u64 {
         let v = self.input(pin);
         v.val_words()[0] | v.mask_words()[0]
     }
 
+    #[inline]
     fn number(&self, pin: usize) -> Option<u64> {
         self.input(pin).to_u64()
     }

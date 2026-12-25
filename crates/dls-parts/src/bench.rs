@@ -3,7 +3,10 @@
 
 use std::collections::HashMap;
 
-use dls_core::{Circuit, Component, NetId, NullObserver, PartId, Simulator, US, Value};
+use dls_core::{
+    Circuit, Component, Delay, EvalContext, Logic, NS, NetId, NullObserver, PartId, PinSpec, Simulator, US,
+    Value,
+};
 
 use crate::Input;
 
@@ -164,4 +167,96 @@ pub fn check_two_state(
         }
     }
     compared
+}
+
+/// A part that has `before` done to it each time it is evaluated.
+struct Prepared<T> {
+    part: T,
+    before: fn(&mut T),
+}
+
+impl<T: Component> Component for Prepared<T> {
+    fn type_name(&self) -> &'static str {
+        self.part.type_name()
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        self.part.pins()
+    }
+
+    fn default_delay(&self) -> Delay {
+        self.part.default_delay()
+    }
+
+    fn is_sequential(&self) -> bool {
+        self.part.is_sequential()
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        (self.before)(&mut self.part);
+        self.part.evaluate(ctx);
+    }
+}
+
+/// Checks that `part` drives the same levels at the same times as a copy
+/// of it that has `before` done to it each time it is evaluated. Their
+/// inputs, also those of pins that go both ways, change at random, now and
+/// then to unknown or floating levels: mostly the wide ones, as `controls`
+/// change one time in four. The changes are from a nanosecond to some
+/// hundred microseconds apart.
+pub fn alike<T: Component + Clone + 'static>(part: T, before: fn(&mut T), controls: &[&str]) {
+    let specs = part.pins();
+    let mut c = Circuit::new("alike");
+    let copy = Prepared { part: part.clone(), before };
+    for (of, part) in [("a", Box::new(part) as Box<dyn Component>), ("b", Box::new(copy))] {
+        let mut conns = Vec::new();
+        for spec in &specs {
+            let net = c.add_net(format!("{of}_{}", spec.name), spec.width).unwrap();
+            if spec.is_input() {
+                let input = Box::new(Input::new(Value::zero(spec.width)));
+                c.add_part(format!("{of}_{}_in", spec.name), input, &[("out", net)]).unwrap();
+            }
+            conns.push((spec.name.to_string(), net));
+        }
+        let conns: Vec<(&str, NetId)> = conns.iter().map(|(n, id)| (n.as_str(), *id)).collect();
+        c.add_part(of, part, &conns).unwrap();
+    }
+    let mut sim = Simulator::new(c);
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 20) % n
+    };
+    let inputs: Vec<&PinSpec> = specs.iter().filter(|s| s.is_input()).collect();
+    let mut let_go = 0;
+    for step in 0..20_000 {
+        for spec in &inputs {
+            if random(if controls.contains(&spec.name.as_ref()) { 4 } else { 2 }) != 0 {
+                continue;
+            }
+            let value = match random(12) {
+                0 => Value::x(spec.width),
+                1 | 2 => Value::z(spec.width),
+                _ => Value::from_u64(spec.width, random(1 << spec.width)),
+            };
+            for of in ["a", "b"] {
+                let input = sim.part(&format!("{of}_{}_in", spec.name)).unwrap();
+                sim.set_input(input, value.clone()).unwrap();
+            }
+        }
+        let time = match random(50) {
+            0 => random(400) * US,
+            1..10 => random(1000) * NS,
+            _ => (1 + random(30)) * NS,
+        };
+        sim.run_for(time, &mut NullObserver).unwrap();
+        for spec in specs.iter().filter(|s| s.is_output()) {
+            let [a, b] = ["a", "b"].map(|of| sim.value(sim.net(&format!("{of}_{}", spec.name)).unwrap()));
+            assert_eq!(a, b, "{} at step {step}", spec.name);
+            let_go += (a.get(0) == Logic::Z) as u32;
+        }
+    }
+    assert!(let_go > 100, "it was hardly ever off: {let_go}");
 }

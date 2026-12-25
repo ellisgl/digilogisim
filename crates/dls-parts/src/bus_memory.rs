@@ -30,6 +30,13 @@ struct Bus {
     data: Option<u64>,
 }
 
+/// True if the controls surely ask for neither a read nor a write.
+#[inline]
+fn idle(ctx: &EvalContext<'_>, has_we: bool) -> bool {
+    let high = |pin| matches!(level(ctx, pin), Logic::One | Logic::Z);
+    high(CE) || (high(OE) && (!has_we || high(WE)))
+}
+
 /// What a read gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Read {
@@ -58,6 +65,12 @@ impl Read {
             Read::Word(v) => io.drive(D, v),
         }
     }
+}
+
+/// The level on the 1-bit pin `pin`.
+#[inline(always)]
+fn level(ctx: &EvalContext<'_>, pin: usize) -> Logic {
+    ctx.input(pin).get(0)
 }
 
 /// An active-low control: `One` while it is low.
@@ -92,11 +105,11 @@ impl Bus {
         Bus { read: both(both(ce, oe), not(we)), write: both(ce, we), addr, data }
     }
 
+    #[inline]
     fn of(ctx: &EvalContext<'_>, has_we: bool) -> Bus {
         let addr = ctx.input(A).to_u64().map(|a| a as usize);
-        let level = |pin| ctx.input(pin).get(0);
-        let we = if has_we { level(WE) } else { Logic::One };
-        Bus::new(level(CE), level(OE), we, addr, ctx.input(D).to_u64())
+        let we = if has_we { level(ctx, WE) } else { Logic::One };
+        Bus::new(level(ctx, CE), level(ctx, OE), we, addr, ctx.input(D).to_u64())
     }
 
     /// Two-state: an unconnected control reads high.
@@ -143,6 +156,8 @@ pub struct BusRam {
     addr_width: u32,
     cells: Cells,
     delay: Delay,
+    /// It was [`idle`] when it was last evaluated, so it has let go of `d`.
+    off: bool,
 }
 
 impl BusRam {
@@ -150,7 +165,7 @@ impl BusRam {
         check(addr_width, data_width)?;
         let mut cells = Cells::new(addr_width, data_width, true);
         cells.load(image)?;
-        Ok(BusRam { addr_width, cells, delay: Delay::uniform(10 * GATE_DELAY) })
+        Ok(BusRam { addr_width, cells, delay: Delay::uniform(10 * GATE_DELAY), off: false })
     }
 
     /// The RAM, with reads taking `time`.
@@ -205,6 +220,10 @@ impl Component for BusRam {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let off = idle(ctx, true);
+        if std::mem::replace(&mut self.off, off) && off {
+            return; // Whatever `a` and `d` do.
+        }
         let out = self.step(&Bus::of(ctx, true));
         ctx.drive(D, out.value(self.cells.data_width));
     }
@@ -262,6 +281,9 @@ pub struct BusRom {
     /// Data polling's toggle bit.
     toggle: bool,
     reading: bool,
+    /// It was [`idle`] when it was last evaluated, and not busy, so it has
+    /// let go of `d`.
+    off: bool,
 }
 
 impl BusRom {
@@ -286,6 +308,7 @@ impl BusRom {
             last: 0,
             toggle: false,
             reading: false,
+            off: false,
         })
     }
 
@@ -401,7 +424,12 @@ impl Component for BusRom {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let (out, wake) = self.step(ctx.now(), &Bus::of(ctx, self.write_time.is_some()));
+        let has_we = self.write_time.is_some();
+        let off = idle(ctx, has_we) && self.phase == Phase::Idle;
+        if std::mem::replace(&mut self.off, off) && off {
+            return; // Whatever `a` and `d` do.
+        }
+        let (out, wake) = self.step(ctx.now(), &Bus::of(ctx, has_we));
         ctx.drive(D, out.value(self.cells.data_width));
         if let Some(t) = wake {
             ctx.wake_after(t);
@@ -507,6 +535,20 @@ mod tests {
 
     fn byte(v: u64) -> Value {
         Value::from_u64(8, v)
+    }
+
+    /// Memories left alone while they are off drive the same levels at the
+    /// same times as ones that are not.
+    #[test]
+    fn memories_that_are_off_miss_nothing() {
+        let controls = ["ce_n", "oe_n", "we_n"];
+        let image: Vec<u64> = (0..16).map(|a| a * 37 % 256).collect();
+        crate::bench::alike(BusRam::new(4, 8, &image).unwrap(), |ram| ram.off = false, &controls);
+        // A ROM, and EEPROMs that write at once and that take 300 us.
+        for write_time in [None, Some(0), Some(300 * US)] {
+            let rom = BusRom::new(4, 8, &image, write_time).unwrap();
+            crate::bench::alike(rom, |rom| rom.off = false, &controls);
+        }
     }
 
     #[test]

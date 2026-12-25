@@ -111,6 +111,8 @@ pub struct Rom {
     /// Shared by the ROM's copies ([`Component::snapshot`]): it never
     /// changes.
     cells: std::sync::Arc<Cells>,
+    /// `oe` was 0 when it was last evaluated, so it has let go of `data`.
+    off: bool,
 }
 
 impl Rom {
@@ -118,7 +120,7 @@ impl Rom {
         check(addr_width, data_width)?;
         let mut cells = Cells::new(addr_width, data_width, false);
         cells.load(image)?;
-        Ok(Rom { addr_width, cells: std::sync::Arc::new(cells) })
+        Ok(Rom { addr_width, cells: std::sync::Arc::new(cells), off: false })
     }
 
     /// The words, two-state: an unknown word reads 0.
@@ -151,7 +153,12 @@ impl Component for Rom {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let out = read(&self.cells, ctx.input(0), ctx.input(1).get(0));
+        let oe = ctx.input(1).get(0);
+        let off = oe == Logic::Zero;
+        if std::mem::replace(&mut self.off, off) && off {
+            return; // Whatever `addr` does.
+        }
+        let out = read(&self.cells, ctx.input(0), oe);
         ctx.drive(2, out);
     }
 
@@ -303,6 +310,15 @@ mod tests {
         assert_eq!(b.get("data"), "zzzz", "output disabled");
         b.set(&[("oe", "1")]);
         assert_eq!(b.get("data"), "0101");
+    }
+
+    /// A ROM left alone while it is off drives the same levels at the same
+    /// times as one that is not.
+    #[test]
+    fn rom_that_is_off_misses_nothing() {
+        let image: Vec<u64> = (0..16).map(|a| a * 37 % 256).collect();
+        let rom = Rom::new(4, 8, &image).unwrap();
+        crate::bench::alike(rom, |rom| rom.off = false, &["oe"]);
     }
 
     #[test]
