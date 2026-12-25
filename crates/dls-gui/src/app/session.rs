@@ -101,6 +101,8 @@ pub(super) struct Session {
     sim: Option<Simulator>,
     /// Document revision the simulator was built from.
     built: Option<u64>,
+    /// How many times a simulator was built, each starting at time 0.
+    pub starts: u64,
     /// Values set by the user on switches and buttons, by part name.
     inputs: BTreeMap<String, Value>,
     pub running: bool,
@@ -133,6 +135,7 @@ impl Default for Session {
         Session {
             sim: None,
             built: None,
+            starts: 0,
             inputs: BTreeMap::new(),
             running: false,
             speed: 10 * dls_core::US,
@@ -161,6 +164,7 @@ impl Session {
             return;
         }
         self.built = Some(revision);
+        self.starts += 1;
         self.inputs.retain(|name, v| {
             file.parts
                 .get(name)
