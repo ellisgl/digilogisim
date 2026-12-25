@@ -11,6 +11,8 @@ mod describe;
 mod desktop_files;
 mod drawings;
 mod edit;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod measure;
 mod midi;
 mod picture;
 mod plugins;
