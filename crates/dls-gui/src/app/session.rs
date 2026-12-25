@@ -32,8 +32,20 @@ pub(super) const SETTLE_LIMIT: Time = dls_core::US;
 /// How far Step clock may run looking for an edge.
 const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
 
-/// Wall-clock time the simulation may use per frame.
+/// Wall-clock time the simulation may use per frame, before
+/// [`Session::fit_frame`] has fitted it to the screen.
 const FRAME_BUDGET: Duration = Duration::from_millis(12);
+
+/// The least it is fitted to.
+const LEAST_BUDGET: Duration = Duration::from_millis(9);
+
+/// The least and the most that [`Session::fit_frame`] leaves of a frame for
+/// what it cannot know, such as the graphics card's and the desktop's work,
+/// and by how much more after a frame for which it was too little. Frames
+/// that are late for another reason should not take much of the budget.
+const LEAST_SPARE: Duration = Duration::from_millis(1);
+const MOST_SPARE: Duration = Duration::from_millis(4);
+const MORE_SPARE: Duration = Duration::from_micros(500);
 
 /// The most real time, in seconds, one frame simulates, including time
 /// owed by earlier slow frames.
@@ -96,6 +108,17 @@ impl Observer for Recorder<'_> {
     }
 }
 
+/// What [`Session::fit_frame`] knows of the last frames.
+#[derive(Default)]
+struct Fit {
+    /// What each took besides the simulation, such as drawing.
+    rests: [Duration; 15],
+    /// How long the last should have taken, with waiting for the screen.
+    planned: Duration,
+    /// What to leave of a frame.
+    spare: Duration,
+}
+
 /// The live simulation of the open document.
 pub(super) struct Session {
     sim: Option<Simulator>,
@@ -111,6 +134,12 @@ pub(super) struct Session {
     pub lagging: bool,
     /// Simulated time owed from earlier frames that ran out of budget.
     behind: Time,
+    /// Wall-clock time the simulation may use per frame.
+    budget: Duration,
+    /// What it used in the last frame.
+    spent: Duration,
+    /// How the frames so far fitted the screen's refreshes.
+    fit: Fit,
     /// Wall-clock time of the last frame that ran the simulation.
     last_frame: Option<Instant>,
     /// Start of the current speed measurement: wall clock and sim time.
@@ -141,6 +170,9 @@ impl Default for Session {
             speed: 10 * dls_core::US,
             lagging: false,
             behind: 0,
+            budget: FRAME_BUDGET,
+            spent: Duration::ZERO,
+            fit: Fit::default(),
             last_frame: None,
             rate_mark: None,
             rate: None,
@@ -248,11 +280,47 @@ impl Session {
         BreakWatch { targets, hit: None }
     }
 
+    /// Fits the time the simulation may use to the screen, which refreshes
+    /// every `refresh`: a frame should be ready just before a refresh, not
+    /// long before it, which wastes time, and not just after it, when it
+    /// would wait for the next. `work` is what the last frame took without
+    /// waiting, the simulation included, and `took` the time from its start
+    /// to that of this one.
+    // A browser does not say how often the screen refreshes.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn fit_frame(&mut self, work: Duration, took: Duration, refresh: Duration) {
+        let fit = &mut self.fit;
+        let ran = !self.spent.is_zero();
+        if ran && work < fit.planned && took > fit.planned + refresh / 2 {
+            // Ready in time, and still shown late. (While paused, frames
+            // are only drawn when there is something new.)
+            fit.spare = (fit.spare + MORE_SPARE).min(MOST_SPARE);
+        } else {
+            fit.spare = fit.spare.saturating_sub(MORE_SPARE / 100).max(LEAST_SPARE);
+        }
+        let rest = work.saturating_sub(self.spent);
+        if fit.planned.is_zero() {
+            fit.rests.fill(rest);
+        }
+        fit.rests.rotate_right(1);
+        fit.rests[0] = rest;
+        // The middle one: a slow frame now and then is late anyway.
+        let mut rests = fit.rests;
+        rests.sort_unstable();
+        let rest = rests[rests.len() / 2];
+        let refreshes = (FRAME_BUDGET + rest).as_secs_f64() / refresh.as_secs_f64().max(1e-3);
+        fit.planned = refresh.mul_f64(refreshes.ceil());
+        self.budget = fit.planned.saturating_sub(rest + fit.spare).max(LEAST_BUDGET);
+    }
+
     /// Advances by `dt` seconds of real time at the current speed, within
     /// the frame budget. Returns a message if a breakpoint stopped the run.
     pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
         let mut watch = self.break_watch();
-        self.advance_watched(dt, &mut watch)?;
+        let start = Instant::now();
+        let done = self.advance_watched(dt, &mut watch);
+        self.spent = start.elapsed();
+        done?;
         let Some((i, time, value)) = watch.hit else { return Ok(None) };
         self.running = false;
         let net = self.breakpoints[i].net.trim();
@@ -270,14 +338,14 @@ impl Session {
         let due = span.saturating_add(self.behind).min(cap.max(1));
         let target = sim.now().saturating_add(due.max(1));
         self.behind = 0;
-        let start = Instant::now();
+        let (start, budget) = (Instant::now(), self.budget);
         let mut steps = 0u32;
         self.lagging = false;
         let mut late = false;
         let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
         sim.run_while(target, &mut rec, |rec| {
             steps += 1;
-            late = steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET;
+            late = steps.is_multiple_of(64) && start.elapsed() > budget;
             !late && rec.breaks.as_ref().is_none_or(|b| b.hit.is_none())
         })
         .map_err(|e| e.to_string())?;
@@ -486,6 +554,7 @@ impl EditorApp {
             self.play_sound();
             ctx.request_repaint();
         } else {
+            self.session.spent = Duration::ZERO;
             self.session.last_frame = None;
             self.session.rate_mark = None;
             self.session.rate = None;
@@ -1011,6 +1080,57 @@ mod tests {
         assert_eq!(s.now(), Some(start + 10 * dls_core::US));
         let q = s.net_value("count").cloned();
         assert!(q.is_some_and(|v| v.is_known()), "counter is counting");
+    }
+
+    #[test]
+    fn a_frame_simulates_until_just_before_the_screen_refreshes() {
+        let ms = |ms: f64| Duration::from_secs_f64(ms / 1e3);
+        let near = |a: Duration, b: f64| a.abs_diff(ms(b)) < ms(0.01);
+        // The rest of a frame, the time between refreshes, and the budget
+        // to expect, in milliseconds.
+        for (rest, refresh, budget) in [
+            (2.0, 20.0, 17.0),
+            // Drawing takes most of a refresh, so a frame takes two.
+            (12.0, 20.0, 27.0),
+            // A fast screen: three refreshes, as with the least budget.
+            (2.0, 6.0, 15.0),
+            // No time to spare: less than before, to be ready in time.
+            (7.5, 20.0, 11.5),
+            (3.5, 13.0, 21.5),
+            (3.5, 15.6, 11.1),
+        ] {
+            let mut s = Session { spent: ms(5.0), ..Default::default() };
+            s.fit_frame(ms(5.0 + rest), ms(refresh), ms(refresh));
+            assert!(near(s.budget, budget), "from the start: {:?}", s.budget);
+            for i in 0..30 {
+                // A slow frame now and then changes nothing.
+                let rest = if i % 5 == 0 { 30.0 } else { rest };
+                s.spent = ms(5.0);
+                s.fit_frame(ms(5.0 + rest), s.fit.planned, ms(refresh));
+            }
+            assert!(near(s.budget, budget), "{rest} {refresh}: {:?}", s.budget);
+            // Frames that are ready but shown late leave more.
+            s.fit_frame(ms(rest + 5.0), s.fit.planned + ms(refresh), ms(refresh));
+            assert!(near(s.budget, budget - 0.5), "{rest} {refresh}: {:?}", s.budget);
+            for _ in 0..200 {
+                s.fit_frame(ms(rest + 5.0), s.fit.planned, ms(refresh));
+            }
+            assert!(near(s.budget, budget), "{rest} {refresh}: {:?}", s.budget);
+            // If they always are, there is an end to it.
+            for _ in 0..30 {
+                s.fit_frame(ms(rest + 5.0), s.fit.planned + ms(refresh), ms(refresh));
+            }
+            assert!(near(s.budget, (budget - 3.0).max(9.0)), "{rest} {refresh}: {:?}", s.budget);
+            for _ in 0..700 {
+                s.fit_frame(ms(rest + 5.0), s.fit.planned, ms(refresh));
+            }
+            // While paused, frames are far apart, which says nothing.
+            s.spent = Duration::ZERO;
+            for _ in 0..30 {
+                s.fit_frame(ms(rest), ms(500.0), ms(refresh));
+            }
+            assert!(near(s.budget, budget), "{rest} {refresh}: {:?}", s.budget);
+        }
     }
 
     #[test]

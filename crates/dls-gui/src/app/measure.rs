@@ -21,14 +21,22 @@ pub struct Measured {
     pub speed: f64,
     /// The time to draw a frame while the circuit is paused.
     pub frame: Duration,
+    /// Frames shown per second while it ran.
+    pub rate: f64,
 }
 
 /// Runs the circuit in `file` for `time` as the editor's Run does, each
 /// frame simulating for as long as it may and then drawing, and measures
 /// it. The frames are the editor's own, up to the triangles a graphics
 /// card would be given; there is no sound. With `panel` they show the
-/// front panel.
-pub fn measure(file: &Path, time: Duration, panel: bool) -> Result<Measured, String> {
+/// front panel. With `refresh`, the time between two refreshes of a screen,
+/// each frame waits for the next one, as in a window.
+pub fn measure(
+    file: &Path,
+    time: Duration,
+    panel: bool,
+    refresh: Option<Duration>,
+) -> Result<Measured, String> {
     let ctx = egui::Context::default();
     let mut app = EditorApp::for_tests();
     app.audio_failed = true;
@@ -68,15 +76,28 @@ pub fn measure(file: &Path, time: Duration, panel: bool) -> Result<Measured, Str
     app.session.speed = 1000 * dls_core::SEC;
     app.session.running = true;
     let (running, from) = (Instant::now(), app.session.now().unwrap_or(0));
+    let (mut last, mut frames) = (None, 0u32);
     while app.session.running && running.elapsed() < time {
+        let began = Instant::now();
+        if let (Some((started, work)), Some(refresh)) = (last, refresh) {
+            app.session.fit_frame(work, began - started, refresh);
+        }
         frame(&mut app);
+        last = Some((began, began.elapsed()));
+        frames += 1;
+        if let Some(refresh) = refresh {
+            let now = running.elapsed().as_secs_f64();
+            let next = refresh.mul_f64((now / refresh.as_secs_f64()).ceil());
+            std::thread::sleep(next.saturating_sub(running.elapsed()));
+        }
     }
     if !app.session.running {
         return Err(app.status.map_or_else(|| "the run stopped".into(), |(text, _)| text));
     }
     let simulated = app.session.now().unwrap_or(0) - from;
     let speed = simulated as f64 / dls_core::SEC as f64 / running.elapsed().as_secs_f64();
-    Ok(Measured { speed, frame: drawn })
+    let rate = f64::from(frames) / running.elapsed().as_secs_f64();
+    Ok(Measured { speed, frame: drawn, rate })
 }
 
 #[cfg(test)]
@@ -87,9 +108,12 @@ mod tests {
     fn measures_an_example_and_reports_a_missing_file() {
         let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
         for panel in [false, true] {
-            let found = measure(&examples.join("sap1/sap1.ron"), Duration::from_millis(50), panel).unwrap();
+            let found =
+                measure(&examples.join("sap1/sap1.ron"), Duration::from_millis(50), panel, None).unwrap();
             assert!(found.speed > 0.0 && found.frame > Duration::ZERO);
         }
-        assert!(measure(&examples.join("missing.ron"), Duration::ZERO, false).is_err());
+        let refresh = Some(Duration::from_millis(16));
+        measure(&examples.join("sap1/sap1.ron"), Duration::from_millis(50), false, refresh).unwrap();
+        assert!(measure(&examples.join("missing.ron"), Duration::ZERO, false, None).is_err());
     }
 }
