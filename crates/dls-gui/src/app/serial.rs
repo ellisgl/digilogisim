@@ -28,6 +28,9 @@ pub(super) struct Terminals {
 #[derive(Default)]
 struct Terminal {
     screen: TextScreen,
+    /// The start of the simulation, by [`super::session::Session::starts`],
+    /// that the text is from.
+    start: u64,
     open: bool,
     bridge: Option<Bridge>,
 }
@@ -191,6 +194,10 @@ impl EditorApp {
             };
             let received = port.take_received();
             let (config, errors) = (port.config(), port.errors());
+            if term.start != self.session.starts {
+                term.start = self.session.starts;
+                term.screen = TextScreen::default();
+            }
             term.screen.feed(&received);
             if let Some(bridge) = &mut term.bridge {
                 bridge.send(&received);

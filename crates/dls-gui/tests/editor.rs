@@ -1102,6 +1102,17 @@ fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     h.state_mut().run_for(10 * dls_core::MS).unwrap();
     h.run();
     assert_eq!(h.state().terminal_text("port").as_deref(), Some("Echo!"));
+
+    // A reset starts with an empty terminal, which works as before.
+    h.get_by_label("Reset").click();
+    h.run();
+    assert_eq!(h.state().terminal_text("port").as_deref(), Some(""));
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    h.event(Event::Text("Again".into()));
+    h.run();
+    h.state_mut().run_for(10 * dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(h.state().terminal_text("port").as_deref(), Some("Again"));
 }
 
 #[test]
