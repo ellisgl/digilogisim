@@ -269,27 +269,19 @@ impl Session {
         let start = Instant::now();
         let mut steps = 0u32;
         self.lagging = false;
-        loop {
-            match sim.next_event_time() {
-                Some(t) if t <= target => {
-                    sim.step(&mut Recorder { waves: &mut self.waves, breaks: Some(watch) })
-                        .map_err(|e| e.to_string())?;
-                    if watch.hit.is_some() {
-                        return Ok(());
-                    }
-                    steps += 1;
-                    if steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET {
-                        self.lagging = true;
-                        self.behind = target - sim.now();
-                        return Ok(());
-                    }
-                }
-                _ => {
-                    let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
-                    return sim.run_until(target, &mut rec).map_err(|e| e.to_string());
-                }
-            }
+        let mut late = false;
+        let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
+        sim.run_while(target, &mut rec, |rec| {
+            steps += 1;
+            late = steps.is_multiple_of(64) && start.elapsed() > FRAME_BUDGET;
+            !late && rec.breaks.as_ref().is_none_or(|b| b.hit.is_none())
+        })
+        .map_err(|e| e.to_string())?;
+        self.lagging = late && watch.hit.is_none();
+        if self.lagging {
+            self.behind = target - sim.now();
         }
+        Ok(())
     }
 
     /// Updates [`Session::rate`] about twice a second while running.

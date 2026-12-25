@@ -1096,6 +1096,43 @@ fn the_altairs_monitor_stores_shows_and_runs() {
     assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
 }
 
+/// A run that stops itself every so often has every net where stepping has
+/// it, at the same time, whatever it left for later in between.
+#[test]
+fn runs_that_stop_are_where_steps_are() {
+    let mut stops = 0;
+    for path in example_files() {
+        let file = CircuitFile::load(&path).unwrap();
+        let [mut run, mut stepped] = [(); 2].map(|()| Simulator::new(file.build().unwrap()));
+        let end = 50 * dls_core::US;
+        for steps in (1..).step_by(37).take(20) {
+            let mut left = steps;
+            let done = run.run_while(end, &mut NullObserver, |_| {
+                left -= 1;
+                left > 0
+            });
+            let done = done.unwrap();
+            for _ in 0..steps - left {
+                assert!(stepped.step(&mut NullObserver).unwrap());
+            }
+            if done {
+                assert_eq!(run.now(), end, "{}", path.display());
+                assert!(stepped.next_event_time().is_none_or(|t| t > end), "{}", path.display());
+            } else {
+                assert_eq!(run.now(), stepped.now(), "{}", path.display());
+                stops += 1;
+            }
+            for net in run.nets() {
+                assert_eq!(run.value(net), stepped.value(net), "{}: {}", path.display(), run.net_name(net));
+            }
+            if done {
+                break;
+            }
+        }
+    }
+    assert!(stops > 100, "{stops}");
+}
+
 /// Two runs of a circuit report the same changes in the same order, also
 /// within a timestamp, so that their VCD files are the same. An order that
 /// came from a hash map would differ even within a process.
