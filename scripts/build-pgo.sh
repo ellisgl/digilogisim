@@ -32,6 +32,11 @@ build() {
         cargo build --release --locked --target "$target" -p dls-cli -p dls-gui
 }
 
+# Runs a command, and shows what it printed only if it fails.
+quietly() {
+    "$@" > "$profiles/log.txt" 2>&1 || { cat "$profiles/log.txt" >&2; echo "failed: $*" >&2; exit 1; }
+}
+
 echo "== Building the programs that record a profile"
 build "-Cprofile-generate=$profiles/raw"
 
@@ -48,18 +53,26 @@ for machine in sap1 ttl8 eprommint micro6502 BE-6502-LCD BE-6502-SER egl80 cosma
     file=examples/$machine/$machine.ron
     [[ $machine == altair8800 ]] && file=$profiles/altair8800/altair8800.ron
     echo "$machine"
-    "$bin/dls$exe" run --until 50ms "$file" > /dev/null
+    quietly "$bin/dls$exe" run --until 50ms "$file"
     # Waveforms, and compiling, are a small part of the work.
-    "$bin/dls$exe" run --until 1ms --vcd "$profiles/out.vcd" "$file" > /dev/null
-    "$bin/dls$exe" compile "$file" --out "$profiles/compiled/$machine" > /dev/null
+    quietly "$bin/dls$exe" run --until 1ms --vcd "$profiles/out.vcd" "$file"
+    quietly "$bin/dls$exe" compile "$file" --out "$profiles/compiled/$machine"
     "$bin/digilogisim$exe" --measure 1s "$file"
-    "$bin/digilogisim$exe" --measure 200ms --panel "$file" > /dev/null
+    quietly "$bin/digilogisim$exe" --measure 200ms --panel "$file"
 done
-"$bin/dls$exe" test examples/*.ron > /dev/null
+quietly "$bin/dls$exe" test examples/*.ron
 unset LLVM_PROFILE_FILE
 "$profdata" merge -o "$profiles/merged.profdata" "$profiles"/raw/*.profraw
 rm -rf "$profiles/raw"
+# Cargo sees a new profile only by its name, and would otherwise keep what
+# it built with an older one.
+profile=$profiles/$(cksum < "$profiles/merged.profdata" | tr ' ' '-').profdata
+mv "$profiles/merged.profdata" "$profile"
 
 echo "== Building with the profile"
-build "-Cprofile-use=$profiles/merged.profdata"
+build "-Cprofile-use=$profile"
+
+echo "== Checking the programs"
+quietly "$bin/dls$exe" test examples/*.ron examples/*/*.ron
+"$bin/digilogisim$exe" --measure 1s examples/micro6502/micro6502.ron
 echo "The programs are in $bin"
