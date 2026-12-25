@@ -38,7 +38,7 @@ To try it without installing anything, open the editor in a browser: <https://el
 
 New to it? The [user guide](docs/guide/README.md) has tutorials that start from an empty circuit.
 
-Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed:
+Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed (from 0.20.0 the binaries are built with [scripts/build-pgo.sh](scripts/build-pgo.sh) instead, which takes longer and makes programs that simulate faster):
 
 ```sh
 cargo build --release
