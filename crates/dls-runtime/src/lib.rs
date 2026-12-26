@@ -1016,13 +1016,14 @@ mod tests {
         assert!(harness.state().file.images.is_empty());
         // The speed chosen for a terminal stays when the machine starts
         // again.
-        harness.get_by_value("9600").click();
+        harness.get_by_value("Auto").click();
         harness.run_steps(3);
-        harness.get_by_label("Auto").click();
+        harness.get_by_label("2400").click();
         harness.run_steps(3);
         harness.state_mut().machine(Asked::Restart);
         harness.run_steps(3);
-        assert!(harness.state().terminals[0].status.unwrap().auto);
+        let status = harness.state().terminals[0].status.unwrap();
+        assert_eq!((status.auto, status.config.baud), (false, 2400));
         assert_eq!(harness.state().memories.error, None);
     }
 
