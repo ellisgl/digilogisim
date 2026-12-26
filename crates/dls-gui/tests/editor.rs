@@ -1784,8 +1784,17 @@ fn a_cassette_deck_is_worked_from_its_window() {
     h.get_by_label("Simulation").click();
     h.run();
     assert!(h.query_by_label_contains(&format!("deck: {file}")).is_some());
+    h.get_by_label("Simulation").click();
+    h.run();
+
+    // A blank tape leaves the recording in a file with a number.
+    h.get_by_label("Insert blank tape").click();
+    h.run();
+    assert!(h.query_by_label_contains("Nothing is recorded yet").is_some());
+    assert!(h.query_by_label("Insert blank tape").is_none(), "it is one");
     drop(h);
-    std::fs::remove_file(save).unwrap();
+    assert!(!save.exists());
+    std::fs::remove_file(path.with_extension("deck.1.save.wav")).unwrap();
     let _ = std::fs::remove_file(path);
 }
 

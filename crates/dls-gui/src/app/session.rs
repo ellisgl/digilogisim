@@ -774,6 +774,7 @@ impl EditorApp {
         let noun = self.session.saves.slots().find(|s| s.name == name).map_or("card", |s| s.noun);
         let done = match action {
             Ok(SlotAction::Insert(_) | SlotAction::InsertOwn) => format!("a {noun} was put in"),
+            Ok(SlotAction::InsertBlank) => format!("a blank {noun} was put in"),
             Ok(SlotAction::Eject) => format!("the {noun} was taken out"),
             Ok(SlotAction::Protect(true)) => format!("the {noun} is write-protected"),
             Ok(SlotAction::Protect(false)) => format!("the {noun} can be written"),

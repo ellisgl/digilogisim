@@ -6,7 +6,8 @@ use dls_parts::io::Deck;
 use dls_parts::io::cassette::{Button, Press};
 use eframe::egui;
 
-use crate::saves::{SlotAction, SlotStatus};
+use crate::saves::{BLANK_TAPE, SlotAction, SlotStatus};
+use crate::slots::BLANK_HINT;
 
 /// A cassette deck as its buttons show it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,8 +46,17 @@ impl DeckStatus {
                 if ui.button("Insert tape…").on_hover_text("A WAV file, which is not changed").clicked() {
                     asked = Some(Asked::Pick);
                 }
-                if !slot.is_own && ui.button(format!("Insert {}", slot.own)).clicked() {
+                if !slot.is_own
+                    && slot.own != BLANK_TAPE
+                    && ui.button(format!("Insert {}", slot.own)).clicked()
+                {
                     asked = Some(Asked::Slot(SlotAction::InsertOwn));
+                }
+                if self.length != Some(0) {
+                    let blank = ui.button("Insert blank tape").on_hover_text(BLANK_HINT);
+                    if blank.clicked() {
+                        asked = Some(Asked::Slot(SlotAction::InsertBlank));
+                    }
                 }
                 if self.length > Some(0) {
                     let save =

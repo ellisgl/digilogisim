@@ -344,8 +344,13 @@ enum Choice {
     #[default]
     Own,
     Other(ImageFile),
+    /// A blank tape, where the circuit's own is not.
+    Blank,
     Empty,
 }
+
+/// What a tape with nothing on it is called.
+pub const BLANK_TAPE: &str = "blank tape";
 
 /// What the user does to a slot: see [`Saves::change`].
 #[derive(Clone, Debug, PartialEq)]
@@ -354,6 +359,9 @@ pub enum SlotAction {
     Insert(ImageFile),
     /// Put the circuit's own in again.
     InsertOwn,
+    /// Put in a tape with nothing on it. What was recorded on the last such
+    /// tape stays, in a file with a number.
+    InsertBlank,
     Eject,
     Protect(bool),
     /// Undo what was written to what is in it.
@@ -447,7 +455,7 @@ impl Saves {
                 let choice = before.map(|s| s.choice.clone());
                 let own_name = own_name.unwrap_or(match own {
                     Medium::Card(_) => "empty card",
-                    Medium::Tape(_) => "blank tape",
+                    Medium::Tape(_) => BLANK_TAPE,
                 });
                 let own_name = own_name.to_string();
                 let choice = choice.unwrap_or_default();
@@ -496,6 +504,7 @@ impl Saves {
         let name = slot.name.clone();
         let medium = match &slot.choice {
             Choice::Own => slot.own.clone(),
+            Choice::Blank => slot.own.blank(),
             Choice::Other(image) => {
                 slot.own.another(image.bytes()).map_err(|e| format!("{}: {e}", image.name()))?
             }
@@ -570,6 +579,8 @@ impl Saves {
                 holds: match (&s.choice, &kept_in) {
                     (Choice::Own, Some(file)) if s.own_is_empty() => Some(file.clone().into()),
                     (Choice::Own, _) => Some(s.own_name.as_str().into()),
+                    (Choice::Blank, Some(file)) => Some(file.clone().into()),
+                    (Choice::Blank, None) => Some(BLANK_TAPE.into()),
                     (Choice::Other(image), _) => Some(image.name().into()),
                     (Choice::Empty, _) => None,
                 },
@@ -610,6 +621,7 @@ impl Saves {
     /// change this gives. [`Saves::keep`] what it holds first.
     pub fn change(&mut self, name: &str, action: SlotAction) -> Result<SlotChange, String> {
         let i = self.slots.iter().position(|s| s.name == name).ok_or("there is no such slot")?;
+        let blank = action == SlotAction::InsertBlank;
         let choice = match action {
             SlotAction::Protect(on) => {
                 self.set_protected(name, on);
@@ -626,6 +638,8 @@ impl Saves {
             }
             SlotAction::Insert(image) => Choice::Other(image),
             SlotAction::InsertOwn => Choice::Own,
+            SlotAction::InsertBlank if self.slots[i].own_is_empty() => Choice::Own,
+            SlotAction::InsertBlank => Choice::Blank,
             SlotAction::Eject => Choice::Empty,
         };
         let own_file = self.kept_in(name);
@@ -634,7 +648,11 @@ impl Saves {
             slot.own_file = own_file.filter(|_| slot.own_is_empty());
         }
         let before = std::mem::replace(&mut slot.choice, choice);
-        match self.chosen(i) {
+        let mut chosen = self.chosen(i);
+        if blank && chosen.is_ok() {
+            chosen = self.put_by(name).and_then(|()| self.chosen(i));
+        }
+        match chosen {
             Ok(medium) => {
                 self.protected.remove(name);
                 Ok(SlotChange::Put(medium))
@@ -644,6 +662,30 @@ impl Saves {
                 Err(e)
             }
         }
+    }
+
+    /// Gives the save file of what is in slot `name`, if there is one, a
+    /// name with a number that no other file has.
+    fn put_by(&mut self, name: &str) -> Result<(), String> {
+        let kept = self.kept.iter_mut().find(|k| k.name == name);
+        let (Some(place), Some(kept)) = (&self.place, kept) else { return Ok(()) };
+        let file = kept.file(place);
+        let put_by = || {
+            if place.read(&file)?.is_none() {
+                return Ok(());
+            }
+            let (stem, end) = file.rsplit_once(".save.").ok_or("it has another name")?;
+            let mut n = 1;
+            let to = loop {
+                let to = format!("{stem}.{n}.save.{end}");
+                if place.read(&to)?.is_none() {
+                    break to;
+                }
+                n += 1;
+            };
+            place.rename(&file, &to)
+        };
+        put_by().map_err(|e: String| format!("cannot rename {}: {e}", place.shown(&file)))
     }
 
     /// True if it is time to [`Saves::keep`] what a running circuit's
@@ -1112,6 +1154,42 @@ mod tests {
         saves.change("deck", SlotAction::InsertOwn).unwrap();
         saves.change("deck", SlotAction::Forget).unwrap();
         assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some("blank tape"));
+
+        // Another blank tape never costs a recording.
+        let old = std::fs::read(folder.join("computer.deck.save.old.wav")).unwrap();
+        for sample in [1, 2] {
+            let tape = Held::Medium(Medium::Tape(tape_of(&[sample; 9])));
+            saves.keep(&BTreeMap::from([("deck".into(), tape)]));
+            saves.change("deck", SlotAction::InsertBlank).unwrap().apply(slot);
+            assert_eq!(slot.downcast_ref::<Deck>().unwrap().tape(), Some(&Tape::blank(5)));
+            assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some("blank tape"));
+            let kept = std::fs::read(folder.join(format!("computer.deck.{sample}.save.wav"))).unwrap();
+            assert_eq!(kept, tape_of(&[sample; 9]).to_wav());
+        }
+        assert!(!folder.join("computer.deck.save.wav").exists());
+        assert_eq!(std::fs::read(folder.join("computer.deck.save.old.wav")).unwrap(), old);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Where the circuit has a tape of its own, a blank one can go in too.
+    #[test]
+    fn a_blank_tape_goes_in_place_of_the_circuits_own() {
+        let (folder, place) = place("blank");
+        std::fs::write(folder.join("own.wav"), tape_of(&[1, 2, 3]).to_wav()).unwrap();
+        let text = r#"Circuit(format_version: 5, name: "c", nets: {}, parts: {
+            "deck": (kind: Chip(name: "cassette", params: { "image": "own.wav", "minutes": "5" })),
+        })"#;
+        let path = folder.join("computer.ron");
+        std::fs::write(&path, text).unwrap();
+        let mut netlist = CircuitFile::load(&path).unwrap().netlist().unwrap();
+        let mut saves = Saves::open(&mut netlist, Some(place));
+        let deck = netlist.parts[0].component.as_any_mut().unwrap();
+        saves.change("deck", SlotAction::InsertBlank).unwrap().apply(deck);
+        assert_eq!(deck.downcast_ref::<Deck>().unwrap().tape().unwrap().length(), 0);
+        let status = saves.slots().next().unwrap();
+        assert_eq!((status.holds.as_deref(), status.own), (Some("blank tape"), "own.wav"));
+        saves.change("deck", SlotAction::InsertOwn).unwrap().apply(deck);
+        assert_eq!(deck.downcast_ref::<Deck>().unwrap().tape().unwrap().image()[..], [1, 2, 3]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

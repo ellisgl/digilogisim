@@ -85,6 +85,11 @@ impl Card {
         Card { written: Blocks::new(), ..self.clone() }
     }
 
+    /// A card of the same size and kind with nothing on it.
+    pub fn blank(&self) -> Card {
+        Card { image: Arc::new([]), write_protected: false, ..self.at_first() }
+    }
+
     /// The blocks written since.
     pub fn written(&self) -> &Blocks {
         &self.written

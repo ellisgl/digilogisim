@@ -11,8 +11,11 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use dls_format::ImageFile;
 use eframe::egui;
 
-use crate::saves::{Saves, SlotAction, SlotStatus};
+use crate::saves::{BLANK_TAPE, Saves, SlotAction, SlotStatus};
 use crate::terminal::aside;
+
+/// What becomes of a recording when a blank tape goes in.
+pub const BLANK_HINT: &str = "What you recorded before is not lost: it stays in its own WAV file";
 
 /// An image picked for a slot, or why it could not be read.
 type Picked = (String, Result<ImageFile, String>);
@@ -55,9 +58,16 @@ impl SlotMenus {
                     ui.close();
                 }
                 let own = egui::Button::new(format!("Insert {}", slot.own));
-                if !slot.is_own && ui.add(own).clicked() {
+                if !slot.is_own && slot.own != BLANK_TAPE && ui.add(own).clicked() {
                     ask(SlotAction::InsertOwn);
                     ui.close();
+                }
+                if noun == "tape" && slot.holds.as_deref() != Some(BLANK_TAPE) {
+                    let blank = ui.button("Insert blank tape").on_hover_text(BLANK_HINT);
+                    if blank.clicked() {
+                        ask(SlotAction::InsertBlank);
+                        ui.close();
+                    }
                 }
                 let is_in = slot.holds.is_some();
                 if ui.add_enabled(is_in, egui::Button::new("Eject")).clicked() {

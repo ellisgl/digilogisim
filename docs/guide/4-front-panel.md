@@ -137,6 +137,7 @@ A `cassette` part is a deck with a tape in it. A circuit records on it with the 
 The deck has a window of its own in the editor (**View > Show cassette decks** reopens one you closed), and is under the menu in the compiled program's window. It says what the deck is doing or waiting for, and has these controls:
 
 * **Insert tape…** puts in another WAV file, and **Eject** takes the tape out.
+* **Insert blank tape** puts in an empty one. A recording on the last blank tape is not lost: its save file gets a number, as in `my-computer.deck.1.save.wav`, and **Insert tape…** puts it in again.
 * **Save tape as…** writes the whole tape to a WAV file with a name you choose, once there is something on it. That file is then the tape in the deck.
 * **Record**, **Play** and **Stop**. A deck whose `motor` parameter is `remote` only turns while its `motor` pin is high too, so that the circuit can start and stop it.
 * **Rewind** goes back to the start of the tape. Drag its position to wind it anywhere else.
