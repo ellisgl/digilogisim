@@ -1674,3 +1674,60 @@ fn interact_tool_holds_a_keypad_key() {
         h.run();
     }
 }
+
+/// A RAM set to be kept starts with what it held when the circuit was
+/// closed, until it is told to forget it.
+#[test]
+fn a_kept_memory_outlives_the_circuit() {
+    let folder = std::env::temp_dir().join(format!("dls-kept-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("diary.ron");
+    let circuit = r#"Circuit(format_version: 5, name: "diary",
+        nets: { "clk": 1, "a": 1, "d": 8, "we": 1, "q": 8 },
+        parts: {
+            "clock": (kind: Clock(period: "2us"), pins: { "out": "clk" }, pos: (0, 0)),
+            "a": (kind: Constant(width: 1, value: "0"), pins: { "out": "a" }, pos: (0, 6)),
+            "d": (kind: Constant(width: 8, value: "0x5a"), pins: { "out": "d" }, pos: (0, 12)),
+            "we": (kind: Input(initial: "1"), pins: { "out": "we" }, pos: (0, 18)),
+            "ram": (kind: Ram(addr_width: 1, data_width: 8), pos: (12, 4),
+                pins: { "clk": "clk", "addr": "a", "d": "d", "we": "we", "q": "q" }),
+        })"#;
+    std::fs::write(&path, circuit).unwrap();
+    let mut h = harness();
+    let q = |h: &Harness<'_, EditorApp>| h.state().net_value("q").and_then(|v| v.to_u64());
+    h.state_mut().open_path(&path);
+    h.run();
+    let ram = screen(&h, 14, 6);
+    click(&mut h, ram);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["ram"]);
+    assert!(h.query_by_label("Writing").is_none(), "only an EEPROM can be");
+    h.get_by_label("When off").click();
+    h.run();
+    assert!(h.state().document().part("ram").unwrap().saved);
+    assert_eq!(q(&h), None, "nothing was written yet");
+    h.state_mut().run_for(5 * dls_core::US).unwrap();
+    assert_eq!(q(&h), Some(0x5a));
+    assert!(h.state_mut().save_to(&path));
+
+    // Closed, as when the program ends, and opened again.
+    drop(h);
+    let save = folder.join("diary.ram.save.bin");
+    assert_eq!(std::fs::read(&save).unwrap(), [0x5a, 0]);
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.run();
+    assert_eq!(q(&h), Some(0x5a), "at time 0, before anything is written");
+
+    h.get_by_label("Simulation").click();
+    h.run();
+    h.get_by_label_contains("Forget kept memory").click();
+    h.run();
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, "ram").click();
+    h.run();
+    assert_eq!(q(&h), None);
+    drop(h);
+    assert!(!save.exists());
+    assert_eq!(std::fs::read(folder.join("diary.ram.save.old.bin")).unwrap(), [0x5a, 0]);
+    std::fs::remove_dir_all(folder).unwrap();
+}

@@ -208,6 +208,12 @@ impl History {
         }
     }
 
+    /// True after going back, until the simulation moves on from there or
+    /// is at the latest time again.
+    pub fn is_back(&self) -> bool {
+        self.past.is_some()
+    }
+
     /// The latest time that can be gone to, the simulation being at `now`.
     pub fn end(&self, now: Time) -> Time {
         self.past.as_ref().map_or(now, |p| p.end)
