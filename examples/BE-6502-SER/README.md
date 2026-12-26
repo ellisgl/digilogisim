@@ -50,6 +50,10 @@ It prints a `\` and waits. Numbers are hexadecimal, and letters must be capitals
 | `0300: A9 2A 60` | store bytes from 0300 on |
 | `0300 R` | run the program at 0300 |
 
+## The ROM
+
+`keys.s` has the routines for the keyboard that were added to BASIC's ROM, for `GET` and for Control-C at an `INPUT`. `build.py` puts them in `basic.bin`, and needs ca65 and ld65, from [cc65](https://cc65.github.io/). Then run BE-6502-SD's `build.py`, as its ROM is made from this one.
+
 ## Memory map
 
 | Address | What is there |

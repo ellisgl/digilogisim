@@ -10,7 +10,7 @@ If you have never programmed before, read this from the top and type everything 
 2. Click the terminal's window. It says `BEN EATER 6502 BASIC`, how much memory is free, and `READY.`
 3. Type `PRINT 6*7` and press Enter. It answers `42`.
 
-You can type small letters; they turn into capitals. Backspace takes back a character. Control-C stops a program that is running. Wait for `READY.` before you type the next command, as a key pressed while the computer is busy can get lost.
+You can type small letters; they turn into capitals. Backspace takes back a character. Control-C stops a program that is running. You can type up to ten keys ahead while the computer is busy.
 
 ## Your first program
 
@@ -108,7 +108,7 @@ COME IN
  1  .75  .5  .25  0 
 ```
 
-The part between is always done at least once. `GOTO 10` goes to line 10; a program that does so for ever stops with Control-C, and `CONT` goes on from there.
+The part between is always done at least once. `GOTO 10` goes to line 10; a program that does so for ever stops with Control-C, and `CONT` goes on from there. (After Control-C at an `INPUT`, it cannot.)
 
 ## Subroutines
 
@@ -162,6 +162,17 @@ THAT IS WEDNESDAY
  11 DIGI SIM LOG
 MISIGOLIGID
 HALFWAY    65       B
+```
+
+## Single keys
+
+`INPUT` waits for a whole line. `GET` takes one key, if one was typed, and does not wait or show it. To wait for a key, ask until there is one:
+
+```text
+10 PRINT "PRESS A KEY, OR Q TO STOP"
+20 GET K$:IF K$="" THEN 20
+30 PRINT "THAT WAS ";K$;", CODE";ASC(K$)
+40 IF K$<>"Q" THEN 20
 ```
 
 ## Chance
@@ -232,6 +243,7 @@ This works on BE-6502-SD too.
 |---|---|
 | `PRINT`, `?` | Prints. `TAB(N)` goes to column N, and `SPC(N)` prints N spaces. |
 | `INPUT "TEXT";A,B$` | Asks for values. |
+| `GET A$` | Takes one key without waiting; `A$` is empty if none was typed. |
 | `LET A=1`, `A=1` | Gives a variable a value. |
 | `IF … THEN …` | Does the rest of the line if the condition is true. |
 | `GOTO`, `GOSUB`, `RETURN`, `ON … GOTO`, `ON … GOSUB` | Go to other lines. |
@@ -277,9 +289,8 @@ An error names the line it is in, as in `?SYNTAX  ERROR IN 20`.
 
 ## What is different from a Commodore 64
 
-* **`GET` does not work.** It ends the program with `?BREAK  ERROR`. Use `INPUT`.
-* **Control-C does not stop an `INPUT`.** Give your programs an answer that ends them, such as `IF A$="END" THEN END`. To get out of one that has none, reset the machine; that loses the program.
+* **Control-C is the STOP key,** and it stops an `INPUT` as well.
 * **There is no clock:** `TI` and `TI$` never change. Use a `FOR` loop to wait.
-* **`WAIT` can wait for ever,** and Control-C does not stop it.
+* **`WAIT` can wait for ever,** and Control-C does not stop it. Resetting the machine does, but loses the program.
 * There are no colours, sprites, sound or cursor codes, so a listing that uses `POKE 53280`, `CHR$(147)` and the like does not do what it does there.
 * A line has up to 80 characters; the rest is cut off.
