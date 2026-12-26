@@ -43,6 +43,12 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 
 * [Parts](parts.md): every part in the palette, with its settings and pins.
 
+## BASIC
+
+The example computer EGL80 runs BASIC. This manual teaches it from the start:
+
+* [EGL80 BASIC](basic-egl80.md): small and simple, on a home computer with a cassette deck.
+
 ## Where else to look
 
 * In the editor, F1 lists every keyboard shortcut.
