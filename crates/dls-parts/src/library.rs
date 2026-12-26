@@ -516,7 +516,12 @@ static CHIPS: &[ChipInfo] = &[
         category: "Input devices",
         description: "Serial port to the host: rx from the circuit, tx to it; a terminal window, or telnet to a TCP port",
         params: &[
-            ParamInfo { name: "baud", default: "9600", description: "bits per second", choices: &[] },
+            ParamInfo {
+                name: "baud",
+                default: "9600",
+                description: "bits per second, or auto: goes by what arrives",
+                choices: &[],
+            },
             ParamInfo {
                 name: "format",
                 default: "8N1",
@@ -532,14 +537,19 @@ static CHIPS: &[ChipInfo] = &[
         ],
         dip: None,
         build: |p| {
-            let baud = p.number("baud")?;
+            let auto = p.get("baud").eq_ignore_ascii_case("auto");
+            let baud = if auto { 9600 } else { p.number("baud")? };
             let config =
                 crate::io::serial::UartConfig::parse(baud.min(u32::MAX as u64) as u32, p.get("format"))?;
             let tcp = p.get("tcp").trim();
             if !tcp.is_empty() && tcp.parse::<u16>().is_err() {
                 return Err(format!("tcp: {tcp:?} is not a port number"));
             }
-            Ok(Box::new(crate::io::SerialPort::new(config)))
+            let mut port = crate::io::SerialPort::new(config);
+            if auto {
+                port.set_baud(None);
+            }
+            Ok(Box::new(port))
         },
     },
     ChipInfo {
