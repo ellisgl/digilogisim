@@ -4,3 +4,5 @@
 /web/pkg
 *.save.bin
 *.save.old.bin
+*.save.img
+*.save.old.img

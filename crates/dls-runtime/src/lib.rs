@@ -34,10 +34,10 @@ use dls_gui::model::Document;
 use dls_gui::panel::{
     flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
 };
-use dls_gui::saves::{Place, Saves};
+use dls_gui::saves::{CardAction, Place, Saves};
 use dls_gui::terminal::{Controls, PortAction, PortStatus};
 use dls_gui::theme::ThemeChoice;
-use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
+use dls_parts::io::{Keypad, MidiOut, SdCard, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
 use memories::{Asked, Memories};
 use parking_lot::Mutex;
@@ -250,22 +250,15 @@ impl Rate {
 }
 
 /// Builds the kernel for the circuit in `file`, its saved memories starting
-/// with what is kept of them at `place`, and its EEPROMs write-protected as
-/// `memories` says.
+/// with what is kept of them where `saves` has them, with the cards the user
+/// put in there and what they write-protected.
 fn power_on<C: Code>(
     file: &CircuitFile,
     build: Build<C>,
-    memories: &Memories,
-    place: Option<Place>,
+    saves: &Saves,
 ) -> Result<(Kernel<C>, Saves), String> {
     let mut netlist = file.netlist().map_err(|e| e.to_string())?;
-    let saves = Saves::open(&mut netlist, place);
-    for (name, protected) in memories.protected() {
-        let part = netlist.parts.iter_mut().find(|p| p.name == name);
-        if let Some(part) = part.and_then(|p| p.component.as_any_mut()) {
-            storage::set_write_protected(part, protected);
-        }
-    }
+    let saves = saves.reopen(&mut netlist);
     Ok((build(netlist).map_err(|e| e.to_string())?, saves))
 }
 
@@ -583,7 +576,7 @@ impl<C: Code + Send + 'static> Window<C> {
     /// with what is kept of them at `place` runs instead.
     fn new(kernel: Kernel<C>, file: CircuitFile, build: Build<C>, place: Option<Place>) -> Window<C> {
         let mut memories = Memories::new(&file);
-        let (mut kernel, saves) = match power_on(&file, build, &memories, place.clone()) {
+        let (mut kernel, saves) = match power_on(&file, build, &Saves::at(place.clone())) {
             Ok((other, saves)) if !saves.is_empty() => (other, saves),
             Ok(_) => (kernel, Saves::at(place)),
             Err(e) => {
@@ -643,13 +636,14 @@ impl<C: Code + Send + 'static> Window<C> {
             Asked::Restart => self.restart(None),
             Asked::Forget(name) => self.restart(Some(&name)),
             Asked::Protect(name, protected) => {
+                self.saves.set_protected(&name, protected);
                 let mut s = self.shared.lock();
-                let part = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut());
-                if part.is_some_and(|p| storage::set_write_protected(p, protected)) {
-                    self.memories.set_protected(&name, protected);
+                if let Some(part) = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut()) {
+                    storage::set_write_protected(part, protected);
                 }
                 s.kernel.wake_part(&name).map_err(|e| e.to_string())
             }
+            Asked::Card(name, action) => action.and_then(|action| self.change_card(&name, action)),
             Asked::Load(name, image) => {
                 let shown = image.as_ref().map(|i| i.name().to_string());
                 let before = self.file.images.clone();
@@ -669,10 +663,9 @@ impl<C: Code + Send + 'static> Window<C> {
     fn restart(&mut self, forget: Option<&str>) -> Result<(), String> {
         self.runner.stop();
         self.keep();
-        let place = self.saves.place().cloned();
         let started = forget
             .map_or(Ok(()), |name| self.saves.forget(name))
-            .and_then(|()| power_on(&self.file, self.build, &self.memories, place));
+            .and_then(|()| power_on(&self.file, self.build, &self.saves));
         let kernel = match started {
             Ok((kernel, saves)) => {
                 self.saves = saves;
@@ -706,6 +699,18 @@ impl<C: Code + Send + 'static> Window<C> {
         Ok(())
     }
 
+    /// Does `action` to the card slot `name`, while the machine runs.
+    fn change_card(&mut self, name: &str, action: CardAction) -> Result<(), String> {
+        self.keep();
+        let change = self.saves.change(name, action)?;
+        let mut s = self.shared.lock();
+        let part = s.kernel.component_mut(name).and_then(|c| c.as_any_mut());
+        if let Some(slot) = part.and_then(|p| p.downcast_mut::<SdCard>()) {
+            change.apply(slot);
+        }
+        s.kernel.wake_part(name).map_err(|e| e.to_string())
+    }
+
     /// Keeps what the saved memories hold now.
     fn keep(&mut self) {
         if self.saves.is_empty() {
@@ -714,7 +719,7 @@ impl<C: Code + Send + 'static> Window<C> {
         // The machine only waits while they are read, not for the disk.
         let held = {
             let mut s = self.shared.lock();
-            self.saves.contents(|name| s.kernel.contents(name))
+            self.saves.contents(|name| s.kernel.held(name))
         };
         self.saves.keep(&held);
     }
@@ -894,7 +899,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 egui::MenuBar::new().ui(ui, |ui| self.memories.menu(ui, &self.file, &self.saves)).inner
             })
             .inner;
-        if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx)) {
+        if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx, &self.saves)) {
             self.machine(asked);
         }
         if self.saves.is_due() {
@@ -1168,7 +1173,10 @@ mod tests {
         };
         let held = |window: &Window<_>| {
             let mut s = window.shared.lock();
-            ["eeprom", "ram"].map(|name| s.kernel.contents(name).unwrap()[0].unwrap())
+            ["eeprom", "ram"].map(|name| match s.kernel.held(name) {
+                Some(storage::Held::Words(words)) => words[0].unwrap(),
+                other => panic!("{name} holds {other:?}"),
+            })
         };
         let mut window = start();
         assert_eq!(held(&window), [0x11, 0]);
@@ -1191,6 +1199,55 @@ mod tests {
         eframe::App::on_exit(&mut window);
         assert_eq!(held(&start()), [0x11, 0x5a]);
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The Machine menu takes a card out of its slot and puts one in while
+    /// the machine runs, which its card detect switch tells the circuit.
+    #[test]
+    fn a_card_is_changed_while_the_machine_runs() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "slot", nets: { "gone": 1, "wp": 1 }, parts: {
+                "card": (kind: Chip(name: "sd_card"), pins: { "cd_n": "gone", "wp": "wp" }),
+            })"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        let net = |harness: &Harness<Window<_>>, name: &str| {
+            let mut s = harness.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            s.kernel.value(s.kernel.net(name).unwrap())
+        };
+        harness.run_steps(3);
+        assert_eq!(net(&harness, "gone"), 0);
+        let choose = |harness: &mut Harness<Window<_>>, item: &str| {
+            harness.get_by_label("Machine").click();
+            harness.run_steps(3);
+            harness.get_by_label_contains("card: empty card").click();
+            harness.run_steps(3);
+            harness.get_by_label(item).click();
+            harness.run_steps(3);
+        };
+        choose(&mut harness, "Write-protected");
+        assert_eq!(net(&harness, "wp"), 1);
+        choose(&mut harness, "Eject");
+        assert_eq!((net(&harness, "gone"), net(&harness, "wp")), (1, 0));
+
+        let now = harness.state().shared.lock().kernel.now();
+        let image = dls_format::ImageFile::new("disk.img", vec![1; 512]);
+        harness.state_mut().machine(Asked::Card("card".into(), Ok(CardAction::Insert(image))));
+        assert_eq!(net(&harness, "gone"), 0);
+        assert!(harness.state().shared.lock().kernel.now() >= now, "it was not started again");
+        // Started again, it still has the card put in.
+        harness.state_mut().machine(Asked::Restart);
+        assert_eq!(net(&harness, "gone"), 0);
+        assert_eq!(harness.state().saves.slots().next().unwrap().card, Some("disk.img"));
+        assert_eq!(harness.state().memories.error, None);
     }
 
     #[test]

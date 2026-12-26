@@ -1,5 +1,5 @@
-//! What a memory holds, to keep after a run and to start the next one
-//! with; and write protection.
+//! What a memory or a card holds, to keep after a run and to start the
+//! next one with; and write protection.
 //!
 //! A memory here is a part that can be written: a RAM, or an EEPROM (a
 //! [`BusRom`] with a write time). Parts are given as
@@ -7,6 +7,8 @@
 
 use std::any::Any;
 
+use crate::io::SdCard;
+use crate::io::sd_card::Card;
 use crate::memory::Cells;
 use crate::{BusRam, BusRom, Ram};
 
@@ -52,15 +54,40 @@ pub fn set_contents(part: &mut dyn Any, words: &[u64]) -> Result<(), String> {
     part.downcast_mut::<BusRom>().map_or(Ok(()), |rom| rom.cells_mut().load(words))
 }
 
-/// Whether `part` is write-protected; `None` if it cannot be.
+/// What a part holds that is to be kept.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Held {
+    /// A memory's words: see [`contents`].
+    Words(Vec<Option<u64>>),
+    /// The card in a slot, with the blocks written to it.
+    Card(Card),
+}
+
+/// What `part` holds, if it is a memory that can be written or a slot with
+/// a card in it.
+pub fn held(part: &dyn Any) -> Option<Held> {
+    if let Some(slot) = part.downcast_ref::<SdCard>() {
+        return slot.card().cloned().map(Held::Card);
+    }
+    contents(part).map(Held::Words)
+}
+
+/// Whether `part`, an EEPROM or the card in a slot, is write-protected;
+/// `None` if it cannot be.
 pub fn write_protected(part: &dyn Any) -> Option<bool> {
+    if let Some(slot) = part.downcast_ref::<SdCard>() {
+        return slot.card().map(|c| c.write_protected);
+    }
     let rom = part.downcast_ref::<BusRom>()?;
     rom.is_writable().then(|| rom.write_protected())
 }
 
 /// Write-protects `part`, or lets it be written again. False if it is
-/// not an EEPROM.
+/// neither an EEPROM nor a slot with a card in it.
 pub fn set_write_protected(part: &mut dyn Any, protected: bool) -> bool {
+    if let Some(slot) = part.downcast_mut::<SdCard>() {
+        return slot.card_mut().map(|c| c.write_protected = protected).is_some();
+    }
     match part.downcast_mut::<BusRom>() {
         Some(rom) if rom.is_writable() => {
             rom.set_write_protected(protected);

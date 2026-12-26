@@ -11,7 +11,7 @@ use web_time::{Duration, Instant};
 use super::EditorApp;
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
-use crate::saves::{Place, Saves};
+use crate::saves::{CardAction, Place, Saves};
 use crate::waves::Waves;
 
 /// Simulated time per real second.
@@ -217,10 +217,8 @@ impl Session {
                 .get(name)
                 .is_some_and(|e| input_width(&e.kind) == Some(v.width()) && !crate::panel::momentary(&e.kind))
         });
-        let place = self.saves.place().cloned();
-        self.saves = Saves::at(place.clone());
         let circuit = file.netlist().and_then(|mut netlist| {
-            self.saves = Saves::open(&mut netlist, place);
+            self.saves = self.saves.reopen(&mut netlist);
             netlist.build()
         });
         match circuit {
@@ -255,7 +253,7 @@ impl Session {
         if self.saves.is_empty() || self.history.is_back() {
             return;
         }
-        let held = self.saves.contents(|name| dls_format::storage::contents(sim.component(sim.part(name)?)?));
+        let held = self.saves.contents(|name| dls_format::storage::held(sim.component(sim.part(name)?)?));
         self.saves.keep(&held);
     }
 
@@ -266,6 +264,15 @@ impl Session {
         self.sim = None; // So that it is not kept again.
         self.built = None;
         self.running = false;
+        Ok(())
+    }
+
+    /// Does `action` to the card slot `name`.
+    pub fn change_card(&mut self, name: &str, action: CardAction) -> Result<(), String> {
+        self.keep();
+        let part = self.sim.as_ref().and_then(|sim| sim.part(name)).ok_or("there is no such slot")?;
+        let change = self.saves.change(name, action)?;
+        self.operate(part, move |slot: &mut dls_parts::io::SdCard| change.apply(slot));
         Ok(())
     }
 
@@ -585,6 +592,9 @@ impl EditorApp {
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
         self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
+        if let Some((slot, action)) = self.cards.take() {
+            self.change_card(&slot, action);
+        }
         if self.session.saves.is_due() {
             self.session.keep();
         }
@@ -755,10 +765,29 @@ impl EditorApp {
         Some(Place::in_browser(&self.doc.file().name))
     }
 
-    /// The memories that are kept, to go back to what the circuit's file
-    /// starts them with. Nothing if there are none.
+    /// Does `action` to the card slot `name`, or says why there is none.
+    fn change_card(&mut self, name: &str, action: Result<CardAction, String>) {
+        let done = match action {
+            Ok(CardAction::Insert(_) | CardAction::InsertOwn) => "a card was put in",
+            Ok(CardAction::Eject) => "the card was taken out",
+            Ok(CardAction::Protect(true)) => "the card is write-protected",
+            Ok(CardAction::Protect(false)) => "the card can be written",
+            Ok(CardAction::Forget) => "the card is as it was at first",
+            Err(_) => "",
+        };
+        match action.and_then(|action| self.session.change_card(name, action)) {
+            Ok(()) => self.set_status(format!("{name}: {done}")),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    /// The slots for cards, and the memories that are kept, to go back to
+    /// what the circuit's file starts them with. Nothing if there are none.
     fn kept_menu(&mut self, ui: &mut egui::Ui) {
-        if self.session.saves.is_empty() {
+        if let Some((slot, action)) = self.cards.show(ui, &self.session.saves) {
+            self.change_card(&slot, Ok(action));
+        }
+        if self.session.saves.memories().next().is_none() {
             return;
         }
         let mut forget = None;

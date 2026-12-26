@@ -52,6 +52,7 @@ use dls_core::{BitIo, Codegen, Component, IdleEdges, PinDir, PinSpec, Strength, 
 use dls_format::{Netlist, NetlistPart, PartKind};
 use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
+use dls_parts::storage::Held;
 use dls_parts::{FlipFlopKind, GateOp, LatchKind, Ram, Rom};
 
 mod code;
@@ -753,14 +754,14 @@ impl<C: Code> Kernel<C> {
         }
     }
 
-    /// The words of RAM or EEPROM `name`, `None` for those that are not
-    /// known, as [`dls_parts::storage::contents`] gives them; `None` if
-    /// there is no such memory.
-    pub fn contents(&mut self, name: &str) -> Option<Vec<Option<u64>>> {
+    /// What the RAM, EEPROM or card slot `name` holds, as
+    /// [`dls_parts::storage::held`] gives it; `None` if there is no such
+    /// part, or no card in it.
+    pub fn held(&mut self, name: &str) -> Option<Held> {
         if let Some(part) = self.component(name) {
-            return dls_parts::storage::contents(part.as_any()?);
+            return dls_parts::storage::held(part.as_any()?);
         }
-        Some(self.memory_mut(name)?.iter().copied().map(Some).collect())
+        Some(Held::Words(self.memory_mut(name)?.iter().copied().map(Some).collect()))
     }
 
     /// Computes part `name` again, as after a change from outside.

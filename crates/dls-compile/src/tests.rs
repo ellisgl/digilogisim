@@ -691,8 +691,9 @@ fn the_kernel_keeps_rom_and_ram_words() {
     assert!(k.memory_mut("microcode0").is_some_and(|m| m.iter().any(|&w| w != 0)));
     assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
     assert!(k.memory_mut("clock").is_none());
-    assert!(k.contents("ram").is_some_and(|m| m.len() == 1 << 15 && m.iter().all(Option::is_some)));
-    assert!(k.contents("clock").is_none());
+    let Some(dls_parts::storage::Held::Words(ram)) = k.held("ram") else { panic!("a RAM holds words") };
+    assert!(ram.len() == 1 << 15 && ram.iter().all(Option::is_some));
+    assert!(k.held("clock").is_none());
 }
 
 /// The kernel finds the parts it runs by their own code, by type.
