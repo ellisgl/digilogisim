@@ -229,7 +229,13 @@ impl Document {
         let at = self.file.panel.as_ref()?.parts.get(name)?;
         let mut entry = self.part(name)?.clone();
         entry.pos = Some(at.pos);
-        Some(Placed::of(&entry))
+        let mut placed = Placed::of(&entry);
+        if crate::panel::is_deck(&entry.kind) {
+            let (w, h) = crate::deck::PANEL_SIZE;
+            let turned = placed.symbol.quarters % 2 == 1;
+            placed.symbol.size = if turned { GridPos::new(h, w) } else { GridPos::new(w, h) };
+        }
+        Some(placed)
     }
 
     /// What part `name` shows on the front panel, as `(x0, y0, x1, y1)`

@@ -1774,3 +1774,51 @@ fn a_cassette_deck_is_worked_from_its_window() {
     assert!(h.query_by_label_contains("deck: blank tape").is_some());
     let _ = std::fs::remove_file(path);
 }
+
+/// On the front panel a cassette deck is worked by its keys, and has no
+/// window until it is asked for.
+#[test]
+fn a_cassette_deck_is_worked_on_the_front_panel() {
+    let path = std::env::temp_dir().join(format!("dls-panel-deck-{}.ron", std::process::id()));
+    let circuit = r#"Circuit(format_version: 5, name: "deck", nets: { "in": 1, "out": 1 }, parts: {
+        "clock": (kind: Clock(period: "1ms"), pins: { "out": "in" }, pos: (0, 0)),
+        "deck": (kind: Chip(name: "cassette"), pins: { "in": "in", "out": "out" }, pos: (12, 0)),
+    }, panel: (parts: { "deck": (pos: (0, 0)) }))"#;
+    std::fs::write(&path, circuit).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.state_mut().toggle_panel();
+    h.state_mut().fit_on_next_frame();
+    h.run();
+    h.get_by_label("Interact").click();
+    h.run();
+    let press = |h: &mut Harness<'_, EditorApp>, key: dls_gui::deck::Key| {
+        let i = dls_gui::deck::Key::ALL.iter().position(|&k| k == key).unwrap();
+        let (x0, y0, x1, y1) = dls_gui::deck::Key::place(i);
+        let corner = |x, y| h.state().screen_pos(dls_gui::symbol::GridPos::new(x, y));
+        let (origin, unit) = (corner(0, 0), corner(1, 0).x - corner(0, 0).x);
+        let (x, y) = ((x0 + x1) / 2.0 * unit, (y0 + y1) / 2.0 * unit);
+        click(h, Pos2::new(origin.x + x, origin.y + y));
+    };
+    let face = |h: &Harness<'_, EditorApp>| match h.state().part_face("deck") {
+        Some(dls_gui::canvas::Face::Deck { status, tape }) => (status, tape),
+        other => panic!("{other:?}"),
+    };
+    use dls_gui::deck::Key as DeckKey;
+    use dls_parts::io::cassette::Button;
+    assert!(h.query_by_label("Insert tape…").is_none(), "no window");
+    assert_eq!(face(&h).1, "blank tape");
+    press(&mut h, DeckKey::Record);
+    h.state_mut().run_for(50 * dls_core::MS).unwrap();
+    assert!(face(&h).0.turns && face(&h).0.button == Button::Record);
+    press(&mut h, DeckKey::Stop);
+    press(&mut h, DeckKey::Rewind);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    assert_eq!((face(&h).0.button, face(&h).0.position), (Button::Stop, 0));
+    press(&mut h, DeckKey::Play);
+    h.state_mut().run_for(dls_core::MS).unwrap();
+    assert_eq!(face(&h).0.button, Button::Play);
+    press(&mut h, DeckKey::Eject);
+    assert_eq!(face(&h).0.length, None, "the tape is out");
+    let _ = std::fs::remove_file(path);
+}

@@ -264,6 +264,11 @@ impl EditorApp {
         }
     }
 
+    /// What display part `name` shows now (for tests).
+    pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
+        self.session.part_face(name)
+    }
+
     /// Screen position of a grid point in the last drawn frame (for tests
     /// and automation).
     pub fn screen_pos(&self, p: crate::symbol::GridPos) -> egui::Pos2 {
