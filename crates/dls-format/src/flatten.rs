@@ -13,7 +13,9 @@ use std::rc::Rc;
 use dls_core::{Circuit, Component, Delay, DelayMode, NetId, PinDir};
 
 use crate::taps::{self, TapFlow};
-use crate::{CircuitFile, DelayModeDef, Form, LoadError, PartEntry, PartKind, PortDir, parse_delay};
+use crate::{
+    CircuitFile, DelayModeDef, Form, ImageFile, LoadError, PartEntry, PartKind, PortDir, parse_delay,
+};
 
 /// Subcircuits nested deeper than this are reported as an error.
 const MAX_DEPTH: usize = 64;
@@ -33,12 +35,16 @@ struct Part {
     /// The part, if it was built already; otherwise it is made from
     /// `entry`.
     built: Option<Box<dyn Component>>,
+    /// The image a memory starts with in place of its own.
+    image: Option<ImageFile>,
     /// Made while loading; `entry` only stands in for it.
     stand_in: bool,
 }
 
 #[derive(Default)]
 struct Flat {
+    /// Images to start memories with, by their full names.
+    images: BTreeMap<String, ImageFile>,
     nets: Vec<Net>,
     parts: Vec<Part>,
     /// Subcircuit files already read, by the path they were found at: the
@@ -110,7 +116,7 @@ pub struct NetlistPart {
 }
 
 pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
-    let mut flat = Flat::default();
+    let mut flat = Flat { images: file.images.clone(), ..Flat::default() };
     let dir = file.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
     let mut stack = Vec::new();
     add(&mut flat, file, &dir, "", &BTreeMap::new(), &mut stack)?;
@@ -142,7 +148,9 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
         let component = match part.built.take() {
             Some(c) => c,
-            None => part.entry.kind.instantiate_in(Some(&part.dir)).map_err(part_err)?,
+            None => {
+                part.entry.kind.instantiate_with(Some(&part.dir), part.image.as_ref()).map_err(part_err)?
+            }
         };
         built.push((part, component));
     }
@@ -354,12 +362,14 @@ fn add(
                     let mut part_entry = PartEntry::new(kind);
                     part_entry.delay = entry.delay.clone();
                     part_entry.delay_mode = entry.delay_mode;
+                    let image = flat.images.get(&full).cloned();
                     flat.parts.push(Part {
                         name: full,
                         entry: part_entry,
                         dir: child_dir,
                         pins,
                         built: None,
+                        image,
                         stand_in: false,
                     });
                     continue;
@@ -372,6 +382,7 @@ fn add(
                 add_package(flat, full.clone(), entry, dir, chip, pins).map_err(part_err)?
             }
             _ => flat.parts.push(Part {
+                image: flat.images.get(&full).cloned(),
                 name: full,
                 entry: entry.clone(),
                 dir: dir.to_path_buf(),
@@ -416,7 +427,7 @@ fn add_package(
     wired: Vec<(String, usize)>,
 ) -> Result<(), String> {
     let info = dls_parts::library::find(chip)?;
-    let component = entry.kind.instantiate_in(Some(dir))?;
+    let component = entry.kind.instantiate_with(Some(dir), flat.images.get(&name))?;
     let specs = component.pins();
     let plain = Part {
         name: name.clone(),
@@ -424,6 +435,7 @@ fn add_package(
         dir: PathBuf::new(),
         pins: Vec::new(),
         built: None,
+        image: None,
         stand_in: false,
     };
     if info.dip.is_none() || specs.iter().all(|p| p.width == 1) {
@@ -479,6 +491,7 @@ fn add_package(
             dir: PathBuf::new(),
             pins: adapter_pins,
             built,
+            image: None,
             stand_in,
         });
     }

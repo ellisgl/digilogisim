@@ -51,6 +51,7 @@ pub use dls_parts::io::lamps::lamp_color as parts_lamp_color;
 /// The library of behavioral chips, for [`PartKind::Chip`].
 pub use dls_parts::library;
 pub use flatten::{Netlist, NetlistNet, NetlistPart};
+pub use image::ImageFile;
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 pub use taps::TapFlow;
@@ -102,6 +103,11 @@ pub struct CircuitFile {
     /// paths are relative to it. Not stored in the file.
     #[serde(skip)]
     pub base_dir: Option<PathBuf>,
+    /// Images to start memories with in place of the file's own, by the
+    /// memory's full name (`cpu/rom` in subcircuit `cpu`): see
+    /// [`CircuitFile::set_image`]. Not stored in the file.
+    #[serde(skip)]
+    pub images: BTreeMap<String, ImageFile>,
 }
 
 /// A front panel: some of the circuit's parts, each at its own place on
@@ -906,6 +912,7 @@ impl CircuitFile {
             wires: BTreeMap::new(),
             drawings: Vec::new(),
             base_dir: None,
+            images: BTreeMap::new(),
         }
     }
 
@@ -1101,6 +1108,48 @@ impl CircuitFile {
         flatten::netlist(self)
     }
 
+    /// The circuit's memories that can start with an image, those of its
+    /// subcircuits with them, by name.
+    pub fn memories(&self) -> Result<Vec<Memory>, LoadError> {
+        let mut memories: Vec<Memory> = self
+            .netlist()?
+            .parts
+            .into_iter()
+            .filter_map(|p| Some(Memory { starts_with: p.kind?.starts_with()?, name: p.name }))
+            .collect();
+        memories.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(memories)
+    }
+
+    /// Starts memory `name` with `image`, or, with `None`, with what the
+    /// file says again. If the circuit has no such memory, or `image` does
+    /// not fit it, says why and changes nothing.
+    pub fn set_image(&mut self, name: &str, image: Option<ImageFile>) -> Result<(), String> {
+        let memories = self.memories().map_err(|e| e.to_string())?;
+        if !memories.iter().any(|m| m.name == name) {
+            let known: Vec<&str> = memories.iter().map(|m| m.name.as_str()).collect();
+            return Err(match known.is_empty() {
+                true => "the circuit has no memory to load an image into".into(),
+                false => format!("the circuit has no memory {name:?} (it has {})", known.join(", ")),
+            });
+        }
+        let before = match image {
+            Some(image) => self.images.insert(name.to_string(), image),
+            None => self.images.remove(name),
+        };
+        if let Err(e) = self.netlist() {
+            match before {
+                Some(image) => self.images.insert(name.to_string(), image),
+                None => self.images.remove(name),
+            };
+            return Err(match e {
+                LoadError::Part { message, .. } => message,
+                e => e.to_string(),
+            });
+        }
+        Ok(())
+    }
+
     /// Reads the ports of every subcircuit this file uses, so their pins
     /// are known before building. Returns the problems found, by part
     /// (those parts are left without ports).
@@ -1277,15 +1326,65 @@ impl PartKind {
     /// why the parameters are invalid. Memory image files are read relative
     /// to the current directory.
     pub fn instantiate(&self) -> Result<Box<dyn dls_core::Component>, String> {
-        instantiate(self, Some(Path::new(".")))
+        instantiate(self, Some(Path::new(".")), None)
     }
 
     /// Like [`PartKind::instantiate`], reading memory image files relative
     /// to `dir`, or not at all if `dir` is `None` (enough to learn the
     /// part's pins).
     pub fn instantiate_in(&self, dir: Option<&Path>) -> Result<Box<dyn dls_core::Component>, String> {
-        instantiate(self, dir)
+        self.instantiate_with(dir, None)
     }
+
+    /// [`PartKind::instantiate_in`], with a memory starting with `image`
+    /// if there is one.
+    pub(crate) fn instantiate_with(
+        &self,
+        dir: Option<&Path>,
+        image: Option<&ImageFile>,
+    ) -> Result<Box<dyn dls_core::Component>, String> {
+        instantiate(self, dir, image)
+    }
+
+    /// What a part that can start with a memory image does start with;
+    /// `None` for any other part.
+    fn starts_with(&self) -> Option<StartsWith> {
+        let (contents, image) = match self {
+            PartKind::Rom { contents, image, .. } | PartKind::Ram { contents, image, .. } => {
+                (contents.as_deref(), image.as_deref())
+            }
+            PartKind::Chip { name, params } => {
+                let info = dls_parts::library::find(name).ok()?;
+                info.params.iter().find(|p| p.name == "image")?;
+                (params.get("contents").map(String::as_str), params.get("image").map(String::as_str))
+            }
+            _ => return None,
+        };
+        let given = |text: Option<&str>| text.map(str::trim).filter(|t| !t.is_empty()).map(str::to_string);
+        Some(match (given(image), given(contents)) {
+            (Some(path), _) => StartsWith::Image(path),
+            (None, Some(_)) => StartsWith::Contents,
+            (None, None) => StartsWith::Nothing,
+        })
+    }
+}
+
+/// A memory of a circuit: see [`CircuitFile::memories`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Memory {
+    /// Its full name, with its subcircuit path (`cpu/rom`).
+    pub name: String,
+    pub starts_with: StartsWith,
+}
+
+/// What a circuit's file starts a memory with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StartsWith {
+    /// An image file, by the path in the circuit's file.
+    Image(String),
+    /// Words written in the circuit's file.
+    Contents,
+    Nothing,
 }
 
 /// The initial contents of a memory: inline words or an image file.
@@ -1306,8 +1405,16 @@ fn memory_image(
     }
 }
 
-fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::Component>, String> {
+fn instantiate(
+    kind: &PartKind,
+    dir: Option<&Path>,
+    given: Option<&ImageFile>,
+) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
+    let memory_image = |width, contents: &Option<String>, image: &Option<String>| match given {
+        Some(given) => given.words(width),
+        None => memory_image(width, contents, image, dir),
+    };
     let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
         if inputs == 0 {
             return Err("a gate needs at least one input".into());
@@ -1373,7 +1480,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
         PartKind::Rom { addr_width, data_width, ref contents, ref image, interface, ref write_time } => {
-            let words = memory_image(data_width, contents, image, dir)?;
+            let words = memory_image(data_width, contents, image)?;
             let write_time = write_time.as_deref().map(str::trim).filter(|t| !t.is_empty());
             let write_time =
                 write_time.map(|t| parse_time(t).map_err(|e| format!("write_time: {e}"))).transpose()?;
@@ -1388,7 +1495,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             }
         }
         PartKind::Ram { addr_width, data_width, ref contents, ref image, interface } => {
-            let words = memory_image(data_width, contents, image, dir)?;
+            let words = memory_image(data_width, contents, image)?;
             match interface {
                 MemoryInterface::Basic => Box::new(parts::Ram::new(addr_width, data_width, &words)?),
                 MemoryInterface::Bus => Box::new(parts::BusRam::new(addr_width, data_width, &words)?),
@@ -1406,7 +1513,7 @@ fn instantiate(kind: &PartKind, dir: Option<&Path>) -> Result<Box<dyn dls_core::
             let given =
                 |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
             let (contents, image) = (given("contents"), given("image"));
-            let load = |width| memory_image(width, &contents, &image, dir);
+            let load = |width| memory_image(width, &contents, &image);
             parts::library::find(name)?.build_with_image(params, &load)?
         }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,

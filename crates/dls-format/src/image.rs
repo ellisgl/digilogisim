@@ -9,6 +9,7 @@
 //!   bytes each, least significant first.
 
 use std::path::Path;
+use std::sync::Arc;
 
 /// Parses image text into words. Each word must fit in `data_width` bits.
 pub fn parse_text(text: &str, data_width: u32) -> Result<Vec<u64>, String> {
@@ -51,18 +52,62 @@ pub fn parse_binary(bytes: &[u8], data_width: u32) -> Vec<u64> {
         .collect()
 }
 
+/// An image file read into memory, to start a memory with in place of its
+/// own: see [`crate::CircuitFile::set_image`].
+#[derive(Clone, PartialEq, Eq)]
+pub struct ImageFile {
+    name: String,
+    bytes: Arc<[u8]>,
+}
+
+impl ImageFile {
+    /// An image file called `name`, which says whether it is text or
+    /// binary, holding `bytes`.
+    pub fn new(name: impl Into<String>, bytes: impl Into<Arc<[u8]>>) -> ImageFile {
+        ImageFile { name: name.into(), bytes: bytes.into() }
+    }
+
+    /// Reads the image file at `path`.
+    pub fn read(path: &Path) -> Result<ImageFile, String> {
+        let bytes =
+            crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))?;
+        let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
+        Ok(ImageFile::new(name, bytes))
+    }
+
+    /// The file's name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The words of `data_width` bits it holds.
+    pub fn words(&self, data_width: u32) -> Result<Vec<u64>, String> {
+        words(Path::new(&self.name), &self.bytes, data_width)
+    }
+}
+
+impl std::fmt::Debug for ImageFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "ImageFile({:?}, {} bytes)", self.name, self.bytes.len())
+    }
+}
+
+/// The words in the image file `path`, which holds `bytes`: binary for
+/// `.bin`, text otherwise.
+fn words(path: &Path, bytes: &[u8], data_width: u32) -> Result<Vec<u64>, String> {
+    let shown = path.display();
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")) {
+        return Ok(parse_binary(bytes, data_width));
+    }
+    let text = std::str::from_utf8(bytes)
+        .map_err(|_| format!("image {shown}: not text (the name of a binary image ends in .bin)"))?;
+    parse_text(text, data_width).map_err(|e| format!("image {shown}: {e}"))
+}
+
 /// Loads an image file: binary for `.bin`, text otherwise.
 pub fn load(path: &Path, data_width: u32) -> Result<Vec<u64>, String> {
-    let shown = path.display();
-    let binary = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin"));
-    if binary {
-        let bytes = crate::files::read(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
-        Ok(parse_binary(&bytes, data_width))
-    } else {
-        let text =
-            crate::files::read_to_string(path).map_err(|e| format!("cannot read image {shown}: {e}"))?;
-        parse_text(&text, data_width).map_err(|e| format!("image {shown}: {e}"))
-    }
+    let bytes = crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))?;
+    words(path, &bytes, data_width)
 }
 
 #[cfg(test)]
