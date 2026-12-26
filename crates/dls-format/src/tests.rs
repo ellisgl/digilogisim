@@ -625,6 +625,18 @@ fn a_memory_can_start_with_another_image() {
     fails("nothing", ImageFile::new("a.bin", [0]), "it has chip, cpu/rom, ram, rom");
     assert_eq!(first_words(&file, &nets), [Some(0x44), Some(0x55), Some(0)]);
 
+    // As a program's option.
+    std::fs::write(dir.join("other.bin"), [0x77]).unwrap();
+    let other = dir.join("other.bin").display().to_string();
+    let e = file.set_image_option(&other).unwrap_err();
+    assert!(e.contains("say which memory") && e.contains("cpu/rom"), "{e}");
+    file.set_image_option(&format!("rom={other}")).unwrap();
+    assert_eq!(first_words(&file, &nets), [Some(0x77), Some(0x55), Some(0)]);
+    let mut cpu = CircuitFile::load(dir.join("cpu.ron")).unwrap();
+    cpu.set_image_option(&other).expect("its only memory");
+    assert_eq!(first_words(&cpu, &["out"]), [Some(0x77)]);
+    assert!(cpu.set_image_option("rom=missing.bin").unwrap_err().contains("cannot read image missing.bin"));
+
     file.set_image("rom", None).unwrap();
     assert_eq!(first_words(&file, &nets), [Some(0x11), Some(0x55), Some(0)]);
     std::fs::remove_dir_all(&dir).ok();

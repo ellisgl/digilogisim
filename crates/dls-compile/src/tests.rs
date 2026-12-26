@@ -1083,6 +1083,28 @@ fn generated_code_calls_a_few_parts_by_their_type() {
     );
 }
 
+/// Code generated for a circuit runs it whatever its memories start with:
+/// they only change which of its ways through the circuit are quick.
+#[test]
+fn kernel_code_does_not_depend_on_what_memories_hold() {
+    let fingerprint = |file: &CircuitFile| {
+        let code = kernel::emit_code(file.netlist().unwrap()).unwrap();
+        code.lines().find(|l| l.starts_with("pub const FINGERPRINT")).unwrap().to_string()
+    };
+    for path in ["micro6502/micro6502.ron", "egl80/egl80.ron", "BE-6502-SER/BE-6502-SER.ron", "sap1/sap1.ron"]
+    {
+        let mut file = example(path);
+        let own = fingerprint(&file);
+        let memories = file.memories().unwrap();
+        assert!(!memories.is_empty(), "{path}");
+        for memory in memories {
+            let image = dls_format::ImageFile::new("other.hex", *b"0 1 0 1");
+            file.set_image(&memory.name, Some(image)).unwrap();
+        }
+        assert_eq!(fingerprint(&file), own, "{path}");
+    }
+}
+
 /// Kernel code generated for another circuit is refused.
 #[test]
 fn kernel_code_for_another_circuit_is_refused() {

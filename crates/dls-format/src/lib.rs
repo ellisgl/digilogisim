@@ -1150,6 +1150,34 @@ impl CircuitFile {
         Ok(())
     }
 
+    /// [`CircuitFile::set_image`] as an option of a program says it:
+    /// `NAME=FILE`, or `FILE` alone if just one memory starts with
+    /// anything.
+    pub fn set_image_option(&mut self, option: &str) -> Result<(), String> {
+        let memories = self.memories().map_err(|e| e.to_string())?;
+        let named = option.split_once('=').filter(|(name, _)| memories.iter().any(|m| m.name == *name));
+        let (name, path) = match named {
+            Some((name, path)) => (name.to_string(), path),
+            None => {
+                let mut full = memories.iter().filter(|m| m.starts_with != StartsWith::Nothing);
+                match (full.next(), full.next()) {
+                    (Some(only), None) => (only.name.clone(), option),
+                    _ => {
+                        let known: Vec<&str> = memories.iter().map(|m| m.name.as_str()).collect();
+                        return Err(match known.is_empty() {
+                            true => "the circuit has no memory to load an image into".into(),
+                            false => {
+                                format!("{option}: say which memory, as NAME=FILE: {}", known.join(", "))
+                            }
+                        });
+                    }
+                }
+            }
+        };
+        let image = ImageFile::read(Path::new(path))?;
+        self.set_image(&name, Some(image)).map_err(|e| format!("{path} does not go in {name}: {e}"))
+    }
+
     /// Reads the ports of every subcircuit this file uses, so their pins
     /// are known before building. Returns the problems found, by part
     /// (those parts are left without ports).

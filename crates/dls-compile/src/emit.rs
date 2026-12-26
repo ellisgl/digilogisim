@@ -145,9 +145,11 @@ pub fn emit_crate(plan: &Plan, circuit: &Path, workspace: &Path) -> Vec<(String,
         crate::plugin_dependencies(&plan.plugins),
     );
     let main = format!(
-        r#"//! {name:?}, compiled by dls-compile. Usage: [TIME] [--dump]
+        r#"//! {name:?}, compiled by dls-compile. Usage: [TIME] [--dump] [--rom [NAME=]FILE]...
 //! runs the circuit for TIME (default 1s) and reports the speed; with
-//! --dump, prints every net at the end.
+//! --dump, prints every net at the end. With --rom, memory NAME starts with
+//! the image in FILE in place of its own; NAME can be left out if there is
+//! only one.
 
 mod gates;
 
@@ -156,18 +158,34 @@ use std::time::Instant;
 
 const CIRCUIT: &str = {circuit:?};
 
+const USAGE: &str = "usage: [TIME] [--dump] [--rom [NAME=]FILE]...";
+
+/// Says why the program cannot run, and ends it.
+fn fail(why: impl std::fmt::Display) -> ! {{
+    eprintln!("{{why}}");
+    std::process::exit(2);
+}}
+
 fn main() {{
     let mut until = dls_core::SEC;
-    let mut dump = false;
-    for arg in std::env::args().skip(1) {{
-        if arg == "--dump" {{
-            dump = true;
-        }} else {{
-            until = dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms");
+    let (mut dump, mut roms) = (false, Vec::new());
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {{
+        match arg.as_str() {{
+            "--dump" => dump = true,
+            "--rom" => roms.push(args.next().unwrap_or_else(|| fail("--rom needs a file"))),
+            _ => match dls_core::parse_time(&arg) {{
+                Ok(time) => until = time,
+                Err(_) => fail(format!("{{arg}}: not an option, or a time such as 1s or 20ms\n{{USAGE}}")),
+            }},
         }}
     }}
-{installs}    let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
-    let plan = dls_compile::plan(file.netlist().expect("the circuit builds")).expect("the circuit compiles");
+{installs}    let mut file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).unwrap_or_else(|e| fail(e));
+    for rom in roms {{
+        file.set_image_option(&rom).unwrap_or_else(|e| fail(e));
+    }}
+    let netlist = file.netlist().unwrap_or_else(|e| fail(e));
+    let plan = dls_compile::plan(netlist).unwrap_or_else(|e| fail(e));
     if plan.fingerprint() != gates::FINGERPRINT {{
         eprintln!("{{CIRCUIT}} changed since it was compiled: compile it again");
         std::process::exit(2);

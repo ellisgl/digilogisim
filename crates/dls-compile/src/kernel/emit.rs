@@ -123,13 +123,15 @@ pub fn emit_program(
          [profile.release]\ncodegen-units = 1\n",
     );
     let main = format!(
-        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify]
+        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]...
 //! With no TIME, runs the circuit in a window, in real time. With one, runs
 //! it that long as fast as it can and reports the speed; with --dump (and
 //! a TIME, or 1s), prints every net at the end, and how many parts were
 //! computed. With --verify (and a TIME, or 100ms), runs it beside the
 //! interactive simulator, compares every net just before each rising clock
-//! edge and exits with status 1 if any differs.
+//! edge and exits with status 1 if any differs. With --rom, memory NAME starts
+//! with the image in FILE in place of its own; NAME can be left out if there
+//! is only one.
 
 mod code;
 
@@ -147,25 +149,38 @@ static FILES: &[(&str, &[u8])] = &[
 static CANONICAL: &[(&str, &str)] = &[
 {canonical}];
 
+const USAGE: &str = "usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]...";
+
+/// Says why the program cannot run, and ends it.
+fn fail(why: impl std::fmt::Display) -> ! {{
+    eprintln!("{{why}}");
+    std::process::exit(2);
+}}
+
 fn main() {{
     dls_format::files::build_in(FILES, CANONICAL);
 {installs}    let mut until = None;
-    let (mut dump, mut verify) = (false, false);
-    for arg in std::env::args().skip(1) {{
+    let (mut dump, mut verify, mut roms) = (false, false, Vec::new());
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {{
         match arg.as_str() {{
             "--dump" => dump = true,
             "--verify" => verify = true,
-            _ => until = Some(dls_core::parse_time(&arg).expect("a time, such as 1s or 20ms")),
+            "--rom" => roms.push(args.next().unwrap_or_else(|| fail("--rom needs a file"))),
+            _ => match dls_core::parse_time(&arg) {{
+                Ok(time) => until = Some(time),
+                Err(_) => fail(format!("{{arg}}: not an option, or a time such as 1s or 20ms\n{{USAGE}}")),
+            }},
         }}
     }}
-    let file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).expect("the circuit loads");
-    let netlist = file.netlist().expect("the circuit builds");
+    let mut file = dls_format::CircuitFile::load(Path::new(CIRCUIT)).unwrap_or_else(|e| fail(e));
+    for rom in roms {{
+        file.set_image_option(&rom).unwrap_or_else(|e| fail(e));
+    }}
+    let netlist = file.netlist().unwrap_or_else(|e| fail(e));
     let mut k = match Kernel::with_code(netlist, code::Code::default()) {{
         Ok(k) => k,
-        Err(e) => {{
-            eprintln!("{{CIRCUIT}}: {{e}}");
-            std::process::exit(2);
-        }}
+        Err(e) => fail(format!("{{CIRCUIT}}: {{e}}")),
     }};
     if verify {{
         let until = until.unwrap_or(100 * dls_core::MS);
