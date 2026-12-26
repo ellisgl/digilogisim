@@ -5,10 +5,14 @@
 //! an optional parity bit, and 1 or 2 stop bits (1); the line idles at 1.
 //! The receiver finds the falling edge of the start bit and samples each
 //! bit in its middle, as a UART clocked at 16 times the baud rate does.
+//!
+//! A serial port can find the baud rate out by itself, from the first
+//! characters that arrive, and can send a text no faster than the circuit
+//! takes it: see [`SerialPort::set_baud`] and [`SerialPort::send_text`].
 
 use std::collections::VecDeque;
 
-use dls_core::{Component, EvalContext, Logic, PinSpec, SEC, Time, Value};
+use dls_core::{Component, EvalContext, Logic, MS, PinSpec, SEC, Time, Value};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Parity {
@@ -168,6 +172,8 @@ impl Receiver {
 #[derive(Clone, Debug)]
 pub struct Transmitter {
     config: UartConfig,
+    /// The configuration from the next frame on.
+    next_config: UartConfig,
     queue: VecDeque<u8>,
     /// The frame going out: its start, levels, and the next bit.
     frame: Option<(Time, Vec<bool>, usize)>,
@@ -175,7 +181,13 @@ pub struct Transmitter {
 
 impl Transmitter {
     pub fn new(config: UartConfig) -> Transmitter {
-        Transmitter { config, queue: VecDeque::new(), frame: None }
+        Transmitter { config, next_config: config, queue: VecDeque::new(), frame: None }
+    }
+
+    /// Changes the configuration. A frame going out is finished as it
+    /// began.
+    pub fn configure(&mut self, config: UartConfig) {
+        self.next_config = config;
     }
 
     pub fn push(&mut self, byte: u8) {
@@ -206,6 +218,7 @@ impl Transmitter {
     /// At `now`: the level to drive, if it changes, and when to call again.
     pub fn step(&mut self, now: Time) -> (Option<bool>, Option<Time>) {
         if self.frame.is_none() {
+            self.config = self.next_config;
             let Some(byte) = self.queue.pop_front() else { return (None, None) };
             self.frame = Some((now, self.config.frame(byte), 0));
         }
@@ -225,6 +238,170 @@ impl Transmitter {
     }
 }
 
+/// The usual baud rates.
+pub const BAUDS: [u32; 10] = [300, 600, 1200, 2400, 4800, 9600, 19_200, 38_400, 57_600, 115_200];
+
+/// How long the line idles before [`Finder`] takes what came as whole:
+/// longer than a frame at the slowest of [`BAUDS`].
+const QUIET: Time = 40 * MS;
+
+/// The changes of the line that are enough to go by without waiting for
+/// it to idle: at least four characters.
+const ENOUGH: usize = 40;
+
+/// Finds the baud rate of what arrives: keeps the changes of the line
+/// until a rate explains them.
+#[derive(Clone, Debug, Default)]
+struct Finder {
+    /// When the line changed, and to what, from the fall of a start bit.
+    edges: Vec<(Time, bool)>,
+    last: Option<bool>,
+}
+
+impl Finder {
+    /// Follows the line at `now`. True once there is enough to go by; and
+    /// when to call again.
+    fn step(&mut self, line: Logic, now: Time) -> (bool, Option<Time>) {
+        let high = line == Logic::One;
+        if self.last.replace(high).is_some_and(|last| last != high) && !(high && self.edges.is_empty()) {
+            self.edges.push((now, high));
+        }
+        let Some(&(at, _)) = self.edges.last() else { return (false, None) };
+        if high && self.edges.len() == 2 {
+            // One pulse, such as 0x00 or 0xFF makes: at several rates that
+            // is a character, so the next one has to tell.
+            return (false, None);
+        }
+        let quiet = at + QUIET;
+        let enough = self.edges.len() >= ENOUGH || (high && now >= quiet);
+        (enough, (!enough).then_some(quiet))
+    }
+
+    /// Takes what came so far, and gives a receiver at the rate that
+    /// explains it, with what it received.
+    fn find(&mut self, config: UartConfig, now: Time) -> Option<Replay> {
+        let edges = std::mem::take(&mut self.edges);
+        // Of rates that all explain it, the slowest: at a multiple of the
+        // right one, each bit looks like several. After an error the
+        // first change may be in the middle of a frame, so with much to go
+        // by, try from later ones too.
+        let falls = edges.iter().enumerate().filter(|(_, e)| !e.1).map(|(i, _)| i);
+        let falls = falls.take(if edges.len() < ENOUGH { 1 } else { 10 });
+        // A chip's bits are exact. A program that makes them itself is a
+        // little off.
+        let tries = falls.flat_map(|from| [0.05, 0.3].map(|most| (from, most)));
+        tries.into_iter().find_map(|(from, most)| {
+            BAUDS.iter().find_map(|&baud| {
+                let replay = Replay::new(UartConfig { baud, ..config }, &edges[from..], now);
+                (replay.off < most && replay.errors == 0 && !replay.received.is_empty()).then_some(replay)
+            })
+        })
+    }
+}
+
+/// A receiver after the changes of a line, as if it had been there.
+struct Replay {
+    rx: Receiver,
+    received: Vec<u8>,
+    errors: u64,
+    /// How far from the start of a bit a change was, at most, in bits.
+    off: f64,
+    wake: Option<Time>,
+}
+
+impl Replay {
+    fn new(config: UartConfig, edges: &[(Time, bool)], now: Time) -> Replay {
+        let rx = Receiver { last: Logic::One, ..Receiver::new(config) };
+        let mut replay = Replay { rx, received: Vec::new(), errors: 0, off: 0.0, wake: None };
+        for &(at, high) in edges {
+            replay.run_to(at);
+            if let Some((start, _)) = replay.rx.frame {
+                let bits = (at - start) as f64 * config.baud as f64 / SEC as f64;
+                let off = if bits > 0.8 { (bits - bits.round()).abs() } else { 1.0 };
+                replay.off = replay.off.max(off);
+            }
+            replay.step(if high { Logic::One } else { Logic::Zero }, at, false);
+        }
+        replay.run_to(now + 1);
+        replay
+    }
+
+    /// Samples the bits due before `until`.
+    fn run_to(&mut self, until: Time) {
+        while let Some(at) = self.wake.filter(|&at| at < until) {
+            self.wake = None;
+            self.step(self.rx.last, at, true);
+        }
+    }
+
+    fn step(&mut self, line: Logic, now: Time, woken: bool) {
+        let (byte, wake) = self.rx.step(line, now, woken);
+        match byte {
+            Some(Ok(b)) => self.received.push(b),
+            Some(Err(_)) => self.errors += 1,
+            None => {}
+        }
+        self.wake = wake;
+    }
+}
+
+/// How long [`SerialPort::send_text`] waits for the circuit to send a
+/// character back.
+const ECHO: Time = SEC;
+
+/// After this many characters in a row that did not come back, the circuit
+/// is taken not to echo.
+const NO_ECHO: u32 = 3;
+
+/// What a circuit that does not echo is given for a character, and for a
+/// line.
+const CHARACTER: Time = 20 * MS;
+const LINE: Time = 500 * MS;
+
+/// Text to send a character at a time, each once the circuit has sent the
+/// one before back.
+#[derive(Clone, Debug, Default)]
+struct Text {
+    left: VecDeque<u8>,
+    /// The character sent last, until it comes back, and when to go on
+    /// without it.
+    sent: Option<(u8, Time)>,
+    /// How many in a row did not come back.
+    missed: u32,
+}
+
+impl Text {
+    /// The circuit sent `byte`.
+    fn echo(&mut self, byte: u8) {
+        let Some((sent, _)) = self.sent else { return };
+        let byte = byte & 0x7f;
+        // Some machines have only capitals, and some answer Enter with a
+        // line feed.
+        if byte.eq_ignore_ascii_case(&(sent & 0x7f)) || (sent == b'\r' && byte == b'\n') {
+            (self.sent, self.missed) = (None, 0);
+        }
+    }
+
+    /// The character to send at `now`, if it is time for one.
+    fn step(&mut self, now: Time) -> Option<u8> {
+        if let Some((_, until)) = self.sent {
+            if now < until {
+                return None;
+            }
+            self.sent = None;
+            self.missed += 1;
+        }
+        let byte = self.left.pop_front()?;
+        let wait = match (self.missed < NO_ECHO, byte) {
+            (true, _) => ECHO,
+            (false, b'\r' | b'\n') => LINE,
+            (false, _) => CHARACTER,
+        };
+        self.sent = Some((byte, now + wait));
+        Some(byte)
+    }
+}
+
 /// Bytes kept for the host before the oldest are dropped.
 const HOST_BUFFER: usize = 1 << 16;
 
@@ -233,6 +410,11 @@ const HOST_BUFFER: usize = 1 << 16;
 #[derive(Clone)]
 pub struct SerialPort {
     config: UartConfig,
+    /// Goes by the baud rate of what arrives.
+    auto: bool,
+    /// Looking for that rate, until it is found.
+    finder: Option<Finder>,
+    text: Text,
     rx: Receiver,
     tx: Transmitter,
     received: VecDeque<u8>,
@@ -247,6 +429,9 @@ impl SerialPort {
     pub fn new(config: UartConfig) -> SerialPort {
         SerialPort {
             config,
+            auto: false,
+            finder: None,
+            text: Text::default(),
             rx: Receiver::new(config),
             tx: Transmitter::new(config),
             received: VecDeque::new(),
@@ -255,8 +440,101 @@ impl SerialPort {
         }
     }
 
+    /// The baud rate in use (with [`SerialPort::is_auto`], the one found
+    /// last) and the frame format.
     pub fn config(&self) -> UartConfig {
         self.config
+    }
+
+    /// Sets the baud rate, for both ways. `None` goes by what arrives: the
+    /// one of [`BAUDS`] that fits the first characters, and again when one
+    /// comes that does not fit.
+    pub fn set_baud(&mut self, baud: Option<u32>) {
+        if let Some(baud) = baud {
+            self.config.baud = baud.max(1);
+        }
+        self.auto = baud.is_none();
+        // The next change of the line may be the start of a character.
+        let last = self.rx.last;
+        self.finder = self.auto.then(|| Finder { last: Some(last == Logic::One), ..Finder::default() });
+        self.rx = Receiver { last, ..Receiver::new(self.config) };
+        self.tx.configure(self.config);
+    }
+
+    /// True if the port goes by the baud rate of what arrives.
+    pub fn is_auto(&self) -> bool {
+        self.auto
+    }
+
+    /// True while [`SerialPort::is_auto`] has not found the rate.
+    pub fn is_searching(&self) -> bool {
+        self.finder.is_some()
+    }
+
+    /// Queues text for the circuit, sent as fast as the circuit takes it:
+    /// each character once the one before has come back, as a machine's
+    /// monitor or BASIC sends back what is typed. That gives it the time
+    /// it needs, also to deal with a line. For a circuit that sends
+    /// nothing back, there is a pause after each character, and a longer
+    /// one after each line. Call [`dls_core::Simulator::wake`] for the
+    /// part after.
+    pub fn send_text(&mut self, text: &[u8]) {
+        self.text.left.extend(text);
+    }
+
+    /// Characters of [`SerialPort::send_text`] not yet sent.
+    pub fn text_left(&self) -> usize {
+        self.text.left.len()
+    }
+
+    /// Drops the rest of the text.
+    pub fn stop_text(&mut self) {
+        self.text = Text::default();
+    }
+
+    fn receive(&mut self, byte: u8) {
+        self.text.echo(byte);
+        if self.received.len() >= HOST_BUFFER {
+            self.received.pop_front();
+        }
+        self.received.push_back(byte);
+    }
+
+    /// Follows the line at `now`, and says when to call again.
+    fn follow(&mut self, line: Logic, now: Time, woken: bool) -> Option<Time> {
+        if let Some(finder) = &mut self.finder {
+            self.rx.last = line;
+            let (enough, wake) = finder.step(line, now);
+            if !enough {
+                return wake;
+            }
+            let Some(replay) = finder.find(self.config, now) else {
+                // Nothing usual: it counts as an error, and the next
+                // characters may tell.
+                self.errors += 1;
+                return None;
+            };
+            self.finder = None;
+            self.config = replay.rx.config;
+            self.tx.configure(self.config);
+            self.rx = replay.rx;
+            for byte in replay.received {
+                self.receive(byte);
+            }
+            return replay.wake;
+        }
+        let (byte, wake) = self.rx.step(line, now, woken);
+        match byte {
+            Some(Ok(b)) => self.receive(b),
+            Some(Err(_)) => {
+                self.errors += 1;
+                if self.auto {
+                    self.finder = Some(Finder { last: Some(line == Logic::One), ..Finder::default() });
+                }
+            }
+            None => {}
+        }
+        wake
     }
 
     /// Queues bytes to send to the circuit. Call
@@ -301,24 +579,17 @@ impl Component for SerialPort {
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
         ctx.drive(TX, Value::from_u64(1, 1));
         self.level = Some(true);
-        self.rx.step(ctx.input(RX).get(0), ctx.now(), false);
+        self.follow(ctx.input(RX).get(0), ctx.now(), false);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let now = ctx.now();
         let woken = ctx.is_wakeup();
-        let (byte, wake) = self.rx.step(ctx.input(RX).get(0), now, woken);
-        match byte {
-            Some(Ok(b)) => {
-                if self.received.len() >= HOST_BUFFER {
-                    self.received.pop_front();
-                }
-                self.received.push_back(b);
-            }
-            Some(Err(_)) => self.errors += 1,
-            None => {}
+        let mut wakes = Vec::from_iter(self.follow(ctx.input(RX).get(0), now, woken));
+        if let Some(byte) = self.text.step(now) {
+            self.tx.push(byte);
         }
-        let mut wakes = Vec::from_iter(wake);
+        wakes.extend(self.text.sent.map(|(_, until)| until));
         let (level, wake) = self.tx.step(now);
         wakes.extend(wake);
         if let Some(level) = level
@@ -379,6 +650,94 @@ mod tests {
         assert!(UartConfig::parse(9600, "9N1").is_err());
         assert!(UartConfig::parse(9600, "8X1").is_err());
         assert!(UartConfig::parse(0, "8N1").is_err());
+    }
+
+    /// Sends `text` from a port at `baud` to one that goes by what
+    /// arrives, and gives what that made of it.
+    fn found(baud: u32, text: &[u8]) -> (u32, Vec<u8>, u64) {
+        found_from(UartConfig::n81(baud), text)
+    }
+
+    fn found_from(from: UartConfig, text: &[u8]) -> (u32, Vec<u8>, u64) {
+        let baud = from.baud;
+        let mut sim = pair(from, UartConfig::n81(9600));
+        port(&mut sim, "b").set_baud(None);
+        send(&mut sim, "a", text);
+        sim.run_for(SEC / 1000 * 60 + SEC / baud as u64 * 10 * text.len() as u64, &mut NullObserver).unwrap();
+        let b = port(&mut sim, "b");
+        assert!(!b.is_searching(), "{baud} {text:?}");
+        (b.config().baud, b.take_received(), b.errors())
+    }
+
+    #[test]
+    fn a_port_finds_the_baud_rate() {
+        for baud in BAUDS {
+            for text in
+                [&b"\r"[..], b" ", b"\x0c", b"U", b"\r\n**** BEN EATER 6502 BASIC ****\r\n\r\nREADY.\r\n"]
+            {
+                assert_eq!(found(baud, text), (baud, text.to_vec(), 0), "{baud}");
+            }
+        }
+        // From a program that takes 3% too long over each bit.
+        let (baud, received, _) = found_from(UartConfig::n81(9320), b"Ready\r");
+        assert_eq!((baud, received), (9600, b"Ready\r".to_vec()));
+        // Any character of text on its own.
+        for byte in 1..0x7f {
+            assert_eq!(found(19_200, &[byte]), (19_200, vec![byte], 0));
+        }
+        // One that is a single pulse waits for the next.
+        for byte in [0x00, 0x80, 0xf0, 0xff] {
+            assert_eq!(found(19_200, &[byte, b'A']), (19_200, vec![byte, b'A'], 0));
+        }
+    }
+
+    #[test]
+    fn a_port_finds_a_baud_rate_that_changes_and_answers_at_it() {
+        let mut sim = pair(UartConfig::n81(19_200), UartConfig::n81(9600));
+        port(&mut sim, "b").set_baud(None);
+        send(&mut sim, "a", b"first");
+        sim.run_for(60 * MS, &mut NullObserver).unwrap();
+        assert_eq!(port(&mut sim, "b").take_received(), b"first");
+        send(&mut sim, "b", b"yes");
+        sim.run_for(60 * MS, &mut NullObserver).unwrap();
+        assert_eq!(port(&mut sim, "a").take_received(), b"yes");
+        port(&mut sim, "a").set_baud(Some(2400));
+        send(&mut sim, "a", b"something else, and then more of it, at the new rate");
+        sim.run_for(400 * MS, &mut NullObserver).unwrap();
+        let b = port(&mut sim, "b");
+        assert_eq!(b.config().baud, 2400);
+        assert!(b.take_received().ends_with(b"at the new rate"));
+    }
+
+    /// A machine that takes a while over each line, as a BASIC does, and
+    /// loses what comes meanwhile but for one character.
+    #[test]
+    fn text_waits_for_the_circuit() {
+        for echo in [true, false] {
+            let mut sim = pair(UartConfig::n81(9600), UartConfig::n81(9600));
+            let text = b"10 print\r20 goto 10\r";
+            port(&mut sim, "a").send_text(text);
+            let id = sim.part("a").unwrap();
+            sim.wake(id);
+            let (mut got, mut held, mut busy) = (Vec::new(), VecDeque::new(), 0);
+            for ms in 0..8000 {
+                sim.run_for(MS, &mut NullObserver).unwrap();
+                held.extend(port(&mut sim, "b").take_received());
+                assert!(held.len() <= 1, "more came than the machine takes");
+                if ms < busy {
+                    continue;
+                }
+                if let Some(byte) = held.pop_front() {
+                    got.push(byte);
+                    if echo {
+                        send(&mut sim, "b", &[byte.to_ascii_uppercase()]);
+                    }
+                    busy = ms + if byte == b'\r' { 400 } else { 3 };
+                }
+            }
+            assert_eq!(got, text, "echo {echo}");
+            assert_eq!(port(&mut sim, "a").text_left(), 0);
+        }
     }
 
     #[test]

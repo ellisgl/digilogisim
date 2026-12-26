@@ -16,13 +16,8 @@ parking_lot = "0.13"
 rfd = "0.18"
 web-time = "1"
 
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-# Waits for a file dialog off the window's thread.
-pollster = "1"
-
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"
-wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Document", "Element", "HtmlCanvasElement", "Window"] }
 
 [dev-dependencies]

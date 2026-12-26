@@ -13,6 +13,7 @@ pub mod model;
 pub mod panel;
 pub mod route;
 pub mod symbol;
+pub mod terminal;
 pub mod theme;
 pub mod waves;
 

@@ -3,7 +3,8 @@
 //!
 //! What a serial port receives from the circuit shows in its window and
 //! goes to a telnet client, if one is connected; what is typed in either
-//! goes to the circuit. A bridge listens on this computer only
+//! goes to the circuit. Above the text are the controls of
+//! [`crate::terminal`]. A bridge listens on this computer only
 //! (127.0.0.1), on the port the part's `tcp` parameter gives; the editor
 //! in a browser has none, since a page cannot listen on a port.
 
@@ -18,6 +19,7 @@ use eframe::egui;
 
 use super::EditorApp;
 use crate::devices::TextScreen;
+use crate::terminal::{Controls, PortAction, PortStatus};
 
 /// Terminal windows and bridges, by part name.
 #[derive(Default)]
@@ -28,6 +30,7 @@ pub(super) struct Terminals {
 #[derive(Default)]
 struct Terminal {
     screen: TextScreen,
+    controls: Controls,
     /// The start of the simulation, by [`super::session::Session::starts`],
     /// that the text is from.
     start: u64,
@@ -193,12 +196,15 @@ impl EditorApp {
                 continue;
             };
             let received = port.take_received();
-            let (config, errors) = (port.config(), port.errors());
+            let status = PortStatus::of(port);
+            let mut actions = Vec::new();
             if term.start != self.session.starts {
                 term.start = self.session.starts;
                 term.screen = TextScreen::default();
+                actions.extend(term.controls.started());
             }
             term.screen.feed(&received);
+            term.controls.received(&received);
             if let Some(bridge) = &mut term.bridge {
                 bridge.send(&received);
                 // Keep listening while the circuit is idle.
@@ -207,21 +213,6 @@ impl EditorApp {
             if term.open {
                 let at = self.canvas_rect.right_top()
                     + egui::vec2(-500.0 - 24.0 * i as f32, 16.0 + 24.0 * i as f32);
-                let parity = match config.parity {
-                    dls_parts::io::serial::Parity::None => 'N',
-                    dls_parts::io::serial::Parity::Even => 'E',
-                    dls_parts::io::serial::Parity::Odd => 'O',
-                    dls_parts::io::serial::Parity::Mark => 'M',
-                    dls_parts::io::serial::Parity::Space => 'S',
-                };
-                let mut status =
-                    format!("{} baud {}{}{}", config.baud, config.data_bits, parity, config.stop_bits);
-                if errors > 0 {
-                    status.push_str(&format!(", {errors} bad frames"));
-                }
-                if let Some(bridge) = &term.bridge {
-                    status.push_str(&format!(" · {}", bridge.status()));
-                }
                 let mut open = true;
                 egui::Window::new(format!("Serial: {name}"))
                     .id(egui::Id::unique(("serial", &name)))
@@ -230,7 +221,10 @@ impl EditorApp {
                     .default_size([480.0, 300.0])
                     .resizable(true)
                     .show(ctx, |ui| {
-                        ui.weak(&status);
+                        actions.extend(term.controls.show(ui, &name, &status));
+                        if let Some(bridge) = &term.bridge {
+                            ui.weak(bridge.status());
+                        }
                         let frame = egui::Frame::canvas(ui.style()).inner_margin(6.0);
                         let rect = frame
                             .show(ui, |ui| {
@@ -263,8 +257,12 @@ impl EditorApp {
                                 escape: true,
                             };
                             ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-                            to_circuit
-                                .extend(ui.input(|i| crate::devices::keys_typed(&i.events, i.modifiers)));
+                            let (typed, pasted) =
+                                ui.input(|i| crate::devices::typed_and_pasted(&i.events, i.modifiers));
+                            to_circuit.extend(typed);
+                            if !pasted.is_empty() {
+                                actions.push(PortAction::Text(pasted));
+                            }
                             ui.painter().rect_stroke(
                                 response.rect,
                                 0.0,
@@ -277,6 +275,9 @@ impl EditorApp {
                         }
                     });
                 term.open = open;
+            }
+            for action in actions {
+                self.session.operate(id, move |port: &mut SerialPort| action.apply(port));
             }
             if !to_circuit.is_empty() {
                 self.session.operate(id, move |port: &mut SerialPort| port.send(&to_circuit));

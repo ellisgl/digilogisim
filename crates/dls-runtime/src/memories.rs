@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use dls_format::{CircuitFile, ImageFile, Memory, StartsWith};
+use dls_gui::terminal::aside;
 use eframe::egui;
 
 /// What the user asked for.
@@ -151,17 +152,6 @@ fn own_name(memory: &Memory) -> String {
         StartsWith::Contents => "its own words".into(),
         StartsWith::Nothing => "nothing".into(),
     }
-}
-
-/// Runs `work`, which may wait, without stopping the window.
-#[cfg(not(target_arch = "wasm32"))]
-fn aside(work: impl Future<Output = ()> + Send + 'static) {
-    std::thread::spawn(move || pollster::block_on(work));
-}
-
-#[cfg(target_arch = "wasm32")]
-fn aside(work: impl Future<Output = ()> + 'static) {
-    wasm_bindgen_futures::spawn_local(work);
 }
 
 /// Reads a file dropped on the window, and sends it to `to`.

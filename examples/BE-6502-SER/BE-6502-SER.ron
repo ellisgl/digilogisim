@@ -324,7 +324,7 @@ Circuit(
             kind: Chip(
                 name: "serial",
                 params: {
-                    "baud": "9600",
+                    "baud": "auto",
                 },
             ),
             pins: {

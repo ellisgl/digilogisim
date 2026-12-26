@@ -88,12 +88,7 @@ pub fn keys_typed(events: &[egui::Event], modifiers: egui::Modifiers) -> Vec<u8>
             egui::Event::Text(text) => out.extend(text.chars().filter(char::is_ascii).map(|c| c as u8)),
             egui::Event::Copy if modifiers.ctrl => out.push(0x03),
             egui::Event::Cut if modifiers.ctrl => out.push(0x18),
-            egui::Event::Paste(text) => out.extend(
-                text.replace("\r\n", "\r")
-                    .chars()
-                    .filter(char::is_ascii)
-                    .map(|c| if c == '\n' { 0x0d } else { c as u8 }),
-            ),
+            egui::Event::Paste(text) => out.extend(crate::terminal::typed_text(text)),
             egui::Event::Key { key, pressed: true, modifiers, .. } => {
                 let code = match key {
                     egui::Key::Enter => Some(0x0d),
@@ -119,6 +114,14 @@ pub fn keys_typed(events: &[egui::Event], modifiers: egui::Modifiers) -> Vec<u8>
         }
     }
     out
+}
+
+/// [`keys_typed`], and apart from it the text pasted: a circuit's serial
+/// port is not as fast as that comes.
+pub fn typed_and_pasted(events: &[egui::Event], modifiers: egui::Modifiers) -> (Vec<u8>, Vec<u8>) {
+    let (pasted, typed): (Vec<_>, Vec<_>) =
+        events.iter().cloned().partition(|e| matches!(e, egui::Event::Paste(_)));
+    (keys_typed(&typed, modifiers), keys_typed(&pasted, modifiers))
 }
 
 /// Lines kept in a terminal window.
@@ -205,6 +208,8 @@ mod tests {
         // Cmd+C on a Mac is a copy, not a control code.
         assert_eq!(keys_typed(&[egui::Event::Copy], egui::Modifiers::MAC_CMD), b"");
         let paste = egui::Event::Paste("10 PRINT 1\n20 GOTO 10\r\n".into());
-        assert_eq!(keys_typed(&[paste], ctrl), b"10 PRINT 1\r20 GOTO 10\r");
+        assert_eq!(keys_typed(std::slice::from_ref(&paste), ctrl), b"10 PRINT 1\r20 GOTO 10\r");
+        let (typed, pasted) = typed_and_pasted(&[egui::Event::Text("A".into()), paste], none);
+        assert_eq!((&typed[..], &pasted[..]), (&b"A"[..], &b"10 PRINT 1\r20 GOTO 10\r"[..]));
     }
 }

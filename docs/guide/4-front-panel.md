@@ -77,6 +77,12 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
+Above a terminal's text, here and in the editor, are its controls:
+
+* **The speed.** Pick one of the usual baud rates, or **Auto**, which goes by what the circuit sends. The part's `baud` parameter sets what it starts with.
+* **Send file…** types a text file, such as a BASIC program, to the circuit. It waits for each character to come back before it sends the next, so that the circuit has time to deal with each line; a circuit that sends nothing back gets a pause after each character and line instead. Pasted text goes the same way.
+* **Capture** keeps what the circuit sends from then on, and **Save…** puts it in a file. To save a BASIC program, press Capture, type `LIST`, then save.
+
 If your circuit has a ROM, the program can start it with another image without being compiled again. In the window's **Machine** menu, open the memory and pick **Load image…**, or drop the file on the window (not on Linux under Wayland, where windows do not take dropped files yet). The machine starts again with it, its switches as they were; **Back to** returns to the image it was compiled with, and **Restart** starts the machine again as it is. From the command line, `--rom` does it:
 
 ```sh

@@ -1296,10 +1296,8 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "parking_lot 0.13.0",
- "pollster",
  "rfd",
  "wasm-bindgen",
- "wasm-bindgen-futures",
  "web-sys",
  "web-time",
 ]
