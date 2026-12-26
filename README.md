@@ -74,7 +74,7 @@ target/release/dls compile examples/ttl8/ttl8.ron --out ttl8 --build
 # Compiled programs take other ROMs without being compiled again: here, or
 # in the window's Machine menu
 target/release/dls compile examples/BE-6502-SER/BE-6502-SER.ron --out ser --build
-(cd ser && cargo run --release -- --rom ../examples/BE-6502-SER/hello-world.bin)
+(cd ser && cargo run --release -- --rom ../examples/BE-6502-SER/wozmon.bin)
 
 # The same as a web page, which any web server can host (needs wasm-pack)
 target/release/dls compile examples/ttl8/ttl8.ron --out ttl8-web --web --build
@@ -93,7 +93,7 @@ cargo build --release -p lfsr-noise --target wasm32-unknown-unknown --features w
 cargo run --release -p dls-cli -- --plugin target/wasm32-unknown-unknown/release/lfsr_noise.wasm test examples/plugins/lfsr-noise/noise.ron
 ```
 
-See `dls run --help` for all options, and [`examples/`](examples) for more circuits.
+See `dls run --help` for all options, and [examples/README.md](examples/README.md) for what to do with each example. The computers that run BASIC have manuals: [the EGL80's](docs/guide/basic-egl80.md) and [the 6502 computers'](docs/guide/basic-6502.md).
 
 ## Example computers
 

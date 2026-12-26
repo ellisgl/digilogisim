@@ -53,5 +53,5 @@ Three of the example computers run BASIC. These manuals teach it from the start:
 ## Where else to look
 
 * In the editor, F1 lists every keyboard shortcut.
-* [`examples/`](../../examples) has circuits to open and take apart, from a half adder to computers built from 7400-series chips.
+* [The examples](../../examples/README.md): circuits to open and take apart, from a half adder to computers built from 7400-series chips, and how to use each one.
 * [DESIGN.md](../DESIGN.md) describes the file format, the simulator and the editor in depth.
