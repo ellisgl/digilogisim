@@ -4,7 +4,7 @@ use dls_parts::io::Deck;
 use eframe::egui;
 
 use super::EditorApp;
-use crate::deck::DeckStatus;
+use crate::deck::{Asked, DeckStatus};
 
 impl EditorApp {
     /// A window for each cassette deck, with its buttons.
@@ -24,22 +24,21 @@ impl EditorApp {
             if !*open {
                 continue;
             }
-            let tape = self.session.saves.slots().find(|s| s.name == name).and_then(|s| s.holds);
-            let at = self.canvas_rect.left_bottom() + egui::vec2(16.0, -90.0 * (i + 1) as f32);
-            let mut pressed = None;
+            let slot = self.session.saves.slots().find(|s| s.name == name);
+            let at = self.canvas_rect.left_bottom() + egui::vec2(16.0, -120.0 * (i + 1) as f32);
+            let mut asked = None;
             egui::Window::new(format!("Cassette: {name}"))
                 .id(egui::Id::unique(("deck", &name)))
                 .open(open)
                 .default_pos(at)
                 .resizable(false)
-                .show(ctx, |ui| {
-                    pressed = status.show(ui);
-                    if let Some(tape) = tape {
-                        ui.weak(tape).on_hover_text("Change it in the Simulation menu");
-                    }
-                });
-            if let Some(press) = pressed {
-                self.session.operate(id, move |deck: &mut Deck| deck.press(press));
+                .show(ctx, |ui| asked = status.show(ui, slot.as_ref(), &self.slot_menus));
+            match asked {
+                Some(Asked::Press(press)) => {
+                    self.session.operate(id, move |deck: &mut Deck| deck.press(press));
+                }
+                Some(Asked::Slot(action)) => self.change_slot(&name, Ok(action)),
+                None => {}
             }
         }
     }

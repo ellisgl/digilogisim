@@ -1745,9 +1745,18 @@ fn a_cassette_deck_is_worked_from_its_window() {
     let mut h = harness();
     h.state_mut().open_path(&path);
     h.run();
+    assert!(h.query_by_label("Insert tape…").is_some());
+    h.get_by_label("Eject").click();
+    h.run();
+    assert!(h.query_by_label("Record").is_none(), "no tape");
+    h.get_by_label("Insert blank tape").click();
+    h.run();
+    assert!(h.query_by_label_contains("Nothing is recorded yet").is_some());
     h.get_by_label("Record").click();
     h.run();
     h.state_mut().run_for(50 * dls_core::MS).unwrap();
+    h.run();
+    assert!(h.query_by_label("Recording").is_some());
     h.get_by_label("Rewind").click();
     h.run();
     h.get_by_label("Play").click();

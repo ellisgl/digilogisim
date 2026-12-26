@@ -134,12 +134,13 @@ Names are up to eight letters and digits, with an extension of up to three if yo
 
 A `cassette` part is a deck with a tape in it. A circuit records on it with the `in` pin and hears it on `out`. Its `image` parameter is a WAV file with what is on the tape, such as a recording of a real one; without one, the tape is blank, and `minutes` long.
 
-The deck's buttons are in a window of their own in the editor (**View > Show cassette decks** reopens one you closed), and under the menu in the compiled program's window:
+The deck has a window of its own in the editor (**View > Show cassette decks** reopens one you closed), and is under the menu in the compiled program's window. It says what the deck is doing or waiting for, and has these controls:
 
+* **Insert tape…** puts in another WAV file, and **Eject** takes the tape out.
 * **Record**, **Play** and **Stop**. A deck whose `motor` parameter is `remote` only turns while its `motor` pin is high too, so that the circuit can start and stop it.
-* Wind the tape by dragging its position, or go back to its start.
+* **Rewind** goes back to the start of the tape. Drag its position to wind it anywhere else.
 
-The deck's menu changes the tape, as an SD card's does. What is recorded is kept the same way: your WAV file is never changed, and the save file, `my-computer.deck.1a2b3c4d.save.wav`, is a WAV file of its own that you can play.
+What is recorded is kept as what is written to an SD card is: your WAV file is never changed, and the save file, `my-computer.deck.1a2b3c4d.save.wav`, is a WAV file of its own that you can play.
 
 Two examples have a deck. On the [EGL80](../../examples/egl80), the computer runs the motor:
 

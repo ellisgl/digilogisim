@@ -770,7 +770,7 @@ impl EditorApp {
     }
 
     /// Does `action` to the slot `name`, or says why it cannot be done.
-    fn change_slot(&mut self, name: &str, action: Result<SlotAction, String>) {
+    pub(super) fn change_slot(&mut self, name: &str, action: Result<SlotAction, String>) {
         let noun = self.session.saves.slots().find(|s| s.name == name).map_or("card", |s| s.noun);
         let done = match action {
             Ok(SlotAction::Insert(_) | SlotAction::InsertOwn) => format!("a {noun} was put in"),

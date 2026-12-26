@@ -40,7 +40,7 @@ pub(crate) struct Memories {
     /// Those that start with something, are kept or can be
     /// write-protected; not slots.
     shown: Vec<Memory>,
-    slot_menus: SlotMenus,
+    pub slot_menus: SlotMenus,
     /// Files picked and dropped arrive here.
     arrivals: Receiver<Arrival>,
     to_arrivals: Sender<Arrival>,

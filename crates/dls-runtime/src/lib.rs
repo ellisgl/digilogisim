@@ -29,7 +29,7 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
-use dls_gui::deck::DeckStatus;
+use dls_gui::deck::{self, DeckStatus};
 use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
 use dls_gui::model::Document;
 use dls_gui::panel::{
@@ -760,12 +760,12 @@ impl<C: Code + Send + 'static> Window<C> {
         }
     }
 
-    /// The buttons of each cassette deck, in a row under the menu.
+    /// The tape and buttons of each cassette deck, under the menu.
     fn draw_decks(&mut self, ui: &mut egui::Ui) {
         if self.decks.is_empty() {
             return;
         }
-        let mut pressed = None;
+        let mut asked = None;
         egui::Panel::top("decks").show(ui, |ui| {
             for name in &self.decks {
                 let status = {
@@ -774,16 +774,20 @@ impl<C: Code + Send + 'static> Window<C> {
                     part.and_then(|p| p.downcast_ref::<Deck>()).map(|d| DeckStatus::of(d, s.kernel.now()))
                 };
                 let Some(status) = status else { continue };
-                ui.horizontal(|ui| {
-                    let tape = self.saves.slots().find(|s| s.name == name).and_then(|s| s.holds);
-                    ui.label(name).on_hover_text(tape.unwrap_or("no tape"));
-                    if let Some(press) = status.show(ui) {
-                        pressed = Some((name.clone(), press));
-                    }
-                });
+                let slot = self.saves.slots().find(|s| s.name == name);
+                if self.decks.len() > 1 {
+                    ui.strong(name);
+                }
+                if let Some(this) = status.show(ui, slot.as_ref(), &self.memories.slot_menus) {
+                    asked = Some((name.clone(), this));
+                }
             }
         });
-        let Some((name, press)) = pressed else { return };
+        let (name, press) = match asked {
+            Some((name, deck::Asked::Press(press))) => (name, press),
+            Some((name, deck::Asked::Slot(action))) => return self.machine(Asked::Slot(name, Ok(action))),
+            None => return,
+        };
         let mut s = self.shared.lock();
         let part = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut());
         if let Some(deck) = part.and_then(|p| p.downcast_mut::<Deck>()) {

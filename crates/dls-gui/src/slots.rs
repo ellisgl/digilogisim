@@ -11,7 +11,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use dls_format::ImageFile;
 use eframe::egui;
 
-use crate::saves::{Saves, SlotAction};
+use crate::saves::{Saves, SlotAction, SlotStatus};
 use crate::terminal::aside;
 
 /// An image picked for a slot, or why it could not be read.
@@ -51,7 +51,7 @@ impl SlotMenus {
                     })
                     .clicked()
                 {
-                    pick(noun, slot.name.to_string(), self.to_arrivals.clone(), ui.ctx().clone());
+                    self.pick(&slot, ui.ctx());
                     ui.close();
                 }
                 let own = egui::Button::new(format!("Insert {}", slot.own));
@@ -80,6 +80,11 @@ impl SlotMenus {
             });
         }
         asked
+    }
+
+    /// Asks the user for an image for `slot`, which [`SlotMenus::take`] gives.
+    pub fn pick(&self, slot: &SlotStatus, ctx: &egui::Context) {
+        pick(slot.noun, slot.name.to_string(), self.to_arrivals.clone(), ctx.clone());
     }
 
     /// An image the user picked, for the slot of that name.
