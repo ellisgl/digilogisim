@@ -7,7 +7,8 @@
 //! bit in its middle, as a UART clocked at 16 times the baud rate does.
 //!
 //! A serial port can find the baud rate out by itself, from the first
-//! characters that arrive: see [`SerialPort::set_baud`].
+//! characters that arrive, and can send a text no faster than the circuit
+//! takes it: see [`SerialPort::set_baud`] and [`SerialPort::send_text`].
 
 use std::collections::VecDeque;
 
@@ -344,6 +345,63 @@ impl Replay {
     }
 }
 
+/// How long [`SerialPort::send_text`] waits for the circuit to send a
+/// character back.
+const ECHO: Time = SEC;
+
+/// After this many characters in a row that did not come back, the circuit
+/// is taken not to echo.
+const NO_ECHO: u32 = 3;
+
+/// What a circuit that does not echo is given for a character, and for a
+/// line.
+const CHARACTER: Time = 20 * MS;
+const LINE: Time = 500 * MS;
+
+/// Text to send a character at a time, each once the circuit has sent the
+/// one before back.
+#[derive(Clone, Debug, Default)]
+struct Text {
+    left: VecDeque<u8>,
+    /// The character sent last, until it comes back, and when to go on
+    /// without it.
+    sent: Option<(u8, Time)>,
+    /// How many in a row did not come back.
+    missed: u32,
+}
+
+impl Text {
+    /// The circuit sent `byte`.
+    fn echo(&mut self, byte: u8) {
+        let Some((sent, _)) = self.sent else { return };
+        let byte = byte & 0x7f;
+        // Some machines have only capitals, and some answer Enter with a
+        // line feed.
+        if byte.eq_ignore_ascii_case(&(sent & 0x7f)) || (sent == b'\r' && byte == b'\n') {
+            (self.sent, self.missed) = (None, 0);
+        }
+    }
+
+    /// The character to send at `now`, if it is time for one.
+    fn step(&mut self, now: Time) -> Option<u8> {
+        if let Some((_, until)) = self.sent {
+            if now < until {
+                return None;
+            }
+            self.sent = None;
+            self.missed += 1;
+        }
+        let byte = self.left.pop_front()?;
+        let wait = match (self.missed < NO_ECHO, byte) {
+            (true, _) => ECHO,
+            (false, b'\r' | b'\n') => LINE,
+            (false, _) => CHARACTER,
+        };
+        self.sent = Some((byte, now + wait));
+        Some(byte)
+    }
+}
+
 /// Bytes kept for the host before the oldest are dropped.
 const HOST_BUFFER: usize = 1 << 16;
 
@@ -356,6 +414,7 @@ pub struct SerialPort {
     auto: bool,
     /// Looking for that rate, until it is found.
     finder: Option<Finder>,
+    text: Text,
     rx: Receiver,
     tx: Transmitter,
     received: VecDeque<u8>,
@@ -372,6 +431,7 @@ impl SerialPort {
             config,
             auto: false,
             finder: None,
+            text: Text::default(),
             rx: Receiver::new(config),
             tx: Transmitter::new(config),
             received: VecDeque::new(),
@@ -411,7 +471,29 @@ impl SerialPort {
         self.finder.is_some()
     }
 
+    /// Queues text for the circuit, sent as fast as the circuit takes it:
+    /// each character once the one before has come back, as a machine's
+    /// monitor or BASIC sends back what is typed. That gives it the time
+    /// it needs, also to deal with a line. For a circuit that sends
+    /// nothing back, there is a pause after each character, and a longer
+    /// one after each line. Call [`dls_core::Simulator::wake`] for the
+    /// part after.
+    pub fn send_text(&mut self, text: &[u8]) {
+        self.text.left.extend(text);
+    }
+
+    /// Characters of [`SerialPort::send_text`] not yet sent.
+    pub fn text_left(&self) -> usize {
+        self.text.left.len()
+    }
+
+    /// Drops the rest of the text.
+    pub fn stop_text(&mut self) {
+        self.text = Text::default();
+    }
+
     fn receive(&mut self, byte: u8) {
+        self.text.echo(byte);
         if self.received.len() >= HOST_BUFFER {
             self.received.pop_front();
         }
@@ -504,6 +586,10 @@ impl Component for SerialPort {
         let now = ctx.now();
         let woken = ctx.is_wakeup();
         let mut wakes = Vec::from_iter(self.follow(ctx.input(RX).get(0), now, woken));
+        if let Some(byte) = self.text.step(now) {
+            self.tx.push(byte);
+        }
+        wakes.extend(self.text.sent.map(|(_, until)| until));
         let (level, wake) = self.tx.step(now);
         wakes.extend(wake);
         if let Some(level) = level
@@ -621,6 +707,37 @@ mod tests {
         let b = port(&mut sim, "b");
         assert_eq!(b.config().baud, 2400);
         assert!(b.take_received().ends_with(b"at the new rate"));
+    }
+
+    /// A machine that takes a while over each line, as a BASIC does, and
+    /// loses what comes meanwhile but for one character.
+    #[test]
+    fn text_waits_for_the_circuit() {
+        for echo in [true, false] {
+            let mut sim = pair(UartConfig::n81(9600), UartConfig::n81(9600));
+            let text = b"10 print\r20 goto 10\r";
+            port(&mut sim, "a").send_text(text);
+            let id = sim.part("a").unwrap();
+            sim.wake(id);
+            let (mut got, mut held, mut busy) = (Vec::new(), VecDeque::new(), 0);
+            for ms in 0..8000 {
+                sim.run_for(MS, &mut NullObserver).unwrap();
+                held.extend(port(&mut sim, "b").take_received());
+                assert!(held.len() <= 1, "more came than the machine takes");
+                if ms < busy {
+                    continue;
+                }
+                if let Some(byte) = held.pop_front() {
+                    got.push(byte);
+                    if echo {
+                        send(&mut sim, "b", &[byte.to_ascii_uppercase()]);
+                    }
+                    busy = ms + if byte == b'\r' { 400 } else { 3 };
+                }
+            }
+            assert_eq!(got, text, "echo {echo}");
+            assert_eq!(port(&mut sim, "a").text_left(), 0);
+        }
     }
 
     #[test]
