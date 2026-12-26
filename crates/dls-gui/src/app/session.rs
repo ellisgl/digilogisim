@@ -11,6 +11,7 @@ use web_time::{Duration, Instant};
 use super::EditorApp;
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
+use crate::saves::{Place, Saves};
 use crate::waves::Waves;
 
 /// Simulated time per real second.
@@ -157,6 +158,17 @@ pub(super) struct Session {
     pub sound: bool,
     /// Snapshots to go back to.
     pub history: super::rewind::History,
+    /// The memories kept from one run to the next.
+    pub saves: Saves,
+    /// The last of its errors that was shown.
+    save_error: Option<String>,
+}
+
+/// Closing a circuit is turning it off: what its memories hold is kept.
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.keep();
+    }
 }
 
 impl Default for Session {
@@ -183,6 +195,8 @@ impl Default for Session {
             waves: Waves::default(),
             sound: true,
             history: Default::default(),
+            saves: Saves::default(),
+            save_error: None,
         }
     }
 }
@@ -195,6 +209,7 @@ impl Session {
         if self.built == Some(revision) {
             return;
         }
+        self.keep();
         self.built = Some(revision);
         self.starts += 1;
         self.inputs.retain(|name, v| {
@@ -202,7 +217,13 @@ impl Session {
                 .get(name)
                 .is_some_and(|e| input_width(&e.kind) == Some(v.width()) && !crate::panel::momentary(&e.kind))
         });
-        match file.build() {
+        let place = self.saves.place().cloned();
+        self.saves = Saves::at(place.clone());
+        let circuit = file.netlist().and_then(|mut netlist| {
+            self.saves = Saves::open(&mut netlist, place);
+            netlist.build()
+        });
+        match circuit {
             Ok(circuit) => {
                 let mut sim = Simulator::new(circuit);
                 for (name, value) in &self.inputs {
@@ -225,6 +246,36 @@ impl Session {
                 self.running = false;
             }
         }
+    }
+
+    /// Keeps what the saved memories hold now. After going back that is
+    /// not the latest they held, which was kept before.
+    pub fn keep(&mut self) {
+        let Some(sim) = &self.sim else { return };
+        if self.saves.is_empty() || self.history.is_back() {
+            return;
+        }
+        let held = self.saves.contents(|name| dls_format::storage::contents(sim.component(sim.part(name)?)?));
+        self.saves.keep(&held);
+    }
+
+    /// Starts again with saved memory `name` as the circuit's file has it.
+    pub fn forget(&mut self, name: &str) -> Result<(), String> {
+        self.keep();
+        self.saves.forget(name)?;
+        self.sim = None; // So that it is not kept again.
+        self.built = None;
+        self.running = false;
+        Ok(())
+    }
+
+    /// Why a memory could not be kept or read back, once.
+    fn new_save_error(&mut self) -> Option<String> {
+        if self.save_error == self.saves.error {
+            return None;
+        }
+        self.save_error.clone_from(&self.saves.error);
+        self.save_error.clone()
     }
 
     /// Back to time 0 with switches at their initial values.
@@ -387,6 +438,7 @@ impl Session {
     /// Goes back (or forward) to `time`, paused. Returns the time reached:
     /// no later than the latest reached before going back.
     pub fn go_to(&mut self, time: Time) -> Result<Time, String> {
+        self.keep();
         let Some(sim) = self.sim.as_mut() else { return Ok(0) };
         self.held = None;
         self.running = false;
@@ -531,7 +583,14 @@ fn rate_text(rate: f64) -> String {
 impl EditorApp {
     /// Brings the simulation up to date and runs it for this frame.
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
+        self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
+        if self.session.saves.is_due() {
+            self.session.keep();
+        }
+        if let Some(e) = self.session.new_save_error() {
+            self.set_error(e);
+        }
         if self.session.running {
             let now = Instant::now();
             let dt = match self.session.last_frame {
@@ -680,6 +739,44 @@ impl EditorApp {
         match self.session.go_to(time) {
             Ok(t) => self.set_status(format!("{label} {}", dls_core::format_time(t))),
             Err(e) => self.set_error(format!("Simulation stopped: {e}")),
+        }
+    }
+
+    /// Where the memories that are kept go: beside the circuit's file, or
+    /// nowhere until it has one.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn save_place(&self) -> Option<Place> {
+        self.path.as_deref().map(Place::beside)
+    }
+
+    /// Where the memories that are kept go: a browser has no files.
+    #[cfg(target_arch = "wasm32")]
+    pub(super) fn save_place(&self) -> Option<Place> {
+        Some(Place::in_browser(&self.doc.file().name))
+    }
+
+    /// The memories that are kept, to go back to what the circuit's file
+    /// starts them with. Nothing if there are none.
+    fn kept_menu(&mut self, ui: &mut egui::Ui) {
+        if self.session.saves.is_empty() {
+            return;
+        }
+        let mut forget = None;
+        ui.menu_button("Forget kept memory", |ui| {
+            for (name, saved) in self.session.saves.memories() {
+                let button = ui.add_enabled(saved, egui::Button::new(name));
+                let button = button
+                    .on_hover_text("Starts it with its own contents again, and sets its save file aside")
+                    .on_disabled_hover_text("Nothing was written to it, or not for long enough to be kept");
+                if button.clicked() {
+                    forget = Some(name.to_string());
+                }
+            }
+        });
+        let Some(name) = forget else { return };
+        match self.session.forget(&name) {
+            Ok(()) => self.set_status(format!("{name} is back to its own contents")),
+            Err(e) => self.set_error(e),
         }
     }
 
@@ -969,6 +1066,7 @@ impl EditorApp {
         if ui.button("Reset").clicked() {
             self.reset_simulation();
         }
+        self.kept_menu(ui);
         ui.separator();
         if ui.add(egui::Button::new("Flip selected switches").shortcut_text("T")).clicked() {
             for name in self.edit.selection.clone() {
@@ -1099,7 +1197,8 @@ mod tests {
             (3.5, 13.0, 21.5),
             (3.5, 15.6, 11.1),
         ] {
-            let mut s = Session { spent: ms(5.0), ..Default::default() };
+            let mut s = Session::default();
+            s.spent = ms(5.0);
             s.fit_frame(ms(5.0 + rest), ms(refresh), ms(refresh));
             assert!(near(s.budget, budget), "from the start: {:?}", s.budget);
             for i in 0..30 {

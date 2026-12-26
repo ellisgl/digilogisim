@@ -670,6 +670,34 @@ impl EditorApp {
                 }
             }
 
+            let memory = match &entry.kind {
+                PartKind::Rom { .. } | PartKind::Ram { .. } => true,
+                _ => chip.is_some_and(|c| c.params.iter().any(|p| p.name == "image")),
+            };
+            // What it is depends on its parameters: a ROM with a write
+            // time can be written.
+            let memory = memory.then(|| entry.kind.instantiate_in(None).ok()).flatten();
+            if let Some(memory) = memory.as_ref().and_then(|m| m.as_any())
+                && dls_format::storage::is_memory(memory)
+            {
+                let (mut saved, mut protected) = (entry.saved, entry.write_protected);
+                let label = ui.label("When off");
+                ui.checkbox(&mut saved, "Keep contents").labelled_by(label.id).on_hover_text(
+                    "What is written to it goes to a save file beside the circuit, and it starts with \
+                     that the next time. Its image is never changed. Simulation > Forget kept memory \
+                     goes back to it",
+                );
+                ui.end_row();
+                if dls_format::storage::write_protected(memory).is_some() {
+                    let label = ui.label("Writing");
+                    ui.checkbox(&mut protected, "Write-protected")
+                        .labelled_by(label.id)
+                        .on_hover_text("The circuit can read it but not write to it");
+                    ui.end_row();
+                }
+                self.doc.set_memory_options(&name, saved, protected);
+            }
+
             if chip.is_some_and(|c| c.dip.is_some()) {
                 let label = ui.label("Look");
                 let mut package = entry.package;

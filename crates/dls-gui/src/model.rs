@@ -571,6 +571,19 @@ impl Document {
         self.changed();
     }
 
+    /// Keeps what a memory holds between runs or not, and write-protects it
+    /// or not.
+    pub fn set_memory_options(&mut self, name: &str, saved: bool, write_protected: bool) {
+        let Some(e) = self.file.parts.get(name) else { return };
+        if (e.saved, e.write_protected) == (saved, write_protected) {
+            return;
+        }
+        self.checkpoint();
+        let e = self.file.parts.get_mut(name).unwrap();
+        (e.saved, e.write_protected) = (saved, write_protected);
+        self.changed();
+    }
+
     /// Draws a chip as its package, or as a block, keeping its center.
     pub fn set_package(&mut self, name: &str, package: bool) {
         let Some(e) = self.file.parts.get(name) else { return };

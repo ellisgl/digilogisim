@@ -1,5 +1,5 @@
-//! The window's Machine menu: starting the machine again, and starting its
-//! memories with other images.
+//! The window's Machine menu: starting the machine again, starting its
+//! memories with other images, and what is kept of them between runs.
 //!
 //! An image comes from a file the user picks, or drops on the window. Both
 //! ways it is read whole and handed over with its name, as in a browser
@@ -9,6 +9,7 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use dls_format::{CircuitFile, ImageFile, Memory, StartsWith};
+use dls_gui::saves::Saves;
 use dls_gui::terminal::aside;
 use eframe::egui;
 
@@ -20,6 +21,11 @@ pub(crate) enum Asked {
     /// Start memory `.0` with this image, or its own, and the machine with
     /// it.
     Load(String, Option<ImageFile>),
+    /// Forget what was written to this memory, kept from run to run, and
+    /// start the machine again.
+    Forget(String),
+    /// Write-protect this memory, or let it be written again.
+    Protect(String, bool),
 }
 
 /// A file read for a memory (one dropped on the window does not say which),
@@ -28,7 +34,8 @@ type Arrival = (Option<String>, Result<ImageFile, String>);
 
 /// The circuit's memories, and the images on their way to them.
 pub(crate) struct Memories {
-    /// Those that start with something.
+    /// Those that start with something, are kept or can be
+    /// write-protected.
     shown: Vec<Memory>,
     /// Files picked and dropped arrive here.
     arrivals: Receiver<Arrival>,
@@ -42,13 +49,31 @@ pub(crate) struct Memories {
 impl Memories {
     pub fn new(file: &CircuitFile) -> Memories {
         let mut shown = file.memories().unwrap_or_default();
-        shown.retain(|m| m.starts_with != StartsWith::Nothing || file.images.contains_key(&m.name));
+        shown.retain(|m| {
+            m.starts_with != StartsWith::Nothing
+                || m.saved
+                || m.write_protected.is_some()
+                || file.images.contains_key(&m.name)
+        });
         let (to_arrivals, arrivals) = channel();
         Memories { shown, arrivals, to_arrivals, dropped: None, error: None }
     }
 
-    /// The Machine menu, for the circuit in `file`.
-    pub fn menu(&mut self, ui: &mut egui::Ui, file: &CircuitFile) -> Option<Asked> {
+    /// Those that can be write-protected, and whether they are.
+    pub fn protected(&self) -> impl Iterator<Item = (&str, bool)> {
+        self.shown.iter().filter_map(|m| Some((m.name.as_str(), m.write_protected?)))
+    }
+
+    /// Notes that memory `name` is write-protected, or not.
+    pub fn set_protected(&mut self, name: &str, protected: bool) {
+        if let Some(memory) = self.shown.iter_mut().find(|m| m.name == name) {
+            memory.write_protected = Some(protected);
+        }
+    }
+
+    /// The Machine menu, for the circuit in `file`, whose memories are kept
+    /// in `saves`.
+    pub fn menu(&mut self, ui: &mut egui::Ui, file: &CircuitFile, saves: &Saves) -> Option<Asked> {
         let mut asked = None;
         ui.menu_button("Machine", |ui| {
             if ui.button("Restart").clicked() {
@@ -70,6 +95,21 @@ impl Memories {
                     if ui.add_enabled(swapped, egui::Button::new(format!("Back to {own}"))).clicked() {
                         asked = Some(Asked::Load(memory.name.clone(), None));
                         ui.close();
+                    }
+                    if let Some(mut protected) = memory.write_protected
+                        && ui.checkbox(&mut protected, "Write-protected").changed()
+                    {
+                        asked = Some(Asked::Protect(memory.name.clone(), protected));
+                    }
+                    if let Some((_, written)) = saves.memories().find(|(name, _)| *name == memory.name) {
+                        let forget = ui
+                            .add_enabled(written, egui::Button::new("Forget what was written"))
+                            .on_hover_text("Its save file is set aside, and the machine starts again")
+                            .on_disabled_hover_text("Nothing is kept of it yet");
+                        if forget.clicked() {
+                            asked = Some(Asked::Forget(memory.name.clone()));
+                            ui.close();
+                        }
                     }
                 });
             }
@@ -94,12 +134,13 @@ impl Memories {
 
     /// `image` was dropped on the window.
     fn drop_image(&mut self, image: ImageFile) -> Option<Asked> {
-        match &self.shown[..] {
-            [] => {
+        let mut full = self.shown.iter().filter(|m| m.starts_with != StartsWith::Nothing);
+        match (full.next(), full.next()) {
+            (None, _) => {
                 self.error = Some("This circuit has no memory to load an image into.".into());
                 None
             }
-            [only] => Some(Asked::Load(only.name.clone(), Some(image))),
+            (Some(only), None) => Some(Asked::Load(only.name.clone(), Some(image))),
             _ => {
                 self.dropped = Some(image);
                 None

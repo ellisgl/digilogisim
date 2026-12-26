@@ -92,7 +92,26 @@ my-computer --rom monitor=other.bin --rom font=big.bin
 
 With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as hexadecimal text.
 
-The editor does the same: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
+### Memory that lasts
+
+A RAM forgets everything when the circuit stops, unless it has a battery, and an EEPROM never does. To have a memory keep what is written to it, select it in the editor and turn on **Keep contents** in its Properties. It then has a save file, and starts with it the next time, in the editor and in the compiled program:
+
+* **Your image files are never changed.** What the circuit writes goes to the save file, beside the circuit's file or the compiled program and named after both: `my-computer.eeprom.1a2b3c4d.save.bin`. The number stands for the image the memory started with, so each image has a save file of its own. If you load another image, or change the one you have, the memory starts with that, and what was written over the old one is there again when you go back to it.
+* It is saved every two seconds or so while the circuit runs, and when you close it. In the editor, Reset and edits start the circuit again as switching the power off and on does: the memory keeps what it holds.
+* To go back to the original, pick **Simulation > Forget kept memory** in the editor, or **Forget what was written** under the memory in the program's Machine menu. The save file is not deleted: it is renamed to end in `.save.old.bin`, in place of an earlier one.
+* **Write-protected**, in an EEPROM's Properties and in the Machine menu, lets the circuit read it but not write to it.
+
+A save file is a plain binary image, so you can also load it as one. If you run the program with `cargo run`, it is in cargo's `target` folder, and `cargo clean` deletes the save files there with it; `--saves` keeps them in a folder you choose:
+
+```sh
+my-computer --saves ~/my-computer
+```
+
+In a browser, the page's own storage holds them, until you clear the site's data. Tests, `dls run`, and a compiled program given a time to run or `--verify` always start with the circuit's own contents, and keep nothing.
+
+### From the editor
+
+The editor can compile too: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
 
 ### For a browser
 

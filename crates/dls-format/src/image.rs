@@ -52,6 +52,13 @@ pub fn parse_binary(bytes: &[u8], data_width: u32) -> Vec<u64> {
         .collect()
 }
 
+/// The raw bytes of `words` of `data_width` bits: what [`parse_binary`]
+/// reads.
+pub fn to_binary(words: &[u64], data_width: u32) -> Vec<u8> {
+    let per_word = data_width.div_ceil(8).max(1) as usize;
+    words.iter().flat_map(|w| w.to_le_bytes().into_iter().take(per_word)).collect()
+}
+
 /// An image file read into memory, to start a memory with in place of its
 /// own: see [`crate::CircuitFile::set_image`].
 #[derive(Clone, PartialEq, Eq)]
@@ -129,5 +136,11 @@ mod tests {
         assert_eq!(parse_binary(&[1, 2, 3], 8), [1, 2, 3]);
         assert_eq!(parse_binary(&[0x34, 0x12, 0x78], 16), [0x1234, 0x78]);
         assert_eq!(parse_binary(&[0xff], 4), [0xf]);
+        assert_eq!(to_binary(&[0x1234, 0x78], 16), [0x34, 0x12, 0x78, 0]);
+        assert_eq!(to_binary(&[0xf, 1], 4), [0xf, 1]);
+        for width in [1, 8, 12, 64] {
+            let words = [1, 0, 1];
+            assert_eq!(parse_binary(&to_binary(&words, width), width), words);
+        }
     }
 }

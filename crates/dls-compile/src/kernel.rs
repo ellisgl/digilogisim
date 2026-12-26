@@ -753,6 +753,16 @@ impl<C: Code> Kernel<C> {
         }
     }
 
+    /// The words of RAM or EEPROM `name`, `None` for those that are not
+    /// known, as [`dls_parts::storage::contents`] gives them; `None` if
+    /// there is no such memory.
+    pub fn contents(&mut self, name: &str) -> Option<Vec<Option<u64>>> {
+        if let Some(part) = self.component(name) {
+            return dls_parts::storage::contents(part.as_any()?);
+        }
+        Some(self.memory_mut(name)?.iter().copied().map(Some).collect())
+    }
+
     /// Computes part `name` again, as after a change from outside.
     pub fn wake_part(&mut self, name: &str) -> Result<(), KernelError> {
         if let Some(&p) = self.host.part_index.get(name) {
@@ -806,6 +816,7 @@ fn sections(p: NetlistPart, slots: &[Slot]) -> Vec<NetlistPart> {
                 pins: p.pins.iter().filter(|(name, _)| has(name)).cloned().collect(),
                 component: Box::new(component),
                 delay: p.delay,
+                saved: false,
             }
         })
         .collect()

@@ -295,6 +295,7 @@ impl EditorApp {
     /// Fits the view to the circuit on the next frame.
     /// Builds the simulation if needed and runs it for `time` (for tests).
     pub fn run_for(&mut self, time: dls_core::Time) -> Result<(), String> {
+        self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
         self.session.run_for(time)
     }
@@ -1011,6 +1012,10 @@ impl eframe::App for EditorApp {
         if let Some(ctx) = &self.ctx {
             eframe::set_value(storage, SETTINGS_KEY, &self.settings(ctx));
         }
+    }
+
+    fn on_exit(&mut self) {
+        self.session.keep();
     }
 
     #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]

@@ -178,6 +178,14 @@ impl BusRam {
         self.cells.word(addr)
     }
 
+    pub(crate) fn cells(&self) -> &Cells {
+        &self.cells
+    }
+
+    pub(crate) fn cells_mut(&mut self) -> &mut Cells {
+        &mut self.cells
+    }
+
     #[inline]
     fn step(&mut self, bus: &Bus) -> Read {
         // Only a write the controls surely ask for counts: while the
@@ -271,6 +279,10 @@ pub struct BusRom {
     delay: Delay,
     /// `None` for a ROM that cannot be written.
     write_time: Option<Time>,
+    /// It goes by `we_n`: an EEPROM that is not write-protected (see
+    /// [`BusRom::set_write_protected`]). One flag, as every access looks
+    /// at it.
+    writes: bool,
     phase: Phase,
     /// Words waiting to be written, by address.
     page: Vec<(usize, u64)>,
@@ -302,6 +314,7 @@ impl BusRom {
             cells,
             delay: Delay::uniform(10 * GATE_DELAY),
             write_time,
+            writes: write_time.is_some(),
             phase: Phase::Idle,
             page: Vec::new(),
             pulse: None,
@@ -325,6 +338,33 @@ impl BusRom {
     /// True while an EEPROM is taking or writing words.
     pub fn busy(&self) -> bool {
         self.phase != Phase::Idle
+    }
+
+    /// True for an EEPROM.
+    pub fn is_writable(&self) -> bool {
+        self.write_time.is_some()
+    }
+
+    pub fn write_protected(&self) -> bool {
+        self.is_writable() && !self.writes
+    }
+
+    /// Write-protects an EEPROM, or lets it be written again: protected,
+    /// it takes `we_n` as high whatever is on it, as with a switch in that
+    /// line. Words it has taken in by then are still written.
+    pub fn set_write_protected(&mut self, protected: bool) {
+        self.writes = self.is_writable() && !protected;
+        if protected {
+            self.pulse = None;
+        }
+    }
+
+    pub(crate) fn cells(&self) -> &Cells {
+        &self.cells
+    }
+
+    pub(crate) fn cells_mut(&mut self) -> &mut Cells {
+        &mut self.cells
     }
 
     fn commit(&mut self) {
@@ -424,7 +464,7 @@ impl Component for BusRom {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let has_we = self.write_time.is_some();
+        let has_we = self.writes;
         let off = idle(ctx, has_we) && self.phase == Phase::Idle;
         if std::mem::replace(&mut self.off, off) && off {
             return; // Whatever `a` and `d` do.
@@ -440,7 +480,7 @@ impl Component for BusRom {
 impl BitCode for BusRom {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
-        let bus = Bus::of_bits(io, self.write_time.is_some());
+        let bus = Bus::of_bits(io, self.writes);
         let (out, wake) = self.step(io.now(), &bus);
         out.drive_bits(io);
         if let Some(t) = wake {
@@ -622,6 +662,20 @@ mod tests {
         let mut r = Rig::new(BusRom::new(4, 8, &[], Some(0)).unwrap());
         r.write(3, 0x99);
         assert_eq!(r.read(3), byte(0x99));
+    }
+
+    #[test]
+    fn a_write_protected_eeprom_is_only_read() {
+        let mut rom = BusRom::new(4, 8, &[0xea], Some(0)).unwrap();
+        rom.set_write_protected(true);
+        let mut r = Rig::new(rom);
+        r.write(0, 0x99);
+        assert_eq!(r.read(0), byte(0xea));
+        let part = r.sim.part("mem").unwrap();
+        let mem = r.sim.component_mut(part).unwrap();
+        mem.downcast_mut::<BusRom>().unwrap().set_write_protected(false);
+        r.write(0, 0x99);
+        assert_eq!(r.read(0), byte(0x99));
     }
 
     #[test]

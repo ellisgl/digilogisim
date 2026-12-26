@@ -63,6 +63,11 @@ impl Cells {
         }
     }
 
+    /// How many words there are.
+    pub(crate) fn len(&self) -> usize {
+        self.words.len()
+    }
+
     pub(crate) fn load(&mut self, image: &[u64]) -> Result<(), String> {
         if image.len() > self.words.len() {
             return Err(format!("image has {} words; the memory holds {}", image.len(), self.words.len()));
@@ -204,6 +209,14 @@ impl Ram {
     pub fn words(&self) -> Vec<u64> {
         (0..self.cells.words.len()).map(|a| self.cells.word(a)).collect()
     }
+
+    pub(crate) fn cells(&self) -> &Cells {
+        &self.cells
+    }
+
+    pub(crate) fn cells_mut(&mut self) -> &mut Cells {
+        &mut self.cells
+    }
 }
 
 impl Component for Ram {
@@ -301,6 +314,10 @@ impl Component for Ram {
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
+
+    fn as_any_mut(&mut self) -> Option<&mut dyn std::any::Any> {
         Some(self)
     }
 }

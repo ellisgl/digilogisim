@@ -691,6 +691,8 @@ fn the_kernel_keeps_rom_and_ram_words() {
     assert!(k.memory_mut("microcode0").is_some_and(|m| m.iter().any(|&w| w != 0)));
     assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
     assert!(k.memory_mut("clock").is_none());
+    assert!(k.contents("ram").is_some_and(|m| m.len() == 1 << 15 && m.iter().all(Option::is_some)));
+    assert!(k.contents("clock").is_none());
 }
 
 /// The kernel finds the parts it runs by their own code, by type.
@@ -1194,6 +1196,7 @@ fn the_kernel_keeps_every_drive_of_a_register_computed_twice_in_a_round() {
         pins: vec![("clk".into(), clk), ("q".into(), netlist.nets.len() - 1)],
         component: Box::new(Toggle::default()),
         delay: None,
+        saved: false,
     });
     let mut k = kernel::Kernel::new(netlist).unwrap();
     k.set_input("in", 1).unwrap();

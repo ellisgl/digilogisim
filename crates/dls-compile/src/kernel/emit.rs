@@ -123,7 +123,7 @@ pub fn emit_program(
          [profile.release]\ncodegen-units = 1\n",
     );
     let main = format!(
-        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]...
+        r#"//! {title:?}, compiled by dls-compile. Usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]... [--saves FOLDER]
 //! With no TIME, runs the circuit in a window, in real time. With one, runs
 //! it that long as fast as it can and reports the speed; with --dump (and
 //! a TIME, or 1s), prints every net at the end, and how many parts were
@@ -131,7 +131,9 @@ pub fn emit_program(
 //! interactive simulator, compares every net just before each rising clock
 //! edge and exits with status 1 if any differs. With --rom, memory NAME starts
 //! with the image in FILE in place of its own; NAME can be left out if there
-//! is only one.
+//! is only one. The window keeps what the circuit's saved memories hold
+//! beside the program, or in FOLDER with --saves; the other ways to run it
+//! start with the circuit's own contents and keep nothing.
 
 mod code;
 
@@ -149,7 +151,7 @@ static FILES: &[(&str, &[u8])] = &[
 static CANONICAL: &[(&str, &str)] = &[
 {canonical}];
 
-const USAGE: &str = "usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]...";
+const USAGE: &str = "usage: [TIME] [--dump | --verify] [--rom [NAME=]FILE]... [--saves FOLDER]";
 
 /// Says why the program cannot run, and ends it.
 fn fail(why: impl std::fmt::Display) -> ! {{
@@ -160,13 +162,14 @@ fn fail(why: impl std::fmt::Display) -> ! {{
 fn main() {{
     dls_format::files::build_in(FILES, CANONICAL);
 {installs}    let mut until = None;
-    let (mut dump, mut verify, mut roms) = (false, false, Vec::new());
+    let (mut dump, mut verify, mut roms, mut saves) = (false, false, Vec::new(), None);
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {{
         match arg.as_str() {{
             "--dump" => dump = true,
             "--verify" => verify = true,
             "--rom" => roms.push(args.next().unwrap_or_else(|| fail("--rom needs a file"))),
+            "--saves" => saves = Some(args.next().unwrap_or_else(|| fail("--saves needs a folder")).into()),
             _ => match dls_core::parse_time(&arg) {{
                 Ok(time) => until = Some(time),
                 Err(_) => fail(format!("{{arg}}: not an option, or a time such as 1s or 20ms\n{{USAGE}}")),
@@ -199,7 +202,7 @@ fn main() {{
         }}
     }}
     let Some(until) = until.or(dump.then_some(dls_core::SEC)) else {{
-        if let Err(e) = dls_runtime::run(k, file) {{
+        if let Err(e) = dls_runtime::run(k, file, saves) {{
             eprintln!("{{e}}");
             std::process::exit(1);
         }}
