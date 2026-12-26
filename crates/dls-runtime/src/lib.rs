@@ -7,6 +7,7 @@
 //! keyboards or to a terminal, lets its
 //! switches and buttons be used and plays its speakers. Its Machine menu
 //! starts the machine again, with other images in its memories if asked.
+//! What its saved memories hold is kept from one run to the next.
 //!
 //! In a browser, built for WebAssembly, [`start_web`] does the same on a
 //! page's canvas. There are no threads there: the kernel runs a slice at
@@ -25,7 +26,7 @@ use web_time::{Duration, Instant};
 
 use dls_compile::kernel::{Code, Kernel, KernelError};
 use dls_core::{SEC, Time, Value};
-use dls_format::{CircuitFile, Netlist, PartKind, PortDir};
+use dls_format::{CircuitFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
@@ -33,6 +34,7 @@ use dls_gui::model::Document;
 use dls_gui::panel::{
     flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
 };
+use dls_gui::saves::{Place, Saves};
 use dls_gui::terminal::{Controls, PortAction, PortStatus};
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
@@ -73,9 +75,21 @@ fn build<C: Code + Default>(netlist: Netlist) -> Result<Kernel<C>, KernelError> 
 }
 
 /// Runs `kernel`, built from `file`, in a window until the window is
-/// closed.
+/// closed. The circuit's saved memories are kept in the folder `saves`, or
+/// with `None` beside the program.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run<C: Code + Default + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> eframe::Result {
+pub fn run<C: Code + Default + Send + 'static>(
+    kernel: Kernel<C>,
+    file: CircuitFile,
+    saves: Option<std::path::PathBuf>,
+) -> eframe::Result {
+    let program = std::env::current_exe().ok();
+    let place = match (saves, &program) {
+        (Some(folder), Some(program)) => Some(folder.join(program.file_name().unwrap_or_default())),
+        (Some(folder), None) => Some(folder.join(&file.name)),
+        (None, _) => program,
+    };
+    let place = place.as_deref().map(Place::beside);
     let title = file.name.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -84,7 +98,11 @@ pub fn run<C: Code + Default + Send + 'static>(kernel: Kernel<C>, file: CircuitF
             .with_min_inner_size([320.0, 240.0]),
         ..Default::default()
     };
-    eframe::run_native(&title, options, Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build)))))
+    eframe::run_native(
+        &title,
+        options,
+        Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build, place)))),
+    )
 }
 
 /// The simulated time due at each moment of the wall clock: as much as
@@ -154,11 +172,12 @@ pub async fn start_web<C: Code + Default + Send + 'static>(
         .get_element_by_id(CANVAS)
         .ok_or("the page has no canvas called digilogisim")?
         .dyn_into::<web_sys::HtmlCanvasElement>()?;
+    let place = Some(Place::in_browser(&file.name));
     let started = eframe::WebRunner::new()
         .start(
             canvas,
             eframe::WebOptions::default(),
-            Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build)))),
+            Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build, place)))),
         )
         .await;
     match &started {
@@ -228,6 +247,26 @@ impl Rate {
             _ => format!("{speed:.2}x real time"),
         }
     }
+}
+
+/// Builds the kernel for the circuit in `file`, its saved memories starting
+/// with what is kept of them at `place`, and its EEPROMs write-protected as
+/// `memories` says.
+fn power_on<C: Code>(
+    file: &CircuitFile,
+    build: Build<C>,
+    memories: &Memories,
+    place: Option<Place>,
+) -> Result<(Kernel<C>, Saves), String> {
+    let mut netlist = file.netlist().map_err(|e| e.to_string())?;
+    let saves = Saves::open(&mut netlist, place);
+    for (name, protected) in memories.protected() {
+        let part = netlist.parts.iter_mut().find(|p| p.name == name);
+        if let Some(part) = part.and_then(|p| p.component.as_any_mut()) {
+            storage::set_write_protected(part, protected);
+        }
+    }
+    Ok((build(netlist).map_err(|e| e.to_string())?, saves))
 }
 
 /// The circuit's front panel, as the window shows it.
@@ -522,6 +561,8 @@ struct Window<C: Code + Send + 'static> {
     file: CircuitFile,
     build: Build<C>,
     memories: Memories,
+    /// The memories kept from run to run.
+    saves: Saves,
     screens: Vec<Screen>,
     panel: Option<Panel>,
     keyboards: Vec<String>,
@@ -538,7 +579,18 @@ struct Window<C: Code + Send + 'static> {
 }
 
 impl<C: Code + Send + 'static> Window<C> {
-    fn new(mut kernel: Kernel<C>, file: CircuitFile, build: Build<C>) -> Window<C> {
+    /// `kernel` was built from `file`; with saved memories, one that starts
+    /// with what is kept of them at `place` runs instead.
+    fn new(kernel: Kernel<C>, file: CircuitFile, build: Build<C>, place: Option<Place>) -> Window<C> {
+        let mut memories = Memories::new(&file);
+        let (mut kernel, saves) = match power_on(&file, build, &memories, place.clone()) {
+            Ok((other, saves)) if !saves.is_empty() => (other, saves),
+            Ok(_) => (kernel, Saves::at(place)),
+            Err(e) => {
+                memories.error = Some(e);
+                (kernel, Saves::at(place))
+            }
+        };
         // Any part may show a picture or take keys: see `dls_core::Device`.
         let (mut screens, mut keyboards) = (Vec::new(), Vec::new());
         for name in kernel.devices() {
@@ -568,7 +620,8 @@ impl<C: Code + Send + 'static> Window<C> {
         Window {
             shared,
             runner,
-            memories: Memories::new(&file),
+            memories,
+            saves,
             screens,
             panel: file.panel.is_some().then(|| Panel::new(file.clone())),
             file,
@@ -587,12 +640,21 @@ impl<C: Code + Send + 'static> Window<C> {
     /// Does what the user asked of the Machine menu.
     fn machine(&mut self, asked: Asked) {
         let result = match asked {
-            Asked::Restart => self.restart(),
+            Asked::Restart => self.restart(None),
+            Asked::Forget(name) => self.restart(Some(&name)),
+            Asked::Protect(name, protected) => {
+                let mut s = self.shared.lock();
+                let part = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut());
+                if part.is_some_and(|p| storage::set_write_protected(p, protected)) {
+                    self.memories.set_protected(&name, protected);
+                }
+                s.kernel.wake_part(&name).map_err(|e| e.to_string())
+            }
             Asked::Load(name, image) => {
                 let shown = image.as_ref().map(|i| i.name().to_string());
                 let before = self.file.images.clone();
                 match self.file.set_image(&name, image) {
-                    Ok(()) => self.restart().inspect_err(|_| self.file.images = before),
+                    Ok(()) => self.restart(None).inspect_err(|_| self.file.images = before),
                     Err(e) => Err(format!("{} does not go in {name}: {e}", shown.unwrap_or_default())),
                 }
             }
@@ -601,12 +663,26 @@ impl<C: Code + Send + 'static> Window<C> {
     }
 
     /// Starts the machine again from time 0, as after its power was off.
-    /// Its switches stay as they are. If it cannot start, the one that
-    /// runs goes on.
-    fn restart(&mut self) -> Result<(), String> {
-        let netlist = self.file.netlist().map_err(|e| e.to_string())?;
-        let kernel = (self.build)(netlist).map_err(|e| e.to_string())?;
+    /// Its switches stay as they are, and its saved memories hold what they
+    /// held, but for `forget`, which starts with its own contents. If it
+    /// cannot start, the one that runs goes on.
+    fn restart(&mut self, forget: Option<&str>) -> Result<(), String> {
         self.runner.stop();
+        self.keep();
+        let place = self.saves.place().cloned();
+        let started = forget
+            .map_or(Ok(()), |name| self.saves.forget(name))
+            .and_then(|()| power_on(&self.file, self.build, &self.memories, place));
+        let kernel = match started {
+            Ok((kernel, saves)) => {
+                self.saves = saves;
+                kernel
+            }
+            Err(e) => {
+                self.runner = Runner::start(&self.shared);
+                return Err(e);
+            }
+        };
         {
             let mut s = self.shared.lock();
             *s = Shared { kernel, error: None };
@@ -628,6 +704,19 @@ impl<C: Code + Send + 'static> Window<C> {
         self.rate = Rate::default();
         self.runner = Runner::start(&self.shared);
         Ok(())
+    }
+
+    /// Keeps what the saved memories hold now.
+    fn keep(&mut self) {
+        if self.saves.is_empty() {
+            return;
+        }
+        // The machine only waits while they are read, not for the disk.
+        let held = {
+            let mut s = self.shared.lock();
+            self.saves.contents(|name| s.kernel.contents(name))
+        };
+        self.saves.keep(&held);
     }
 
     /// Sends `typed` to every keyboard.
@@ -789,6 +878,11 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.show(ui);
     }
+
+    fn on_exit(&mut self) {
+        self.runner.stop();
+        self.keep();
+    }
 }
 
 impl<C: Code + Send + 'static> Window<C> {
@@ -796,10 +890,15 @@ impl<C: Code + Send + 'static> Window<C> {
     fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let chosen = egui::Panel::top("menu")
-            .show(ui, |ui| egui::MenuBar::new().ui(ui, |ui| self.memories.menu(ui, &self.file)).inner)
+            .show(ui, |ui| {
+                egui::MenuBar::new().ui(ui, |ui| self.memories.menu(ui, &self.file, &self.saves)).inner
+            })
             .inner;
         if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx)) {
             self.machine(asked);
+        }
+        if self.saves.is_due() {
+            self.keep();
         }
         let (mut typed, pasted) = if self.keyboards.is_empty() && self.terminals.is_empty() {
             Default::default()
@@ -835,8 +934,8 @@ impl<C: Code + Send + 'static> Window<C> {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("{:.1} s: {}", now as f64 / SEC as f64, self.rate.text()));
-                if let Some(e) = error.as_ref().or(self.memories.error.as_ref()).or(self.audio_error.as_ref())
-                {
+                let problems = [&error, &self.memories.error, &self.saves.error, &self.audio_error];
+                if let Some(e) = problems.into_iter().flatten().next() {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 } else if let Some(t) = self.typing_to.and_then(|i| self.terminals.get(i)) {
                     ui.weak(format!("Typing goes to serial port {}.", t.name));
@@ -929,7 +1028,7 @@ mod tests {
         )
         .unwrap();
         let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
-        let mut window = Window::new(kernel, file, Kernel::new);
+        let mut window = Window::new(kernel, file, Kernel::new, None);
         assert_eq!(window.terminals.len(), 1);
         assert_eq!(window.typing_to, Some(0), "with no keyboard, typing goes to the terminal");
         let shared = Arc::clone(&window.shared);
@@ -961,7 +1060,7 @@ mod tests {
         )
         .unwrap();
         let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
-        let mut window = Window::new(kernel, file, Kernel::new);
+        let mut window = Window::new(kernel, file, Kernel::new, None);
         let data = |window: &Window<_>| {
             let mut s = window.shared.lock();
             let until = s.kernel.now() + MS;
@@ -1003,12 +1102,12 @@ mod tests {
         let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
         let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
             |ui, window: &mut Window<_>| window.show(ui),
-            Window::new(kernel, file, Kernel::new),
+            Window::new(kernel, file, Kernel::new, None),
         );
         harness.run_steps(3);
         harness.get_by_label("Machine").click();
         harness.run_steps(3);
-        assert!(harness.query_by_label_contains("chip2").is_none(), "the RAM starts empty");
+        assert!(harness.query_by_label_contains("chip2").is_none(), "the RAM starts empty, and is not kept");
         harness.get_by_label_contains("chip5 (28C256): other.bin").click();
         harness.run_steps(3);
         harness.get_by_label("Back to basic.bin").click();
@@ -1025,6 +1124,73 @@ mod tests {
         let status = harness.state().terminals[0].status.unwrap();
         assert_eq!((status.auto, status.config.baud), (false, 2400));
         assert_eq!(harness.state().memories.error, None);
+    }
+
+    /// A saved memory starts with what it held when the program was closed;
+    /// write-protected, it is not written, and it can be made to forget.
+    #[test]
+    fn a_saved_memory_is_kept_from_run_to_run() {
+        let folder = std::env::temp_dir().join(format!("dls-runtime-saves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = CircuitFile::from_ron(
+            r#"Circuit(
+                format_version: 5,
+                name: "kept",
+                nets: { "we": 1, "a": 1, "d": 8, "in": 8, "drive": 1, "clk": 1, "q": 8 },
+                parts: {
+                    "we": (kind: Input(initial: "1"), pins: { "out": "we" }),
+                    "clk": (kind: Input(), pins: { "out": "clk" }),
+                    "drive": (kind: Input(), pins: { "out": "drive" }),
+                    "a": (kind: Constant(width: 1, value: "0"), pins: { "out": "a" }),
+                    "in": (kind: Constant(width: 8, value: "0x5a"), pins: { "out": "in" }),
+                    "buffer": (kind: TriState(width: 8), pins: { "in": "in", "en": "drive", "out": "d" }),
+                    "eeprom": (kind: Rom(addr_width: 1, data_width: 8, contents: "11", interface: Bus,
+                        write_time: "0s"), pins: { "a": "a", "d": "d", "ce_n": "a", "oe_n": "a", "we_n": "we" },
+                        saved: true),
+                    "ram": (kind: Ram(addr_width: 1, data_width: 8), pins: { "addr": "a", "d": "in",
+                        "we": "drive", "clk": "clk", "q": "q" }, saved: true),
+                },
+            )"#,
+        )
+        .unwrap();
+        let start = || {
+            let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+            Window::new(kernel, file.clone(), Kernel::new, Some(Place::beside(&folder.join("kept"))))
+        };
+        let write = |window: &Window<_>| {
+            let mut s = window.shared.lock();
+            for (part, value) in [("drive", 1), ("we", 0), ("clk", 1), ("we", 1), ("clk", 0), ("drive", 0)] {
+                s.kernel.set_input(part, value).unwrap();
+                let until = s.kernel.now() + MS;
+                s.kernel.run_until(until).unwrap();
+            }
+        };
+        let held = |window: &Window<_>| {
+            let mut s = window.shared.lock();
+            ["eeprom", "ram"].map(|name| s.kernel.contents(name).unwrap()[0].unwrap())
+        };
+        let mut window = start();
+        assert_eq!(held(&window), [0x11, 0]);
+        window.machine(Asked::Protect("eeprom".into(), true));
+        write(&window);
+        assert_eq!(held(&window), [0x11, 0x5a], "the EEPROM is write-protected");
+        window.machine(Asked::Restart);
+        write(&window);
+        assert_eq!(held(&window), [0x11, 0x5a], "and still is when it starts again");
+        window.machine(Asked::Protect("eeprom".into(), false));
+        write(&window);
+        assert_eq!(held(&window), [0x5a, 0x5a]);
+        eframe::App::on_exit(&mut window);
+
+        let mut window = start();
+        assert_eq!(held(&window), [0x5a, 0x5a]);
+        window.machine(Asked::Forget("eeprom".into()));
+        assert_eq!(held(&window), [0x11, 0x5a]);
+        assert_eq!((&window.memories.error, &window.saves.error), (&None, &None));
+        eframe::App::on_exit(&mut window);
+        assert_eq!(held(&start()), [0x11, 0x5a]);
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

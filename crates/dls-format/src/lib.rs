@@ -1134,7 +1134,9 @@ impl CircuitFile {
                     PartKind::Ram { .. } => "RAM".into(),
                     _ => "ROM".into(),
                 };
-                Some(Memory { starts_with: kind.starts_with()?, name: p.name, part })
+                let write_protected = p.component.as_any().and_then(storage::write_protected);
+                let starts_with = kind.starts_with()?;
+                Some(Memory { name: p.name, part, starts_with, saved: p.saved, write_protected })
             })
             .collect();
         memories.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1425,6 +1427,11 @@ pub struct Memory {
     /// What it is: the name of a chip, or `ROM` or `RAM`.
     pub part: String,
     pub starts_with: StartsWith,
+    /// What it holds is to be kept between runs: see
+    /// [`NetlistPart::saved`].
+    pub saved: bool,
+    /// Whether it starts write-protected; `None` if it is not an EEPROM.
+    pub write_protected: Option<bool>,
 }
 
 /// What a circuit's file starts a memory with.

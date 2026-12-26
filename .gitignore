@@ -2,3 +2,5 @@
 *.vcd
 *.fst
 /web/pkg
+*.save.bin
+*.save.old.bin
