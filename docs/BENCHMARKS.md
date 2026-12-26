@@ -20,21 +20,22 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.20.0. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is 0.18.0's, and so are the figures for it. The simulator they were verified beside has changed since, but over the first 3 ms it still gives every net of these machines the same changes at the same times.
+Version 0.21.0. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is still 0.18.0's, so only the machines whose circuits are new or changed in 0.21.0 (the two BE-6502 machines with a serial port, the COSMAC ELF and the EGL80) were measured and verified again; the other compiled figures are 0.18.0's.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
-| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 5.78x | 190x | yes |
-| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 1.15x | 13.4x | yes |
-| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.69x | 8.45x | yes |
-| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.386x | 5.96x | no, from 22.5 µs (below) |
-| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 1.13x | 6.81x | yes |
-| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.92x | 13.1x | yes |
-| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.76x | 13.5x | yes |
-| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 1.03x | 21.6x | yes |
-| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 1.10x | 10.5x | yes |
-| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.254x | 4.62x | yes |
-| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.197x | 2.38x | yes |
+| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 5.52x | 190x | yes |
+| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 1.07x | 13.4x | yes |
+| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.63x | 8.45x | yes |
+| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.364x | 5.96x | no, from 22.5 µs (below) |
+| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 0.99x | 7.05x | yes |
+| [BE-6502-SD](../examples/BE-6502-SD): the same with an SD card for BASIC's programs | 1 MHz | 1.00x | 6.76x | yes |
+| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.83x | 13.1x | yes |
+| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.72x | 13.5x | yes |
+| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 0.99x | 21.6x | yes |
+| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 1.08x | 10.0x | yes |
+| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.243x | 4.62x | yes |
+| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.179x | 2.34x | yes |
 
 TTL-8, EPROMMINT and the SAP-1 build their CPUs from parts: 7400-series chips and EPROMs, or the editor's registers, counters and ROMs. The others have a CPU written in Rust, with chips around it.
 
@@ -42,7 +43,7 @@ The Altair is measured with its RUN switch held, as it otherwise waits for someo
 
 EPROMMINT's compiled program goes its own way from 22.5 µs of its run. Its circuit has timing races that the compiled engine, whose gates all take the same time, settles differently from the simulator. The first is at the 21.5 µs clock edge, where the address register latches the data bus while the splash ROM's address changes: the simulator gives the ROM its 100 ns access time, so the register catches the old byte, while compiled the new byte comes first. Up to 0.12.0 the compiled engine delayed the ROM's address by a step through a bus tap it ran as a part, and the first race was the one at 24.5 µs, between an address decoder's enable and its select lines ([#9](https://github.com/ellisgl/digilogisim/issues/9#issuecomment-7971456352)). Its compiled speed is for that run.
 
-The interactive simulator runs these machines 1.23 times as fast as in 0.19.0 on average, from 1.08 (MCS-4) to 1.44 (EGL80) ([below](#0200)).
+These machines run as fast as in 0.20.0. The computer was a few percent slower on the day of these figures than when 0.20.0's were taken, for both versions, so compare the two in [0.21.0](#0210).
 
 ## Engine benchmarks
 
@@ -100,6 +101,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.18.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.65x | 0.84x | 0.92x | 0.78x | 0.19x | 0.14x |
 | 0.19.0 | 4.7x | 0.80x | 0.62x | 1.5x | 0.34x | 0.69x | 0.86x | 0.96x | 0.86x | 0.19x | 0.14x |
 | 0.20.0 | 5.8x | 1.1x | 0.69x | 1.9x | 0.39x | 0.76x | 1.0x | 1.1x | 1.1x | 0.25x | 0.20x |
+| 0.21.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.36x | 0.72x | 0.99x | 1.1x | 0.99x | 0.24x | 0.18x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -113,9 +115,32 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.18.0** speeds up compiled programs, which this table does not show ([below](#0180)). Its row comes from a local build before the release, run alternately with a build of 0.17.0.
 * **0.19.0** simulates the common 7400-series chips a word of pins at a time ([below](#0190)): TTL-8 2.2x and EPROMMINT 2.1x as fast. Its row comes from a local build before the release, run alternately with a build of 0.18.0. That one ran up to 11% above its own row that day, so compare the two in [0.19.0](#0190).
 * **0.20.0** leaves out many evaluations that change nothing, and its programs are built guided by a profile ([below](#0200)): 1.08 to 1.44 times as fast. Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.19.0.
+* **0.21.0** adds media that can change while a circuit runs, and simulates as fast as 0.20.0 ([below](#0210)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.20.0. That one ran up to 8% below its own row that day, so compare the two in [0.21.0](#0210).
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.21.0
+
+No change in speed was meant, and there is none: the simulator's core and the code of compiled programs are as they were. Both versions built guided by a profile, on the same day, run alternately on the circuits of 0.20.0, five runs each, the highest and lowest dropped and the middle three averaged. The editor is `digilogisim --measure 500ms`.
+
+| Machine | 0.20.0 | 0.21.0 | Ratio | Editor, 0.20.0 | Editor, 0.21.0 | Ratio |
+|---|---|---|---|---|---|---|
+| SAP-1 | 5.41x | 5.52x | 1.02 | 4.98x | 5.00x | 1.00 |
+| micro6502 | 1.069x | 1.071x | 1.00 | 1.013x | 1.009x | 1.00 |
+| TTL-8 | 0.637x | 0.627x | 0.98 | 0.503x | 0.499x | 0.99 |
+| EPROMMINT | 0.355x | 0.364x | 1.03 | 0.259x | 0.268x | 1.03 |
+| BE-6502-SER | 1.065x | 1.061x | 1.00 | 0.991x | 0.989x | 1.00 |
+| BE-6502-LCD | 1.860x | 1.833x | 0.99 | 1.709x | 1.718x | 1.01 |
+| MCS-4 | 0.711x | 0.715x | 1.01 | 0.691x | 0.683x | 0.99 |
+| i8008 | 0.961x | 0.990x | 1.03 | 0.925x | 0.939x | 1.02 |
+| COSMAC ELF | 1.082x | 1.065x | 0.98 | 1.049x | 1.033x | 0.98 |
+| Altair 8800 | 0.245x | 0.243x | 0.99 | 0.205x | 0.200x | 0.98 |
+| EGL80 | 0.183x | 0.178x | 0.97 | 0.156x | 0.157x | 1.01 |
+
+* The differences are noise: on the five machines counted (micro6502, the BE-6502-SER, the BE-6502-LCD, the Altair and the EGL80), the two versions run the same number of instructions to within 0.1%.
+* **Three examples changed**, and the tables above have them as they are now. The COSMAC ELF and the EGL80 have a cassette deck, which costs nothing measurable while it is stopped. BE-6502-SER's serial port now finds the baud rate out, and its circuit takes 1.5% more instructions; it ran 2–7% slower than the old one in the simulator, over three rounds of five runs.
+* **Compiled**, against programs from 0.20.0 of the circuits as they were: BE-6502-SER 7.05x (7.18x), the COSMAC ELF 10.0x (10.3x) and the EGL80 2.34x (2.34x), with runs of one program up to 20% apart.
 
 ### 0.20.0
 
