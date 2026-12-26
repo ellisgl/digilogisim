@@ -55,13 +55,8 @@ def rom():
     # READST, SETLFS, SETNAM, LOAD and SAVE: each did nothing but fail.
     for i, vector in enumerate([0xFFB7, 0xFFBA, 0xFFBD, 0xFFD5, 0xFFD8]):
         patch(vector, b"\x4c\x4a\xf0", b"\x4c" + struct.pack("<H", ROM + 3 * i))
-    # PLOT, which did nothing.
-    patch(0xFFF0, b"\x4c\x4d\xf0", b"\x4c" + struct.pack("<H", ROM + 15))
     # Where BASIC's memory starts: ldx #<$0BD1, ldy #>$0BD1.
     patch(0xF00F, b"\xa2\xd1\xa0\x0b", bytes([0xA2, MEMORY & 255, 0xA0, MEMORY >> 8]))
-    # TAB(, SPC( and the comma in PRINT move the cursor of a C64 right, which
-    # shows nothing on a terminal: lda #$1D. Now they print spaces.
-    patch(0xAB42, b"\xa9\x1d", b"\xa9\x20")
     return bytes(data)
 
 

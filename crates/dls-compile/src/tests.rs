@@ -1554,8 +1554,8 @@ fn the_egl80_runs_in_the_kernel() {
     assert_eq!(text[3..], ["7#"]);
 }
 
-/// Types `line` to BASIC on the machine of `BE-6502-SD`, and returns what
-/// it sends until it has sent `end`, and is ready for the next.
+/// Types `line` to BASIC on the machine of `BE-6502-SER` or `BE-6502-SD`,
+/// and returns what it sends until it has sent `end`, and is ready for the next.
 fn type_to_basic(kernel: &mut kernel::Kernel, line: &str, end: &str) -> String {
     use dls_parts::io::SerialPort;
     fn port(k: &mut kernel::Kernel) -> &mut SerialPort {
@@ -1573,6 +1573,23 @@ fn type_to_basic(kernel: &mut kernel::Kernel, line: &str, end: &str) -> String {
         }
     }
     panic!("no {end:?} in {out:?}");
+}
+
+/// TAB(, SPC( and the comma in PRINT print spaces, as a terminal does not
+/// know the Commodore 64's codes to move the cursor.
+#[test]
+#[ignore = "slow without optimization; run with --release"]
+fn basic_prints_in_columns() {
+    for path in ["BE-6502-SER/BE-6502-SER.ron", "BE-6502-SD/BE-6502-SD.ron"] {
+        let mut kernel = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
+        type_to_basic(&mut kernel, "", "READY.");
+        let printed = type_to_basic(
+            &mut kernel,
+            "PRINT TAB(5)\"A\";TAB(9)\"B\";SPC(3)\"C\":PRINT 1,2:PRINT \"XYZ\";POS(0)\n",
+            "READY.",
+        );
+        assert!(printed.contains("\n     A   B   C\n 1         2 \nXYZ 3 \n"), "{path}: {printed:?}");
+    }
 }
 
 /// The BASIC of the 6502 computer with an SD card lists, loads and saves

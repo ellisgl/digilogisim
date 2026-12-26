@@ -39,8 +39,6 @@ LA      = $B8
 SA      = $B9
 FA      = $BA
 FNADR   = $BB
-COLUMN  = $D3                   ; the cursor's
-ROW     = $D6
 ERROR   = $A447                 ; prints the message at INDEX, and READY
 LINPRT  = $BDCD                 ; prints the number in A (high) and X
 CHROUT  = $FFD2
@@ -102,7 +100,6 @@ buf:    .res 512
         jmp setnam
         jmp load
         jmp save
-        jmp plot
 
 readst: lda STATUS
         rts
@@ -115,11 +112,6 @@ setlfs: sta LA
 setnam: sta FNLEN
         stx FNADR
         sty FNADR+1
-        rts
-
-; PLOT: where the cursor is, for TAB(, POS( and the comma in PRINT.
-plot:   ldx ROW
-        ldy COLUMN
         rts
 
 ; LOAD: A is 0, or 1 to VERIFY; X and Y are where to load to. Returns the
