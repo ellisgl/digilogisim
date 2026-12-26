@@ -1,5 +1,5 @@
 //! Keeps what memories hold from one run to the next: those whose part is
-//! `saved` (see [`dls_format::PartEntry::saved`]).
+//! `saved` (see [`dls_format::PartEntry::saved`]), and SD cards.
 //!
 //! What a memory holds goes to a save file of its own, as raw bytes, and
 //! never to the image it started with. The save file is beside the circuit
@@ -9,23 +9,33 @@
 //! (`computer.eeprom.1a2b3c4d.save.bin`): what was written over one image
 //! is not put over another, and is there again when that image is.
 //!
+//! A card's save file is an image of the card (`computer.card.….save.img`),
+//! which other programs can open as they can the original. Only the blocks
+//! that changed are written to it, as a card can be big. Cards can also be
+//! changed while the circuit runs ([`Saves::change`]); which one was in is
+//! only remembered until the program ends.
+//!
 //! In a browser, which has no files, the browser's storage for the site
-//! holds the same under the same names.
+//! holds the same under the same names, of a card only what was written.
 
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use dls_format::{Netlist, image, storage};
+use dls_format::storage::Held;
+use dls_format::{ImageFile, Netlist, PartKind, image, storage};
+use dls_parts::io::SdCard;
+use dls_parts::io::sd_card::{BLOCK, Blocks, Card};
 use web_time::{Duration, Instant};
 
 /// How often a running circuit's memories are kept, at most.
 const EVERY: Duration = Duration::from_secs(2);
 
-/// The words of the memories to keep, by name, as read from the circuit.
-pub type Contents = BTreeMap<String, Vec<Option<u64>>>;
+/// What the memories to keep hold, by name, as read from the circuit.
+pub type Contents = BTreeMap<String, Held>;
 
 /// Where save files go: a folder, or in a browser its storage; and what
 /// their names start with.
@@ -69,6 +79,48 @@ impl Place {
         })
     }
 
+    /// The blocks in which the card's image in `file`, if there is one,
+    /// differs from what `card` held at first.
+    fn read_card(&self, file: &str, card: &Card) -> Result<Option<Blocks>, String> {
+        let Some(bytes) = self.read(file)? else { return Ok(None) };
+        let fits = bytes.len().is_multiple_of(BLOCK) && bytes.len() <= card.blocks() as usize * BLOCK;
+        if !fits || bytes.len() < card.image().len() {
+            return Err(NOT_ITS_OWN.into());
+        }
+        let first = card.at_first();
+        let blocks = (0..).zip(bytes.chunks(BLOCK));
+        Ok(Some(blocks.filter(|(n, b)| first.read(*n) != **b).map(|(n, b)| (n, b.into())).collect()))
+    }
+
+    /// Writes `card` to `file`, an image that holds `saved` if there is
+    /// one: only what is different.
+    fn write_card(&self, file: &str, card: &Card, saved: Option<&Blocks>) -> Result<(), String> {
+        use std::io::{Seek, SeekFrom, Write};
+        let Some(saved) = saved else {
+            let mut bytes = card.image().to_vec();
+            let end = card.written().keys().next_back().map_or(0, |last| (*last as usize + 1) * BLOCK);
+            bytes.resize(bytes.len().next_multiple_of(BLOCK).max(end), 0);
+            for (&n, block) in card.written() {
+                bytes[n as usize * BLOCK..][..BLOCK].copy_from_slice(block);
+            }
+            return self.write(file, &bytes);
+        };
+        let write = || -> std::io::Result<()> {
+            let mut out = std::fs::OpenOptions::new().write(true).open(self.folder.join(file))?;
+            // Blocks written, and, in the editor after going back in time,
+            // blocks no longer written.
+            for &n in card.written().keys().chain(saved.keys()) {
+                let block = card.read(n);
+                if saved.get(&n).is_none_or(|b| **b != block) {
+                    out.seek(SeekFrom::Start(u64::from(n) * BLOCK as u64))?;
+                    out.write_all(&block)?;
+                }
+            }
+            Ok(())
+        };
+        write().map_err(|e| e.to_string())
+    }
+
     fn rename(&self, file: &str, to: &str) -> Result<(), String> {
         std::fs::rename(self.folder.join(file), self.folder.join(to)).map_err(|e| e.to_string())
     }
@@ -108,6 +160,31 @@ impl Place {
         Self::storage()?.set_item(&Self::key(file), &text).map_err(|_| full.into())
     }
 
+    /// The blocks kept of `card` in `file`: each its number, then what it
+    /// holds.
+    fn read_card(&self, file: &str, card: &Card) -> Result<Option<Blocks>, String> {
+        let Some(bytes) = self.read(file)? else { return Ok(None) };
+        let mut blocks = Blocks::new();
+        for kept in bytes.chunks(4 + BLOCK) {
+            let Some((n, block)) = kept.split_first_chunk::<4>() else { return Err(NOT_ITS_OWN.into()) };
+            let n = u32::from_le_bytes(*n);
+            if block.len() != BLOCK || n >= card.blocks() {
+                return Err(NOT_ITS_OWN.into());
+            }
+            blocks.insert(n, block.into());
+        }
+        Ok(Some(blocks))
+    }
+
+    fn write_card(&self, file: &str, card: &Card, _: Option<&Blocks>) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        for (n, block) in card.written() {
+            bytes.extend(n.to_le_bytes());
+            bytes.extend(&block[..]);
+        }
+        self.write(file, &bytes)
+    }
+
     fn rename(&self, file: &str, to: &str) -> Result<(), String> {
         let bytes = self.read(file)?.ok_or("it is gone")?;
         self.write(to, &bytes)?;
@@ -115,18 +192,97 @@ impl Place {
     }
 }
 
-/// A memory that is kept.
+/// Why a save file is not used.
+const NOT_ITS_OWN: &str = "it is not what this held, so it is not used, or written over";
+
+/// A memory or a card that is kept.
 struct Kept {
     name: String,
-    width: u32,
     /// Its save file's name, after the circuit's.
     file: String,
-    /// What it starts with if there is no save file.
-    own: Vec<u64>,
-    /// What the save file holds, if there is one.
-    saved: Option<Vec<u64>>,
+    what: What,
     /// The save file is there but could not be used, so it is left alone.
     left: bool,
+}
+
+enum What {
+    Memory {
+        width: u32,
+        /// What it starts with if there is no save file.
+        own: Vec<u64>,
+        /// What the save file holds, if there is one.
+        saved: Option<Vec<u64>>,
+    },
+    Card {
+        /// What the card held at first, by which it is known.
+        image: Arc<[u8]>,
+        saved: Option<Blocks>,
+    },
+}
+
+/// A slot for a card, and the user's say in what is in it.
+struct Slot {
+    name: String,
+    /// The card the circuit's file puts in, and what to call it.
+    own: Card,
+    own_name: String,
+    choice: Choice,
+}
+
+#[derive(Clone, Default)]
+enum Choice {
+    #[default]
+    Own,
+    Other(ImageFile),
+    Empty,
+}
+
+/// What the user does to a card slot: see [`Saves::change`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum CardAction {
+    /// Put in the card that holds this image.
+    Insert(ImageFile),
+    /// Put the circuit's own card in again.
+    InsertOwn,
+    Eject,
+    Protect(bool),
+    /// Undo what was written to the card.
+    Forget,
+}
+
+/// A change to a card's slot, to do to the part.
+#[derive(Clone)]
+pub enum SlotChange {
+    Put(Option<Card>),
+    Protect(bool),
+}
+
+impl SlotChange {
+    /// Does it to `slot`. Wake the part afterwards.
+    pub fn apply(&self, slot: &mut SdCard) {
+        match self {
+            SlotChange::Put(card) => {
+                slot.put(card.clone());
+            }
+            SlotChange::Protect(on) => {
+                storage::set_write_protected(slot, *on);
+            }
+        }
+    }
+}
+
+/// A card slot as a menu shows it.
+pub struct SlotStatus<'a> {
+    pub name: &'a str,
+    /// What the circuit's own card is called.
+    pub own: &'a str,
+    /// What is in: a card, by its name, or nothing.
+    pub card: Option<&'a str>,
+    /// It is the circuit's own.
+    pub is_own: bool,
+    /// Something is kept of what was written to it.
+    pub written: bool,
+    pub write_protected: bool,
 }
 
 /// The memories of a circuit that are kept, and where.
@@ -134,6 +290,10 @@ struct Kept {
 pub struct Saves {
     place: Option<Place>,
     kept: Vec<Kept>,
+    slots: Vec<Slot>,
+    /// Memories and cards write-protected, or not, by the user rather than
+    /// by the circuit's file.
+    protected: BTreeMap<String, bool>,
     /// When to look at the memories again.
     due: Option<Instant>,
     /// Why a save file could not be read or written.
@@ -146,35 +306,7 @@ impl Saves {
     /// never saved), they start as they are, and are kept once there is
     /// one: see [`Saves::set_place`].
     pub fn open(netlist: &mut Netlist, place: Option<Place>) -> Saves {
-        let mut saves = Saves::at(place);
-        for part in netlist.parts.iter_mut().filter(|p| p.saved) {
-            let Some(memory) = part.component.as_any_mut() else { continue };
-            let (Some(own), Some(width)) = (storage::contents(memory), storage::word_width(memory)) else {
-                continue;
-            };
-            let own: Vec<u64> = own.into_iter().map(|w| w.unwrap_or(0)).collect();
-            let mut file = file_name(&part.name, &image::to_binary(&own, width));
-            // On some disks `RAM` and `ram` are one file.
-            while saves.kept.iter().any(|k| k.file.eq_ignore_ascii_case(&file)) {
-                file.insert(0, '_');
-            }
-            let mut kept = Kept { name: part.name.clone(), width, file, own, saved: None, left: false };
-            if let Some(place) = &saves.place {
-                match kept.read(place) {
-                    Ok(Some(words)) => match storage::set_contents(memory, &words) {
-                        Ok(()) => kept.saved = Some(words),
-                        Err(e) => saves.error = Some(format!("{}: {e}", kept.name)),
-                    },
-                    Ok(None) => {}
-                    Err(e) => {
-                        kept.left = true;
-                        saves.error = Some(e);
-                    }
-                }
-            }
-            saves.kept.push(kept);
-        }
-        saves
+        Saves::at(place).reopen(netlist)
     }
 
     /// No memories yet, to go to `place`.
@@ -182,19 +314,191 @@ impl Saves {
         Saves { place, ..Saves::default() }
     }
 
+    /// [`Saves::open`] at the same place, for the same circuit started
+    /// again: with the cards the user put in, and what they
+    /// write-protected.
+    pub fn reopen(&self, netlist: &mut Netlist) -> Saves {
+        let mut saves = Saves::at(self.place.clone());
+        saves.protected.clone_from(&self.protected);
+        for part in &mut netlist.parts {
+            let Some(memory) = part.component.as_any_mut() else { continue };
+            if let Some(slot) = memory.downcast_mut::<SdCard>() {
+                let image = match &part.kind {
+                    Some(PartKind::Chip { params, .. }) => params.get("image").map_or("", |i| i.trim()),
+                    _ => "",
+                };
+                let own_name = image.rsplit(['/', '\\']).next().filter(|n| !n.is_empty());
+                let Some(own) = slot.card().cloned() else { continue };
+                let choice = self.slots.iter().find(|s| s.name == part.name).map(|s| s.choice.clone());
+                let own_name = own_name.unwrap_or("empty card").to_string();
+                let choice = choice.unwrap_or_default();
+                saves.slots.push(Slot { name: part.name.clone(), own, own_name, choice });
+                match saves.chosen(saves.slots.len() - 1) {
+                    Ok(card) => slot.put(card),
+                    Err(e) => {
+                        saves.error = Some(e);
+                        slot.put(None)
+                    }
+                };
+            } else if part.saved {
+                saves.open_memory(&part.name, memory);
+            }
+            if let Some(&on) = self.protected.get(&part.name) {
+                storage::set_write_protected(memory, on);
+            }
+        }
+        saves
+    }
+
+    fn open_memory(&mut self, name: &str, memory: &mut dyn std::any::Any) {
+        let (Some(own), Some(width)) = (storage::contents(memory), storage::word_width(memory)) else {
+            return;
+        };
+        let own: Vec<u64> = own.into_iter().map(|w| w.unwrap_or(0)).collect();
+        let file = self.file_name(name, &image::to_binary(&own, width), "bin");
+        let mut kept = Kept {
+            name: name.to_string(),
+            file,
+            what: What::Memory { width, own, saved: None },
+            left: false,
+        };
+        self.error = kept.load(self.place.as_ref(), None).err().or(self.error.take());
+        if let What::Memory { saved: Some(words), .. } = &kept.what
+            && let Err(e) = storage::set_contents(memory, words)
+        {
+            self.error = Some(format!("{name}: {e}"));
+        }
+        self.kept.push(kept);
+    }
+
+    /// The card chosen for slot `i`, with what is kept of it.
+    fn chosen(&mut self, i: usize) -> Result<Option<Card>, String> {
+        let slot = &self.slots[i];
+        let name = slot.name.clone();
+        let mut card = match &slot.choice {
+            Choice::Own => slot.own.clone(),
+            Choice::Other(image) => Card::new(image.bytes().clone(), 0, slot.own.is_high_capacity())
+                .map_err(|e| format!("{}: {e}", image.name()))?,
+            Choice::Empty => {
+                self.kept.retain(|k| k.name != name);
+                return Ok(None);
+            }
+        };
+        self.open_card(&name, &card);
+        let kept = self.kept.iter().find(|k| k.name == name);
+        if let Some(Kept { what: What::Card { saved: Some(blocks), .. }, .. }) = kept {
+            card.set_written(blocks.clone());
+        }
+        Ok(Some(card))
+    }
+
+    /// From now on, `card` is the one kept for slot `name`.
+    fn open_card(&mut self, name: &str, card: &Card) {
+        self.kept.retain(|k| k.name != name);
+        let mut kept = Kept {
+            name: name.to_string(),
+            file: self.file_name(name, card.image(), "img"),
+            what: What::Card { image: card.image().clone(), saved: None },
+            left: false,
+        };
+        self.error = kept.load(self.place.as_ref(), Some(card)).err().or(self.error.take());
+        self.kept.push(kept);
+    }
+
+    /// A save file's name that no other memory has.
+    fn file_name(&self, name: &str, own: &[u8], extension: &str) -> String {
+        let mut file = file_name(name, own, extension);
+        // On some disks `RAM` and `ram` are one file.
+        while self.kept.iter().any(|k| k.file.eq_ignore_ascii_case(&file)) {
+            file.insert(0, '_');
+        }
+        file
+    }
+
     pub fn place(&self) -> Option<&Place> {
         self.place.as_ref()
     }
 
-    /// True if there is no memory to keep.
+    /// True if there is no memory to keep, and no slot for a card.
     pub fn is_empty(&self) -> bool {
-        self.kept.is_empty()
+        self.kept.is_empty() && self.slots.is_empty()
     }
 
-    /// The names of the memories to keep, and whether each has a save
-    /// file.
+    /// The names of the memories to keep, cards aside, and whether each has
+    /// a save file.
     pub fn memories(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.kept.iter().map(|k| (k.name.as_str(), k.saved.is_some()))
+        self.kept.iter().filter_map(|k| match &k.what {
+            What::Memory { saved, .. } => Some((k.name.as_str(), saved.is_some())),
+            What::Card { .. } => None,
+        })
+    }
+
+    /// The slots for cards.
+    pub fn slots(&self) -> impl Iterator<Item = SlotStatus<'_>> {
+        self.slots.iter().map(|s| {
+            let kept = self.kept.iter().find(|k| k.name == s.name);
+            let protected = self.protected.get(&s.name).copied();
+            SlotStatus {
+                name: &s.name,
+                own: &s.own_name,
+                card: match &s.choice {
+                    Choice::Own => Some(&s.own_name),
+                    Choice::Other(image) => Some(image.name()),
+                    Choice::Empty => None,
+                },
+                is_own: matches!(s.choice, Choice::Own),
+                written: matches!(kept, Some(Kept { what: What::Card { saved: Some(_), .. }, .. })),
+                write_protected: protected
+                    .unwrap_or(matches!(s.choice, Choice::Own) && s.own.write_protected),
+            }
+        })
+    }
+
+    /// Whether the user write-protected memory `name`, or let it be
+    /// written, if they did either.
+    pub fn protected(&self, name: &str) -> Option<bool> {
+        self.protected.get(name).copied()
+    }
+
+    /// Remembers that memory `name` is write-protected, or not, for when
+    /// the circuit starts again.
+    pub fn set_protected(&mut self, name: &str, on: bool) {
+        self.protected.insert(name.to_string(), on);
+    }
+
+    /// Does `action` to slot `name`, but for the part itself: that is the
+    /// change this gives. [`Saves::keep`] what the card there holds first.
+    pub fn change(&mut self, name: &str, action: CardAction) -> Result<SlotChange, String> {
+        let i = self.slots.iter().position(|s| s.name == name).ok_or("there is no such slot")?;
+        let choice = match action {
+            CardAction::Protect(on) => {
+                self.set_protected(name, on);
+                return Ok(SlotChange::Protect(on));
+            }
+            CardAction::Forget => {
+                self.forget(name)?;
+                let protected = self.slots().any(|s| s.name == name && s.write_protected);
+                let mut card = self.chosen(i)?;
+                if let Some(card) = &mut card {
+                    card.write_protected = protected;
+                }
+                return Ok(SlotChange::Put(card));
+            }
+            CardAction::Insert(image) => Choice::Other(image),
+            CardAction::InsertOwn => Choice::Own,
+            CardAction::Eject => Choice::Empty,
+        };
+        let before = std::mem::replace(&mut self.slots[i].choice, choice);
+        match self.chosen(i) {
+            Ok(card) => {
+                self.protected.remove(name);
+                Ok(SlotChange::Put(card))
+            }
+            Err(e) => {
+                self.slots[i].choice = before;
+                Err(e)
+            }
+        }
     }
 
     /// True if it is time to [`Saves::keep`] what a running circuit's
@@ -203,28 +507,33 @@ impl Saves {
         !self.is_empty() && self.due.is_none_or(|due| Instant::now() >= due)
     }
 
-    /// Reads what the memories hold with `read`, given each one's name.
-    pub fn contents(&self, mut read: impl FnMut(&str) -> Option<Vec<Option<u64>>>) -> Contents {
-        self.kept.iter().filter_map(|k| Some((k.name.clone(), read(&k.name)?))).collect()
+    /// Reads what the memories and cards hold with `read`, given each one's
+    /// name.
+    pub fn contents(&self, mut read: impl FnMut(&str) -> Option<Held>) -> Contents {
+        let memories = self.memories().map(|m| m.0);
+        let slots = self.slots.iter().map(|s| s.name.as_str());
+        memories.chain(slots).filter_map(|name| Some((name.to_string(), read(name)?))).collect()
     }
 
     /// Writes what the memories hold to their save files, if it changed. A
     /// word that is not known leaves the one kept as it is.
     pub fn keep(&mut self, contents: &Contents) {
         let start = Instant::now();
+        for (name, held) in contents {
+            // In the editor, going back in time can put another card back
+            // in: what was written to one is never kept as the other's.
+            if let Held::Card(card) = held
+                && !self.kept.iter().any(|k| k.name == *name && k.is_of(card))
+            {
+                self.open_card(name, card);
+            }
+        }
         let Some(place) = &self.place else { return };
         let mut error = None;
         for kept in self.kept.iter_mut().filter(|k| !k.left) {
-            let Some(words) = contents.get(&kept.name) else { continue };
-            let before = kept.saved.as_ref().unwrap_or(&kept.own);
-            if words.iter().zip(before).all(|(word, old)| word.is_none_or(|w| w == *old)) {
-                continue;
-            }
-            let words: Vec<u64> = words.iter().zip(before).map(|(word, old)| word.unwrap_or(*old)).collect();
-            let file = format!("{}.{}", place.name, kept.file);
-            match place.write(&file, &image::to_binary(&words, kept.width)) {
-                Ok(()) => kept.saved = Some(words),
-                Err(e) => error = Some(format!("cannot write {}: {e}", place.shown(&file))),
+            let Some(held) = contents.get(&kept.name) else { continue };
+            if let Err(e) = kept.save(place, held) {
+                error = Some(e);
             }
         }
         if error.is_some() || !self.kept.iter().any(|k| k.left) {
@@ -247,7 +556,6 @@ impl Saves {
         self.error = None;
         for kept in &mut self.kept {
             kept.left = false;
-            kept.saved = None;
             if let Err(e) = kept.set_aside(place) {
                 kept.left = true;
                 self.error = Some(e);
@@ -259,45 +567,101 @@ impl Saves {
     /// its own contents the next time. Its save file is not deleted but
     /// set aside, as `….save.old.bin`, in place of one set aside before.
     pub fn forget(&mut self, name: &str) -> Result<(), String> {
-        let (Some(place), Some(kept)) = (&self.place, self.kept.iter_mut().find(|k| k.name == name)) else {
-            return Ok(());
-        };
-        kept.set_aside(place)?;
-        kept.saved = None;
-        Ok(())
+        match (&self.place, self.kept.iter_mut().find(|k| k.name == name)) {
+            (Some(place), Some(kept)) => kept.set_aside(place),
+            _ => Ok(()),
+        }
     }
 }
 
 impl Kept {
-    /// The words its save file at `place` holds, if there is one.
-    fn read(&self, place: &Place) -> Result<Option<Vec<u64>>, String> {
-        let file = format!("{}.{}", place.name, self.file);
-        let bytes = place.read(&file).map_err(|e| format!("cannot read {}: {e}", place.shown(&file)))?;
-        let Some(bytes) = bytes else { return Ok(None) };
-        let words = image::parse_binary(&bytes, self.width);
-        if image::to_binary(&words, self.width) != bytes || words.len() != self.own.len() {
-            let what = "is not what this memory held, so it is not used, or written over";
-            return Err(format!("{} {what}", place.shown(&file)));
+    /// True if it is `card` that is kept, whatever was written to it.
+    fn is_of(&self, card: &Card) -> bool {
+        match &self.what {
+            What::Card { image, .. } => Arc::ptr_eq(image, card.image()) || image == card.image(),
+            What::Memory { .. } => false,
         }
-        Ok(Some(words))
+    }
+
+    /// The whole name of its save file at `place`.
+    fn file(&self, place: &Place) -> String {
+        format!("{}.{}", place.name, self.file)
+    }
+
+    /// Reads its save file at `place`, if there is one, for `card` if it
+    /// is one.
+    fn load(&mut self, place: Option<&Place>, card: Option<&Card>) -> Result<(), String> {
+        let Some(place) = place else { return Ok(()) };
+        let file = self.file(place);
+        let loaded = match (&mut self.what, card) {
+            (What::Memory { width, own, saved }, _) => place.read(&file).and_then(|bytes| {
+                let Some(bytes) = bytes else { return Ok(()) };
+                let words = image::parse_binary(&bytes, *width);
+                if image::to_binary(&words, *width) != bytes || words.len() != own.len() {
+                    return Err(NOT_ITS_OWN.into());
+                }
+                *saved = Some(words);
+                Ok(())
+            }),
+            (What::Card { saved, .. }, Some(card)) => {
+                place.read_card(&file, card).map(|blocks| *saved = blocks)
+            }
+            (What::Card { .. }, None) => Ok(()),
+        };
+        self.left = loaded.is_err();
+        loaded.map_err(|e| format!("cannot use {}: {e}", place.shown(&file)))
+    }
+
+    /// Writes `held` to its save file at `place`, if it changed.
+    fn save(&mut self, place: &Place, held: &Held) -> Result<(), String> {
+        let file = self.file(place);
+        let written = match (&mut self.what, held) {
+            (What::Memory { width, own, saved }, Held::Words(words)) => {
+                let before = saved.as_ref().unwrap_or(own);
+                if words.iter().zip(before).all(|(word, old)| word.is_none_or(|w| w == *old)) {
+                    return Ok(());
+                }
+                let words: Vec<u64> =
+                    words.iter().zip(before).map(|(word, old)| word.unwrap_or(*old)).collect();
+                place.write(&file, &image::to_binary(&words, *width)).map(|()| *saved = Some(words))
+            }
+            (What::Card { saved, .. }, Held::Card(card)) => {
+                let same = match saved {
+                    Some(saved) => saved == card.written(),
+                    None => card.written().is_empty(),
+                };
+                if same {
+                    return Ok(());
+                }
+                place.write_card(&file, card, saved.as_ref()).map(|()| *saved = Some(card.written().clone()))
+            }
+            _ => Ok(()),
+        };
+        written.map_err(|e| format!("cannot write {}: {e}", place.shown(&file)))
     }
 
     /// Renames its save file at `place`, if there is one.
-    fn set_aside(&self, place: &Place) -> Result<(), String> {
-        let file = format!("{}.{}", place.name, self.file);
-        let old = format!("{}.old.bin", file.strip_suffix(".bin").unwrap_or(&file));
+    fn set_aside(&mut self, place: &Place) -> Result<(), String> {
+        let file = self.file(place);
+        let (stem, extension) = file.rsplit_once('.').unwrap_or((&file, "bin"));
+        let old = format!("{stem}.old.{extension}");
         let aside = match place.read(&file) {
             Ok(None) => Ok(()),
             Ok(Some(_)) => place.rename(&file, &old),
             Err(e) => Err(e),
         };
-        aside.map_err(|e| format!("cannot set {} aside: {e}", place.shown(&file)))
+        aside.map_err(|e| format!("cannot set {} aside: {e}", place.shown(&file)))?;
+        match &mut self.what {
+            What::Memory { saved, .. } => *saved = None,
+            What::Card { saved, .. } => *saved = None,
+        }
+        Ok(())
     }
 }
 
 /// The name of the save file of memory `name`, which starts with `own`,
 /// without the circuit's.
-fn file_name(name: &str, own: &[u8]) -> String {
+fn file_name(name: &str, own: &[u8], extension: &str) -> String {
     let mut file = String::new();
     for c in name.chars() {
         match c {
@@ -311,7 +675,7 @@ fn file_name(name: &str, own: &[u8]) -> String {
         let sum = own.iter().fold(0x811c_9dc5u32, |h, &b| (h ^ u32::from(b)).wrapping_mul(0x0100_0193));
         file.push_str(&format!(".{sum:08x}"));
     }
-    file + ".save.bin"
+    format!("{file}.save.{extension}")
 }
 
 #[cfg(test)]
@@ -355,7 +719,8 @@ mod tests {
     }
 
     fn contents(ram: [Option<u64>; 2], eeprom: [u64; 2]) -> Contents {
-        BTreeMap::from([("ram".into(), ram.to_vec()), ("eeprom".into(), eeprom.map(Some).to_vec())])
+        let words = |words: &[Option<u64>]| Held::Words(words.to_vec());
+        BTreeMap::from([("ram".into(), words(&ram)), ("eeprom".into(), words(&eeprom.map(Some)))])
     }
 
     #[test]
@@ -364,7 +729,7 @@ mod tests {
         let mut first = netlist("11 22");
         let mut saves = Saves::open(&mut first, Some(place.clone()));
         assert!(saves.is_due());
-        let read = saves.contents(|name| Some(held(&first, name)));
+        let read = saves.contents(|name| Some(Held::Words(held(&first, name))));
         assert_eq!(read.len(), 2, "not the one that is not saved");
         saves.keep(&read);
         assert!(files(&folder).is_empty(), "nothing was written to them");
@@ -444,9 +809,104 @@ mod tests {
         std::fs::remove_dir_all(folder).unwrap();
     }
 
+    fn with_card() -> Netlist {
+        let text = r#"Circuit(format_version: 5, name: "c", nets: {}, parts: {
+            "card": (kind: Chip(name: "sd_card", params: { "size": "1" })),
+        })"#;
+        CircuitFile::from_ron(text).unwrap().netlist().unwrap()
+    }
+
+    fn slot(netlist: &mut Netlist) -> &mut SdCard {
+        netlist.parts[0].component.as_any_mut().unwrap().downcast_mut().unwrap()
+    }
+
+    /// Writes a block full of `byte` to the card, as the circuit does.
+    fn write(slot: &mut SdCard, block: u32, byte: u8) {
+        let card = slot.card_mut().unwrap();
+        let mut written = card.written().clone();
+        written.insert(block, [byte; BLOCK].into());
+        card.set_written(written);
+    }
+
+    #[test]
+    fn a_card_is_kept_as_an_image() {
+        let (folder, place) = place("card");
+        let mut first = with_card();
+        let mut saves = Saves::open(&mut first, Some(place.clone()));
+        let keep = |saves: &mut Saves, slot: &SdCard| {
+            let held = saves.contents(|_| storage::held(slot));
+            saves.keep(&held);
+        };
+        keep(&mut saves, slot(&mut first));
+        assert!(files(&folder).is_empty());
+        write(slot(&mut first), 3, 7);
+        keep(&mut saves, slot(&mut first));
+        write(slot(&mut first), 1, 8);
+        write(slot(&mut first), 5, 9);
+        keep(&mut saves, slot(&mut first));
+        assert_eq!(files(&folder), ["computer.card.save.img"]);
+        let image = std::fs::read(folder.join("computer.card.save.img")).unwrap();
+        assert_eq!(image.chunks(BLOCK).map(|b| b[9]).collect::<Vec<_>>(), [0, 8, 0, 7, 0, 9]);
+
+        let mut second = with_card();
+        let mut saves = Saves::open(&mut second, Some(place));
+        assert_eq!(slot(&mut second).card(), slot(&mut first).card());
+        // Forgotten, it is as it was at first.
+        assert!(saves.slots().all(|s| s.written && s.card == Some("empty card")));
+        let change = saves.change("card", CardAction::Forget).unwrap();
+        change.apply(slot(&mut second));
+        assert!(slot(&mut second).card().unwrap().written().is_empty());
+        assert_eq!(files(&folder), ["computer.card.save.old.img"]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn each_card_put_in_is_kept_on_its_own() {
+        let (folder, place) = place("cards");
+        let mut c = with_card();
+        let mut saves = Saves::open(&mut c, Some(place));
+        let keep = |saves: &mut Saves, slot: &SdCard| {
+            let held = saves.contents(|_| storage::held(slot));
+            saves.keep(&held);
+            assert_eq!(saves.error, None);
+        };
+        let other = ImageFile::new("disk.img", [1; BLOCK]);
+        write(slot(&mut c), 0, 0x11);
+        let before = slot(&mut c).clone();
+        keep(&mut saves, slot(&mut c));
+        saves.change("card", CardAction::Insert(other)).unwrap().apply(slot(&mut c));
+        assert_eq!(slot(&mut c).card().unwrap().read(0), [1; BLOCK]);
+        write(slot(&mut c), 0, 0x22);
+        keep(&mut saves, slot(&mut c));
+        saves.change("card", CardAction::Protect(true)).unwrap().apply(slot(&mut c));
+
+        // Started again, the slot has the same card, protected.
+        let mut again = with_card();
+        let mut saves = saves.reopen(&mut again);
+        let card = slot(&mut again).card().unwrap();
+        assert_eq!((card.read(0), card.write_protected), ([0x22; BLOCK], true));
+        assert_eq!(saves.slots().next().unwrap().card, Some("disk.img"));
+
+        // The editor went back to when the first card was in: it is kept
+        // as the first card still.
+        *slot(&mut again) = before;
+        write(slot(&mut again), 0, 0x33);
+        keep(&mut saves, slot(&mut again));
+        saves.change("card", CardAction::Eject).unwrap().apply(slot(&mut again));
+        assert!(slot(&mut again).card().is_none());
+        keep(&mut saves, slot(&mut again));
+        saves.change("card", CardAction::InsertOwn).unwrap().apply(slot(&mut again));
+        assert_eq!(slot(&mut again).card().unwrap().read(0), [0x33; BLOCK]);
+        let mut images: Vec<u8> =
+            files(&folder).iter().map(|f| std::fs::read(folder.join(f)).unwrap()[0]).collect();
+        images.sort();
+        assert_eq!(images, [0x22, 0x33]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
     #[test]
     fn file_names_are_plain() {
-        assert_eq!(file_name("cpu/work ram", &[0, 0]), "cpu.work_ram.save.bin");
-        assert_eq!(file_name("rom", b"a"), "rom.e40c292c.save.bin");
+        assert_eq!(file_name("cpu/work ram", &[0, 0], "bin"), "cpu.work_ram.save.bin");
+        assert_eq!(file_name("rom", b"a", "img"), "rom.e40c292c.save.img");
     }
 }

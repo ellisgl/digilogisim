@@ -7,6 +7,7 @@
 pub mod app;
 pub mod audio;
 pub mod canvas;
+pub mod cards;
 pub mod devices;
 pub mod export;
 pub mod model;

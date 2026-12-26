@@ -120,8 +120,8 @@ pub struct NetlistPart {
     pub component: Box<dyn Component>,
     /// The delay the file sets, if it sets one.
     pub delay: Option<Delay>,
-    /// The file asks for what this memory holds to be kept between runs
-    /// ([`PartEntry::saved`]). `component` starts with its own contents:
+    /// What this memory holds is to be kept between runs: the file asks for
+    /// that ([`PartEntry::saved`]), or it is a card. `component` starts with its own contents:
     /// a program that keeps them reads and replaces those with
     /// [`dls_parts::storage`] before it runs the netlist.
     pub saved: bool,
@@ -189,7 +189,9 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
         }
         let pins = part.pins.iter().map(|(pin, net)| (pin.clone(), index[roots[*net]])).collect();
         let kind = (!part.stand_in).then(|| part.entry.kind.clone());
-        let saved = part.entry.saved && component.as_any().is_some_and(dls_parts::storage::is_memory);
+        let saved = component.as_any().is_some_and(|c| {
+            part.entry.saved && dls_parts::storage::is_memory(c) || c.is::<dls_parts::io::SdCard>()
+        });
         parts.push(NetlistPart { name: part.name, kind, pins, component, delay, saved });
     }
     Ok(Netlist { name: file.name.clone(), nets, parts })

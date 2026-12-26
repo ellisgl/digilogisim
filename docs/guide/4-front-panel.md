@@ -109,6 +109,27 @@ my-computer --saves ~/my-computer
 
 In a browser, the page's own storage holds them, until you clear the site's data. Tests, `dls run`, and a compiled program given a time to run or `--verify` always start with the circuit's own contents, and keep nothing.
 
+### SD cards
+
+An `sd_card` part is a slot with a card in it. Its `image` parameter is the file with what the card holds, such as one made from a real card; without one, the card is empty. What the circuit writes is always kept, the way a kept memory is, and the image is never changed. The save file is itself a whole card image, `my-computer.card.1a2b3c4d.save.img`, so you can open it on your computer with the programs that read card images.
+
+You can change the card while the circuit runs, from its menu in **Simulation** in the editor or **Machine** in the compiled program:
+
+* **Insert** another card image (or drop the file on the window). The card you take out keeps what was written to it, and has it when you put it back.
+* **Eject** the card, and the slot is empty.
+* **Write-protected** is the little switch on a card's side.
+
+The [BE-6502-SD](../../examples/BE-6502-SD) example is Ben Eater's 6502 computer with a card slot. Its BASIC has the programs `HELLO`, `GUESS`, `LCD` and `SINE` on the card:
+
+| Type | To |
+|---|---|
+| `LOAD "$"` | list the files on the card; the program in memory stays |
+| `LOAD "HELLO"` | load `HELLO.PRG`, and then `RUN` it |
+| `SAVE "MINE"` | save the program in memory as `MINE.PRG`, over the old one if there is one |
+| `VERIFY "MINE"` | compare the file with the program in memory |
+
+Names are up to eight letters and digits, with an extension of up to three if you give one. The card can be any in the FAT16 format, the usual one for cards of up to 2 GB, and files are the Commodore 64's program files, whose BASIC this one is.
+
 ### From the editor
 
 The editor can compile too: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.

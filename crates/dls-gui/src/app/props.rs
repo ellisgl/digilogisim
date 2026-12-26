@@ -677,17 +677,17 @@ impl EditorApp {
             // What it is depends on its parameters: a ROM with a write
             // time can be written.
             let memory = memory.then(|| entry.kind.instantiate_in(None).ok()).flatten();
-            if let Some(memory) = memory.as_ref().and_then(|m| m.as_any())
-                && dls_format::storage::is_memory(memory)
-            {
+            if let Some(memory) = memory.as_ref().and_then(|m| m.as_any()) {
                 let (mut saved, mut protected) = (entry.saved, entry.write_protected);
-                let label = ui.label("When off");
-                ui.checkbox(&mut saved, "Keep contents").labelled_by(label.id).on_hover_text(
-                    "What is written to it goes to a save file beside the circuit, and it starts with \
+                if dls_format::storage::is_memory(memory) {
+                    let label = ui.label("When off");
+                    ui.checkbox(&mut saved, "Keep contents").labelled_by(label.id).on_hover_text(
+                        "What is written to it goes to a save file beside the circuit, and it starts with \
                      that the next time. Its image is never changed. Simulation > Forget kept memory \
                      goes back to it",
-                );
-                ui.end_row();
+                    );
+                    ui.end_row();
+                }
                 if dls_format::storage::write_protected(memory).is_some() {
                     let label = ui.label("Writing");
                     ui.checkbox(&mut protected, "Write-protected")

@@ -691,8 +691,9 @@ fn the_kernel_keeps_rom_and_ram_words() {
     assert!(k.memory_mut("microcode0").is_some_and(|m| m.iter().any(|&w| w != 0)));
     assert!(k.memory_mut("ram").is_some_and(|m| m.len() == 1 << 15));
     assert!(k.memory_mut("clock").is_none());
-    assert!(k.contents("ram").is_some_and(|m| m.len() == 1 << 15 && m.iter().all(Option::is_some)));
-    assert!(k.contents("clock").is_none());
+    let Some(dls_parts::storage::Held::Words(ram)) = k.held("ram") else { panic!("a RAM holds words") };
+    assert!(ram.len() == 1 << 15 && ram.iter().all(Option::is_some));
+    assert!(k.held("clock").is_none());
 }
 
 /// The kernel finds the parts it runs by their own code, by type.
@@ -1546,4 +1547,73 @@ fn the_egl80_runs_in_the_kernel() {
     let text = egl80_text(&mut k);
     assert_eq!(text[..3], hello);
     assert_eq!(text[3..], ["7#"]);
+}
+
+/// Types `line` to BASIC on the machine of `BE-6502-SD`, and returns what
+/// it sends until it has sent `end`, and is ready for the next.
+fn type_to_basic(kernel: &mut kernel::Kernel, line: &str, end: &str) -> String {
+    use dls_parts::io::SerialPort;
+    fn port(k: &mut kernel::Kernel) -> &mut SerialPort {
+        k.component_mut("chip6").unwrap().as_any_mut().unwrap().downcast_mut().unwrap()
+    }
+    port(kernel).send_text(line.as_bytes());
+    kernel.wake_part("chip6").unwrap();
+    let mut out = String::new();
+    for _ in 0..1000 {
+        kernel.run_until(kernel.now() + 20 * dls_core::MS).unwrap();
+        let received = port(kernel).take_received();
+        out += &String::from_utf8_lossy(&received).replace('\r', "");
+        if received.is_empty() && port(kernel).text_left() == 0 && out.trim_end().ends_with(end) {
+            return out;
+        }
+    }
+    panic!("no {end:?} in {out:?}");
+}
+
+/// The BASIC of the 6502 computer with an SD card lists, loads and saves
+/// programs, and says what is wrong with a card. A program it saves is on
+/// the card as a PC would look for it.
+#[test]
+#[ignore = "slow without optimization; run with --release"]
+fn basic_loads_from_the_sd_card_and_saves_to_it() {
+    use dls_parts::io::SdCard;
+    let file = example("BE-6502-SD/BE-6502-SD.ron");
+    let mut kernel = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let ready = |kernel: &mut kernel::Kernel, line: &str| type_to_basic(kernel, line, "READY.");
+    ready(&mut kernel, "");
+
+    let listed = ready(&mut kernel, "LOAD \"$\"\n");
+    assert!(listed.contains("HELLO.PRG    120\n"), "{listed}");
+    ready(&mut kernel, "LOAD \"HELLO\"\n");
+    ready(&mut kernel, "SAVE \"COPY\"\n");
+    let same = ready(&mut kernel, "VERIFY \"COPY\"\n");
+    assert!(same.contains("\nOK\n"), "{same}");
+
+    // The volume starts with 1 block, 2 FATs of 18, and the directory.
+    let slot = |kernel: &mut kernel::Kernel, change: &dyn Fn(&mut SdCard)| {
+        change(kernel.component_mut("card").unwrap().as_any_mut().unwrap().downcast_mut().unwrap());
+        kernel.wake_part("card").unwrap();
+    };
+    let Some(dls_parts::storage::Held::Card(card)) = kernel.held("card") else { panic!("no card") };
+    assert_eq!(card.read(1), card.read(19), "the FATs differ");
+    let program = |name: &[u8; 11]| {
+        let root = card.read(37);
+        let entry = root.chunks(32).find(|e| e.starts_with(name)).expect("in the directory");
+        assert_eq!(entry[28..], [120, 0, 0, 0]);
+        let cluster = u32::from(u16::from_le_bytes([entry[26], entry[27]]));
+        card.read(69 + cluster - 2)[..120].to_vec()
+    };
+    assert_eq!(program(b"COPY    PRG"), program(b"HELLO   PRG"));
+
+    slot(&mut kernel, &|slot| slot.card_mut().unwrap().write_protected = true);
+    let refused = ready(&mut kernel, "SAVE \"MORE\"\n");
+    assert!(refused.contains("?WRITE PROTECT  ERROR"), "{refused}");
+    slot(&mut kernel, &|slot| drop(slot.put(None)));
+    let refused = ready(&mut kernel, "LOAD \"HELLO\"\n");
+    assert!(refused.contains("?NO CARD  ERROR"), "{refused}");
+    slot(&mut kernel, &|slot| {
+        drop(slot.put(Some(dls_parts::io::sd_card::Card::new([].into(), 1 << 20, true).unwrap())))
+    });
+    let refused = ready(&mut kernel, "LOAD \"HELLO\"\n");
+    assert!(refused.contains("?CARD FORMAT  ERROR"), "{refused}");
 }

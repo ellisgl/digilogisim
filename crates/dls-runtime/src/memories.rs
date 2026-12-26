@@ -9,7 +9,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use dls_format::{CircuitFile, ImageFile, Memory, StartsWith};
-use dls_gui::saves::Saves;
+use dls_gui::cards::CardMenus;
+use dls_gui::saves::{CardAction, Saves};
 use dls_gui::terminal::aside;
 use eframe::egui;
 
@@ -26,6 +27,8 @@ pub(crate) enum Asked {
     Forget(String),
     /// Write-protect this memory, or let it be written again.
     Protect(String, bool),
+    /// Do this to a card slot, or say why there is no image for it.
+    Card(String, Result<CardAction, String>),
 }
 
 /// A file read for a memory (one dropped on the window does not say which),
@@ -35,8 +38,9 @@ type Arrival = (Option<String>, Result<ImageFile, String>);
 /// The circuit's memories, and the images on their way to them.
 pub(crate) struct Memories {
     /// Those that start with something, are kept or can be
-    /// write-protected.
+    /// write-protected; not cards.
     shown: Vec<Memory>,
+    cards: CardMenus,
     /// Files picked and dropped arrive here.
     arrivals: Receiver<Arrival>,
     to_arrivals: Sender<Arrival>,
@@ -49,6 +53,7 @@ pub(crate) struct Memories {
 impl Memories {
     pub fn new(file: &CircuitFile) -> Memories {
         let mut shown = file.memories().unwrap_or_default();
+        shown.retain(|m| !m.card);
         shown.retain(|m| {
             m.starts_with != StartsWith::Nothing
                 || m.saved
@@ -56,19 +61,7 @@ impl Memories {
                 || file.images.contains_key(&m.name)
         });
         let (to_arrivals, arrivals) = channel();
-        Memories { shown, arrivals, to_arrivals, dropped: None, error: None }
-    }
-
-    /// Those that can be write-protected, and whether they are.
-    pub fn protected(&self) -> impl Iterator<Item = (&str, bool)> {
-        self.shown.iter().filter_map(|m| Some((m.name.as_str(), m.write_protected?)))
-    }
-
-    /// Notes that memory `name` is write-protected, or not.
-    pub fn set_protected(&mut self, name: &str, protected: bool) {
-        if let Some(memory) = self.shown.iter_mut().find(|m| m.name == name) {
-            memory.write_protected = Some(protected);
-        }
+        Memories { shown, cards: CardMenus::default(), arrivals, to_arrivals, dropped: None, error: None }
     }
 
     /// The Machine menu, for the circuit in `file`, whose memories are kept
@@ -80,8 +73,11 @@ impl Memories {
                 asked = Some(Asked::Restart);
                 ui.close();
             }
-            if !self.shown.is_empty() {
+            if !self.shown.is_empty() || saves.slots().next().is_some() {
                 ui.separator();
+            }
+            if let Some((slot, action)) = self.cards.show(ui, saves) {
+                asked = Some(Asked::Card(slot, Ok(action)));
             }
             for memory in &self.shown {
                 let own = own_name(memory);
@@ -96,7 +92,8 @@ impl Memories {
                         asked = Some(Asked::Load(memory.name.clone(), None));
                         ui.close();
                     }
-                    if let Some(mut protected) = memory.write_protected
+                    let protected = memory.write_protected;
+                    if let Some(mut protected) = protected.map(|p| saves.protected(&memory.name).unwrap_or(p))
                         && ui.checkbox(&mut protected, "Write-protected").changed()
                     {
                         asked = Some(Asked::Protect(memory.name.clone(), protected));
@@ -118,29 +115,35 @@ impl Memories {
     }
 
     /// Takes the files picked, and dropped on the window. With several
-    /// memories, asks which one a dropped file is for.
-    pub fn take(&mut self, ctx: &egui::Context) -> Option<Asked> {
+    /// memories and card slots, asks which one a dropped file is for.
+    pub fn take(&mut self, ctx: &egui::Context, saves: &Saves) -> Option<Asked> {
+        if let Some((slot, action)) = self.cards.take() {
+            return Some(Asked::Card(slot, action));
+        }
         for file in ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)) {
             read_dropped(file, self.to_arrivals.clone(), ctx.clone());
         }
         match self.arrivals.try_recv() {
             Ok((Some(name), Ok(image))) => return Some(Asked::Load(name, Some(image))),
-            Ok((None, Ok(image))) => return self.drop_image(image),
+            Ok((None, Ok(image))) => return self.drop_image(image, saves),
             Ok((_, Err(e))) => self.error = Some(e),
             Err(_) => {}
         }
-        self.ask(ctx)
+        self.ask(ctx, saves)
     }
 
     /// `image` was dropped on the window.
-    fn drop_image(&mut self, image: ImageFile) -> Option<Asked> {
-        let mut full = self.shown.iter().filter(|m| m.starts_with != StartsWith::Nothing);
-        match (full.next(), full.next()) {
-            (None, _) => {
+    fn drop_image(&mut self, image: ImageFile, saves: &Saves) -> Option<Asked> {
+        let full = self.shown.iter().filter(|m| m.starts_with != StartsWith::Nothing);
+        let load = full.map(|m| Asked::Load(m.name.clone(), Some(image.clone())));
+        let insert = saves.slots().map(|s| Asked::Card(s.name.into(), Ok(CardAction::Insert(image.clone()))));
+        let mut places: Vec<Asked> = load.chain(insert).take(2).collect();
+        match places.len() {
+            0 => {
                 self.error = Some("This circuit has no memory to load an image into.".into());
                 None
             }
-            (Some(only), None) => Some(Asked::Load(only.name.clone(), Some(image))),
+            1 => places.pop(),
             _ => {
                 self.dropped = Some(image);
                 None
@@ -149,7 +152,7 @@ impl Memories {
     }
 
     /// Asks which memory the file dropped is for.
-    fn ask(&mut self, ctx: &egui::Context) -> Option<Asked> {
+    fn ask(&mut self, ctx: &egui::Context, saves: &Saves) -> Option<Asked> {
         let image = self.dropped.clone()?;
         let mut asked = None;
         egui::Window::new("Load image")
@@ -162,6 +165,12 @@ impl Memories {
                     for memory in &self.shown {
                         if ui.button(format!("{}: {}", label(memory), own_name(memory))).clicked() {
                             asked = Some(Asked::Load(memory.name.clone(), Some(image.clone())));
+                        }
+                    }
+                    for slot in saves.slots() {
+                        if ui.button(format!("{} (as a card)", slot.name)).clicked() {
+                            let insert = CardAction::Insert(image.clone());
+                            asked = Some(Asked::Card(slot.name.to_string(), Ok(insert)));
                         }
                     }
                 });
@@ -250,14 +259,17 @@ mod tests {
 
         // A RAM that starts empty is not one to load an image into.
         let mut one = Memories::new(&circuit(&format!("{rom}{empty}")));
-        assert_eq!(one.drop_image(image()), Some(Asked::Load("rom".into(), Some(image()))));
+        assert_eq!(
+            one.drop_image(image(), &Saves::default()),
+            Some(Asked::Load("rom".into(), Some(image())))
+        );
 
         let mut two = Memories::new(&circuit(&format!("{rom}{other}")));
-        assert_eq!(two.drop_image(image()), None);
+        assert_eq!(two.drop_image(image(), &Saves::default()), None);
         assert_eq!(two.dropped, Some(image()), "it waits for an answer");
 
         let mut none = Memories::new(&circuit(empty));
-        assert_eq!(none.drop_image(image()), None);
+        assert_eq!(none.drop_image(image(), &Saves::default()), None);
         assert!(none.error.is_some());
     }
 }

@@ -256,6 +256,21 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | `image` | none | image file, relative to the circuit (.bin for raw bytes). |
 | `write_time` | `10ms` | how long writing a page takes (0: at once). |
 
+### sd_card
+
+SD card in its slot, on an SPI bus; what is written to it is kept beside its image.
+
+`Chip(name: "sd_card")`
+
+* Inputs: `cs_n` (1), `mosi` (1), `sclk` (1)
+* Outputs: `wp` (1), `cd_n` (1), `miso` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `image` | none | file with what the card holds, relative to the circuit; left out, an empty card. |
+| `size` | `8` | megabytes, if the image is not bigger. One of `1`, `8`, `32`, `128`, `512`, `2048`, `8192`. |
+| `type` | `SDHC` | SDHC: addressed by block; SDSC, up to 1 GB: older, addressed by byte. |
+
 ### i4001
 
 Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip number.

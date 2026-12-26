@@ -76,8 +76,7 @@ impl ImageFile {
 
     /// Reads the image file at `path`.
     pub fn read(path: &Path) -> Result<ImageFile, String> {
-        let bytes =
-            crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))?;
+        let bytes = read(path)?;
         let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
         Ok(ImageFile::new(name, bytes))
     }
@@ -85,6 +84,11 @@ impl ImageFile {
     /// The file's name.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// What it holds.
+    pub fn bytes(&self) -> &Arc<[u8]> {
+        &self.bytes
     }
 
     /// The words of `data_width` bits it holds.
@@ -111,10 +115,14 @@ fn words(path: &Path, bytes: &[u8], data_width: u32) -> Result<Vec<u64>, String>
     parse_text(text, data_width).map_err(|e| format!("image {shown}: {e}"))
 }
 
+/// Reads an image file, whatever is in it.
+pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
+    crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))
+}
+
 /// Loads an image file: binary for `.bin`, text otherwise.
 pub fn load(path: &Path, data_width: u32) -> Result<Vec<u64>, String> {
-    let bytes = crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))?;
-    words(path, &bytes, data_width)
+    words(path, &read(path)?, data_width)
 }
 
 #[cfg(test)]
