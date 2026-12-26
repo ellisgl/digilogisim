@@ -20,33 +20,26 @@ use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSp
 use super::bus::{Bits, BusCycle, Pins, bus_cycle, drive_bit, drive_irq, high};
 use super::serial::{Parity, Receiver, RxError, Transmitter, UartConfig};
 
-/// A UART's two halves and the wake-ups they asked for.
+/// A UART's two halves and the wake-up they asked for.
 #[derive(Clone)]
 struct Line {
     config: UartConfig,
     rx: Receiver,
     tx: Transmitter,
-    /// Wake-ups already asked for, so a busy bus does not repeat them.
-    wakes: Vec<Time>,
+    /// The wake-up asked for last, so a busy bus does not repeat it.
+    asked: Time,
     level: Option<bool>,
 }
 
 impl Line {
     fn new(config: UartConfig) -> Line {
-        Line {
-            config,
-            rx: Receiver::new(config),
-            tx: Transmitter::new(config),
-            wakes: Vec::new(),
-            level: None,
-        }
+        Line { config, rx: Receiver::new(config), tx: Transmitter::new(config), asked: 0, level: None }
     }
 
     /// Takes a new frame format, dropping any frame in progress.
     fn configure(&mut self, config: UartConfig) {
         if config != self.config {
-            let wakes = std::mem::take(&mut self.wakes);
-            *self = Line { wakes, level: self.level, ..Line::new(config) };
+            *self = Line { asked: self.asked, level: self.level, ..Line::new(config) };
         }
     }
 
@@ -71,14 +64,22 @@ impl Line {
             self.level = Some(level);
             ctx.put(txd, 1, level as u64, 1);
         }
-        self.wakes.retain(|&t| t > now);
-        for t in rx_wake.into_iter().chain(tx_wake) {
-            if t > now && !self.wakes.contains(&t) {
-                self.wakes.push(t);
-                ctx.wake_after(t - now);
-            }
+        // The first of the two: each says again when it is due, whenever
+        // this runs.
+        let next = rx_wake.into_iter().chain(tx_wake).filter(|&t| t > now).min();
+        if let Some(t) = next
+            && (self.asked <= now || self.asked > t)
+        {
+            self.asked = t;
+            ctx.wake_after(t - now);
         }
         byte
+    }
+
+    /// Asks to run again at once, and then for what is due next.
+    fn run_again(&mut self, ctx: &mut impl Pins) {
+        self.asked = ctx.now();
+        ctx.wake_after(0);
     }
 }
 
@@ -521,7 +522,7 @@ impl Acia6551 {
                 // Echo mode sends what arrives straight back.
                 if echo && let Ok(b) = byte {
                     self.line.tx.push(b);
-                    ctx.wake_after(0);
+                    self.line.run_again(ctx);
                 }
             }
         }
@@ -592,7 +593,7 @@ mod tests {
     use super::*;
     use crate::Input;
     use crate::io::SerialPort;
-    use dls_core::{Circuit, MS, NullObserver, PartId, Simulator, US, Value};
+    use dls_core::{BitIo, Circuit, MS, NullObserver, PartId, Simulator, US, Value};
 
     /// An ACIA on a bus driven by inputs, its serial lines looped to a
     /// host serial port at 9600 8N1.
@@ -748,6 +749,49 @@ mod tests {
         assert_eq!(rig.read(0), b'!');
         assert_eq!(rig.read(1) & 0x08, 0);
         assert_eq!((rig.read(2), rig.read(3)), (0x09, 0x1e));
+    }
+
+    /// A compiled program keeps only the earliest wake-up of an evaluation.
+    /// A byte that arrives as another starts to go out needs two; both
+    /// must still be whole.
+    #[test]
+    fn a_6551_keeps_time_with_one_wake_up_for_each_evaluation() {
+        let mut chip = Acia6551::new(SEC / 1_843_200, true);
+        (chip.command, chip.control) = (0x0b, 0x1e); // 9600 baud, transmitter on, DTR on
+        chip.reconfigure();
+        let bit = SEC / 9600;
+        let frame = |byte: u8, i: u64| (u64::from(byte) << 1 | 1 << 9) >> i & 1;
+        let (out, into) = (b'A', b'T');
+
+        let pins = chip.pins().len();
+        let mut values = vec![0; pins];
+        let floating = vec![0; pins];
+        values[RXD] = 1;
+        let mut drives = vec![(0, 0); pins];
+        chip.init_code(&mut BitIo::new(0, false, &values, &floating, &mut drives));
+
+        // Bit `i` of both frames starts at `MS + i * bit`. The chip runs when
+        // its input changes and when it asked to.
+        chip.line.tx.push(out);
+        let mut wakes: Vec<Time> = Vec::new();
+        for half in 0..20 {
+            let (i, end) = (half / 2, MS + (half + 1) * bit / 2);
+            if half % 2 == 0 && values[RXD] != frame(into, i) {
+                values[RXD] = frame(into, i);
+                wakes.push(MS + i * bit);
+            }
+            while let Some(now) = wakes.iter().copied().min().filter(|&t| t < end) {
+                wakes.retain(|&t| t > now);
+                let mut io = BitIo::new(now, true, &values, &floating, &mut drives);
+                chip.eval_code(&mut io);
+                wakes.extend(io.wake_at());
+            }
+            if half % 2 == 0 {
+                assert_eq!(drives[TXD].0 & 1, frame(out, i), "bit {i} sent");
+            }
+        }
+        assert!(chip.rdrf);
+        assert_eq!(chip.rdr, into);
     }
 
     #[test]

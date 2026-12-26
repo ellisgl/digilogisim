@@ -654,7 +654,9 @@ impl EvalContext<'_> {
     }
 
     /// Asks to be evaluated again after `delay`, with
-    /// [`EvalContext::is_wakeup`] true.
+    /// [`EvalContext::is_wakeup`] true. A compiled program keeps only the
+    /// first in time of those asked for in one evaluation: ask for the rest
+    /// then.
     pub fn wake_after(&mut self, delay: Time) {
         debug_assert!(self.capture.is_none() || self.hosted, "a part in a compiled block asked to be woken");
         let time = self.sched.now + delay;

@@ -507,7 +507,8 @@ pub trait PinBits {
     }
 
     /// Asks to be evaluated again after `delay`, with
-    /// [`PinBits::is_wakeup`] true.
+    /// [`PinBits::is_wakeup`] true. Of several asked for in one evaluation,
+    /// only the first in time is sure to come: ask for the rest then.
     fn wake_after(&mut self, delay: Time);
 }
 
@@ -597,7 +598,7 @@ impl<'a> BitIo<'a> {
     }
 
     /// Asks to be evaluated again after `delay`, with
-    /// [`BitIo::is_wakeup`] true.
+    /// [`BitIo::is_wakeup`] true. See [`PinBits::wake_after`].
     pub fn wake_after(&mut self, delay: Time) {
         let at = self.now + delay;
         self.wake_at = Some(self.wake_at.map_or(at, |t| t.min(at)));
