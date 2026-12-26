@@ -166,6 +166,11 @@ impl Tape {
         self.len = len.clamp(self.image.len() as u32, self.room);
     }
 
+    /// How long the tape is, whether there is sound on it or not.
+    pub fn minutes(&self) -> u32 {
+        (self.room / self.rate).div_ceil(60)
+    }
+
     /// Samples a second.
     pub fn rate(&self) -> u32 {
         self.rate

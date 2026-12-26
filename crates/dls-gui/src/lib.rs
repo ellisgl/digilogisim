@@ -7,13 +7,14 @@
 pub mod app;
 pub mod audio;
 pub mod canvas;
-pub mod cards;
+pub mod deck;
 pub mod devices;
 pub mod export;
 pub mod model;
 pub mod panel;
 pub mod route;
 pub mod saves;
+pub mod slots;
 pub mod symbol;
 pub mod terminal;
 pub mod theme;

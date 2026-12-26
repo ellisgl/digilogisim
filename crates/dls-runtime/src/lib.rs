@@ -29,15 +29,16 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
+use dls_gui::deck::DeckStatus;
 use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
 use dls_gui::model::Document;
 use dls_gui::panel::{
     flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
 };
-use dls_gui::saves::{CardAction, Place, Saves};
+use dls_gui::saves::{Place, Saves, SlotAction};
 use dls_gui::terminal::{Controls, PortAction, PortStatus};
 use dls_gui::theme::ThemeChoice;
-use dls_parts::io::{Keypad, MidiOut, SdCard, SerialPort, Speaker};
+use dls_parts::io::{Deck, Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
 use memories::{Asked, Memories};
 use parking_lot::Mutex;
@@ -563,6 +564,8 @@ struct Window<C: Code + Send + 'static> {
     /// The terminal typing goes to; `None` for the keyboards. A click on
     /// a terminal or a screen moves it.
     typing_to: Option<usize>,
+    /// The cassette decks, by name.
+    decks: Vec<String>,
     speakers: Vec<String>,
     synths: Vec<String>,
     audio: Option<AudioOut>,
@@ -606,6 +609,7 @@ impl<C: Code + Send + 'static> Window<C> {
             })
             .collect();
         let typing_to = (keyboards.is_empty() && !terminals.is_empty()).then_some(0);
+        let decks = kernel.parts_of_type("cassette");
         let speakers = kernel.parts_of_type("speaker");
         let synths = kernel.parts_of_type("midi_out");
         let shared = Arc::new(Mutex::new(Shared { kernel, error: None }));
@@ -622,6 +626,7 @@ impl<C: Code + Send + 'static> Window<C> {
             keyboards,
             terminals,
             typing_to,
+            decks,
             speakers,
             synths,
             audio: None,
@@ -643,7 +648,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 }
                 s.kernel.wake_part(&name).map_err(|e| e.to_string())
             }
-            Asked::Card(name, action) => action.and_then(|action| self.change_card(&name, action)),
+            Asked::Slot(name, action) => action.and_then(|action| self.change_slot(&name, action)),
             Asked::Load(name, image) => {
                 let shown = image.as_ref().map(|i| i.name().to_string());
                 let before = self.file.images.clone();
@@ -699,13 +704,13 @@ impl<C: Code + Send + 'static> Window<C> {
         Ok(())
     }
 
-    /// Does `action` to the card slot `name`, while the machine runs.
-    fn change_card(&mut self, name: &str, action: CardAction) -> Result<(), String> {
+    /// Does `action` to the slot `name`, while the machine runs.
+    fn change_slot(&mut self, name: &str, action: SlotAction) -> Result<(), String> {
         self.keep();
         let change = self.saves.change(name, action)?;
         let mut s = self.shared.lock();
         let part = s.kernel.component_mut(name).and_then(|c| c.as_any_mut());
-        if let Some(slot) = part.and_then(|p| p.downcast_mut::<SdCard>()) {
+        if let Some(slot) = part {
             change.apply(slot);
         }
         s.kernel.wake_part(name).map_err(|e| e.to_string())
@@ -751,6 +756,40 @@ impl<C: Code + Send + 'static> Window<C> {
             action(port);
         }
         if let Err(e) = s.kernel.wake_part(&terminal.name) {
+            s.error = Some(e.to_string());
+        }
+    }
+
+    /// The buttons of each cassette deck, in a row under the menu.
+    fn draw_decks(&mut self, ui: &mut egui::Ui) {
+        if self.decks.is_empty() {
+            return;
+        }
+        let mut pressed = None;
+        egui::Panel::top("decks").show(ui, |ui| {
+            for name in &self.decks {
+                let status = {
+                    let s = self.shared.lock();
+                    let part = s.kernel.component(name).and_then(|c| c.as_any());
+                    part.and_then(|p| p.downcast_ref::<Deck>()).map(|d| DeckStatus::of(d, s.kernel.now()))
+                };
+                let Some(status) = status else { continue };
+                ui.horizontal(|ui| {
+                    let tape = self.saves.slots().find(|s| s.name == name).and_then(|s| s.holds);
+                    ui.label(name).on_hover_text(tape.unwrap_or("no tape"));
+                    if let Some(press) = status.show(ui) {
+                        pressed = Some((name.clone(), press));
+                    }
+                });
+            }
+        });
+        let Some((name, press)) = pressed else { return };
+        let mut s = self.shared.lock();
+        let part = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut());
+        if let Some(deck) = part.and_then(|p| p.downcast_mut::<Deck>()) {
+            deck.press(press);
+        }
+        if let Err(e) = s.kernel.wake_part(&name) {
             s.error = Some(e.to_string());
         }
     }
@@ -902,6 +941,7 @@ impl<C: Code + Send + 'static> Window<C> {
         if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx, &self.saves)) {
             self.machine(asked);
         }
+        self.draw_decks(ui);
         if self.saves.is_due() {
             self.keep();
         }
@@ -1240,14 +1280,68 @@ mod tests {
 
         let now = harness.state().shared.lock().kernel.now();
         let image = dls_format::ImageFile::new("disk.img", vec![1; 512]);
-        harness.state_mut().machine(Asked::Card("card".into(), Ok(CardAction::Insert(image))));
+        harness.state_mut().machine(Asked::Slot("card".into(), Ok(SlotAction::Insert(image))));
         assert_eq!(net(&harness, "gone"), 0);
         assert!(harness.state().shared.lock().kernel.now() >= now, "it was not started again");
         // Started again, it still has the card put in.
         harness.state_mut().machine(Asked::Restart);
         assert_eq!(net(&harness, "gone"), 0);
-        assert_eq!(harness.state().saves.slots().next().unwrap().card, Some("disk.img"));
+        assert_eq!(harness.state().saves.slots().next().unwrap().holds, Some("disk.img"));
         assert_eq!(harness.state().memories.error, None);
+    }
+
+    /// A deck's buttons record what the circuit does and play it back, and
+    /// what was recorded is in a WAV file for the next run.
+    #[test]
+    fn a_deck_records_and_plays_with_its_buttons() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let folder = std::env::temp_dir().join(format!("dls-runtime-deck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "tape", nets: { "in": 1, "out": 1 }, parts: {
+                "key": (kind: Input(), pins: { "out": "in" }),
+                "deck": (kind: Chip(name: "cassette"), pins: { "in": "in", "out": "out" }),
+            })"#,
+        )
+        .unwrap();
+        let place = Some(Place::beside(&folder.join("tape")));
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, place),
+        );
+        // The machine only runs when told to, so that its time is known.
+        harness.state_mut().runner.stop();
+        let run = |harness: &mut Harness<Window<_>>, key: Option<u64>, time| {
+            let mut s = harness.state().shared.lock();
+            if let Some(key) = key {
+                s.kernel.set_input("key", key).unwrap();
+            }
+            let until = s.kernel.now() + time;
+            s.kernel.run_until(until).unwrap();
+            s.kernel.value(s.kernel.net("out").unwrap())
+        };
+        harness.run_steps(3);
+        harness.get_by_label("Record").click();
+        harness.run_steps(3);
+        run(&mut harness, None, 20 * MS);
+        run(&mut harness, Some(1), 30 * MS);
+        run(&mut harness, Some(0), 20 * MS);
+        harness.get_by_label("Stop").click();
+        harness.run_steps(3);
+        harness.get_by_label("Rewind").click();
+        harness.run_steps(3);
+        harness.get_by_label("Play").click();
+        harness.run_steps(3);
+        let heard: Vec<u64> = (0..4).map(|_| run(&mut harness, None, 15 * MS)).collect();
+        assert_eq!(heard, [0, 1, 1, 0]);
+
+        harness.state_mut().keep();
+        assert_eq!(harness.state().saves.error, None);
+        let wav = std::fs::read(folder.join("tape.deck.save.wav")).unwrap();
+        assert!(wav.starts_with(b"RIFF") && wav.len() > 44 + 1500, "{}", wav.len());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

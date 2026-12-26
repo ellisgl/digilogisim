@@ -6,3 +6,5 @@
 *.save.old.bin
 *.save.img
 *.save.old.img
+*.save.wav
+*.save.old.wav

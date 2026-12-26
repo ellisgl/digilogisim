@@ -456,6 +456,7 @@ impl EditorApp {
             {
                 self.show_screen(&name);
                 self.show_terminal(&name);
+                self.show_deck(&name);
                 self.show_midi_of(&name);
                 self.show_control(&name);
             }
@@ -1107,7 +1108,8 @@ impl EditorApp {
 }
 
 /// Chips that show a window while the simulation runs.
-const WINDOWED: &[&str] = &["monitor", "text_screen", "serial", "midi_in", "midi_out", "mouse", "joystick"];
+const WINDOWED: &[&str] =
+    &["monitor", "text_screen", "serial", "midi_in", "midi_out", "mouse", "joystick", "cassette"];
 
 /// Colors offered for an LED.
 const LED_COLORS: &[&str] = &["red", "green", "yellow", "amber", "blue", "white"];

@@ -414,11 +414,11 @@ pub struct PartEntry {
     #[serde(default, skip_serializing_if = "is_false")]
     pub msb_first: bool,
     /// Keep what a RAM or an EEPROM holds from one run to the next, as one
-    /// with a battery does. A card's changes always are. Where that is kept is up to the program that
+    /// with a battery does. A card's or tape's changes always are. Where that is kept is up to the program that
     /// runs the circuit: see [`NetlistPart::saved`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub saved: bool,
-    /// Start an EEPROM or a card write-protected: it is read, but not written.
+    /// Start an EEPROM, a card or a tape write-protected: it is read, but not written.
     #[serde(default, skip_serializing_if = "is_false")]
     pub write_protected: bool,
 }
@@ -1136,8 +1136,8 @@ impl CircuitFile {
                 };
                 let write_protected = p.component.as_any().and_then(storage::write_protected);
                 let starts_with = kind.starts_with()?;
-                let card = p.component.as_any().is_some_and(|c| c.is::<dls_parts::io::SdCard>());
-                Some(Memory { name: p.name, part, starts_with, saved: p.saved, card, write_protected })
+                let slot = p.component.as_any().is_some_and(storage::is_slot);
+                Some(Memory { name: p.name, part, starts_with, saved: p.saved, slot, write_protected })
             })
             .collect();
         memories.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1174,7 +1174,7 @@ impl CircuitFile {
     }
 
     /// [`CircuitFile::set_image`] as an option of a program says it:
-    /// `NAME=FILE`, or `FILE` alone if just one memory, cards aside, starts
+    /// `NAME=FILE`, or `FILE` alone if just one memory, slots aside, starts
     /// with anything.
     pub fn set_image_option(&mut self, option: &str) -> Result<(), String> {
         let memories = self.memories().map_err(|e| e.to_string())?;
@@ -1182,7 +1182,7 @@ impl CircuitFile {
         let (name, path) = match named {
             Some((name, path)) => (name.to_string(), path),
             None => {
-                let mut full = memories.iter().filter(|m| m.starts_with != StartsWith::Nothing && !m.card);
+                let mut full = memories.iter().filter(|m| m.starts_with != StartsWith::Nothing && !m.slot);
                 match (full.next(), full.next()) {
                     (Some(only), None) => (only.name.clone(), option),
                     _ => {
@@ -1431,11 +1431,11 @@ pub struct Memory {
     /// What it holds is to be kept between runs: see
     /// [`NetlistPart::saved`].
     pub saved: bool,
-    /// It is a slot with a card, which can be changed while the circuit
-    /// runs.
-    pub card: bool,
-    /// Whether it starts write-protected; `None` if it is not an EEPROM or
-    /// a card.
+    /// It is a slot for a card or a tape, which can be changed while the
+    /// circuit runs.
+    pub slot: bool,
+    /// Whether it starts write-protected; `None` if it is not an
+    /// EEPROM, a card or a tape.
     pub write_protected: Option<bool>,
 }
 

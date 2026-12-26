@@ -1594,7 +1594,8 @@ fn basic_loads_from_the_sd_card_and_saves_to_it() {
         change(kernel.component_mut("card").unwrap().as_any_mut().unwrap().downcast_mut().unwrap());
         kernel.wake_part("card").unwrap();
     };
-    let Some(dls_parts::storage::Held::Card(card)) = kernel.held("card") else { panic!("no card") };
+    use dls_parts::storage::{Held, Medium};
+    let Some(Held::Medium(Medium::Card(card))) = kernel.held("card") else { panic!("no card") };
     assert_eq!(card.read(1), card.read(19), "the FATs differ");
     let program = |name: &[u8; 11]| {
         let root = card.read(37);
