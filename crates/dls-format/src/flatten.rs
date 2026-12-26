@@ -92,6 +92,13 @@ pub struct Netlist {
     pub parts: Vec<NetlistPart>,
 }
 
+impl Netlist {
+    /// The circuit that simulates it.
+    pub fn build(self) -> Result<Circuit, LoadError> {
+        build(self)
+    }
+}
+
 pub struct NetlistNet {
     pub name: String,
     pub width: u32,
@@ -113,6 +120,11 @@ pub struct NetlistPart {
     pub component: Box<dyn Component>,
     /// The delay the file sets, if it sets one.
     pub delay: Option<Delay>,
+    /// The file asks for what this memory holds to be kept between runs
+    /// ([`PartEntry::saved`]). `component` starts with its own contents:
+    /// a program that keeps them reads and replaces those with
+    /// [`dls_parts::storage`] before it runs the netlist.
+    pub saved: bool,
 }
 
 pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
@@ -146,12 +158,17 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
     let mut built = Vec::with_capacity(flat.parts.len());
     for mut part in std::mem::take(&mut flat.parts) {
         let part_err = |message: String| LoadError::Part { part: part.name.clone(), message };
-        let component = match part.built.take() {
+        let mut component = match part.built.take() {
             Some(c) => c,
             None => {
                 part.entry.kind.instantiate_with(Some(&part.dir), part.image.as_ref()).map_err(part_err)?
             }
         };
+        if part.entry.write_protected
+            && let Some(memory) = component.as_any_mut()
+        {
+            dls_parts::storage::set_write_protected(memory, true);
+        }
         built.push((part, component));
     }
     resolve_taps(&mut built, |net| index[roots[net]], nets.len());
@@ -172,7 +189,8 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
         }
         let pins = part.pins.iter().map(|(pin, net)| (pin.clone(), index[roots[*net]])).collect();
         let kind = (!part.stand_in).then(|| part.entry.kind.clone());
-        parts.push(NetlistPart { name: part.name, kind, pins, component, delay });
+        let saved = part.entry.saved && component.as_any().is_some_and(dls_parts::storage::is_memory);
+        parts.push(NetlistPart { name: part.name, kind, pins, component, delay, saved });
     }
     Ok(Netlist { name: file.name.clone(), nets, parts })
 }
@@ -223,8 +241,7 @@ fn resolve_taps(parts: &mut [(Part, Box<dyn Component>)], net: impl Fn(usize) ->
     }
 }
 
-pub(crate) fn build(file: &CircuitFile) -> Result<Circuit, LoadError> {
-    let netlist = netlist(file)?;
+pub(crate) fn build(netlist: Netlist) -> Result<Circuit, LoadError> {
     let mut c = Circuit::new(&netlist.name);
     let mut ids = Vec::with_capacity(netlist.nets.len());
     for net in &netlist.nets {
@@ -362,6 +379,8 @@ fn add(
                     let mut part_entry = PartEntry::new(kind);
                     part_entry.delay = entry.delay.clone();
                     part_entry.delay_mode = entry.delay_mode;
+                    part_entry.saved = entry.saved;
+                    part_entry.write_protected = entry.write_protected;
                     let image = flat.images.get(&full).cloned();
                     flat.parts.push(Part {
                         name: full,

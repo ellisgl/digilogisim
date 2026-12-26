@@ -1426,3 +1426,36 @@ fn joining_taps_changes_no_example() {
     }
     assert!(fewer, "some example has taps left out");
 }
+
+/// `saved` and `write_protected` are read, written and handed on for the
+/// memories they mean something to, and what such a memory holds can be
+/// replaced before the circuit is built.
+#[test]
+fn a_memory_can_be_kept_and_write_protected() {
+    let text = r#"Circuit(format_version: 5, name: "kept", nets: { "a": 1, "q": 8, "d": 8, "e": 8 }, parts: {
+        "a": (kind: Input(), pins: { "out": "a" }),
+        "ram": (kind: Ram(addr_width: 1, data_width: 8), pins: { "addr": "a", "q": "q" }, saved: true),
+        "chip": (kind: Chip(name: "28C256", params: { "contents": "7" }), pins: { "d": "d" },
+            saved: true, write_protected: true),
+        "rom": (kind: Rom(addr_width: 1, data_width: 8), pins: { "addr": "a", "data": "e" }, saved: true),
+    })"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let again = CircuitFile::from_ron(&file.to_ron()).unwrap();
+    assert!(again.parts["ram"].saved && !again.parts["ram"].write_protected);
+    assert!(again.parts["chip"].write_protected);
+    assert_eq!(file.to_ron().matches("saved").count(), 3, "only written where it is set");
+
+    let mut netlist = file.netlist().unwrap();
+    let saved: Vec<&str> = netlist.parts.iter().filter(|p| p.saved).map(|p| p.name.as_str()).collect();
+    assert_eq!(saved, ["chip", "ram"], "a ROM that cannot be written has nothing to keep");
+    for part in &mut netlist.parts {
+        match part.name.as_str() {
+            "ram" => storage::set_contents(part.component.as_any_mut().unwrap(), &[0x42, 0x43]).unwrap(),
+            "chip" => assert_eq!(storage::write_protected(part.component.as_any().unwrap()), Some(true)),
+            _ => {}
+        }
+    }
+    let mut sim = Simulator::new(netlist.build().unwrap());
+    sim.run_until(US, &mut NullObserver).unwrap();
+    assert_eq!(sim.value(sim.net("q").unwrap()).to_u64(), Some(0x42));
+}

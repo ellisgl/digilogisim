@@ -50,6 +50,8 @@ pub use dls_parts::io::char_lcd::lcd_colors as parts_lcd_colors;
 pub use dls_parts::io::lamps::lamp_color as parts_lamp_color;
 /// The library of behavioral chips, for [`PartKind::Chip`].
 pub use dls_parts::library;
+/// Reading and replacing what memories hold.
+pub use dls_parts::storage;
 pub use flatten::{Netlist, NetlistNet, NetlistPart};
 pub use image::ImageFile;
 use ron::extensions::Extensions;
@@ -411,6 +413,14 @@ pub struct PartEntry {
     /// instead of its lowest. Only the editor reads it.
     #[serde(default, skip_serializing_if = "is_false")]
     pub msb_first: bool,
+    /// Keep what a RAM or an EEPROM holds from one run to the next, as one
+    /// with a battery does. Where that is kept is up to the program that
+    /// runs the circuit: see [`NetlistPart::saved`].
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub saved: bool,
+    /// Start an EEPROM write-protected: it is read, but not written.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub write_protected: bool,
 }
 
 /// Where a splitter's bus joins its spine, facing east: at the top, the
@@ -530,6 +540,8 @@ impl PartEntry {
             label: None,
             fan: None,
             msb_first: false,
+            saved: false,
+            write_protected: false,
         }
     }
 }
@@ -1099,7 +1111,7 @@ impl CircuitFile {
 
     /// Builds a simulatable circuit.
     pub fn build(&self) -> Result<Circuit, LoadError> {
-        flatten::build(self)
+        self.netlist()?.build()
     }
 
     /// Flattens the circuit to its nets and parts, as [`CircuitFile::build`]
