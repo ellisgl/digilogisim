@@ -77,6 +77,15 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
+If your circuit has a ROM, the program can start it with another image without being compiled again. In the window's **Machine** menu, open the memory and pick **Load image…**, or drop the file on the window (not on Linux under Wayland, where windows do not take dropped files yet). The machine starts again with it, its switches as they were; **Back to** returns to the image it was compiled with, and **Restart** starts the machine again as it is. From the command line, `--rom` does it:
+
+```sh
+my-computer --rom other.bin
+my-computer --rom monitor=other.bin --rom font=big.bin
+```
+
+With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as hexadecimal text.
+
 The editor does the same: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
 
 ### For a browser

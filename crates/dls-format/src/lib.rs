@@ -1115,7 +1115,15 @@ impl CircuitFile {
             .netlist()?
             .parts
             .into_iter()
-            .filter_map(|p| Some(Memory { starts_with: p.kind?.starts_with()?, name: p.name }))
+            .filter_map(|p| {
+                let kind = p.kind?;
+                let part = match &kind {
+                    PartKind::Chip { name, .. } => name.clone(),
+                    PartKind::Ram { .. } => "RAM".into(),
+                    _ => "ROM".into(),
+                };
+                Some(Memory { starts_with: kind.starts_with()?, name: p.name, part })
+            })
             .collect();
         memories.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(memories)
@@ -1402,6 +1410,8 @@ impl PartKind {
 pub struct Memory {
     /// Its full name, with its subcircuit path (`cpu/rom`).
     pub name: String,
+    /// What it is: the name of a chip, or `ROM` or `RAM`.
+    pub part: String,
     pub starts_with: StartsWith,
 }
 

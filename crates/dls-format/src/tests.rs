@@ -595,15 +595,16 @@ fn a_memory_can_start_with_another_image() {
     )
     .unwrap();
     let mut file = CircuitFile::load(dir.join("top.ron")).unwrap();
-    let memories: Vec<_> = file.memories().unwrap().into_iter().map(|m| (m.name, m.starts_with)).collect();
+    let memories: Vec<_> =
+        file.memories().unwrap().into_iter().map(|m| (m.name, m.part, m.starts_with)).collect();
     let own = || StartsWith::Image("own.bin".into());
     assert_eq!(
         memories,
         [
-            ("chip".to_string(), own()),
-            ("cpu/rom".into(), StartsWith::Contents),
-            ("ram".into(), StartsWith::Nothing),
-            ("rom".into(), own()),
+            ("chip".to_string(), "28C256".to_string(), own()),
+            ("cpu/rom".into(), "ROM".into(), StartsWith::Contents),
+            ("ram".into(), "RAM".into(), StartsWith::Nothing),
+            ("rom".into(), "ROM".into(), own()),
         ]
     );
     let nets = ["out", "sub", "d0"];
