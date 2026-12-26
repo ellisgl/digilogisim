@@ -1592,6 +1592,54 @@ fn basic_prints_in_columns() {
     }
 }
 
+/// GET takes a key, or nothing if there is none; keys typed while a program
+/// runs wait for it, or for the next line; and Control-C stops an INPUT
+/// as it does a program that runs.
+#[test]
+#[ignore = "slow without optimization; run with --release"]
+fn basic_takes_keys() {
+    fn check(path: &str) {
+        let mut kernel = kernel::Kernel::new(example(path).netlist().unwrap()).unwrap();
+        // What it shows, without empty lines.
+        let mut typed = |line: &str, end: &str| {
+            let shown = type_to_basic(&mut kernel, line, end);
+            shown.lines().map(str::trim_end).filter(|l| !l.is_empty()).collect::<Vec<_>>().join("\n")
+        };
+        typed("", "READY.");
+        typed("5 PRINT \"GO\"\n", "GO\"");
+        typed("10 GET A$:IF A$=\"\" THEN 10\n", "THEN 10");
+        typed("20 PRINT \"<\";A$;\">\";:IF A$<>\"Q\" THEN 10\n", "THEN 10");
+        typed("RUN\n", "GO");
+        assert_eq!(typed("a", "<A>"), "<A>", "{path}");
+        assert_eq!(typed("7", "<7>"), "<7>", "{path}");
+        assert_eq!(typed("Q", "READY."), "<Q>\nREADY.", "{path}");
+        typed("RUN\n", "GO");
+        assert_eq!(typed("\x03", "READY."), "BREAK IN 10\nREADY.", "{path}");
+
+        // Typed ahead: the first two are for GET, the rest is a command.
+        typed("5 PRINT \"WAIT\":FOR I=1 TO 900:NEXT\n", "NEXT");
+        typed("RUN\n", "WAIT");
+        let shown = typed("XQ?6*7\n", "42 \n\nREADY.");
+        assert!(shown.contains("<X><Q>"), "{path}: {shown}");
+
+        typed("NEW\n", "READY.");
+        typed("10 GOSUB 20\n", "20");
+        typed("20 INPUT \"NAME\";N$:GOTO 20\n", "GOTO 20");
+        typed("RUN\n", "NAME?");
+        typed("ADA\n", "NAME?");
+        assert_eq!(typed("BO\x03", "READY."), "BO\nBREAK IN 20\nREADY.", "{path}");
+        assert_eq!(typed("PRINT N$\n", "READY."), "PRINT N$\nADA\nREADY.", "{path}");
+        assert!(typed("CONT\n", "READY.").contains("CAN'T CONTINUE"), "{path}");
+        // At READY, it drops the line.
+        assert_eq!(typed("PRINT 5\x03", "READY."), "PRINT 5\nBREAK\nREADY.", "{path}");
+        assert_eq!(typed("PRINT 6\n", "READY."), "PRINT 6\n 6\nREADY.", "{path}");
+    }
+    std::thread::scope(|threads| {
+        threads.spawn(|| check("BE-6502-SER/BE-6502-SER.ron"));
+        threads.spawn(|| check("BE-6502-SD/BE-6502-SD.ron"));
+    });
+}
+
 /// The BASIC of the 6502 computer with an SD card lists, loads and saves
 /// programs, and says what is wrong with a card. A program it saves is on
 /// the card as a PC would look for it.

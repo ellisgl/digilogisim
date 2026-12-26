@@ -14,7 +14,7 @@ The [BE-6502-SER](../BE-6502-SER) computer with an SD card on port A of its 6522
 | `HELLO` | Asks for your name and says hello |
 | `GUESS` | A guessing game |
 | `SINE` | Draws a wave with stars |
-| `LCD` | Writes what you type on the LCD. It asks again for ever, and Control-C does not stop an `INPUT`: reset the machine to leave it. |
+| `LCD` | Writes what you type on the LCD. It asks again for ever: Control-C stops it. |
 
 `SAVE "MINE"` saves the program in memory, and `VERIFY "MINE"` checks it. **[The BASIC manual](../../docs/guide/basic-6502.md)** teaches how to write your own.
 
