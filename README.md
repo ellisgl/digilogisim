@@ -71,6 +71,11 @@ target/release/digilogisim examples/front_panel.ron
 target/release/dls compile examples/ttl8/ttl8.ron --out ttl8 --build
 (cd ttl8 && cargo run --release)
 
+# Compiled programs take other ROMs without being compiled again: here, or
+# in the window's Machine menu
+target/release/dls compile examples/BE-6502-SER/BE-6502-SER.ron --out ser --build
+(cd ser && cargo run --release -- --rom ../examples/BE-6502-SER/hello-world.bin)
+
 # The same as a web page, which any web server can host (needs wasm-pack)
 target/release/dls compile examples/ttl8/ttl8.ron --out ttl8-web --web --build
 python3 -m http.server -d ttl8-web

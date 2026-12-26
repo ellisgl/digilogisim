@@ -5,11 +5,14 @@
 //! close to it as it can get), while the window shows the circuit's
 //! screens, serial terminals and front panel, sends what is typed to its
 //! keyboards or to a terminal, lets its
-//! switches and buttons be used and plays its speakers.
+//! switches and buttons be used and plays its speakers. Its Machine menu
+//! starts the machine again, with other images in its memories if asked.
 //!
 //! In a browser, built for WebAssembly, [`start_web`] does the same on a
 //! page's canvas. There are no threads there: the kernel runs a slice at
 //! a time between the window's pictures instead.
+
+mod memories;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -20,9 +23,9 @@ use std::thread::JoinHandle;
 
 use web_time::{Duration, Instant};
 
-use dls_compile::kernel::{Code, Kernel};
+use dls_compile::kernel::{Code, Kernel, KernelError};
 use dls_core::{SEC, Time, Value};
-use dls_format::{CircuitFile, PartKind, PortDir};
+use dls_format::{CircuitFile, Netlist, PartKind, PortDir};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::devices::{TextScreen, face, image, keys_typed};
@@ -33,6 +36,7 @@ use dls_gui::panel::{
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
+use memories::{Asked, Memories};
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::MutexGuard;
@@ -59,10 +63,18 @@ const REPAINT: Duration = Duration::from_millis(15);
 #[cfg(target_arch = "wasm32")]
 const FRAME_BUDGET: Duration = Duration::from_millis(12);
 
+/// Builds the kernel for a circuit, to start it again.
+type Build<C> = fn(Netlist) -> Result<Kernel<C>, KernelError>;
+
+/// A kernel that runs `netlist` with the generated code `C`.
+fn build<C: Code + Default>(netlist: Netlist) -> Result<Kernel<C>, KernelError> {
+    Kernel::with_code(netlist, C::default())
+}
+
 /// Runs `kernel`, built from `file`, in a window until the window is
 /// closed.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn run<C: Code + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> eframe::Result {
+pub fn run<C: Code + Default + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> eframe::Result {
     let title = file.name.clone();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
@@ -71,7 +83,7 @@ pub fn run<C: Code + Send + 'static>(kernel: Kernel<C>, file: CircuitFile) -> ef
             .with_min_inner_size([320.0, 240.0]),
         ..Default::default()
     };
-    eframe::run_native(&title, options, Box::new(move |_| Ok(Box::new(Window::new(kernel, file)))))
+    eframe::run_native(&title, options, Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build)))))
 }
 
 /// The simulated time due at each moment of the wall clock: as much as
@@ -120,7 +132,7 @@ pub const CANVAS: &str = "digilogisim";
 /// could not be built. An element with id `loading` is taken away once
 /// it runs, or shows why it could not start.
 #[cfg(target_arch = "wasm32")]
-pub async fn start_web<C: Code + Send + 'static>(
+pub async fn start_web<C: Code + Default + Send + 'static>(
     circuit: Result<(Kernel<C>, CircuitFile), String>,
 ) -> Result<(), wasm_bindgen::JsValue> {
     use wasm_bindgen::JsCast;
@@ -145,7 +157,7 @@ pub async fn start_web<C: Code + Send + 'static>(
         .start(
             canvas,
             eframe::WebOptions::default(),
-            Box::new(move |_| Ok(Box::new(Window::new(kernel, file)))),
+            Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build)))),
         )
         .await;
     match &started {
@@ -294,6 +306,18 @@ impl Panel {
         }
     }
 
+    /// Sets the switches of a machine just started as they are on the
+    /// panel. A button that was held is let go.
+    fn power_on<C: Code>(&mut self, s: &mut Shared<C>) {
+        if let Some(held) = self.held.take() {
+            self.inputs.remove(&held);
+        }
+        self.release_next = false;
+        for (name, value) in self.inputs.clone() {
+            self.set(s, &name, value);
+        }
+    }
+
     /// Presses the button, or flips the switch, at `at`.
     fn press<C: Code>(&mut self, s: &mut Shared<C>, rect: Rect, at: egui::Pos2) {
         let Some(name) = part_at(&self.doc, &self.view, rect, at) else { return };
@@ -438,6 +462,14 @@ impl Runner {
         Runner { stop, thread: Some(thread) }
     }
 
+    /// Stops the kernel, for good.
+    fn stop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+
     /// Nothing to do: the thread runs the kernel.
     fn frame<C: Code>(&mut self, _: &mut Shared<C>) {}
 }
@@ -447,6 +479,9 @@ impl Runner {
     fn start<C: Code>(_: &Arc<Mutex<Shared<C>>>) -> Runner {
         Runner { pace: None }
     }
+
+    /// Nothing to do: the kernel only runs in [`Runner::frame`].
+    fn stop(&mut self) {}
 
     /// Runs the kernel toward the time due, a slice at a time, for at
     /// most [`FRAME_BUDGET`] of wall time.
@@ -473,16 +508,17 @@ impl Runner {
 #[cfg(not(target_arch = "wasm32"))]
 impl Drop for Runner {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        self.stop();
     }
 }
 
 struct Window<C: Code + Send + 'static> {
     shared: Arc<Mutex<Shared<C>>>,
     runner: Runner,
+    /// The circuit, with the images its memories start with.
+    file: CircuitFile,
+    build: Build<C>,
+    memories: Memories,
     screens: Vec<Screen>,
     panel: Option<Panel>,
     keyboards: Vec<String>,
@@ -499,7 +535,7 @@ struct Window<C: Code + Send + 'static> {
 }
 
 impl<C: Code + Send + 'static> Window<C> {
-    fn new(mut kernel: Kernel<C>, file: CircuitFile) -> Window<C> {
+    fn new(mut kernel: Kernel<C>, file: CircuitFile, build: Build<C>) -> Window<C> {
         // Any part may show a picture or take keys: see `dls_core::Device`.
         let (mut screens, mut keyboards) = (Vec::new(), Vec::new());
         for name in kernel.devices() {
@@ -524,8 +560,11 @@ impl<C: Code + Send + 'static> Window<C> {
         Window {
             shared,
             runner,
+            memories: Memories::new(&file),
             screens,
-            panel: file.panel.is_some().then(|| Panel::new(file)),
+            panel: file.panel.is_some().then(|| Panel::new(file.clone())),
+            file,
+            build,
             keyboards,
             terminals,
             typing_to,
@@ -535,6 +574,47 @@ impl<C: Code + Send + 'static> Window<C> {
             audio_error: None,
             rate: Rate::default(),
         }
+    }
+
+    /// Does what the user asked of the Machine menu.
+    fn machine(&mut self, asked: Asked) {
+        let result = match asked {
+            Asked::Restart => self.restart(),
+            Asked::Load(name, image) => {
+                let shown = image.as_ref().map(|i| i.name().to_string());
+                let before = self.file.images.clone();
+                match self.file.set_image(&name, image) {
+                    Ok(()) => self.restart().inspect_err(|_| self.file.images = before),
+                    Err(e) => Err(format!("{} does not go in {name}: {e}", shown.unwrap_or_default())),
+                }
+            }
+        };
+        self.memories.error = result.err();
+    }
+
+    /// Starts the machine again from time 0, as after its power was off.
+    /// Its switches stay as they are. If it cannot start, the one that
+    /// runs goes on.
+    fn restart(&mut self) -> Result<(), String> {
+        let netlist = self.file.netlist().map_err(|e| e.to_string())?;
+        let kernel = (self.build)(netlist).map_err(|e| e.to_string())?;
+        self.runner.stop();
+        {
+            let mut s = self.shared.lock();
+            *s = Shared { kernel, error: None };
+            if let Some(panel) = &mut self.panel {
+                panel.power_on(&mut s);
+            }
+        }
+        for screen in &mut self.screens {
+            screen.texture = None;
+        }
+        for terminal in &mut self.terminals {
+            terminal.screen = TextScreen::default();
+        }
+        self.rate = Rate::default();
+        self.runner = Runner::start(&self.shared);
+        Ok(())
     }
 
     /// Sends `typed` to every keyboard.
@@ -676,7 +756,20 @@ impl<C: Code + Send + 'static> Window<C> {
 
 impl<C: Code + Send + 'static> eframe::App for Window<C> {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
+        self.show(ui);
+    }
+}
+
+impl<C: Code + Send + 'static> Window<C> {
+    /// Draws the window, and does what was asked of it.
+    fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let chosen = egui::Panel::top("menu")
+            .show(ui, |ui| egui::MenuBar::new().ui(ui, |ui| self.memories.menu(ui, &self.file)).inner)
+            .inner;
+        if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx)) {
+            self.machine(asked);
+        }
         let typed = if self.keyboards.is_empty() && self.terminals.is_empty() {
             Vec::new()
         } else {
@@ -705,7 +798,8 @@ impl<C: Code + Send + 'static> eframe::App for Window<C> {
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("{:.1} s: {}", now as f64 / SEC as f64, self.rate.text()));
-                if let Some(e) = error.as_ref().or(self.audio_error.as_ref()) {
+                if let Some(e) = error.as_ref().or(self.memories.error.as_ref()).or(self.audio_error.as_ref())
+                {
                     ui.colored_label(ui.visuals().error_fg_color, e);
                 } else if let Some(t) = self.typing_to.and_then(|i| self.terminals.get(i)) {
                     ui.weak(format!("Typing goes to serial port {}.", t.name));
@@ -798,7 +892,7 @@ mod tests {
         )
         .unwrap();
         let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
-        let mut window = Window::new(kernel, file);
+        let mut window = Window::new(kernel, file, Kernel::new);
         assert_eq!(window.terminals.len(), 1);
         assert_eq!(window.typing_to, Some(0), "with no keyboard, typing goes to the terminal");
         let shared = Arc::clone(&window.shared);
@@ -809,6 +903,81 @@ mod tests {
             window.update_terminals(&mut shared.lock());
         }
         assert_eq!(window.terminals[0].screen.text(), "hi\n");
+    }
+
+    /// Loading an image starts the machine again with it, the switches as
+    /// they were; one that does not fit leaves the machine running.
+    #[test]
+    fn an_image_is_loaded_and_the_machine_starts_again() {
+        let file = CircuitFile::from_ron(
+            r#"Circuit(
+                format_version: 5,
+                name: "rom",
+                nets: { "a": 1, "d": 8 },
+                parts: {
+                    "a": (kind: Input(width: 1), pins: { "out": "a" }),
+                    "rom": (kind: Rom(addr_width: 1, data_width: 8, contents: "11 22"),
+                        pins: { "addr": "a", "data": "d" }),
+                },
+                panel: (parts: { "a": (pos: (0, 0)) }),
+            )"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut window = Window::new(kernel, file, Kernel::new);
+        let data = |window: &Window<_>| {
+            let mut s = window.shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            s.kernel.value(s.kernel.net("d").unwrap())
+        };
+        {
+            let shared = Arc::clone(&window.shared);
+            window.panel.as_mut().unwrap().set(&mut shared.lock(), "a", Value::from_u64(1, 1));
+        }
+        assert_eq!(data(&window), 0x22);
+        let load = |bytes: &[u8]| {
+            Asked::Load("rom".into(), Some(dls_format::ImageFile::new("other.bin", bytes.to_vec())))
+        };
+        window.machine(load(&[0x33, 0x44]));
+        assert_eq!(window.memories.error, None);
+        assert_eq!(data(&window), 0x44);
+
+        window.machine(load(&[0; 3]));
+        let error = window.memories.error.clone().unwrap();
+        assert!(error.contains("other.bin does not go in rom"), "{error}");
+        assert_eq!(data(&window), 0x44);
+
+        window.machine(Asked::Restart);
+        assert_eq!((window.memories.error.clone(), data(&window)), (None, 0x44));
+        window.machine(Asked::Load("rom".into(), None));
+        assert_eq!(data(&window), 0x22);
+    }
+
+    /// The Machine menu lists the memories that start with something, and
+    /// puts one back to its own image.
+    #[test]
+    fn the_machine_menu_puts_a_memory_back() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/BE-6502-SER/BE-6502-SER.ron");
+        let mut file = CircuitFile::load(path).unwrap();
+        let other = dls_format::ImageFile::new("other.bin", vec![0xea; 0x8000]);
+        file.set_image("chip5", Some(other)).unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new),
+        );
+        harness.run_steps(3);
+        harness.get_by_label("Machine").click();
+        harness.run_steps(3);
+        assert!(harness.query_by_label_contains("chip2").is_none(), "the RAM starts empty");
+        harness.get_by_label_contains("chip5 (28C256): other.bin").click();
+        harness.run_steps(3);
+        harness.get_by_label("Back to basic.bin").click();
+        harness.run_steps(3);
+        assert!(harness.state().file.images.is_empty());
+        assert_eq!(harness.state().memories.error, None);
     }
 
     #[test]

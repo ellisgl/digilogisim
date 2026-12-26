@@ -555,6 +555,94 @@ fn memories_load_inline_contents_and_image_files() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The word at address 0 of each of `file`'s memories, which drive the
+/// nets `out` and `cpu/out`.
+fn first_words(file: &CircuitFile, nets: &[&str]) -> Vec<Option<u64>> {
+    let mut sim = dls_core::Simulator::new(file.build().unwrap());
+    sim.run_for(dls_core::US, &mut dls_core::NullObserver).unwrap();
+    nets.iter().map(|n| sim.value(sim.net(n).unwrap()).to_u64()).collect()
+}
+
+#[test]
+fn a_memory_can_start_with_another_image() {
+    let dir = std::env::temp_dir().join(format!("dls-set-image-test-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("own.bin"), [0x11, 0x22]).unwrap();
+    std::fs::write(
+        dir.join("cpu.ron"),
+        r#"Circuit(format_version: 5, name: "cpu", nets: { "a": 1, "out": 8 }, parts: {
+            "zero": (kind: Constant(width: 1, value: "0"), pins: { "out": "a" }),
+            "rom": (kind: Rom(addr_width: 1, data_width: 8, contents: "33"), pins: { "addr": "a", "data": "out" }),
+            "q": (kind: Port(dir: Out, width: 8), pins: { "in": "out" }),
+        })"#,
+    )
+    .unwrap();
+    // A plain ROM, one drawn as its package, and one in a subcircuit.
+    std::fs::write(
+        dir.join("top.ron"),
+        r#"Circuit(format_version: 5, name: "top", nets: { "a": 1, "out": 8, "sub": 8, "low": 1, "d0": 1 }, parts: {
+            "zero": (kind: Constant(width: 1, value: "0"), pins: { "out": "a" }),
+            "low": (kind: Constant(width: 1, value: "0"), pins: { "out": "low" }),
+            "rom": (kind: Rom(addr_width: 1, data_width: 8, image: "own.bin"), pins: { "addr": "a", "data": "out" }),
+            "chip": (kind: Chip(name: "28C256", params: { "image": "own.bin" }), package: true, pins: {
+                "a0": "low", "a1": "low", "a2": "low", "a3": "low", "a4": "low", "a5": "low", "a6": "low",
+                "a7": "low", "a8": "low", "a9": "low", "a10": "low", "a11": "low", "a12": "low", "a13": "low",
+                "a14": "low", "ce_n": "low", "oe_n": "low", "d0": "d0",
+            }),
+            "ram": (kind: Ram(addr_width: 1, data_width: 8)),
+            "cpu": (kind: Subcircuit(path: "cpu.ron"), pins: { "q": "sub" }),
+        })"#,
+    )
+    .unwrap();
+    let mut file = CircuitFile::load(dir.join("top.ron")).unwrap();
+    let memories: Vec<_> =
+        file.memories().unwrap().into_iter().map(|m| (m.name, m.part, m.starts_with)).collect();
+    let own = || StartsWith::Image("own.bin".into());
+    assert_eq!(
+        memories,
+        [
+            ("chip".to_string(), "28C256".to_string(), own()),
+            ("cpu/rom".into(), "ROM".into(), StartsWith::Contents),
+            ("ram".into(), "RAM".into(), StartsWith::Nothing),
+            ("rom".into(), "ROM".into(), own()),
+        ]
+    );
+    let nets = ["out", "sub", "d0"];
+    assert_eq!(first_words(&file, &nets), [Some(0x11), Some(0x33), Some(1)]);
+
+    file.set_image("rom", Some(ImageFile::new("a.bin", [0x44]))).unwrap();
+    file.set_image("cpu/rom", Some(ImageFile::new("a.hex", *b"55 66"))).unwrap();
+    file.set_image("chip", Some(ImageFile::new("a.bin", [0x80]))).unwrap();
+    assert_eq!(first_words(&file, &nets), [Some(0x44), Some(0x55), Some(0)]);
+
+    // An image that cannot be used leaves the one before it.
+    let mut fails = |name: &str, image: ImageFile, why: &str| {
+        let e = file.set_image(name, Some(image)).unwrap_err();
+        assert!(e.contains(why), "{e}");
+    };
+    fails("rom", ImageFile::new("big.bin", [0; 3]), "the memory holds 2");
+    fails("rom", ImageFile::new("a.rom", [0xff]), "ends in .bin");
+    fails("rom", ImageFile::new("a.hex", *b"123"), "does not fit in 8 bits");
+    fails("nothing", ImageFile::new("a.bin", [0]), "it has chip, cpu/rom, ram, rom");
+    assert_eq!(first_words(&file, &nets), [Some(0x44), Some(0x55), Some(0)]);
+
+    // As a program's option.
+    std::fs::write(dir.join("other.bin"), [0x77]).unwrap();
+    let other = dir.join("other.bin").display().to_string();
+    let e = file.set_image_option(&other).unwrap_err();
+    assert!(e.contains("say which memory") && e.contains("cpu/rom"), "{e}");
+    file.set_image_option(&format!("rom={other}")).unwrap();
+    assert_eq!(first_words(&file, &nets), [Some(0x77), Some(0x55), Some(0)]);
+    let mut cpu = CircuitFile::load(dir.join("cpu.ron")).unwrap();
+    cpu.set_image_option(&other).expect("its only memory");
+    assert_eq!(first_words(&cpu, &["out"]), [Some(0x77)]);
+    assert!(cpu.set_image_option("rom=missing.bin").unwrap_err().contains("cannot read image missing.bin"));
+
+    file.set_image("rom", None).unwrap();
+    assert_eq!(first_words(&file, &nets), [Some(0x11), Some(0x55), Some(0)]);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn memories_with_the_bus_interface_have_chip_pins() {
     let pins = |text: &str| -> Vec<String> {
