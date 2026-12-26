@@ -962,6 +962,61 @@ static CHIPS: &[ChipInfo] = &[
             Ok(Box::new(crate::io::Speaker::new(p.number("bits")? as u32, volume)?))
         },
     },
+    ChipInfo {
+        name: "cassette",
+        category: "Sound",
+        description: "Cassette deck: plays a WAV file as a digital signal and records one; what is recorded is kept beside the file",
+        params: &[
+            ParamInfo {
+                name: "image",
+                default: "",
+                description: "WAV file on the tape, relative to the circuit; left out, a blank tape",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "minutes",
+                default: "30",
+                description: "how long the tape is, if the sound is not longer",
+                choices: &["5", "15", "30", "45", "60"],
+            },
+            ParamInfo {
+                name: "motor",
+                default: "manual",
+                description: "manual: the tape turns while a button is down; remote: and the motor pin is high",
+                choices: &["manual", "remote"],
+            },
+            ParamInfo {
+                name: "button",
+                default: "stop",
+                description: "the button that is down at the start",
+                choices: &["stop", "play", "record"],
+            },
+        ],
+        dip: None,
+        build: |p| {
+            use crate::io::cassette::{Button, Deck, Tape};
+            let minutes = p.number("minutes")?;
+            if !(1..=180).contains(&minutes) {
+                return Err("minutes: expected 1 to 180".into());
+            }
+            let tape = match p.bytes()? {
+                Some(wav) => Tape::from_wav(&wav, minutes as u32)?,
+                None => Tape::blank(minutes as u32),
+            };
+            let remote = match p.get("motor") {
+                "manual" => false,
+                "remote" => true,
+                other => return Err(format!("motor: expected manual or remote, got {other:?}")),
+            };
+            let button = match p.get("button") {
+                "stop" => Button::Stop,
+                "play" => Button::Play,
+                "record" => Button::Record,
+                other => return Err(format!("button: expected stop, play or record, got {other:?}")),
+            };
+            Ok(Box::new(Deck::new(Some(tape), remote, button)))
+        },
+    },
 ];
 
 const TIMER_PARAMS: &[ParamInfo] = &[

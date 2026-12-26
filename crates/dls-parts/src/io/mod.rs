@@ -4,6 +4,7 @@
 
 pub mod acia;
 pub(crate) mod bus;
+pub mod cassette;
 pub mod char_lcd;
 pub mod crtc;
 mod font5x8;
@@ -27,6 +28,7 @@ pub mod text_screen;
 pub mod via;
 
 pub use acia::{Acia6551, Acia6850};
+pub use cassette::Deck;
 pub use char_lcd::CharLcd;
 pub use crtc::Crtc6845;
 pub use joystick::Joystick;
