@@ -47,6 +47,14 @@ impl EditorApp {
                 self.session.operate(id, move |deck: &mut Deck| deck.press(press));
             }
             Asked::Slot(action) => self.change_slot(name, Ok(action)),
+            Asked::Save => {
+                let deck = self.session.sim().and_then(|sim| sim.component(id)?.downcast_ref::<Deck>());
+                if let Some(tape) = deck.and_then(Deck::tape)
+                    && let Some(slot) = self.session.saves.slots().find(|s| s.name == name)
+                {
+                    self.slot_menus.save_tape(&slot, tape.to_wav(), ctx);
+                }
+            }
             Asked::Pick => {
                 if let Some(slot) = self.session.saves.slots().find(|s| s.name == name) {
                     self.slot_menus.pick(&slot, ctx);

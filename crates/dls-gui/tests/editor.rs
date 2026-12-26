@@ -1757,6 +1757,7 @@ fn a_cassette_deck_is_worked_from_its_window() {
     h.state_mut().run_for(50 * dls_core::MS).unwrap();
     h.run();
     assert!(h.query_by_label("Recording").is_some());
+    assert!(h.query_by_label("Save tape as…").is_some());
     h.get_by_label("Rewind").click();
     h.run();
     h.get_by_label("Play").click();
@@ -1769,9 +1770,22 @@ fn a_cassette_deck_is_worked_from_its_window() {
         changes += u32::from(out(&h) != before);
     }
     assert!((19..=21).contains(&changes), "{changes} changes of 1 kHz in 10 ms");
+    assert!(h.query_by_label("Save tape as…").is_some());
+
+    // Taken out and put in again, it goes by the name of its file.
+    h.get_by_label("Eject").click();
+    h.run();
+    assert!(h.query_by_label("Save tape as…").is_none(), "no tape");
+    let save = path.with_extension("deck.save.wav");
+    let file = save.file_name().unwrap().to_str().unwrap();
+    h.get_by_label(&format!("Insert {file}")).click();
+    h.run();
+    assert!(h.query_by_label(&format!("What you record is kept in {file}, beside the circuit")).is_some());
     h.get_by_label("Simulation").click();
     h.run();
-    assert!(h.query_by_label_contains("deck: blank tape").is_some());
+    assert!(h.query_by_label_contains(&format!("deck: {file}")).is_some());
+    drop(h);
+    std::fs::remove_file(save).unwrap();
     let _ = std::fs::remove_file(path);
 }
 

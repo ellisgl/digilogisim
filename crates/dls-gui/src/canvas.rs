@@ -204,7 +204,8 @@ impl Face {
     /// With the name of the tape in it, if it is that of deck `name`.
     pub fn with_tape(mut self, name: &str, saves: &Saves) -> Face {
         if let Face::Deck { tape, .. } = &mut self
-            && let Some(holds) = saves.slots().find(|s| s.name == name).and_then(|s| s.holds)
+            && let Some(holds) =
+                saves.slots().find(|s| s.name == name).and_then(|s| s.holds.map(|h| h.into_owned()))
         {
             *tape = holds.to_string();
         }

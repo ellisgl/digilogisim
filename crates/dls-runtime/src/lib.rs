@@ -803,6 +803,19 @@ impl<C: Code + Send + 'static> Window<C> {
         let press = match asked {
             deck::Asked::Press(press) => press,
             deck::Asked::Slot(action) => return self.machine(Asked::Slot(name, Ok(action))),
+            deck::Asked::Save => {
+                let wav = {
+                    let s = self.shared.lock();
+                    let part = s.kernel.component(&name).and_then(|c| c.as_any());
+                    part.and_then(|p| p.downcast_ref::<Deck>()?.tape()).map(|t| t.to_wav())
+                };
+                if let Some(wav) = wav
+                    && let Some(slot) = self.saves.slots().find(|s| s.name == name)
+                {
+                    self.memories.slot_menus.save_tape(&slot, wav, ctx);
+                }
+                return;
+            }
             deck::Asked::Pick => {
                 if let Some(slot) = self.saves.slots().find(|s| s.name == name) {
                     self.memories.slot_menus.pick(&slot, ctx);
@@ -1315,7 +1328,7 @@ mod tests {
         // Started again, it still has the card put in.
         harness.state_mut().machine(Asked::Restart);
         assert_eq!(net(&harness, "gone"), 0);
-        assert_eq!(harness.state().saves.slots().next().unwrap().holds, Some("disk.img"));
+        assert_eq!(harness.state().saves.slots().next().unwrap().holds.as_deref(), Some("disk.img"));
         assert_eq!(harness.state().memories.error, None);
     }
 

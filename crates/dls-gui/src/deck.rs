@@ -38,8 +38,8 @@ impl DeckStatus {
         let mut asked = None;
         if let Some(slot) = slot {
             ui.horizontal(|ui| {
-                match slot.holds {
-                    Some(tape) => ui.label("Tape:").union(ui.strong(tape)),
+                match &slot.holds {
+                    Some(tape) => ui.label("Tape:").union(ui.strong(&**tape)),
                     None => ui.weak("No tape in the deck"),
                 };
                 if ui.button("Insert tape…").on_hover_text("A WAV file, which is not changed").clicked() {
@@ -47,6 +47,15 @@ impl DeckStatus {
                 }
                 if !slot.is_own && ui.button(format!("Insert {}", slot.own)).clicked() {
                     asked = Some(Asked::Slot(SlotAction::InsertOwn));
+                }
+                if self.length > Some(0) {
+                    let save =
+                        ui.add_enabled(self.button != Button::Record, egui::Button::new("Save tape as…"));
+                    let save =
+                        save.on_hover_text("Writes the whole tape to a WAV file with a name you choose");
+                    if save.on_disabled_hover_text("Press Stop first").clicked() {
+                        asked = Some(Asked::Save);
+                    }
                 }
                 if slot.holds.is_some() && ui.button("Eject").clicked() {
                     asked = Some(Asked::Slot(SlotAction::Eject));
@@ -91,6 +100,13 @@ impl DeckStatus {
             }
         });
         ui.weak(self.doing(length));
+        if let Some(file) = slot.and_then(|s| s.kept_in.as_ref()) {
+            ui.weak(if cfg!(target_arch = "wasm32") {
+                "What you record is kept in this browser".to_string()
+            } else {
+                format!("What you record is kept in {file}, beside the circuit")
+            });
+        }
         asked
     }
 
@@ -126,6 +142,8 @@ pub enum Asked {
     Press(Press),
     /// To pick another tape for it.
     Pick,
+    /// To write its tape to a file with a name.
+    Save,
     /// To change its tape.
     Slot(SlotAction),
 }

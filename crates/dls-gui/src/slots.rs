@@ -37,7 +37,7 @@ impl SlotMenus {
         let mut asked = None;
         for slot in saves.slots() {
             let noun = slot.noun;
-            let title = match slot.holds {
+            let title = match &slot.holds {
                 Some(holds) => format!("{}: {holds}", slot.name),
                 None => format!("{}: no {noun}", slot.name),
             };
@@ -70,7 +70,7 @@ impl SlotMenus {
                     ask(SlotAction::Protect(protected));
                 }
                 let forget = ui
-                    .add_enabled(slot.written, egui::Button::new("Forget what was written"))
+                    .add_enabled(slot.kept_in.is_some(), egui::Button::new("Forget what was written"))
                     .on_hover_text(format!("Goes back to the {noun} as it was, and sets its save file aside"))
                     .on_disabled_hover_text("Nothing is kept of it yet");
                 if forget.clicked() {
@@ -85,6 +85,30 @@ impl SlotMenus {
     /// Asks the user for an image for `slot`, which [`SlotMenus::take`] gives.
     pub fn pick(&self, slot: &SlotStatus, ctx: &egui::Context) {
         pick(slot.noun, slot.name.to_string(), self.to_arrivals.clone(), ctx.clone());
+    }
+
+    /// Asks the user for a name for the tape in `slot`, writes `wav`, all
+    /// of it, to that file, and gives it to [`SlotMenus::take`]: from then
+    /// on it is the tape in the slot.
+    pub fn save_tape(&self, slot: &SlotStatus, wav: Vec<u8>, ctx: &egui::Context) {
+        let (name, to, ctx) = (slot.name.to_string(), self.to_arrivals.clone(), ctx.clone());
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_title("Save tape as")
+            .add_filter("WAV file", &["wav"])
+            .set_file_name(&slot.save_as)
+            .save_file();
+        aside(async move {
+            let Some(file) = dialog.await else { return };
+            #[cfg(not(target_arch = "wasm32"))]
+            let saved = write_wav(file.path(), wav);
+            #[cfg(target_arch = "wasm32")]
+            let saved = match file.write(&wav).await {
+                Ok(()) => Ok(ImageFile::new(file.file_name(), wav)),
+                Err(e) => Err(format!("{}: {e}", file.file_name())),
+            };
+            let _ = to.send((name, saved));
+            ctx.request_repaint();
+        });
     }
 
     /// An image the user picked, for the slot of that name.
@@ -107,4 +131,38 @@ fn pick(noun: &str, slot: String, to: Sender<Picked>, ctx: egui::Context) {
         let _ = to.send((slot, image));
         ctx.request_repaint();
     });
+}
+
+/// Writes `wav` to `path`, whose name is made to end in `.wav`.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_wav(path: &std::path::Path, wav: Vec<u8>) -> Result<ImageFile, String> {
+    let mut path = path.to_path_buf();
+    if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wav")) {
+        path.as_mut_os_string().push(".wav");
+        // The dialog only asked about the name without it.
+        if path.exists() {
+            return Err(format!("{} is there already, so the tape was not saved", path.display()));
+        }
+    }
+    std::fs::write(&path, &wav).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(ImageFile::new(path.file_name().unwrap_or_default().to_string_lossy(), wav))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_saved_tape_has_a_name_that_ends_in_wav() {
+        let folder = std::env::temp_dir().join(format!("dls-save-tape-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let save = |name: &str, wav: &[u8]| write_wav(&folder.join(name), wav.to_vec());
+        assert_eq!(save("game.v2", b"1").unwrap().name(), "game.v2.wav");
+        assert!(save("game.v2", b"2").is_err(), "the dialog did not ask about that one");
+        assert_eq!(std::fs::read(folder.join("game.v2.wav")).unwrap(), b"1");
+        assert_eq!(save("GAME.WAV", b"3").unwrap().name(), "GAME.WAV");
+        assert_eq!(save("GAME.WAV", b"4").unwrap().bytes()[..], *b"4", "the dialog asked");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 }

@@ -137,12 +137,13 @@ A `cassette` part is a deck with a tape in it. A circuit records on it with the 
 The deck has a window of its own in the editor (**View > Show cassette decks** reopens one you closed), and is under the menu in the compiled program's window. It says what the deck is doing or waiting for, and has these controls:
 
 * **Insert tape…** puts in another WAV file, and **Eject** takes the tape out.
+* **Save tape as…** writes the whole tape to a WAV file with a name you choose, once there is something on it. That file is then the tape in the deck.
 * **Record**, **Play** and **Stop**. A deck whose `motor` parameter is `remote` only turns while its `motor` pin is high too, so that the circuit can start and stop it.
 * **Rewind** goes back to the start of the tape. Drag its position to wind it anywhere else.
 
 On a front panel the deck shows its cassette, a counter and the keys REC, PLAY, REW, STOP and EJECT, which is INSERT while there is no tape in it. In the editor they work with the Interact tool, and its window is closed until you click the cassette, or insert a tape.
 
-What is recorded is kept as what is written to an SD card is: your WAV file is never changed, and the save file, `my-computer.deck.1a2b3c4d.save.wav`, is a WAV file of its own that you can play.
+What is recorded is kept as what is written to an SD card is: your WAV file is never changed, and the save file is a WAV file of its own that you can play. Its name is made from the circuit's, the deck's and, unless the tape was blank, a number for the tape: `my-computer.deck.save.wav` or `my-computer.deck.1a2b3c4d.save.wav`. The deck's window shows it. To have a recording under a name of your own, use **Save tape as…**; if you record more on that tape, save it again.
 
 Two examples have a deck. On the [EGL80](../../examples/egl80), the computer runs the motor:
 
