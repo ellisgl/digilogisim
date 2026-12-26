@@ -1113,6 +1113,27 @@ fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     h.state_mut().run_for(10 * dls_core::MS).unwrap();
     h.run();
     assert_eq!(h.state().terminal_text("port").as_deref(), Some("Again"));
+
+    // Pasted text goes a character at a time, as each comes back.
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    h.event(Event::Paste("\nAnd more".into()));
+    h.run();
+    h.state_mut().run_for(5 * dls_core::MS).unwrap();
+    h.run();
+    h.get_by_label_contains("Sending, ");
+    h.state_mut().run_for(20 * dls_core::MS).unwrap();
+    h.run();
+    assert_eq!(h.state().terminal_text("port").as_deref(), Some("Again\nAnd more"));
+    h.get_by_label("Send file…");
+
+    // The speed chosen in the window stays after a reset.
+    h.get_by_value("9600").click();
+    h.run();
+    h.get_by_label("2400").click();
+    h.run();
+    h.get_by_label("Reset").click();
+    h.run();
+    h.get_by_value("2400");
 }
 
 #[test]

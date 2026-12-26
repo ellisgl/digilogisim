@@ -520,7 +520,9 @@ static CHIPS: &[ChipInfo] = &[
                 name: "baud",
                 default: "9600",
                 description: "bits per second, or auto: goes by what arrives",
-                choices: &[],
+                choices: &[
+                    "auto", "300", "600", "1200", "2400", "4800", "9600", "19200", "38400", "57600", "115200",
+                ],
             },
             ParamInfo {
                 name: "format",

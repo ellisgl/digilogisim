@@ -28,11 +28,12 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, Netlist, PartKind, PortDir};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
-use dls_gui::devices::{TextScreen, face, image, keys_typed};
+use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
 use dls_gui::model::Document;
 use dls_gui::panel::{
     flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
 };
+use dls_gui::terminal::{Controls, PortAction, PortStatus};
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
@@ -436,6 +437,8 @@ struct Screen {
 struct Terminal {
     name: String,
     screen: TextScreen,
+    controls: Controls,
+    status: Option<PortStatus>,
 }
 
 /// What runs the kernel: a thread of its own, or, in a browser, the
@@ -550,7 +553,12 @@ impl<C: Code + Send + 'static> Window<C> {
         let terminals: Vec<Terminal> = kernel
             .parts_of_type("serial")
             .into_iter()
-            .map(|name| Terminal { name, screen: TextScreen::default() })
+            .map(|name| Terminal {
+                name,
+                screen: TextScreen::default(),
+                controls: Controls::default(),
+                status: None,
+            })
             .collect();
         let typing_to = (keyboards.is_empty() && !terminals.is_empty()).then_some(0);
         let speakers = kernel.parts_of_type("speaker");
@@ -612,6 +620,11 @@ impl<C: Code + Send + 'static> Window<C> {
         for terminal in &mut self.terminals {
             terminal.screen = TextScreen::default();
         }
+        for i in 0..self.terminals.len() {
+            if let Some(action) = self.terminals[i].controls.started() {
+                self.port_action(&mut self.shared.lock(), i, |port| action.apply(port));
+            }
+        }
         self.rate = Rate::default();
         self.runner = Runner::start(&self.shared);
         Ok(())
@@ -633,10 +646,15 @@ impl<C: Code + Send + 'static> Window<C> {
 
     /// Sends `typed` down the serial line of terminal `i`.
     fn type_to_terminal(&self, s: &mut Shared<C>, i: usize, typed: &[u8]) {
+        self.port_action(s, i, |port| port.send(typed));
+    }
+
+    /// Does `action` to the serial port of terminal `i`.
+    fn port_action(&self, s: &mut Shared<C>, i: usize, action: impl FnOnce(&mut SerialPort)) {
         let Some(terminal) = self.terminals.get(i) else { return };
         let part = s.kernel.component_mut(&terminal.name).and_then(|c| c.as_any_mut());
         if let Some(port) = part.and_then(|p| p.downcast_mut::<SerialPort>()) {
-            port.send(typed);
+            action(port);
         }
         if let Err(e) = s.kernel.wake_part(&terminal.name) {
             s.error = Some(e.to_string());
@@ -648,16 +666,26 @@ impl<C: Code + Send + 'static> Window<C> {
         for terminal in &mut self.terminals {
             let part = s.kernel.component_mut(&terminal.name).and_then(|c| c.as_any_mut());
             if let Some(port) = part.and_then(|p| p.downcast_mut::<SerialPort>()) {
-                terminal.screen.feed(&port.take_received());
+                let received = port.take_received();
+                terminal.screen.feed(&received);
+                terminal.controls.received(&received);
+                terminal.status = Some(PortStatus::of(port));
             }
         }
     }
 
-    /// The text of each terminal, in `cells`, one each; a click on one
-    /// sends typing to it.
+    /// The text of each terminal under its controls, in `cells`, one each;
+    /// a click on one sends typing to it.
     fn draw_terminals(&mut self, ui: &mut egui::Ui, cells: &[Rect]) {
-        for (i, (terminal, &cell)) in self.terminals.iter().zip(cells).enumerate() {
-            let cell = cell.shrink(4.0);
+        let mut actions = Vec::new();
+        for (i, (terminal, &cell)) in self.terminals.iter_mut().zip(cells).enumerate() {
+            let mut cell = cell.shrink(4.0);
+            if let Some(status) = &terminal.status {
+                let mut top = ui.new_child(egui::UiBuilder::new().max_rect(cell));
+                let asked = terminal.controls.show(&mut top, &terminal.name, status);
+                actions.extend(asked.into_iter().map(|a| (i, a)));
+                cell.min.y = top.min_rect().bottom() + 4.0;
+            }
             let typing = self.typing_to == Some(i);
             let stroke = if typing {
                 ui.visuals().selection.stroke
@@ -681,6 +709,9 @@ impl<C: Code + Send + 'static> Window<C> {
                         .color(egui::Color32::from_rgb(0x9f, 0xef, 0x9f));
                     ui.add(egui::Label::new(text).extend());
                 });
+        }
+        for (i, action) in actions {
+            self.port_action(&mut self.shared.lock(), i, |port| action.apply(port));
         }
     }
 
@@ -770,15 +801,21 @@ impl<C: Code + Send + 'static> Window<C> {
         if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx)) {
             self.machine(asked);
         }
-        let typed = if self.keyboards.is_empty() && self.terminals.is_empty() {
-            Vec::new()
+        let (mut typed, pasted) = if self.keyboards.is_empty() && self.terminals.is_empty() {
+            Default::default()
         } else {
-            ctx.input(|i| keys_typed(&i.events, i.modifiers))
+            ctx.input(|i| typed_and_pasted(&i.events, i.modifiers))
         };
         let (now, error) = {
             let shared = Arc::clone(&self.shared);
             let mut s = shared.lock();
             self.runner.frame(&mut s);
+            if !pasted.is_empty() {
+                match self.typing_to {
+                    Some(i) => self.port_action(&mut s, i, |port| PortAction::Text(pasted).apply(port)),
+                    None => typed.extend(pasted),
+                }
+            }
             if !typed.is_empty() {
                 match self.typing_to {
                     Some(i) => self.type_to_terminal(&mut s, i, &typed),
@@ -977,6 +1014,15 @@ mod tests {
         harness.get_by_label("Back to basic.bin").click();
         harness.run_steps(3);
         assert!(harness.state().file.images.is_empty());
+        // The speed chosen for a terminal stays when the machine starts
+        // again.
+        harness.get_by_value("9600").click();
+        harness.run_steps(3);
+        harness.get_by_label("Auto").click();
+        harness.run_steps(3);
+        harness.state_mut().machine(Asked::Restart);
+        harness.run_steps(3);
+        assert!(harness.state().terminals[0].status.unwrap().auto);
         assert_eq!(harness.state().memories.error, None);
     }
 
