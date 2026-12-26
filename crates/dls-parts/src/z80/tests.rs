@@ -750,3 +750,32 @@ fn the_egl80_runs_programs() {
     m.typed("NEW\n10 INPUT X\n20 POKE 24576,X\n30 PRINT PEEK(24576)+1\nRUN\n41\n");
     assert_eq!(m.last(3), ["? 41", "42", "READY"]);
 }
+
+/// The programs in `docs/guide/basic-egl80.md` print what it says. One is
+/// a `basic` block, and the `text` block after it what `RUN` shows, with
+/// what is typed to an `INPUT` after its question mark.
+#[test]
+fn the_egl80_manual_is_right() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/basic-egl80.md");
+    let manual = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let programs: Vec<&str> = manual.split("```basic\n").skip(1).collect();
+    assert!(programs.len() > 5);
+    for text in programs {
+        let (program, rest) = text.split_once("```").unwrap();
+        let output = rest.split_once("```text\n").unwrap().1.split_once("\n```").unwrap().0;
+        let mut m = Egl80::new();
+        m.typed(program).typed("CLS\nRUN\n");
+        for answer in output.lines().filter_map(|l| Some(l.split_once("? ")?.1)) {
+            m.typed(&format!("{answer}\n"));
+        }
+        m.wait(4_000_000);
+        let shown = m.last(output.lines().count() + 2);
+        let output: Vec<&str> = output.lines().collect();
+        assert_eq!(
+            (shown[0].as_str(), shown.last().unwrap().as_str()),
+            ("RUN", "READY"),
+            "{program}{shown:?}"
+        );
+        assert_eq!(shown[1..=output.len()], output, "{program}");
+    }
+}

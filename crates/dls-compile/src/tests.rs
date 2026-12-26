@@ -1640,3 +1640,42 @@ fn basic_loads_from_the_sd_card_and_saves_to_it() {
     let refused = ready(&mut kernel, "LOAD \"HELLO\"\n");
     assert!(refused.contains("?CARD FORMAT  ERROR"), "{refused}");
 }
+
+/// The programs in `docs/guide/basic-6502.md` print what it says. One is a
+/// `basic` block, and the `text` block after it what `RUN` shows, with what
+/// is typed to an `INPUT` after its question mark.
+#[test]
+#[ignore = "slow without optimization; run with --release"]
+fn basic_manual_is_right() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../docs/guide/basic-6502.md");
+    let manual = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    let programs: Vec<&str> = manual.split("```basic\n").skip(1).collect();
+    assert!(programs.len() > 5);
+    let trimmed = |text: &str| text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n");
+    std::thread::scope(|scope| {
+        for text in programs {
+            scope.spawn(move || {
+                let (program, rest) = text.split_once("```").unwrap();
+                let output = rest.split_once("```text\n").unwrap().1.split_once("```").unwrap().0;
+                let file = example("BE-6502-SER/BE-6502-SER.ron");
+                let mut kernel = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+                type_to_basic(&mut kernel, "", "READY.");
+                for line in program.lines() {
+                    type_to_basic(&mut kernel, &format!("{line}\n"), line);
+                }
+                // Up to each question, and then to the end.
+                let mut shown = String::new();
+                let mut typed = "RUN\n".to_string();
+                for line in output.lines() {
+                    if let Some((question, answer)) = line.split_once("? ") {
+                        shown += &type_to_basic(&mut kernel, &typed, &format!("{question}?"));
+                        typed = format!("{answer}\n");
+                    }
+                }
+                shown += &type_to_basic(&mut kernel, &typed, "READY.");
+                let shown = trimmed(shown.trim_end().strip_suffix("READY.").unwrap());
+                assert_eq!(shown.trim(), format!("RUN\n{}", trimmed(output)), "{program}");
+            });
+        }
+    });
+}

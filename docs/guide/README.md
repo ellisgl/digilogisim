@@ -43,8 +43,15 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 
 * [Parts](parts.md): every part in the palette, with its settings and pins.
 
+## BASIC
+
+Three of the example computers run BASIC. These manuals teach it from the start:
+
+* [EGL80 BASIC](basic-egl80.md): small and simple, on a home computer with a cassette deck.
+* [BASIC on the 6502 computers](basic-6502.md): Microsoft's, with text, arrays and fractions, on Ben Eater's computer.
+
 ## Where else to look
 
 * In the editor, F1 lists every keyboard shortcut.
-* [`examples/`](../../examples) has circuits to open and take apart, from a half adder to computers built from 7400-series chips.
+* [The examples](../../examples/README.md): circuits to open and take apart, from a half adder to computers built from 7400-series chips, and how to use each one.
 * [DESIGN.md](../DESIGN.md) describes the file format, the simulator and the editor in depth.
