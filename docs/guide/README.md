@@ -45,9 +45,10 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 
 ## BASIC
 
-The example computer EGL80 runs BASIC. This manual teaches it from the start:
+Three of the example computers run BASIC. These manuals teach it from the start:
 
 * [EGL80 BASIC](basic-egl80.md): small and simple, on a home computer with a cassette deck.
+* [BASIC on the 6502 computers](basic-6502.md): Microsoft's, with text, arrays and fractions, on Ben Eater's computer.
 
 ## Where else to look
 
