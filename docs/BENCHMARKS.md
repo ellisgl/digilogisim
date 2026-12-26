@@ -116,6 +116,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.19.0** simulates the common 7400-series chips a word of pins at a time ([below](#0190)): TTL-8 2.2x and EPROMMINT 2.1x as fast. Its row comes from a local build before the release, run alternately with a build of 0.18.0. That one ran up to 11% above its own row that day, so compare the two in [0.19.0](#0190).
 * **0.20.0** leaves out many evaluations that change nothing, and its programs are built guided by a profile ([below](#0200)): 1.08 to 1.44 times as fast. Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.19.0.
 * **0.21.0** adds media that can change while a circuit runs, and simulates as fast as 0.20.0 ([below](#0210)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.20.0. That one ran up to 8% below its own row that day, so compare the two in [0.21.0](#0210).
+* **0.21.1** has no row: it only corrects the ROMs of BE-6502-SER and BE-6502-SD, and was not measured.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
