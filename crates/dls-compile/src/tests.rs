@@ -1101,7 +1101,12 @@ fn kernel_code_does_not_depend_on_what_memories_hold() {
         let memories = file.memories().unwrap();
         assert!(!memories.is_empty(), "{path}");
         for memory in memories {
-            let image = dls_format::ImageFile::new("other.hex", *b"0 1 0 1");
+            let image = if memory.slot {
+                let tape = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/cosmac_elf/picture.wav");
+                dls_format::ImageFile::new("other.wav", std::fs::read(tape).unwrap())
+            } else {
+                dls_format::ImageFile::new("other.hex", *b"0 1 0 1")
+            };
             file.set_image(&memory.name, Some(image)).unwrap();
         }
         assert_eq!(fingerprint(&file), own, "{path}");
@@ -1532,7 +1537,7 @@ fn the_egl80_runs_in_the_kernel() {
     assert!(verified.compared > 20_000, "{verified:?}");
 
     k.run_until(30 * MS).unwrap();
-    let hello = ["EGL80 BASIC", "801 BYTES FREE", "READY"];
+    let hello = ["EGL80 BASIC", "789 BYTES FREE", "READY"];
     k.component_mut("keyboard").unwrap().device().unwrap().key(b'7');
     k.wake_part("keyboard").unwrap();
     k.run_until(80 * MS).unwrap();
