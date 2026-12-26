@@ -1731,3 +1731,37 @@ fn a_kept_memory_outlives_the_circuit() {
     assert_eq!(std::fs::read(folder.join("diary.ram.save.old.bin")).unwrap(), [0x5a, 0]);
     std::fs::remove_dir_all(folder).unwrap();
 }
+
+/// A cassette deck has a window with its buttons, and its tape in the
+/// Simulation menu.
+#[test]
+fn a_cassette_deck_is_worked_from_its_window() {
+    let path = std::env::temp_dir().join(format!("dls-deck-{}.ron", std::process::id()));
+    let circuit = r#"Circuit(format_version: 5, name: "deck", nets: { "in": 1, "out": 1 }, parts: {
+        "clock": (kind: Clock(period: "1ms"), pins: { "out": "in" }, pos: (0, 0)),
+        "deck": (kind: Chip(name: "cassette"), pins: { "in": "in", "out": "out" }, pos: (12, 0)),
+    })"#;
+    std::fs::write(&path, circuit).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.run();
+    h.get_by_label("Record").click();
+    h.run();
+    h.state_mut().run_for(50 * dls_core::MS).unwrap();
+    h.get_by_label("Rewind").click();
+    h.run();
+    h.get_by_label("Play").click();
+    h.run();
+    let out = |h: &Harness<'_, EditorApp>| h.state().net_value("out").and_then(|v| v.to_u64());
+    let mut changes = 0;
+    for _ in 0..100 {
+        let before = out(&h);
+        h.state_mut().run_for(dls_core::MS / 10).unwrap();
+        changes += u32::from(out(&h) != before);
+    }
+    assert!((19..=21).contains(&changes), "{changes} changes of 1 kHz in 10 ms");
+    h.get_by_label("Simulation").click();
+    h.run();
+    assert!(h.query_by_label_contains("deck: blank tape").is_some());
+    let _ = std::fs::remove_file(path);
+}

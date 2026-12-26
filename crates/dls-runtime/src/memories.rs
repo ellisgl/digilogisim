@@ -9,8 +9,8 @@ use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use dls_format::{CircuitFile, ImageFile, Memory, StartsWith};
-use dls_gui::cards::CardMenus;
-use dls_gui::saves::{CardAction, Saves};
+use dls_gui::saves::{Saves, SlotAction};
+use dls_gui::slots::SlotMenus;
 use dls_gui::terminal::aside;
 use eframe::egui;
 
@@ -27,8 +27,8 @@ pub(crate) enum Asked {
     Forget(String),
     /// Write-protect this memory, or let it be written again.
     Protect(String, bool),
-    /// Do this to a card slot, or say why there is no image for it.
-    Card(String, Result<CardAction, String>),
+    /// Do this to a slot, or say why there is no image for it.
+    Slot(String, Result<SlotAction, String>),
 }
 
 /// A file read for a memory (one dropped on the window does not say which),
@@ -38,9 +38,9 @@ type Arrival = (Option<String>, Result<ImageFile, String>);
 /// The circuit's memories, and the images on their way to them.
 pub(crate) struct Memories {
     /// Those that start with something, are kept or can be
-    /// write-protected; not cards.
+    /// write-protected; not slots.
     shown: Vec<Memory>,
-    cards: CardMenus,
+    slot_menus: SlotMenus,
     /// Files picked and dropped arrive here.
     arrivals: Receiver<Arrival>,
     to_arrivals: Sender<Arrival>,
@@ -53,7 +53,7 @@ pub(crate) struct Memories {
 impl Memories {
     pub fn new(file: &CircuitFile) -> Memories {
         let mut shown = file.memories().unwrap_or_default();
-        shown.retain(|m| !m.card);
+        shown.retain(|m| !m.slot);
         shown.retain(|m| {
             m.starts_with != StartsWith::Nothing
                 || m.saved
@@ -61,7 +61,14 @@ impl Memories {
                 || file.images.contains_key(&m.name)
         });
         let (to_arrivals, arrivals) = channel();
-        Memories { shown, cards: CardMenus::default(), arrivals, to_arrivals, dropped: None, error: None }
+        Memories {
+            shown,
+            slot_menus: SlotMenus::default(),
+            arrivals,
+            to_arrivals,
+            dropped: None,
+            error: None,
+        }
     }
 
     /// The Machine menu, for the circuit in `file`, whose memories are kept
@@ -76,8 +83,8 @@ impl Memories {
             if !self.shown.is_empty() || saves.slots().next().is_some() {
                 ui.separator();
             }
-            if let Some((slot, action)) = self.cards.show(ui, saves) {
-                asked = Some(Asked::Card(slot, Ok(action)));
+            if let Some((slot, action)) = self.slot_menus.show(ui, saves) {
+                asked = Some(Asked::Slot(slot, Ok(action)));
             }
             for memory in &self.shown {
                 let own = own_name(memory);
@@ -117,8 +124,8 @@ impl Memories {
     /// Takes the files picked, and dropped on the window. With several
     /// memories and card slots, asks which one a dropped file is for.
     pub fn take(&mut self, ctx: &egui::Context, saves: &Saves) -> Option<Asked> {
-        if let Some((slot, action)) = self.cards.take() {
-            return Some(Asked::Card(slot, action));
+        if let Some((slot, action)) = self.slot_menus.take() {
+            return Some(Asked::Slot(slot, action));
         }
         for file in ctx.input_mut(|i| std::mem::take(&mut i.raw.dropped_files)) {
             read_dropped(file, self.to_arrivals.clone(), ctx.clone());
@@ -136,7 +143,7 @@ impl Memories {
     fn drop_image(&mut self, image: ImageFile, saves: &Saves) -> Option<Asked> {
         let full = self.shown.iter().filter(|m| m.starts_with != StartsWith::Nothing);
         let load = full.map(|m| Asked::Load(m.name.clone(), Some(image.clone())));
-        let insert = saves.slots().map(|s| Asked::Card(s.name.into(), Ok(CardAction::Insert(image.clone()))));
+        let insert = saves.slots().map(|s| Asked::Slot(s.name.into(), Ok(SlotAction::Insert(image.clone()))));
         let mut places: Vec<Asked> = load.chain(insert).take(2).collect();
         match places.len() {
             0 => {
@@ -168,9 +175,9 @@ impl Memories {
                         }
                     }
                     for slot in saves.slots() {
-                        if ui.button(format!("{} (as a card)", slot.name)).clicked() {
-                            let insert = CardAction::Insert(image.clone());
-                            asked = Some(Asked::Card(slot.name.to_string(), Ok(insert)));
+                        if ui.button(format!("{} (as a {})", slot.name, slot.noun)).clicked() {
+                            let insert = SlotAction::Insert(image.clone());
+                            asked = Some(Asked::Slot(slot.name.to_string(), Ok(insert)));
                         }
                     }
                 });

@@ -1101,7 +1101,12 @@ fn kernel_code_does_not_depend_on_what_memories_hold() {
         let memories = file.memories().unwrap();
         assert!(!memories.is_empty(), "{path}");
         for memory in memories {
-            let image = dls_format::ImageFile::new("other.hex", *b"0 1 0 1");
+            let image = if memory.slot {
+                let tape = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/cosmac_elf/picture.wav");
+                dls_format::ImageFile::new("other.wav", std::fs::read(tape).unwrap())
+            } else {
+                dls_format::ImageFile::new("other.hex", *b"0 1 0 1")
+            };
             file.set_image(&memory.name, Some(image)).unwrap();
         }
         assert_eq!(fingerprint(&file), own, "{path}");
@@ -1532,7 +1537,7 @@ fn the_egl80_runs_in_the_kernel() {
     assert!(verified.compared > 20_000, "{verified:?}");
 
     k.run_until(30 * MS).unwrap();
-    let hello = ["EGL80 BASIC", "801 BYTES FREE", "READY"];
+    let hello = ["EGL80 BASIC", "789 BYTES FREE", "READY"];
     k.component_mut("keyboard").unwrap().device().unwrap().key(b'7');
     k.wake_part("keyboard").unwrap();
     k.run_until(80 * MS).unwrap();
@@ -1594,7 +1599,8 @@ fn basic_loads_from_the_sd_card_and_saves_to_it() {
         change(kernel.component_mut("card").unwrap().as_any_mut().unwrap().downcast_mut().unwrap());
         kernel.wake_part("card").unwrap();
     };
-    let Some(dls_parts::storage::Held::Card(card)) = kernel.held("card") else { panic!("no card") };
+    use dls_parts::storage::{Held, Medium};
+    let Some(Held::Medium(Medium::Card(card))) = kernel.held("card") else { panic!("no card") };
     assert_eq!(card.read(1), card.read(19), "the FATs differ");
     let program = |name: &[u8; 11]| {
         let root = card.read(37);

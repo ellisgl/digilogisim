@@ -10,6 +10,7 @@
 ;   IF A=1 THEN ..  GOTO N   GOSUB N   RETURN         STOP   REM ..
 ;   FOR I=1 TO 9 STEP 2   NEXT I                      CLS
 ;   RUN  LIST  LIST N  NEW  EDIT N  DEMO N
+;   SAVE "NAME"  LOAD "NAME"   LOAD takes the next one; SPACE stops either
 ;   + - * / %  = < > <= >= <>  AND OR NOT  ( )
 ;   RND(N) from 1 to N   ABS(N)   PEEK(A)   KEY the key held   MEM free
 ;   A "X" in a sum is that character's code, as in IF KEY="X"
@@ -53,7 +54,8 @@ demop   EQU 0x40a4      ; the demonstration being typed in, or 0
 kout    EQU 0x40a6      ; the place in KQ of the last key taken
 kbrk    EQU 0x40a7      ; KIN when BREAK was typed
 kq      EQU 0x40a8      ; the keys typed: 16, round and round
-dfile   EQU 0x40b8      ; the picture's text
+tname   EQU 0x40b8      ; the name of the program on the tape, and a 0
+dfile   EQU 0x40c4      ; the picture's text
 
 ; The text of the picture is 24 rows, each of up to 32 characters and an
 ; EOR, with one EOR more after them. The processor runs it, 0x8000 higher.
@@ -64,8 +66,10 @@ linelen EQU 64
 
 chars   EQU 0x1e00
 
-keyport EQU 0xfe        ; in: the keys of the row chosen by A8 to A12
-control EQU 0xfe        ; out: bit 0 NMIs on, bit 1 the vertical sync
+keyport EQU 0xfe        ; in: the keys of the row chosen by A8 to A12, and
+                        ; in bit 7 the sound from the tape
+control EQU 0xfe        ; out: bit 0 NMIs on, bit 1 the vertical sync, bit 2
+                        ; the sound for the tape, bit 3 its motor
 wait    EQU 0xfd        ; in: waits for a set place in the scan line
 
 top     EQU 63          ; lines from the vertical sync to the picture
@@ -891,6 +895,8 @@ broken: xor a
         ld (kout),a
         ld a,6
         jr error
+badtape: ld a,8
+        jr error
 nomem:  ld a,7
 error:  ld c,a
         ld hl,0
@@ -982,6 +988,7 @@ endl:   ld hl,(curl)
 
 stmts:  dw sprint,sinput,slet,sif,sgoto,sgosub,sreturn,sfor,snext,spoke
         dw endl,ready,scls,srun,slist,snew1,sedit,sdemo
+        dw ssave,sload
 
 ; A statement is over: so must be its text.
 stend:  ld a,(de)
@@ -1445,6 +1452,293 @@ sdemo:  ld hl,1
         ld (prog),hl
         jp main
 
+; ---- The tape ---------------------------------------------------------------
+;
+; A bit is one cycle of sound: 250 us for a 0, 500 us for a 1. A program is
+;
+;   1000 ones, a zero, the byte E8, its name, and a 0
+;   200 ones, a zero, its length, its lines, and the sum of all those bytes
+;
+; The second row of ones gives LOAD the time to print the name. There is no
+; picture meanwhile: the processor has its hands full. Without NMIs the
+; count of the picture's lines stands still, and goes on from there.
+
+space   EQU 0x17                ; the row of keys with SPACE, in bit 4
+magic   EQU 0xe8
+
+ssave:  call named
+        push de
+        push hl
+        call tapeon
+        ld hl,1000
+        call ones
+        ld a,magic
+        call wbyte
+        pop hl
+        ld a,h
+        or a
+        jr z,save2
+save1:  ld a,(hl)
+        cp 34
+        jr z,save2
+        inc hl
+        call wbyte
+        jr save1
+save2:  xor a
+        call wbyte
+        ld hl,200
+        call ones
+        ld hl,(ptop)            ; how long the program is
+        ld bc,(prog)
+        or a
+        sbc hl,bc
+        ld a,l
+        push hl
+        call wbyte
+        pop hl
+        ld a,h
+        call wbyte
+        ld a,l
+        add a,h
+        ld d,a                  ; the sum
+        ld hl,(prog)
+save3:  ld a,(ptop)
+        cp l
+        jr nz,save4
+        ld a,(ptop+1)
+        cp h
+        jr z,save5
+save4:  ld a,(hl)
+        inc hl
+        push af
+        add a,d
+        ld d,a
+        pop af
+        call wbyte
+        ld a,space
+        in a,(keyport)
+        bit 4,a
+        jp z,tbreak
+        jr save3
+save5:  ld a,d
+        call wbyte
+        or a                    ; an end to the last cycle
+        call wcyc
+        call tapeoff
+        pop de
+        jp stend
+
+sload:  call named
+        push hl
+        call tapeon
+load1:  call sync1              ; the next program's name
+        call rbyte
+        ld a,c
+        cp magic
+        jr nz,load1
+        ld hl,tname
+load2:  call rbyte
+        ld (hl),c
+        inc hl
+        ld a,c
+        or a
+        jr z,load3
+        ld a,l
+        cp (tname+12)&255
+        jr nz,load2
+        jr load1
+load3:  ld hl,tname
+        call puts
+        call crlf
+        pop hl                  ; is it the one?
+        push hl
+        ld a,h
+        or a
+        jr z,load5
+        ld de,tname
+load4:  ld a,(de)
+        inc de
+        ld b,(hl)
+        inc hl
+        cp b
+        jr z,load4
+        or a                    ; its end, and that of the one asked for
+        jr nz,load1
+        ld a,b
+        cp 34
+        jr nz,load1
+load5:  call sync1
+        call rbyte
+        ld e,c
+        call rbyte
+        ld d,c
+        ld hl,(ptop)            ; where it is to start
+        or a
+        sbc hl,de
+        jr c,load9
+        push de
+        push hl
+        ld bc,(dend)
+        or a
+        sbc hl,bc
+        jr c,load9
+        ld bc,150
+        sbc hl,bc
+        jr c,load9
+        ld hl,(ptop)            ; from here on, the old one is gone
+        ld (prog),hl
+        ld hl,0
+        ld (curl),hl
+        pop hl
+        pop de
+        ld sp,hl
+        push hl
+        ld a,e
+        add a,d
+        ld d,a
+load6:  ld a,(ptop)
+        cp l
+        jr nz,load7
+        ld a,(ptop+1)
+        cp h
+        jr z,load8
+load7:  call rbyte
+        ld (hl),c
+        inc hl
+        ld a,c
+        add a,d
+        ld d,a
+        jr load6
+load8:  call rbyte
+        call tapeoff
+        ld a,c
+        cp d
+        jp nz,badtape
+        pop hl
+        ld (prog),hl
+        jp ready
+load9:  call tapeoff
+        jp nomem
+
+; The name after SAVE or LOAD: HL is where it is, or 0 without one.
+named:  ld hl,0
+        call ends
+        ret z
+        call expect
+        db 34
+        ld h,d
+        ld l,e
+        ld b,12
+named1: ld a,(de)
+        inc de
+        cp 34
+        jr z,named2
+        or a
+        jp z,syntax
+        djnz named1
+        jp syntax               ; longer than 11
+named2: call ends
+        ret z
+        jp syntax
+
+tapeon: ld a,8
+        out (control),a
+        ret
+tapeoff: ld a,1
+        out (control),a
+        ret
+
+; SPACE stops it, once it is let go.
+tbreak: ld a,space
+        in a,(keyport)
+        bit 4,a
+        jr z,tbreak
+        call tapeoff
+        ld a,6
+        jp error
+
+; Writes HL ones, then a zero.
+ones:   scf
+        call wcyc
+        dec hl
+        ld a,h
+        or l
+        jr nz,ones
+        jr wcyc                 ; carry is clear
+
+; Writes byte A. D and HL are kept.
+wbyte:  ld e,a
+        scf                     ; comes out last, and ends it
+        rl e
+wbyte1: call wcyc
+        sla e
+        jr nz,wbyte1
+        ret
+
+; Writes a cycle, a long one if carry is set.
+wcyc:   ld a,34
+        jr nc,wcyc1
+        ld a,73
+wcyc1:  ld b,a
+        ld c,a
+        ld a,12
+        out (control),a
+wcyc2:  djnz wcyc2
+        ld b,c
+        ld a,8
+        out (control),a
+wcyc3:  djnz wcyc3
+        ret
+
+; Waits for 64 ones and the zero after them.
+sync1:  ld c,64
+sync2:  call rcyc
+        jr nc,sync1
+        dec c
+        jr nz,sync2
+sync3:  call rcyc
+        jr c,sync3
+        inc b                   ; silence is no zero
+        dec b
+        jr z,sync1
+        ret
+
+; Reads a byte to C. DE and HL are kept.
+rbyte:  ld c,1                  ; comes out when it is full
+rbyte1: call rcyc
+        inc b                   ; 0 if there was silence; carry is kept
+        dec b
+        jr z,rbad
+        rl c
+        jr nc,rbyte1
+        ret
+rbad:   call tapeoff
+        jp badtape
+
+; Reads a cycle, from one rise of the sound to the next: carry is set if it
+; is a long one. B is how long, in 15 us, or 0 for silence. C, DE and HL
+; are kept.
+rcyc:   ld b,0
+rcyc1:  ld a,space
+        in a,(keyport)
+        inc b
+        ret z
+        bit 4,a
+        jr z,tbreak
+        rla
+        jr c,rcyc1
+rcyc2:  ld a,space
+        in a,(keyport)
+        inc b
+        ret z
+        bit 4,a
+        jr z,tbreak
+        rla
+        jr nc,rcyc2
+        ld a,22
+        cp b
+        ret
+
 ; ---- Expressions ------------------------------------------------------------
 
 ; An error unless there is room for a little more on the stack.
@@ -1840,6 +2134,7 @@ words:  db "PRIN",'T'+128,"INPU",'T'+128,"LE",'T'+128,"I",'F'+128
         db "NEX",'T'+128,"POK",'E'+128,"RE",'M'+128,"STO",'P'+128
         db "CL",'S'+128,"RU",'N'+128,"LIS",'T'+128,"NE",'W'+128
         db "EDI",'T'+128,"DEM",'O'+128
+        db "SAV",'E'+128,"LOA",'D'+128
         db "THE",'N'+128,"T",'O'+128,"STE",'P'+128,"A",'T'+128
         db "AN",'D'+128,"O",'R'+128
         db "NO",'T'+128,"RN",'D'+128,"AB",'S'+128,"PEE",'K'+128
@@ -1847,19 +2142,19 @@ words:  db "PRIN",'T'+128,"INPU",'T'+128,"LE",'T'+128,"I",'F'+128
 
 tprint  EQU 0x80
 trem    EQU 0x8a
-tthen   EQU 0x92
-tto     EQU 0x93
-tstep   EQU 0x94
-tat     EQU 0x95
-tand    EQU 0x96
-tor     EQU 0x97
-tnot    EQU 0x98
-trnd    EQU 0x99
-tabs    EQU 0x9a
-tpeek   EQU 0x9b
-tkey    EQU 0x9c
-tmem    EQU 0x9d
-tchr    EQU 0x9e
+tthen   EQU 0x94
+tto     EQU 0x95
+tstep   EQU 0x96
+tat     EQU 0x97
+tand    EQU 0x98
+tor     EQU 0x99
+tnot    EQU 0x9a
+trnd    EQU 0x9b
+tabs    EQU 0x9c
+tpeek   EQU 0x9d
+tkey    EQU 0x9e
+tmem    EQU 0x9f
+tchr    EQU 0xa0
 
 hello:  db "EGL80 BASIC",13,0
 bytes:  db " BYTES FREE",13,0
@@ -1873,6 +2168,7 @@ errors: db "SYNTAX ERROR",0
         db "RETURN WITHOUT GOSUB",0
         db "BREAK",0
         db "OUT OF MEMORY",0
+        db "TAPE ERROR",0
 
 ; ---- Demonstrations ---------------------------------------------------------
 

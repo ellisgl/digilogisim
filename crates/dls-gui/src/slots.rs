@@ -1,5 +1,6 @@
-//! The menus for the SD card slots of a running circuit, in the editor and
-//! in compiled programs: put a card in, take it out, write-protect it.
+//! The menus for the slots of a running circuit, for SD cards and tapes, in
+//! the editor and in compiled programs: put one in, take it out,
+//! write-protect it.
 //!
 //! An image comes from a file the user picks. It is read whole and handed
 //! over with its name, as in a browser there is no path to read it from
@@ -10,62 +11,70 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use dls_format::ImageFile;
 use eframe::egui;
 
-use crate::saves::{CardAction, Saves};
+use crate::saves::{Saves, SlotAction};
 use crate::terminal::aside;
 
 /// An image picked for a slot, or why it could not be read.
 type Picked = (String, Result<ImageFile, String>);
 
 /// The menus, and the images on their way to the slots.
-pub struct CardMenus {
+pub struct SlotMenus {
     arrivals: Receiver<Picked>,
     to_arrivals: Sender<Picked>,
 }
 
-impl Default for CardMenus {
-    fn default() -> CardMenus {
+impl Default for SlotMenus {
+    fn default() -> SlotMenus {
         let (to_arrivals, arrivals) = channel();
-        CardMenus { arrivals, to_arrivals }
+        SlotMenus { arrivals, to_arrivals }
     }
 }
 
-impl CardMenus {
+impl SlotMenus {
     /// A menu for each slot in `saves`; gives what the user asked of one,
     /// by its name.
-    pub fn show(&self, ui: &mut egui::Ui, saves: &Saves) -> Option<(String, CardAction)> {
+    pub fn show(&self, ui: &mut egui::Ui, saves: &Saves) -> Option<(String, SlotAction)> {
         let mut asked = None;
         for slot in saves.slots() {
-            ui.menu_button(format!("{}: {}", slot.name, slot.card.unwrap_or("no card")), |ui| {
+            let noun = slot.noun;
+            let title = match slot.holds {
+                Some(holds) => format!("{}: {holds}", slot.name),
+                None => format!("{}: no {noun}", slot.name),
+            };
+            ui.menu_button(title, |ui| {
                 let mut ask = |action| asked = Some((slot.name.to_string(), action));
                 if ui
-                    .button("Insert card…")
-                    .on_hover_text("Any file is a card that holds its bytes")
+                    .button(format!("Insert {noun}…"))
+                    .on_hover_text(match noun {
+                        "tape" => "A WAV file",
+                        _ => "Any file is a card that holds its bytes",
+                    })
                     .clicked()
                 {
-                    pick(slot.name.to_string(), self.to_arrivals.clone(), ui.ctx().clone());
+                    pick(noun, slot.name.to_string(), self.to_arrivals.clone(), ui.ctx().clone());
                     ui.close();
                 }
                 let own = egui::Button::new(format!("Insert {}", slot.own));
                 if !slot.is_own && ui.add(own).clicked() {
-                    ask(CardAction::InsertOwn);
+                    ask(SlotAction::InsertOwn);
                     ui.close();
                 }
-                let is_in = slot.card.is_some();
+                let is_in = slot.holds.is_some();
                 if ui.add_enabled(is_in, egui::Button::new("Eject")).clicked() {
-                    ask(CardAction::Eject);
+                    ask(SlotAction::Eject);
                     ui.close();
                 }
                 let mut protected = slot.write_protected;
                 let checkbox = egui::Checkbox::new(&mut protected, "Write-protected");
                 if ui.add_enabled(is_in, checkbox).changed() {
-                    ask(CardAction::Protect(protected));
+                    ask(SlotAction::Protect(protected));
                 }
                 let forget = ui
                     .add_enabled(slot.written, egui::Button::new("Forget what was written"))
-                    .on_hover_text("Goes back to the card as it was, and sets its save file aside")
+                    .on_hover_text(format!("Goes back to the {noun} as it was, and sets its save file aside"))
                     .on_disabled_hover_text("Nothing is kept of it yet");
                 if forget.clicked() {
-                    ask(CardAction::Forget);
+                    ask(SlotAction::Forget);
                     ui.close();
                 }
             });
@@ -74,16 +83,16 @@ impl CardMenus {
     }
 
     /// An image the user picked, for the slot of that name.
-    pub fn take(&self) -> Option<(String, Result<CardAction, String>)> {
+    pub fn take(&self) -> Option<(String, Result<SlotAction, String>)> {
         let (slot, image) = self.arrivals.try_recv().ok()?;
-        Some((slot, image.map(CardAction::Insert)))
+        Some((slot, image.map(SlotAction::Insert)))
     }
 }
 
-/// Asks the user for the image of a card for `slot`, and sends it to `to`.
-fn pick(slot: String, to: Sender<Picked>, ctx: egui::Context) {
+/// Asks the user for the image of a `noun` for `slot`, and sends it to `to`.
+fn pick(noun: &str, slot: String, to: Sender<Picked>, ctx: egui::Context) {
     // Started here, on the thread the platforms want dialogs started on.
-    let dialog = rfd::AsyncFileDialog::new().set_title(format!("Card for {slot}")).pick_file();
+    let dialog = rfd::AsyncFileDialog::new().set_title(format!("New {noun} for {slot}")).pick_file();
     aside(async move {
         let Some(file) = dialog.await else { return };
         #[cfg(not(target_arch = "wasm32"))]

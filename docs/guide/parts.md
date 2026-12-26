@@ -891,6 +891,22 @@ Speaker: plays its input's changes as sound, timed by the simulation.
 | `bits` | `1` | input width: 1 for on / off, more for a DAC. |
 | `volume` | `0.5` | 0 to 1. |
 
+### cassette
+
+Cassette deck: plays a WAV file as a digital signal and records one; what is recorded is kept beside the file.
+
+`Chip(name: "cassette")`
+
+* Inputs: `in` (1), `motor` (1)
+* Outputs: `out` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `image` | none | WAV file on the tape, relative to the circuit; left out, a blank tape. |
+| `minutes` | `30` | how long the tape is, if the sound is not longer. One of `5`, `15`, `30`, `45`, `60`. |
+| `motor` | `manual` | manual: the tape turns while a button is down; remote: and the motor pin is high. |
+| `button` | `stop` | the button that is down at the start. One of `stop`, `play`, `record`. |
+
 ## Timers
 
 ### 555

@@ -1,14 +1,16 @@
-//! What a memory or a card holds, to keep after a run and to start the
-//! next one with; and write protection.
+//! What a memory, a card or a tape holds, to keep after a run and to start
+//! the next one with; and write protection.
 //!
 //! A memory here is a part that can be written: a RAM, or an EEPROM (a
 //! [`BusRom`] with a write time). Parts are given as
 //! [`dls_core::Component::as_any`] gives them.
 
 use std::any::Any;
+use std::sync::Arc;
 
-use crate::io::SdCard;
+use crate::io::cassette::Tape;
 use crate::io::sd_card::Card;
+use crate::io::{Deck, SdCard};
 use crate::memory::Cells;
 use crate::{BusRam, BusRom, Ram};
 
@@ -59,34 +61,139 @@ pub fn set_contents(part: &mut dyn Any, words: &[u64]) -> Result<(), String> {
 pub enum Held {
     /// A memory's words: see [`contents`].
     Words(Vec<Option<u64>>),
-    /// The card in a slot, with the blocks written to it.
+    /// The card or tape in a slot, with what was written to it.
+    Medium(Medium),
+}
+
+/// What goes in a slot: a card or, in a cassette deck, a tape.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Medium {
     Card(Card),
+    Tape(Tape),
+}
+
+impl Medium {
+    /// What it is called.
+    pub fn noun(&self) -> &'static str {
+        match self {
+            Medium::Card(_) => "card",
+            Medium::Tape(_) => "tape",
+        }
+    }
+
+    /// Another for the same slot, which holds the file `bytes`.
+    pub fn another(&self, bytes: &Arc<[u8]>) -> Result<Medium, String> {
+        match self {
+            Medium::Card(card) => Card::new(bytes.clone(), 0, card.is_high_capacity()).map(Medium::Card),
+            Medium::Tape(tape) => Tape::from_wav(bytes, tape.minutes()).map(Medium::Tape),
+        }
+    }
+
+    /// What it held at first, by which it is known.
+    pub fn image(&self) -> &Arc<[u8]> {
+        match self {
+            Medium::Card(card) => card.image(),
+            Medium::Tape(tape) => tape.image(),
+        }
+    }
+
+    /// As it was before anything was written to it.
+    pub fn at_first(&self) -> Medium {
+        match self {
+            Medium::Card(card) => Medium::Card(card.at_first()),
+            Medium::Tape(tape) => Medium::Tape(tape.at_first()),
+        }
+    }
+
+    /// Whether `other` holds the same, written since or not.
+    pub fn holds_as(&self, other: &Medium) -> bool {
+        match (self, other) {
+            (Medium::Card(a), Medium::Card(b)) => a.written() == b.written(),
+            (Medium::Tape(a), Medium::Tape(b)) => a.recorded() == b.recorded(),
+            _ => false,
+        }
+    }
+
+    /// Whether `other` is the same one, whatever was written to either.
+    pub fn is(&self, other: &Medium) -> bool {
+        let (a, b) = (self.image(), other.image());
+        let kind = match (self, other) {
+            (Medium::Card(_), Medium::Card(_)) => true,
+            (Medium::Tape(a), Medium::Tape(b)) => a.rate() == b.rate(),
+            _ => false,
+        };
+        kind && (Arc::ptr_eq(a, b) || a == b)
+    }
+
+    pub fn write_protected(&self) -> bool {
+        match self {
+            Medium::Card(card) => card.write_protected,
+            Medium::Tape(tape) => tape.write_protected,
+        }
+    }
+
+    pub fn set_write_protected(&mut self, on: bool) {
+        match self {
+            Medium::Card(card) => card.write_protected = on,
+            Medium::Tape(tape) => tape.write_protected = on,
+        }
+    }
+}
+
+/// True if `part` is a slot for a card or a tape.
+pub fn is_slot(part: &dyn Any) -> bool {
+    part.is::<SdCard>() || part.is::<Deck>()
+}
+
+/// Puts `medium` in slot `part`, or leaves it empty. One that does not go
+/// in there leaves it empty too.
+pub fn put(part: &mut dyn Any, medium: Option<Medium>) {
+    if let Some(slot) = part.downcast_mut::<SdCard>() {
+        slot.put(match medium {
+            Some(Medium::Card(card)) => Some(card),
+            _ => None,
+        });
+    } else if let Some(deck) = part.downcast_mut::<Deck>() {
+        deck.put(match medium {
+            Some(Medium::Tape(tape)) => Some(tape),
+            _ => None,
+        });
+    }
 }
 
 /// What `part` holds, if it is a memory that can be written or a slot with
-/// a card in it.
+/// something in it.
 pub fn held(part: &dyn Any) -> Option<Held> {
     if let Some(slot) = part.downcast_ref::<SdCard>() {
-        return slot.card().cloned().map(Held::Card);
+        return slot.card().cloned().map(|card| Held::Medium(Medium::Card(card)));
+    }
+    if let Some(deck) = part.downcast_ref::<Deck>() {
+        return deck.tape().cloned().map(|tape| Held::Medium(Medium::Tape(tape)));
     }
     contents(part).map(Held::Words)
 }
 
-/// Whether `part`, an EEPROM or the card in a slot, is write-protected;
+/// Whether `part`, an EEPROM or what is in a slot, is write-protected;
 /// `None` if it cannot be.
 pub fn write_protected(part: &dyn Any) -> Option<bool> {
     if let Some(slot) = part.downcast_ref::<SdCard>() {
         return slot.card().map(|c| c.write_protected);
+    }
+    if let Some(deck) = part.downcast_ref::<Deck>() {
+        return deck.tape().map(|t| t.write_protected);
     }
     let rom = part.downcast_ref::<BusRom>()?;
     rom.is_writable().then(|| rom.write_protected())
 }
 
 /// Write-protects `part`, or lets it be written again. False if it is
-/// neither an EEPROM nor a slot with a card in it.
+/// neither an EEPROM nor a slot with something in it.
 pub fn set_write_protected(part: &mut dyn Any, protected: bool) -> bool {
     if let Some(slot) = part.downcast_mut::<SdCard>() {
         return slot.card_mut().map(|c| c.write_protected = protected).is_some();
+    }
+    if let Some(deck) = part.downcast_mut::<Deck>() {
+        return deck.tape_mut().map(|t| t.write_protected = protected).is_some();
     }
     match part.downcast_mut::<BusRom>() {
         Some(rom) if rom.is_writable() => {

@@ -16,6 +16,8 @@ struct Board {
     reset: bool,
     /// The byte given to an interrupt's answer.
     vector: u8,
+    /// What every input port reads, if not its address inverted.
+    port: Option<u8>,
     values: [u64; 16],
     floating: [u64; 16],
     out: [(u64, u64); 16],
@@ -44,6 +46,7 @@ impl Board {
             nmi: true,
             reset: true,
             vector: 0xff,
+            port: None,
             values: [0; 16],
             floating: [0; 16],
             out: [(0, 0); 16],
@@ -80,7 +83,7 @@ impl Board {
             (Some(v), _) => (v as u64, 0),
             (None, Some(_)) if self.low(M1) && self.low(IORQ) => (self.vector as u64, 0),
             (None, Some(a)) if asked && self.low(MREQ) => (self.mem[a as usize] as u64, 0),
-            (None, Some(a)) if asked => (!a as u8 as u64, 0),
+            (None, Some(a)) if asked => (self.port.unwrap_or(!a as u8) as u64, 0),
             _ => (0, 0xff),
         };
         let before = self.out;
@@ -594,13 +597,41 @@ impl Egl80 {
     const BRK: usize = 0x4011;
     const KBRK: usize = 0x40a7;
     const KQ: usize = 0x40a8;
-    const DFILE: usize = 0x40b8;
+    const DFILE: usize = 0x40c4;
 
     fn new() -> Egl80 {
         let rom = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/egl80/rom.bin");
         let mut m = Egl80(Board::new(&std::fs::read(rom).unwrap()));
+        m.0.port = Some(0x1f); // no key held, and no sound
         m.wait(400_000);
         m
+    }
+
+    /// Types `text` while a tape turns when the ROM wants it to, playing
+    /// `sound`, the times at which its level changes. Gives what the ROM
+    /// recorded, the same way, once it has stopped the tape.
+    fn with_tape(&mut self, text: &str, sound: &[usize]) -> Vec<usize> {
+        const STEP: usize = 8;
+        self.0.outputs.clear();
+        self.typed(text);
+        let (mut recorded, mut level, mut time, mut next) = (Vec::new(), false, 0, 0);
+        while self.0.outputs.last().is_some_and(|&(_, v)| v & 8 != 0) || time == 0 {
+            while sound.get(next).is_some_and(|&t| t <= time) {
+                next += 1;
+            }
+            self.0.port = Some(if next % 2 == 1 { 0x9f } else { 0x1f });
+            self.0.cycles.clear();
+            self.0.run(STEP);
+            time += STEP;
+            if self.0.outputs.last().is_some_and(|&(_, v)| (v & 4 != 0) != level) {
+                level = !level;
+                recorded.push(time);
+            }
+            assert!(time < 40_000_000, "the tape still turns");
+        }
+        self.0.port = Some(0x1f);
+        self.wait(400_000);
+        recorded
     }
 
     /// Runs until the ROM waits for a key, or for `states` at most.
@@ -650,7 +681,7 @@ impl Egl80 {
 #[test]
 fn the_egl80_does_sums() {
     let mut m = Egl80::new();
-    assert_eq!(m.last(3), ["EGL80 BASIC", "16161 BYTES FREE", "READY"]);
+    assert_eq!(m.last(3), ["EGL80 BASIC", "16149 BYTES FREE", "READY"]);
     for (sum, answer) in [
         ("2+3*4", "14"),
         ("(2+3)*4-1", "19"),
@@ -662,6 +693,39 @@ fn the_egl80_does_sums() {
         m.typed(&format!("PRINT {sum}\n"));
         assert_eq!(m.last(2), [answer, "READY"], "{sum}");
     }
+}
+
+/// SAVE and LOAD: a name picks a program, or none the next one; a tape that
+/// stops short or is damaged is an error, and leaves no program.
+#[test]
+fn the_egl80_keeps_programs_on_tape() {
+    let mut m = Egl80::new();
+    m.typed("10 PRINT 6*7\n");
+    let one = m.with_tape("SAVE \"ONE\"\n", &[]);
+    assert_eq!(m.last(2), ["SAVE \"ONE\"", "READY"]);
+    m.typed("NEW\n10 PRINT 1\n20 REM ANOTHER\n");
+    let two = m.with_tape("SAVE \"TWO\"\n", &[]);
+
+    // Both on one tape, with a pause between them.
+    let after = one.last().unwrap() + 400_000;
+    let tape: Vec<usize> = one.iter().copied().chain(two.iter().map(|t| t + after)).collect();
+    m.typed("NEW\n");
+    m.with_tape("LOAD \"TWO\"\n", &tape);
+    m.typed("LIST\n");
+    assert_eq!(m.last(8)[..3], ["LOAD \"TWO\"", "ONE", "TWO"], "the names it finds");
+    assert_eq!(m.last(3), ["10 PRINT 1", "20 REM ANOTHER", "READY"]);
+    m.with_tape("LOAD\n", &tape);
+    m.typed("RUN\n");
+    assert_eq!(m.last(2), ["42", "READY"]);
+
+    let mut bad = two.clone();
+    bad.truncate(two.len() - 60);
+    m.with_tape("LOAD\n", &bad);
+    assert_eq!(m.last(2), ["TAPE ERROR", "READY"]);
+    m.typed("LIST\n");
+    assert_eq!(m.last(2), ["LIST", "READY"]);
+    m.typed("SAVE \"\"X\n");
+    assert_eq!(m.last(2), ["SYNTAX ERROR", "READY"]);
 }
 
 #[test]

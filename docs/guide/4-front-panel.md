@@ -130,6 +130,24 @@ The [BE-6502-SD](../../examples/BE-6502-SD) example is Ben Eater's 6502 computer
 
 Names are up to eight letters and digits, with an extension of up to three if you give one. The card can be any in the FAT16 format, the usual one for cards of up to 2 GB, and files are the Commodore 64's program files, whose BASIC this one is.
 
+### Cassettes
+
+A `cassette` part is a deck with a tape in it. A circuit records on it with the `in` pin and hears it on `out`. Its `image` parameter is a WAV file with what is on the tape, such as a recording of a real one; without one, the tape is blank, and `minutes` long.
+
+The deck's buttons are in a window of their own in the editor (**View > Show cassette decks** reopens one you closed), and under the menu in the compiled program's window:
+
+* **Record**, **Play** and **Stop**. A deck whose `motor` parameter is `remote` only turns while its `motor` pin is high too, so that the circuit can start and stop it.
+* Wind the tape by dragging its position, or go back to its start.
+
+The deck's menu changes the tape, as an SD card's does. What is recorded is kept the same way: your WAV file is never changed, and the save file, `my-computer.deck.1a2b3c4d.save.wav`, is a WAV file of its own that you can play.
+
+Two examples have a deck. On the [EGL80](../../examples/egl80), the computer runs the motor:
+
+1. Type `SAVE "MINE"`, press **Record**, and then press Enter. The picture is gone while the tape turns, and comes back when the program is on it.
+2. To load it, wind the tape back, type `LOAD "MINE"`, press **Play**, and then press Enter. `LOAD` on its own takes the next program on the tape. The space bar stops either.
+
+On the [COSMAC ELF](../../examples/cosmac_elf), the tape holds the picture on the television. Set the data switches to `02`, put RUN up and press **Play**: the hex display counts the pages, `04` to `07`, and after about six seconds of the circuit's time there is another picture. With `01` it records the one it has; press **Record** first.
+
 ### From the editor
 
 The editor can compile too: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.

@@ -190,7 +190,7 @@ pub(crate) fn netlist(file: &CircuitFile) -> Result<Netlist, LoadError> {
         let pins = part.pins.iter().map(|(pin, net)| (pin.clone(), index[roots[*net]])).collect();
         let kind = (!part.stand_in).then(|| part.entry.kind.clone());
         let saved = component.as_any().is_some_and(|c| {
-            part.entry.saved && dls_parts::storage::is_memory(c) || c.is::<dls_parts::io::SdCard>()
+            part.entry.saved && dls_parts::storage::is_memory(c) || dls_parts::storage::is_slot(c)
         });
         parts.push(NetlistPart { name: part.name, kind, pins, component, delay, saved });
     }

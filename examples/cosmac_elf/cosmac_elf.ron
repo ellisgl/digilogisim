@@ -13,6 +13,11 @@
 //               in. Put LOAD down, then RUN up, to run what you keyed.
 //   MP up       protects memory: writes are ignored.
 //
+// The cassette deck records Q and plays to flag EF2. Its tape has another
+// picture: set the data switches to 02, put RUN up, and press Play. The hex
+// display counts the pages, 04 to 07, and then the television shows it.
+// With 01 the picture in memory is recorded: press Record first.
+//
 // The processor's address bus is multiplexed: the high byte comes out
 // first, under TPA, and a register catches it as TPA falls. INP 4 reads
 // the switches and OUT 4 writes the display; INP 1 turns the Pixie on and
@@ -28,7 +33,7 @@ Circuit(
         "ma": 8, "ntpa": 1, "hi": 8, "addr": 16, "ram_addr": 12, "addr_top": 4,
         "bus": 8, "mrd_n": 1, "mwr_n": 1, "mrd": 1, "mwr": 1, "ram_we": 1,
         "tpa": 1, "tpb": 1, "n": 3, "n1": 1, "n4": 1, "sc": 2, "sc0": 1, "sc1": 1, "q": 1,
-        "ef_n": 4, "ef4_n": 1, "efx_n": 1, "int_n": 1, "dma_in_n": 1, "dmao_n": 1,
+        "ef_n": 4, "ef4_n": 1, "ef2_n": 1, "tape": 1, "efx_n": 1, "int_n": 1, "dma_in_n": 1, "dmao_n": 1,
         "loading": 1, "inp4": 1, "inp4_on": 1, "sw_en": 1, "in_req": 1, "in_clear": 1,
         "show": 1, "ntpb": 1, "disp": 8, "nib_lo": 4, "nib_hi": 4, "seg_lo": 8, "seg_hi": 8,
         "lo_a": 1, "lo_b": 1, "lo_c": 1, "lo_d": 1, "lo_e": 1, "lo_f": 1, "lo_g": 1, "lo_dp": 1,
@@ -95,8 +100,14 @@ Circuit(
         "in_req_inv": (kind: Not(), pins: { "in": "in_req", "out": "dma_in_n" }, pos: (16, 36)),
         "in_inv": (kind: Not(), pins: { "in": "in_btn", "out": "ef4_n" }, pos: (8, 44)),
         "ef_join": (kind: Tap(fields: [1, 1, 1, 1]), pins: {
-            "f0": "efx_n", "f1": "one", "f2": "one", "f3": "ef4_n", "bus": "ef_n",
+            "f0": "efx_n", "f1": "ef2_n", "f2": "one", "f3": "ef4_n", "bus": "ef_n",
         }, pos: (14, 44), mirror: true),
+
+        // The tape: what is recorded is Q, and its sound is flag EF2.
+        "deck": (kind: Chip(name: "cassette", params: { "image": "picture.wav" }), pins: {
+            "in": "q", "out": "tape",
+        }, pos: (8, 55)),
+        "tape_inv": (kind: Not(), pins: { "in": "tape", "out": "ef2_n" }, pos: (26, 55)),
 
         // The hex display latches the bus as TPB falls in an INP 4, an
         // OUT 4 or a load-mode DMA cycle. Each digit's segments come from

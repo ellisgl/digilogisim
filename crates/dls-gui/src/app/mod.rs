@@ -6,6 +6,7 @@ mod browser_files;
 #[cfg(not(target_arch = "wasm32"))]
 mod compile;
 mod controls;
+mod decks;
 mod describe;
 #[cfg(not(target_arch = "wasm32"))]
 mod desktop_files;
@@ -75,11 +76,13 @@ pub struct EditorApp {
     ctx: Option<egui::Context>,
     props: props::PropsState,
     session: session::Session,
-    cards: crate::cards::CardMenus,
+    slot_menus: crate::slots::SlotMenus,
     tests: testing::TestsState,
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
     terminals: serial::Terminals,
+    /// The cassette decks, by name, and whether the window of each is open.
+    decks: std::collections::BTreeMap<String, bool>,
     /// When the last frame began, in a window.
     #[cfg(not(target_arch = "wasm32"))]
     frame_began: Option<std::time::Instant>,
@@ -170,11 +173,12 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
-            cards: Default::default(),
+            slot_menus: Default::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            decks: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             frame_began: None,
             midi: midi::MidiWindows::default(),
@@ -233,11 +237,12 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
-            cards: Default::default(),
+            slot_menus: Default::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            decks: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             frame_began: None,
             midi: midi::MidiWindows::default(),
@@ -649,6 +654,13 @@ impl EditorApp {
                     self.show_terminals();
                 }
                 if ui
+                    .button("Show cassette decks")
+                    .on_hover_text("Reopen closed cassette deck windows")
+                    .clicked()
+                {
+                    self.decks.values_mut().for_each(|open| *open = true);
+                }
+                if ui
                     .button("Show MIDI windows")
                     .on_hover_text("Reopen closed MIDI keyboard and log windows")
                     .clicked()
@@ -914,6 +926,7 @@ impl EditorApp {
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
+        self.deck_windows(&ctx);
         self.midi_windows(&ctx);
         self.control_windows(&ctx);
         self.picture_window(&ctx);

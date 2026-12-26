@@ -1010,3 +1010,63 @@ fn two_state_code_matches_the_simulation() {
         assert!(cycles > 1000 && writes > 100, "floating {float}: {cycles} cycles, {writes} writes");
     }
 }
+
+/// The COSMAC ELF example's tape program, which `switches` picks, with
+/// `sound` on EF2: whether it is high in each machine cycle. Gives Q the
+/// same way, until the program is done or shows EE for a bad tape.
+fn elf_tape(memory: &mut Memory, switches: u8, sound: &[bool]) -> Vec<bool> {
+    let mut core = Core::new();
+    core.step(memory);
+    memory.ports[4] = switches;
+    let (mut recorded, mut began) = (Vec::new(), false);
+    loop {
+        core.ef_lines = (sound.get(recorded.len()) == Some(&true)) as u8 * 2;
+        core.step(memory);
+        recorded.push(core.q);
+        began |= core.r[3] >= 0x100;
+        if began && (core.r[3] < 0x100 || memory.ports[4] == 0xee) {
+            return recorded;
+        }
+        memory.trace.clear();
+        assert!(recorded.len() < 3_000_000, "still at {:04x}", core.r[3]);
+    }
+}
+
+#[test]
+fn the_cosmac_elf_keeps_its_picture_on_tape() {
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/cosmac_elf/");
+    let image = std::fs::read(format!("{dir}memory.bin")).unwrap();
+    let picture = 0x400..0x800;
+    let tape = elf_tape(&mut Memory::with(&image), 1, &[]);
+
+    let mut blank = image.clone();
+    blank[picture.clone()].fill(0);
+    let mut memory = Memory::with(&blank);
+    elf_tape(&mut memory, 2, &tape);
+    let changed: Vec<usize> = (0..image.len()).filter(|&i| memory.bytes[i] != image[i]).collect();
+    assert!(
+        changed.iter().all(|&i| i == 0xff),
+        "the picture is back, and only the stack changed: {changed:x?}"
+    );
+
+    // A tape with a piece of the picture gone.
+    let mut bad = tape.clone();
+    bad[tape.len() / 2..][..2000].fill(false);
+    bad.extend(&tape);
+    let mut memory = Memory::with(&blank);
+    elf_tape(&mut memory, 2, &bad);
+    assert_eq!(memory.ports[4], 0xee);
+
+    // The tape that comes with it, whose samples are 8 bits each from the
+    // 44th byte on. A machine cycle is 8 clocks.
+    let wav = std::fs::read(format!("{dir}picture.wav")).unwrap();
+    let cycle = 8.0 / 1.76064e6;
+    let sound: Vec<bool> = (0..)
+        .map_while(|n| wav.get(44 + (n as f64 * cycle * 22050.0) as usize))
+        .map(|&sample| sample >= 0x80)
+        .collect();
+    let mut memory = Memory::with(&image);
+    elf_tape(&mut memory, 2, &sound);
+    assert_ne!(memory.ports[4], 0xee, "its sum is right");
+    assert!(memory.bytes[picture.clone()] != image[picture], "it has another picture");
+}

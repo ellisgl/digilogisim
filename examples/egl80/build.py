@@ -28,6 +28,8 @@ the timing, and all that is in the ROM are the EGL80's own.
   lines, and the BASIC program runs in between: about a third of the time.
 * The vertical sync is a bit that the processor sets, and it reads the
   keyboard meanwhile.
+* Two more such bits are the sound for a cassette deck and its motor. The
+  sound from it is read with the keyboard. There is no picture meanwhile.
 """
 
 import os
@@ -78,7 +80,7 @@ WIDTHS.update({
     "addr": 16, "data": 8, "mem": 8, "count": 9, "row_line": 3, "low": 9, "page": 4, "glyph": 9, "rom_low": 9,
     "rom_a": 13, "ram_low": 10, "ram_high": 4, "pack4": 4, "ram_bank": 4, "ram_a": 14, "to_cpu": 8, "nop_code": 8,
     "char": 8, "code": 6, "not_mem": 8, "dots": 8, "shifted": 8, "next": 8, "bits": 8, "rest": 7,
-    "rows": 4, "cols": 10, "left5": 5, "right5": 5, "five": 5, "ones": 3, "key_byte": 8, "ctl_d": 2, "ctl": 2,
+    "rows": 4, "cols": 10, "left5": 5, "right5": 5, "five": 5, "ones": 2, "key_byte": 8, "ctl_d": 4, "ctl": 4,
 })
 
 KEYS = r'''
@@ -226,8 +228,8 @@ def keyboard_section(b, x, y):
               f'"labels": "{labels}" }})', (35, 14), pad, {"row": "rows", "col": "cols"}), 0),
         (tap("cols_split", "cols", [("left5", 5), ("right5", 5)]), 8),
         (mux("half_mux", 5, "left5", "right5", "half", "five"), 8),
-        (constant("key_ones", "7", "ones"), 13),
-        (tap("key_join", "key_byte", [("five", 5), ("ones", 3)], merge=True), 9),
+        (constant("key_ones", "3", "ones"), 13),
+        (tap("key_join", "key_byte", [("five", 5), ("ones", 2), ("tape_in", 1)], merge=True), 9),
         (buffer("key_buffer", "key_byte", "key_rd", "data"), 7),
     ], x, y)
     b.add(Part("cols_pull", "PullUp(width: 10)", (3, 2), {"out": (3, 1, "R")}, {"out": "cols"}), x + 54, y + 3)
@@ -240,11 +242,17 @@ def ports_section(b, x, y):
     b.column([inverter("a0_inv", "a0", "not_a0"), inverter("a1_inv", "a1", "not_a1"),
               inverter("start_inv", "start", "not_start")], x + 24, y)
     ctl = {"d": (0, 1, "L"), "clk": (0, 3, "L"), "q": (5, 2, "R"), "en": (1, 4, "B"), "clr": (3, 4, "B")}
-    b.row([(tap("ctl_tap", "data", [("ctl_d", 2), ("", 6)]), 0),
-           (Part("control", 'Register(width: 2, initial: "0")', (5, 4), ctl,
+    b.row([(tap("ctl_tap", "data", [("ctl_d", 4), ("", 4)]), 0),
+           (Part("control", 'Register(width: 4, initial: "0")', (5, 4), ctl,
                  {"d": "ctl_d", "clk": "clk", "q": "ctl", "en": "ctl_we", "clr": "reset"}), 2),
-           (tap("ctl_split", "ctl", [("nmi_on", 1), ("vsync", 1)]), 3)], x + 46, y)
+           (tap("ctl_split", "ctl", [("nmi_on", 1), ("vsync", 1), ("tape_out", 1), ("motor", 1)]), 3)], x + 46, y)
     b.row([(gate("ctl_gate", "And", ["iorq", "wr", "not_a0"], "ctl_we"), 0)], x + 46, y + 14)
+
+
+def tape_section(b, x, y):
+    deck = {"in": (0, 2, "L"), "motor": (0, 4, "L"), "out": (9, 2, "R")}
+    b.row([(Part("deck", 'Chip(name: "cassette", params: { "motor": "remote" })', (9, 6), deck,
+                 {"in": "tape_out", "motor": "motor", "out": "tape_in"}), 0)], x, y)
 
 
 def build_circuit():
@@ -253,7 +261,7 @@ def build_circuit():
         [("Clocks and scan line", scan_section), ("Processor", processor_section)],
         [("Memory", memory_section)],
         [("Picture", picture_section)],
-        [("Keyboard", keyboard_section), ("Ports", ports_section)],
+        [("Keyboard", keyboard_section), ("Ports", ports_section), ("Tape", tape_section)],
     ])
     return b
 
@@ -282,6 +290,10 @@ HEADER = """\
 //   FOR I=1 TO 9 STEP 2 .. NEXT I   RUN   LIST   NEW   EDIT 10
 //   + - * / %   = < > <= >= <>   AND OR NOT
 //   RND(6)   ABS(N)   PEEK(ADDRESS)   KEY (the key held)   MEM (free)
+//
+//   SAVE "NAME" with Record down on the cassette deck, LOAD "NAME" or just
+//   LOAD with Play down and the tape wound back. The picture is gone while
+//   the tape turns; SPACE stops it.
 //
 // Numbers are whole, from -32768 to 32767, and variables are A to Z. The
 // slide switch puts the 16K pack in: change it, then press RESET.
