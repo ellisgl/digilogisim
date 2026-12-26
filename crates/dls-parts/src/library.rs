@@ -4,6 +4,7 @@
 //! [`install`].
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use std::sync::{Mutex, OnceLock};
 
@@ -61,16 +62,18 @@ impl ChipInfo {
     /// left out take their defaults. A memory chip starts empty: see
     /// [`ChipInfo::build_with_image`].
     pub fn build(&self, params: &BTreeMap<String, String>) -> Result<Box<dyn Component>, String> {
-        self.build_with_image(params, &|_| Ok(Vec::new()))
+        self.build_with_image(params, &|_| Ok(Vec::new()), &|| Ok(None))
     }
 
     /// [`ChipInfo::build`], for a chip that takes a memory image: `image`
     /// gives the words its `contents` or `image` parameter holds, at the
-    /// word width it is asked for.
+    /// word width it is asked for, and `bytes` those of the file its
+    /// `image` parameter names, whatever they are.
     pub fn build_with_image(
         &self,
         params: &BTreeMap<String, String>,
         image: &ImageLoader<'_>,
+        bytes: &BytesLoader<'_>,
     ) -> Result<Box<dyn Component>, String> {
         for name in params.keys() {
             if !self.params.iter().any(|p| p.name == name) {
@@ -82,7 +85,7 @@ impl ChipInfo {
                 });
             }
         }
-        (self.build)(&ChipParams { info: self, values: params, image })
+        (self.build)(&ChipParams { info: self, values: params, image, bytes })
     }
 }
 
@@ -90,11 +93,15 @@ impl ChipInfo {
 /// `contents` or `image` parameter holds.
 pub type ImageLoader<'a> = dyn Fn(u32) -> Result<Vec<u64>, String> + 'a;
 
+/// Reads the file that a card's `image` parameter names, if it names one.
+pub type BytesLoader<'a> = dyn Fn() -> Result<Option<Arc<[u8]>>, String> + 'a;
+
 /// Parameter values given to a chip's constructor.
 pub struct ChipParams<'a> {
     info: &'a ChipInfo,
     values: &'a BTreeMap<String, String>,
     image: &'a ImageLoader<'a>,
+    bytes: &'a BytesLoader<'a>,
 }
 
 impl ChipParams<'_> {
@@ -132,6 +139,12 @@ impl ChipParams<'_> {
     /// A frequency, as the period it gives.
     pub fn frequency(&self, name: &str) -> Result<Time, String> {
         parse_frequency(self.get(name)).map_err(|e| format!("{name}: {e}"))
+    }
+
+    /// For a card: the bytes of the file its `image` parameter names, if
+    /// it names one.
+    pub fn bytes(&self) -> Result<Option<Arc<[u8]>>, String> {
+        (self.bytes)()
     }
 
     /// For a memory chip: the words of `width` bits that its `contents`
@@ -675,6 +688,42 @@ static CHIPS: &[ChipInfo] = &[
         build: |p| {
             let rom = crate::BusRom::new(15, 8, &p.image(8)?, Some(p.time("write_time")?))?;
             Ok(Box::new(rom.with_access(150 * dls_core::NS)))
+        },
+    },
+    ChipInfo {
+        name: "sd_card",
+        category: "Memory",
+        description: "SD card in its slot, on an SPI bus; what is written to it is kept beside its image",
+        params: &[
+            ParamInfo {
+                name: "image",
+                default: "",
+                description: "file with what the card holds, relative to the circuit; left out, an empty card",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "size",
+                default: "8",
+                description: "megabytes, if the image is not bigger",
+                choices: &["1", "8", "32", "128", "512", "2048", "8192"],
+            },
+            ParamInfo {
+                name: "type",
+                default: "SDHC",
+                description: "SDHC: addressed by block; SDSC, up to 1 GB: older, addressed by byte",
+                choices: &["SDHC", "SDSC"],
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let high_capacity = match p.get("type") {
+                "SDHC" => true,
+                "SDSC" => false,
+                other => return Err(format!("type: expected SDHC or SDSC, got {other:?}")),
+            };
+            let size = p.number("size")?.saturating_mul(1 << 20);
+            let image = p.bytes()?.unwrap_or_default();
+            Ok(Box::new(crate::io::SdCard::new(crate::io::sd_card::Card::new(image, size, high_capacity)?)))
         },
     },
     ChipInfo {

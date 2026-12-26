@@ -1465,10 +1465,10 @@ fn memory_image(
 fn instantiate(
     kind: &PartKind,
     dir: Option<&Path>,
-    given: Option<&ImageFile>,
+    given_image: Option<&ImageFile>,
 ) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
-    let memory_image = |width, contents: &Option<String>, image: &Option<String>| match given {
+    let memory_image = |width, contents: &Option<String>, image: &Option<String>| match given_image {
         Some(given) => given.words(width),
         None => memory_image(width, contents, image, dir),
     };
@@ -1571,7 +1571,12 @@ fn instantiate(
                 |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
             let (contents, image) = (given("contents"), given("image"));
             let load = |width| memory_image(width, &contents, &image);
-            parts::library::find(name)?.build_with_image(params, &load)?
+            let bytes = || match (given_image, &image, dir) {
+                (Some(given), ..) => Ok(Some(given.bytes().clone())),
+                (None, Some(path), Some(dir)) => image::read(&dir.join(path)).map(|b| Some(b.into())),
+                _ => Ok(None),
+            };
+            parts::library::find(name)?.build_with_image(params, &load, &bytes)?
         }
         PartKind::DFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::D, initial)?,
         PartKind::TFlipFlop { ref initial } => flip_flop(parts::FlipFlopKind::T, initial)?,
