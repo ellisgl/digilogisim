@@ -89,6 +89,14 @@ impl Medium {
         }
     }
 
+    /// Another for the same slot, with nothing on it.
+    pub fn blank(&self) -> Medium {
+        match self {
+            Medium::Card(card) => Medium::Card(card.blank()),
+            Medium::Tape(tape) => Medium::Tape(Tape::blank(tape.minutes())),
+        }
+    }
+
     /// What it held at first, by which it is known.
     pub fn image(&self) -> &Arc<[u8]> {
         match self {

@@ -11,6 +11,7 @@ use dls_parts::io::{LedMatrix, SevenSegment};
 use eframe::egui;
 
 use crate::canvas::Face;
+use crate::deck::DeckStatus;
 
 /// A screen's picture as an image to show. A picture with fewer pixels
 /// than its size says is black where they are missing.
@@ -31,6 +32,9 @@ pub fn image(picture: &Picture<'_>) -> egui::ColorImage {
 pub fn face(part: &dyn Any, now: Time, window: Time) -> Option<Face> {
     if let Some(k) = part.downcast_ref::<dls_parts::io::Keypad>() {
         return Some(Face::Keys { held: k.held() });
+    }
+    if let Some(deck) = part.downcast_ref::<dls_parts::io::Deck>() {
+        return Some(Face::Deck { status: DeckStatus::of(deck, now), tape: String::new() });
     }
     if let Some(d) = part.downcast_ref::<SevenSegment>() {
         return Some(Face::Segments {

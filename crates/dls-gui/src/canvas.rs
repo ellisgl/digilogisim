@@ -7,10 +7,13 @@ use dls_core::{Logic, Value};
 use dls_format::{Drawing, LabelAt, PartKind, PortDir, Shape as Drawn, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
+use crate::deck::{self, DeckStatus};
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
+use crate::saves::Saves;
 use crate::symbol::{GridPos, PanelLook, Placed, Side, has_pin_labels};
 use crate::theme::Palette;
+use dls_parts::io::cassette::Button;
 
 /// Maps grid coordinates to screen pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -193,6 +196,21 @@ pub enum Face {
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
     /// A keypad: the key held down, if any, row by row from the top left.
     Keys { held: Option<usize> },
+    /// A cassette deck, and what the tape in it is called.
+    Deck { status: DeckStatus, tape: String },
+}
+
+impl Face {
+    /// With the name of the tape in it, if it is that of deck `name`.
+    pub fn with_tape(mut self, name: &str, saves: &Saves) -> Face {
+        if let Face::Deck { tape, .. } = &mut self
+            && let Some(holds) =
+                saves.slots().find(|s| s.name == name).and_then(|s| s.holds.map(|h| h.into_owned()))
+        {
+            *tape = holds.to_string();
+        }
+        self
+    }
 }
 
 /// One segment of a 7-segment digit: a bar `t` thick running from `a`
@@ -804,6 +822,13 @@ impl Scene<'_> {
                 };
                 self.draw_keys(painter, local, params, held);
             }
+            PartKind::Chip { .. } if self.panel && crate::panel::is_deck(kind) => {
+                let (status, tape) = match (self.part_face)(name) {
+                    Some(Face::Deck { status, tape }) => (Some(status), tape),
+                    _ => (None, String::new()),
+                };
+                self.draw_deck(painter, local, status, &tape);
+            }
             PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
                 let (cols, rows) = crate::symbol::matrix_size(params);
                 let (lit, color) = match (self.part_face)(name) {
@@ -957,6 +982,92 @@ impl Scene<'_> {
                     );
                 }
             }
+        }
+    }
+
+    /// A cassette deck on a front panel: the tape in it, its reels as far
+    /// round and as full as they are, and the keys. Without a `status`, the
+    /// circuit does not run.
+    fn draw_deck(&self, painter: &egui::Painter, local: &LocalFrame, status: Option<DeckStatus>, tape: &str) {
+        let status = status.unwrap_or(DeckStatus {
+            button: Button::Stop,
+            turns: false,
+            position: 0,
+            length: None,
+            write_protected: false,
+        });
+        let area = |(x0, y0, x1, y1): (f32, f32, f32, f32), gap: f32| {
+            Rect::from_two_pos(local.to_screen(x0 + gap, y0 + gap), local.to_screen(x1 - gap, y1 - gap))
+        };
+        let fill = |box_, gap, round: f32, color| painter.rect_filled(area(box_, gap), self.px(round), color);
+        let text = |x, y, t: &str, align, size, color| {
+            self.label(painter, local.to_screen(x, y), t, align, size, color);
+        };
+        let (pale, dim) = (Color32::from_gray(0xe8), Color32::from_gray(0x9a));
+        fill((0.0, 0.0, local.w, local.h), 0.1, 0.4, Color32::from_rgb(0x2a, 0x2c, 0x30));
+        let (x0, y0, x1, y1) = deck::TAPE;
+        let middle = (x0 + x1) / 2.0;
+        fill(deck::TAPE, 0.0, 0.3, Color32::from_rgb(0x12, 0x13, 0x15));
+        if status.length.is_none() {
+            text(middle, (y0 + y1) / 2.0 - 0.6, "NO TAPE", Align2::CENTER_CENTER, 1.0, dim);
+            text(middle, (y0 + y1) / 2.0 + 0.8, "Click to insert one", Align2::CENTER_CENTER, 0.7, dim);
+        } else {
+            // The cassette, a paper label on it, and a window for the reels.
+            let shell = (middle - 5.0, y0 + 0.3, middle + 5.0, y1 - 0.3);
+            fill(shell, 0.0, 0.4, Color32::from_rgb(0x4a, 0x4e, 0x55));
+            fill((shell.0 + 0.5, shell.1 + 0.3, shell.2 - 0.5, shell.1 + 1.5), 0.0, 0.15, pale);
+            let mut name: String = tape.chars().take(24).collect();
+            if tape.chars().count() > 24 {
+                name.push('…');
+            }
+            text(middle, shell.1 + 0.9, &name, Align2::CENTER_CENTER, 0.7, Color32::from_gray(0x22));
+            let window = (shell.0 + 1.4, shell.1 + 1.8, shell.2 - 1.4, shell.3 - 0.3);
+            fill(window, 0.0, 0.3, Color32::from_rgb(0x1d, 0x1f, 0x22));
+            let y = (window.1 + window.3) / 2.0;
+            let seconds = status.position as f64 / dls_core::SEC as f64;
+            // How much is wound over, of half an hour.
+            let wound = (seconds / 1800.0).min(1.0) as f32;
+            for (x, full) in [(middle - 1.9, 1.0 - wound), (middle + 1.9, wound)] {
+                let at = local.to_screen(x, y);
+                let brown = Color32::from_rgb(0x5a, 0x40, 0x30);
+                painter.circle_filled(at, self.px((0.36 + 0.75 * full).sqrt()), brown);
+                painter.circle_filled(at, self.px(0.55), pale);
+                let turned = (seconds * 0.6).fract() as f32 * std::f32::consts::TAU;
+                for spoke in 0..3 {
+                    let (sin, cos) = (turned + spoke as f32 * std::f32::consts::TAU / 3.0).sin_cos();
+                    let line = [local.to_screen(x, y), local.to_screen(x + 0.5 * cos, y - 0.5 * sin)];
+                    painter.line_segment(line, Stroke::new(self.px(0.14), Color32::from_gray(0x30)));
+                }
+            }
+            let (counter, lamp) = ((middle + 5.0 + x1) / 2.0, (x0 + middle - 5.0) / 2.0);
+            text(counter, y0 + 1.6, "COUNTER", Align2::CENTER_CENTER, 0.55, dim);
+            text(counter, y0 + 2.8, &deck::clock(seconds), Align2::CENTER_CENTER, 1.0, pale);
+            let (on, color) = match status.button {
+                Button::Record => (true, Color32::from_rgb(0xff, 0x40, 0x30)),
+                Button::Play => (true, Color32::from_rgb(0x40, 0xe0, 0x60)),
+                Button::Stop => (false, Color32::from_gray(0x40)),
+            };
+            // Dim while the deck waits for the motor.
+            let color = if on && !status.turns { color.gamma_multiply(0.5) } else { color };
+            painter.circle_filled(local.to_screen(lamp, y0 + 1.8), self.px(0.45), color);
+            for (i, word) in status.doing_shortly().split(" FOR ").enumerate() {
+                let word = if i == 1 { format!("FOR {word}") } else { word.to_string() };
+                text(lamp, y0 + 3.1 + 0.8 * i as f32, &word, Align2::CENTER_CENTER, 0.55, pale);
+            }
+        }
+        for (i, key) in deck::Key::ALL.into_iter().enumerate() {
+            let down = key.is_down(&status);
+            let gray = if down { 0x6c } else { 0x3e };
+            let (x0, y0, x1, y1) = deck::Key::place(i);
+            let sink = if down { 0.12 } else { 0.0 };
+            fill((x0, y0 + sink, x1, y1 + sink), 0.12, 0.2, Color32::from_gray(gray));
+            let color = match key {
+                _ if key.asks(&status).is_none() => Color32::from_gray(0x78),
+                deck::Key::Record => Color32::from_rgb(0xff, 0x70, 0x60),
+                _ => pale,
+            };
+            let at = ((x0 + x1) / 2.0, (y0 + y1) / 2.0 + sink);
+            text(at.0, at.1, key.label(&status), Align2::CENTER_CENTER, 0.75, color);
         }
     }
 

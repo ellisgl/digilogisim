@@ -29,11 +29,12 @@ use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
-use dls_gui::deck::DeckStatus;
+use dls_gui::deck::{self, DeckStatus};
 use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
 use dls_gui::model::Document;
 use dls_gui::panel::{
-    flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked, switch_bit_at,
+    deck_key_at, flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked,
+    switch_bit_at,
 };
 use dls_gui::saves::{Place, Saves, SlotAction};
 use dls_gui::terminal::{Controls, PortAction, PortStatus};
@@ -278,6 +279,8 @@ struct Panel {
     /// read from the kernel.
     values: BTreeMap<String, Value>,
     faces: BTreeMap<String, Face>,
+    /// What was asked of a cassette deck, by its name, for the window to do.
+    deck: Option<(String, deck::Asked)>,
 }
 
 impl Panel {
@@ -290,11 +293,12 @@ impl Panel {
             release_next: false,
             values: BTreeMap::new(),
             faces: BTreeMap::new(),
+            deck: None,
         }
     }
 
     /// Reads what the panel's parts show from the kernel.
-    fn read<C: Code>(&mut self, kernel: &Kernel<C>) {
+    fn read<C: Code>(&mut self, kernel: &Kernel<C>, saves: &Saves) {
         // The eye blends about 1/25 s of light.
         let window = (SEC / 25).min(dls_parts::io::lamps::PERSISTENCE);
         self.values.clear();
@@ -310,6 +314,7 @@ impl Panel {
             }
             let part = kernel.component(&name).and_then(|c| c.as_any());
             if let Some(face) = part.and_then(|p| face(p, kernel.now(), window)) {
+                let face = face.with_tape(&name, saves);
                 self.faces.insert(name, face);
             }
         }
@@ -366,6 +371,11 @@ impl Panel {
                 hold_key(s, &name, Some(key));
                 self.held = Some(name);
             }
+            return;
+        }
+        if let Some(Face::Deck { status, .. }) = self.faces.get(&name) {
+            let key = deck_key_at(&self.doc, &self.view, rect, at, &name, status);
+            self.deck = key.and_then(|key| key.asks(status)).map(|asked| (name, asked));
             return;
         }
         let current = self.value(&name).unwrap_or_else(|| initial_input(&kind));
@@ -760,12 +770,12 @@ impl<C: Code + Send + 'static> Window<C> {
         }
     }
 
-    /// The buttons of each cassette deck, in a row under the menu.
+    /// The tape and buttons of each cassette deck, under the menu.
     fn draw_decks(&mut self, ui: &mut egui::Ui) {
         if self.decks.is_empty() {
             return;
         }
-        let mut pressed = None;
+        let mut asked = None;
         egui::Panel::top("decks").show(ui, |ui| {
             for name in &self.decks {
                 let status = {
@@ -774,16 +784,45 @@ impl<C: Code + Send + 'static> Window<C> {
                     part.and_then(|p| p.downcast_ref::<Deck>()).map(|d| DeckStatus::of(d, s.kernel.now()))
                 };
                 let Some(status) = status else { continue };
-                ui.horizontal(|ui| {
-                    let tape = self.saves.slots().find(|s| s.name == name).and_then(|s| s.holds);
-                    ui.label(name).on_hover_text(tape.unwrap_or("no tape"));
-                    if let Some(press) = status.show(ui) {
-                        pressed = Some((name.clone(), press));
-                    }
-                });
+                let slot = self.saves.slots().find(|s| s.name == name);
+                if self.decks.len() > 1 {
+                    ui.strong(name);
+                }
+                if let Some(this) = status.show(ui, slot.as_ref()) {
+                    asked = Some((name.clone(), this));
+                }
             }
         });
-        let Some((name, press)) = pressed else { return };
+        if let Some((name, asked)) = asked {
+            self.operate_deck(ui.ctx(), name, asked);
+        }
+    }
+
+    /// Does what the user asked of deck `name`.
+    fn operate_deck(&mut self, ctx: &egui::Context, name: String, asked: deck::Asked) {
+        let press = match asked {
+            deck::Asked::Press(press) => press,
+            deck::Asked::Slot(action) => return self.machine(Asked::Slot(name, Ok(action))),
+            deck::Asked::Save => {
+                let wav = {
+                    let s = self.shared.lock();
+                    let part = s.kernel.component(&name).and_then(|c| c.as_any());
+                    part.and_then(|p| p.downcast_ref::<Deck>()?.tape()).map(|t| t.to_wav())
+                };
+                if let Some(wav) = wav
+                    && let Some(slot) = self.saves.slots().find(|s| s.name == name)
+                {
+                    self.memories.slot_menus.save_tape(&slot, wav, ctx);
+                }
+                return;
+            }
+            deck::Asked::Pick => {
+                if let Some(slot) = self.saves.slots().find(|s| s.name == name) {
+                    self.memories.slot_menus.pick(&slot, ctx);
+                }
+                return;
+            }
+        };
         let mut s = self.shared.lock();
         let part = s.kernel.component_mut(&name).and_then(|c| c.as_any_mut());
         if let Some(deck) = part.and_then(|p| p.downcast_mut::<Deck>()) {
@@ -970,7 +1009,7 @@ impl<C: Code + Send + 'static> Window<C> {
             self.update_terminals(&mut s);
             self.play(&mut s);
             if let Some(panel) = &mut self.panel {
-                panel.read(&s.kernel);
+                panel.read(&s.kernel, &self.saves);
             }
             (s.kernel.now(), s.error.clone())
         };
@@ -1045,6 +1084,9 @@ impl<C: Code + Send + 'static> Window<C> {
                 }
             }
         });
+        if let Some((name, asked)) = self.panel.as_mut().and_then(|panel| panel.deck.take()) {
+            self.operate_deck(&ctx, name, asked);
+        }
         if error.is_none() {
             ctx.request_repaint_after(REPAINT);
         }
@@ -1286,7 +1328,7 @@ mod tests {
         // Started again, it still has the card put in.
         harness.state_mut().machine(Asked::Restart);
         assert_eq!(net(&harness, "gone"), 0);
-        assert_eq!(harness.state().saves.slots().next().unwrap().holds, Some("disk.img"));
+        assert_eq!(harness.state().saves.slots().next().unwrap().holds.as_deref(), Some("disk.img"));
         assert_eq!(harness.state().memories.error, None);
     }
 
@@ -1342,6 +1384,61 @@ mod tests {
         let wav = std::fs::read(folder.join("tape.deck.save.wav")).unwrap();
         assert!(wav.starts_with(b"RIFF") && wav.len() > 44 + 1500, "{}", wav.len());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// The keys of a deck on the front panel work it, and its face has the
+    /// name of its tape.
+    #[test]
+    fn a_deck_on_the_front_panel_is_worked_by_its_keys() {
+        use dls_parts::io::cassette::Button;
+        use egui_kittest::Harness;
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "tape", nets: { "in": 1, "out": 1 }, parts: {
+                "key": (kind: Input(), pins: { "out": "in" }),
+                "deck": (kind: Chip(name: "cassette"), pins: { "in": "in", "out": "out" }),
+            }, panel: (parts: { "deck": (pos: (0, 0)) }))"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        harness.state_mut().runner.stop();
+        harness.run_steps(3);
+        // Where the panel was drawn is known from its middle.
+        let mut press = |key: deck::Key| {
+            let i = deck::Key::ALL.iter().position(|&k| k == key).unwrap();
+            let (x0, y0, x1, y1) = deck::Key::place(i);
+            let status = {
+                let window = harness.state_mut();
+                let panel = window.panel.as_mut().unwrap();
+                let rect = Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820.0, 560.0));
+                let (min, max) = panel_bounds(&panel.doc).unwrap();
+                panel.view.fit(rect, min, max);
+                let at = panel.view.to_screen(rect, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                let shared = Arc::clone(&window.shared);
+                panel.press(&mut shared.lock(), rect, at);
+                panel.faces["deck"].clone()
+            };
+            harness.run_steps(2);
+            let mut s = harness.state().shared.lock();
+            let until = s.kernel.now() + 5 * MS;
+            s.kernel.run_until(until).unwrap();
+            drop(s);
+            harness.run_steps(2);
+            let Face::Deck { tape, .. } = status else { panic!("{status:?}") };
+            let panel = harness.state().panel.as_ref().unwrap();
+            let Face::Deck { status, .. } = panel.faces["deck"].clone() else { panic!() };
+            (tape, status)
+        };
+        let (tape, status) = press(deck::Key::Record);
+        assert_eq!((tape.as_str(), status.button, status.turns), ("blank tape", Button::Record, true));
+        let (_, status) = press(deck::Key::Stop);
+        assert_eq!((status.button, status.turns), (Button::Stop, false));
+        assert!(status.length > Some(0), "something is recorded");
+        let (_, status) = press(deck::Key::Eject);
+        assert_eq!(status.length, None);
     }
 
     #[test]

@@ -20,6 +20,7 @@
 //! holds the same under the same names, of a card or tape only what was
 //! written.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -324,7 +325,18 @@ struct Slot {
     /// What the circuit's file puts in, and what to call it.
     own: Medium,
     own_name: String,
+    /// The save file of an own one that was empty at first, while another
+    /// is in: it is not empty any more.
+    own_file: Option<String>,
     choice: Choice,
+}
+
+impl Slot {
+    /// Whether the circuit's own is one with nothing on it, which has no
+    /// name.
+    fn own_is_empty(&self) -> bool {
+        self.own.image().is_empty()
+    }
 }
 
 #[derive(Clone, Default)]
@@ -332,8 +344,13 @@ enum Choice {
     #[default]
     Own,
     Other(ImageFile),
+    /// A blank tape, where the circuit's own is not.
+    Blank,
     Empty,
 }
+
+/// What a tape with nothing on it is called.
+pub const BLANK_TAPE: &str = "blank tape";
 
 /// What the user does to a slot: see [`Saves::change`].
 #[derive(Clone, Debug, PartialEq)]
@@ -342,6 +359,9 @@ pub enum SlotAction {
     Insert(ImageFile),
     /// Put the circuit's own in again.
     InsertOwn,
+    /// Put in a tape with nothing on it. What was recorded on the last such
+    /// tape stays, in a file with a number.
+    InsertBlank,
     Eject,
     Protect(bool),
     /// Undo what was written to what is in it.
@@ -374,12 +394,15 @@ pub struct SlotStatus<'a> {
     pub noun: &'static str,
     /// What the circuit's own is called.
     pub own: &'a str,
-    /// What is in, by its name, or nothing.
-    pub holds: Option<&'a str>,
+    /// What is in, by its name, or nothing. An empty one that was written
+    /// to since goes by the name of its save file.
+    pub holds: Option<Cow<'a, str>>,
     /// It is the circuit's own.
     pub is_own: bool,
-    /// Something is kept of what was written to it.
-    pub written: bool,
+    /// The save file with what was written to it, if anything was.
+    pub kept_in: Option<String>,
+    /// A name to suggest for a file with what is in it.
+    pub save_as: String,
     pub write_protected: bool,
 }
 
@@ -427,14 +450,16 @@ impl Saves {
                 };
                 let own_name = image.rsplit(['/', '\\']).next().filter(|n| !n.is_empty());
                 let Some(Held::Medium(own)) = storage::held(memory) else { continue };
-                let choice = self.slots.iter().find(|s| s.name == part.name).map(|s| s.choice.clone());
+                let before = self.slots.iter().find(|s| s.name == part.name);
+                let own_file = before.and_then(|s| s.own_file.clone());
+                let choice = before.map(|s| s.choice.clone());
                 let own_name = own_name.unwrap_or(match own {
                     Medium::Card(_) => "empty card",
-                    Medium::Tape(_) => "blank tape",
+                    Medium::Tape(_) => BLANK_TAPE,
                 });
                 let own_name = own_name.to_string();
                 let choice = choice.unwrap_or_default();
-                saves.slots.push(Slot { name: part.name.clone(), own, own_name, choice });
+                saves.slots.push(Slot { name: part.name.clone(), own, own_name, own_file, choice });
                 match saves.chosen(saves.slots.len() - 1) {
                     Ok(medium) => storage::put(memory, medium),
                     Err(e) => {
@@ -479,6 +504,7 @@ impl Saves {
         let name = slot.name.clone();
         let medium = match &slot.choice {
             Choice::Own => slot.own.clone(),
+            Choice::Blank => slot.own.blank(),
             Choice::Other(image) => {
                 slot.own.another(image.bytes()).map_err(|e| format!("{}: {e}", image.name()))?
             }
@@ -500,10 +526,7 @@ impl Saves {
     /// From now on, `medium` is what is kept for slot `name`.
     fn open_medium(&mut self, name: &str, medium: &Medium) {
         self.kept.retain(|k| k.name != name);
-        let extension = match medium {
-            Medium::Card(_) => "img",
-            Medium::Tape(_) => "wav",
-        };
+        let extension = extension(medium);
         let mut kept = Kept {
             name: name.to_string(),
             file: self.file_name(name, medium.image(), extension),
@@ -545,23 +568,41 @@ impl Saves {
     /// The slots for cards and tapes.
     pub fn slots(&self) -> impl Iterator<Item = SlotStatus<'_>> {
         self.slots.iter().map(|s| {
-            let kept = self.kept.iter().find(|k| k.name == s.name);
+            let kept_in = self.kept_in(&s.name);
             let protected = self.protected.get(&s.name).copied();
+            let circuit = self.place.as_ref().map_or("my", |p| &p.name);
+            let extension = extension(&s.own);
             SlotStatus {
                 name: &s.name,
                 noun: s.own.noun(),
-                own: &s.own_name,
-                holds: match &s.choice {
-                    Choice::Own => Some(&s.own_name),
-                    Choice::Other(image) => Some(image.name()),
-                    Choice::Empty => None,
+                own: s.own_file.as_ref().unwrap_or(&s.own_name),
+                holds: match (&s.choice, &kept_in) {
+                    (Choice::Own, Some(file)) if s.own_is_empty() => Some(file.clone().into()),
+                    (Choice::Own, _) => Some(s.own_name.as_str().into()),
+                    (Choice::Blank, Some(file)) => Some(file.clone().into()),
+                    (Choice::Blank, None) => Some(BLANK_TAPE.into()),
+                    (Choice::Other(image), _) => Some(image.name().into()),
+                    (Choice::Empty, _) => None,
+                },
+                save_as: match &s.choice {
+                    Choice::Own if !s.own_is_empty() => s.own_name.clone(),
+                    Choice::Other(image) => image.name().to_string(),
+                    _ => format!("{circuit}-{}.{extension}", s.own.noun()),
                 },
                 is_own: matches!(s.choice, Choice::Own),
-                written: matches!(kept, Some(Kept { what: What::Medium { saved: Some(_), .. }, .. })),
+                kept_in,
                 write_protected: protected
                     .unwrap_or(matches!(s.choice, Choice::Own) && s.own.write_protected()),
             }
         })
+    }
+
+    /// The save file with what was written to what is in slot `name`, if
+    /// anything was.
+    fn kept_in(&self, name: &str) -> Option<String> {
+        let kept = self.kept.iter().find(|k| k.name == name)?;
+        let written = matches!(kept.what, What::Medium { saved: Some(_), .. });
+        if written { Some(kept.file(self.place.as_ref()?)) } else { None }
     }
 
     /// Whether the user write-protected memory `name`, or let it be
@@ -580,6 +621,7 @@ impl Saves {
     /// change this gives. [`Saves::keep`] what it holds first.
     pub fn change(&mut self, name: &str, action: SlotAction) -> Result<SlotChange, String> {
         let i = self.slots.iter().position(|s| s.name == name).ok_or("there is no such slot")?;
+        let blank = action == SlotAction::InsertBlank;
         let choice = match action {
             SlotAction::Protect(on) => {
                 self.set_protected(name, on);
@@ -596,10 +638,21 @@ impl Saves {
             }
             SlotAction::Insert(image) => Choice::Other(image),
             SlotAction::InsertOwn => Choice::Own,
+            SlotAction::InsertBlank if self.slots[i].own_is_empty() => Choice::Own,
+            SlotAction::InsertBlank => Choice::Blank,
             SlotAction::Eject => Choice::Empty,
         };
-        let before = std::mem::replace(&mut self.slots[i].choice, choice);
-        match self.chosen(i) {
+        let own_file = self.kept_in(name);
+        let slot = &mut self.slots[i];
+        if matches!(slot.choice, Choice::Own) {
+            slot.own_file = own_file.filter(|_| slot.own_is_empty());
+        }
+        let before = std::mem::replace(&mut slot.choice, choice);
+        let mut chosen = self.chosen(i);
+        if blank && chosen.is_ok() {
+            chosen = self.put_by(name).and_then(|()| self.chosen(i));
+        }
+        match chosen {
             Ok(medium) => {
                 self.protected.remove(name);
                 Ok(SlotChange::Put(medium))
@@ -609,6 +662,30 @@ impl Saves {
                 Err(e)
             }
         }
+    }
+
+    /// Gives the save file of what is in slot `name`, if there is one, a
+    /// name with a number that no other file has.
+    fn put_by(&mut self, name: &str) -> Result<(), String> {
+        let kept = self.kept.iter_mut().find(|k| k.name == name);
+        let (Some(place), Some(kept)) = (&self.place, kept) else { return Ok(()) };
+        let file = kept.file(place);
+        let put_by = || {
+            if place.read(&file)?.is_none() {
+                return Ok(());
+            }
+            let (stem, end) = file.rsplit_once(".save.").ok_or("it has another name")?;
+            let mut n = 1;
+            let to = loop {
+                let to = format!("{stem}.{n}.save.{end}");
+                if place.read(&to)?.is_none() {
+                    break to;
+                }
+                n += 1;
+            };
+            place.rename(&file, &to)
+        };
+        put_by().map_err(|e: String| format!("cannot rename {}: {e}", place.shown(&file)))
     }
 
     /// True if it is time to [`Saves::keep`] what a running circuit's
@@ -662,6 +739,7 @@ impl Saves {
         }
         self.place = place;
         self.due = None;
+        self.slots.iter_mut().for_each(|s| s.own_file = None);
         let Some(place) = &self.place else { return };
         self.error = None;
         for kept in &mut self.kept {
@@ -758,6 +836,14 @@ impl Kept {
             What::Medium { saved, .. } => *saved = None,
         }
         Ok(())
+    }
+}
+
+/// What the names of files with a medium like `medium` end in.
+fn extension(medium: &Medium) -> &'static str {
+    match medium {
+        Medium::Card(_) => "img",
+        Medium::Tape(_) => "wav",
     }
 }
 
@@ -955,7 +1041,7 @@ mod tests {
         let mut saves = Saves::open(&mut second, Some(place));
         assert_eq!(slot(&mut second).card(), slot(&mut first).card());
         // Forgotten, it is as it was at first.
-        assert!(saves.slots().all(|s| s.written && s.holds == Some("empty card")));
+        assert!(saves.slots().all(|s| s.kept_in.is_some() && s.holds == s.kept_in.clone().map(Cow::from)));
         let change = saves.change("card", SlotAction::Forget).unwrap();
         change.apply(slot(&mut second));
         assert!(slot(&mut second).card().unwrap().written().is_empty());
@@ -988,7 +1074,7 @@ mod tests {
         let mut saves = saves.reopen(&mut again);
         let card = slot(&mut again).card().unwrap();
         assert_eq!((card.read(0), card.write_protected), ([0x22; BLOCK], true));
-        assert_eq!(saves.slots().next().unwrap().holds, Some("disk.img"));
+        assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some("disk.img"));
 
         // The editor went back to when the first card was in: it is kept
         // as the first card still.
@@ -1052,7 +1138,9 @@ mod tests {
         let mut saves = Saves::open(&mut again, Some(place));
         let slot = again.parts[0].component.as_any_mut().unwrap();
         assert_eq!(slot.downcast_ref::<Deck>().unwrap().tape(), Some(&tape_of(&samples)));
-        assert_eq!(saves.slots().next().unwrap().holds, Some("blank tape"));
+        let status = saves.slots().next().unwrap();
+        assert_eq!(status.holds.as_deref(), Some("computer.deck.save.wav"), "it is not blank any more");
+        assert_eq!(status.save_as, "computer-tape.wav");
 
         let bad = ImageFile::new("noise.txt", *b"noise");
         assert!(saves.change("deck", SlotAction::Insert(bad)).is_err());
@@ -1060,6 +1148,48 @@ mod tests {
         saves.change("deck", SlotAction::Insert(wav)).unwrap().apply(slot);
         assert_eq!(slot.downcast_ref::<Deck>().unwrap().tape().unwrap().image()[..], [1, 2, 3]);
         assert_eq!(files(&folder), ["computer.deck.save.wav"]);
+        let status = saves.slots().next().unwrap();
+        assert_eq!((status.holds.as_deref(), status.save_as.as_str()), (Some("game.wav"), "game.wav"));
+        assert_eq!((status.own, status.kept_in), ("computer.deck.save.wav", None));
+        saves.change("deck", SlotAction::InsertOwn).unwrap();
+        saves.change("deck", SlotAction::Forget).unwrap();
+        assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some("blank tape"));
+
+        // Another blank tape never costs a recording.
+        let old = std::fs::read(folder.join("computer.deck.save.old.wav")).unwrap();
+        for sample in [1, 2] {
+            let tape = Held::Medium(Medium::Tape(tape_of(&[sample; 9])));
+            saves.keep(&BTreeMap::from([("deck".into(), tape)]));
+            saves.change("deck", SlotAction::InsertBlank).unwrap().apply(slot);
+            assert_eq!(slot.downcast_ref::<Deck>().unwrap().tape(), Some(&Tape::blank(5)));
+            assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some("blank tape"));
+            let kept = std::fs::read(folder.join(format!("computer.deck.{sample}.save.wav"))).unwrap();
+            assert_eq!(kept, tape_of(&[sample; 9]).to_wav());
+        }
+        assert!(!folder.join("computer.deck.save.wav").exists());
+        assert_eq!(std::fs::read(folder.join("computer.deck.save.old.wav")).unwrap(), old);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// Where the circuit has a tape of its own, a blank one can go in too.
+    #[test]
+    fn a_blank_tape_goes_in_place_of_the_circuits_own() {
+        let (folder, place) = place("blank");
+        std::fs::write(folder.join("own.wav"), tape_of(&[1, 2, 3]).to_wav()).unwrap();
+        let text = r#"Circuit(format_version: 5, name: "c", nets: {}, parts: {
+            "deck": (kind: Chip(name: "cassette", params: { "image": "own.wav", "minutes": "5" })),
+        })"#;
+        let path = folder.join("computer.ron");
+        std::fs::write(&path, text).unwrap();
+        let mut netlist = CircuitFile::load(&path).unwrap().netlist().unwrap();
+        let mut saves = Saves::open(&mut netlist, Some(place));
+        let deck = netlist.parts[0].component.as_any_mut().unwrap();
+        saves.change("deck", SlotAction::InsertBlank).unwrap().apply(deck);
+        assert_eq!(deck.downcast_ref::<Deck>().unwrap().tape().unwrap().length(), 0);
+        let status = saves.slots().next().unwrap();
+        assert_eq!((status.holds.as_deref(), status.own), (Some("blank tape"), "own.wav"));
+        saves.change("deck", SlotAction::InsertOwn).unwrap().apply(deck);
+        assert_eq!(deck.downcast_ref::<Deck>().unwrap().tape().unwrap().image()[..], [1, 2, 3]);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

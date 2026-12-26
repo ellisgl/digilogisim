@@ -310,6 +310,7 @@ PANEL = """\
     panel: (
         color: "#e9e4d8",
         parts: {
+            "deck": (pos: (2, 23), label: ""),
             "keyboard": (pos: (2, 6), label: ""),
             "reset_key": (pos: (42, 14), label: "RESET"),
             "pack_switch": (pos: (42, 7), label: "16K PACK"),

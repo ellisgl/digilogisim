@@ -572,7 +572,7 @@ impl Session {
         // The eye blends about 1/25 s of light: that much simulated time
         // at the running speed, up to the real-time persistence.
         let window = if self.running { (self.speed / 25).min(dls_parts::io::lamps::PERSISTENCE) } else { 0 };
-        crate::devices::face(part, sim.now(), window)
+        Some(crate::devices::face(part, sim.now(), window)?.with_tape(name, &self.saves))
     }
 
     pub fn look(&self, net: &str) -> WireLook {
@@ -770,10 +770,11 @@ impl EditorApp {
     }
 
     /// Does `action` to the slot `name`, or says why it cannot be done.
-    fn change_slot(&mut self, name: &str, action: Result<SlotAction, String>) {
+    pub(super) fn change_slot(&mut self, name: &str, action: Result<SlotAction, String>) {
         let noun = self.session.saves.slots().find(|s| s.name == name).map_or("card", |s| s.noun);
         let done = match action {
             Ok(SlotAction::Insert(_) | SlotAction::InsertOwn) => format!("a {noun} was put in"),
+            Ok(SlotAction::InsertBlank) => format!("a blank {noun} was put in"),
             Ok(SlotAction::Eject) => format!("the {noun} was taken out"),
             Ok(SlotAction::Protect(true)) => format!("the {noun} is write-protected"),
             Ok(SlotAction::Protect(false)) => format!("the {noun} can be written"),
@@ -884,6 +885,7 @@ impl EditorApp {
                         self.hold_key(&name, key);
                     }
                 }
+                Some(kind) if crate::panel::is_deck(kind) => self.deck_clicked(ui.ctx(), canvas, p, &name),
                 Some(
                     PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
                 ) => match self.switch_clicked(canvas, p, &name) {

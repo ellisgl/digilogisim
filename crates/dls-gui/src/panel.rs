@@ -7,6 +7,7 @@ use dls_format::{PartKind, PortDir};
 use eframe::egui::{Pos2, Rect};
 
 use crate::canvas::View;
+use crate::deck::{self, DeckStatus};
 use crate::model::Document;
 
 /// The width of the value a switch or button takes.
@@ -98,6 +99,25 @@ pub fn keypad_key_at(
     let (w, h) = (w as f32, h as f32);
     let shift = if panel { crate::symbol::face_shift(&entry.kind, w, h) } else { 0.0 };
     crate::symbol::keypad_key_at(params, w, h, lx - shift, ly)
+}
+
+/// The key of a cassette deck on the front panel under `at`.
+pub fn deck_key_at(
+    doc: &Document,
+    view: &View,
+    canvas: Rect,
+    at: Pos2,
+    name: &str,
+    status: &DeckStatus,
+) -> Option<deck::Key> {
+    let (x, y) = view.to_grid(canvas, at);
+    let (x, y) = doc.placed_in(name, true)?.local(x, y);
+    deck::Key::at(x, y, status)
+}
+
+/// True for a cassette deck.
+pub fn is_deck(kind: &PartKind) -> bool {
+    matches!(kind, PartKind::Chip { name, .. } if name == "cassette")
 }
 
 /// True for a keypad.
