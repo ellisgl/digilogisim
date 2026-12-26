@@ -80,6 +80,7 @@ pub mod mcs4;
 mod memory;
 pub mod mos6502;
 mod sequential;
+pub mod storage;
 pub mod timer555;
 pub mod z80;
 
