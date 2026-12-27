@@ -92,6 +92,16 @@ my-computer --rom monitor=other.bin --rom font=big.bin
 
 With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as hexadecimal text.
 
+### A ROM on the front panel
+
+Put a ROM on the front panel, and it shows as a chip in a socket with the name of its image. Click it to change the image, in the compiled program and, with the Interact tool, in the editor. In the editor a click on the ROM in the schematic does the same.
+
+* **Load image…** starts the circuit again with another image. It is not written into the circuit's file: it stays until you close the circuit or the program. To change the image for good, set **image** in the ROM's Properties.
+* **Back to** returns to the circuit's own.
+* An EEPROM can also be write-protected here, and one that keeps its contents can forget what was written to it.
+
+This works for the ROM part, the 28C256 and the 4001. Those inside a subcircuit cannot be on the panel; a compiled program has them in its Machine menu.
+
 ### Memory that lasts
 
 A RAM forgets everything when the circuit stops, unless it has a battery, and an EEPROM never does. To have a memory keep what is written to it, select it in the editor and turn on **Keep contents** in its Properties. It then has a save file, and starts with it the next time, in the editor and in the compiled program:
@@ -118,6 +128,8 @@ You can change the card while the circuit runs, from its menu in **Simulation** 
 * **Insert** another card image (or drop the file on the window). The card you take out keeps what was written to it, and has it when you put it back.
 * **Eject** the card, and the slot is empty.
 * **Write-protected** is the little switch on a card's side.
+
+A card slot on the front panel shows its card, and a click on it opens a window with the same controls. In the editor that takes the Interact tool, and works on the schematic too.
 
 The [BE-6502-SD](../../examples/BE-6502-SD) example is Ben Eater's 6502 computer with a card slot. Its BASIC has the programs `HELLO`, `GUESS`, `LCD` and `SINE` on the card:
 

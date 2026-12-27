@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use dls_core::{NetId, Observer, PartId, Simulator, Time, Value};
-use dls_format::{CircuitFile, PartKind, PortDir};
+use dls_format::{CircuitFile, ImageFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
@@ -162,6 +162,9 @@ pub(super) struct Session {
     pub saves: Saves,
     /// The last of its errors that was shown.
     save_error: Option<String>,
+    /// Images memories start with in place of the circuit's own, each with
+    /// the part as it was then: once that is edited, its own counts.
+    images: BTreeMap<String, (ImageFile, PartKind)>,
 }
 
 /// Closing a circuit is turning it off: what its memories hold is kept.
@@ -197,6 +200,7 @@ impl Default for Session {
             history: Default::default(),
             saves: Saves::default(),
             save_error: None,
+            images: BTreeMap::new(),
         }
     }
 }
@@ -217,6 +221,14 @@ impl Session {
                 .get(name)
                 .is_some_and(|e| input_width(&e.kind) == Some(v.width()) && !crate::panel::momentary(&e.kind))
         });
+        self.images.retain(|name, (_, kind)| file.parts.get(name).is_some_and(|e| e.kind == *kind));
+        let with_images;
+        let file = if self.images.is_empty() {
+            file
+        } else {
+            with_images = self.with_images(file);
+            &with_images
+        };
         let circuit = file.netlist().and_then(|mut netlist| {
             self.saves = self.saves.reopen(&mut netlist);
             netlist.build()
@@ -265,6 +277,52 @@ impl Session {
         self.built = None;
         self.running = false;
         Ok(())
+    }
+
+    /// `file` with the images put in its memories.
+    fn with_images(&self, file: &CircuitFile) -> CircuitFile {
+        let mut file = file.clone();
+        file.images.extend(self.images.iter().map(|(name, (image, _))| (name.clone(), image.clone())));
+        file
+    }
+
+    /// The image memory `name` starts with in place of the circuit's own.
+    pub fn image(&self, name: &str) -> Option<&ImageFile> {
+        self.images.get(name).map(|(image, _)| image)
+    }
+
+    /// Starts memory `name` of the circuit in `file` with `image`, or its
+    /// own, and the circuit again with it.
+    pub fn set_image(
+        &mut self,
+        file: &CircuitFile,
+        name: &str,
+        image: Option<ImageFile>,
+    ) -> Result<(), String> {
+        let kind = file.parts.get(name).ok_or("there is no such memory")?.kind.clone();
+        self.with_images(file).set_image(name, image.clone())?;
+        self.keep();
+        match image {
+            Some(image) => self.images.insert(name.to_string(), (image, kind)),
+            None => self.images.remove(name),
+        };
+        self.built = None;
+        Ok(())
+    }
+
+    /// Whether memory `name` is write-protected; `None` if it cannot be.
+    pub fn write_protected(&self, name: &str) -> Option<bool> {
+        let sim = self.sim.as_ref()?;
+        dls_format::storage::write_protected(sim.component(sim.part(name)?)?)
+    }
+
+    /// Write-protects memory `name`, or lets it be written.
+    pub fn protect(&mut self, name: &str, on: bool) {
+        let Some(part) = self.sim.as_ref().and_then(|sim| sim.part(name)) else { return };
+        self.saves.set_protected(name, on);
+        self.operate_any(part, move |memory| {
+            dls_format::storage::set_write_protected(memory, on);
+        });
     }
 
     /// Does `action` to the slot `name`.
@@ -566,7 +624,14 @@ impl Session {
     }
 
     /// What a display part shows now.
-    pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
+    pub fn part_face(&self, file: &CircuitFile, name: &str) -> Option<crate::canvas::Face> {
+        let kind = &file.parts.get(name)?.kind;
+        if crate::sockets::Socket::of(kind).is_some() {
+            let images = self.images.iter().map(|(n, (image, _))| (n.clone(), image.clone())).collect();
+            return Some(crate::canvas::Face::Socket {
+                holds: crate::sockets::holds(kind, name, &self.saves, &images),
+            });
+        }
         let sim = self.sim.as_ref()?;
         let part = sim.component(sim.part(name)?)?;
         // The eye blends about 1/25 s of light: that much simulated time
@@ -596,9 +661,7 @@ impl EditorApp {
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
         self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
-        if let Some((slot, action)) = self.slot_menus.take() {
-            self.change_slot(&slot, action);
-        }
+        self.take_images();
         if self.session.saves.is_due() {
             self.session.keep();
         }
@@ -808,8 +871,14 @@ impl EditorApp {
                 }
             }
         });
-        let Some(name) = forget else { return };
-        match self.session.forget(&name) {
+        if let Some(name) = forget {
+            self.forget_memory(&name);
+        }
+    }
+
+    /// Starts again with kept memory `name` as the circuit's file has it.
+    pub(super) fn forget_memory(&mut self, name: &str) {
+        match self.session.forget(name) {
             Ok(()) => self.set_status(format!("{name} is back to its own contents")),
             Err(e) => self.set_error(e),
         }
@@ -886,6 +955,7 @@ impl EditorApp {
                     }
                 }
                 Some(kind) if crate::panel::is_deck(kind) => self.deck_clicked(ui.ctx(), canvas, p, &name),
+                Some(kind) if crate::sockets::Socket::of(kind).is_some() => self.show_socket(&name),
                 Some(
                     PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } | PartKind::Throw { .. },
                 ) => match self.switch_clicked(canvas, p, &name) {

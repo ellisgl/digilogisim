@@ -23,6 +23,7 @@ mod rewind;
 mod screens;
 mod serial;
 mod session;
+mod sockets;
 mod testing;
 mod waves_panel;
 #[cfg(target_arch = "wasm32")]
@@ -83,6 +84,8 @@ pub struct EditorApp {
     terminals: serial::Terminals,
     /// The cassette decks, by name, and whether the window of each is open.
     decks: std::collections::BTreeMap<String, bool>,
+    /// The ROMs and card slots whose windows are open.
+    sockets: std::collections::BTreeSet<String>,
     /// When the last frame began, in a window.
     #[cfg(not(target_arch = "wasm32"))]
     frame_began: Option<std::time::Instant>,
@@ -179,6 +182,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             decks: Default::default(),
+            sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             frame_began: None,
             midi: midi::MidiWindows::default(),
@@ -243,6 +247,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             decks: Default::default(),
+            sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             frame_began: None,
             midi: midi::MidiWindows::default(),
@@ -266,7 +271,7 @@ impl EditorApp {
 
     /// What display part `name` shows now (for tests).
     pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
-        self.session.part_face(name)
+        self.session.part_face(self.doc.file(), name)
     }
 
     /// Screen position of a grid point in the last drawn frame (for tests
@@ -812,7 +817,7 @@ impl EditorApp {
             hovered_pin: self.edit.hovered_pin.as_ref(),
             net_look: &|net| self.session.look(net),
             part_value: &|name| self.session.part_value(self.doc.file(), name),
-            part_face: &|name| self.session.part_face(name),
+            part_face: &|name| self.session.part_face(self.doc.file(), name),
             panel: self.panel,
             grid: true,
             weight: self.weight,
@@ -932,6 +937,7 @@ impl EditorApp {
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
         self.deck_windows(&ctx);
+        self.socket_windows(&ctx);
         self.midi_windows(&ctx);
         self.control_windows(&ctx);
         self.picture_window(&ctx);

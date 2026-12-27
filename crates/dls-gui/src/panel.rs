@@ -9,6 +9,7 @@ use eframe::egui::{Pos2, Rect};
 use crate::canvas::View;
 use crate::deck::{self, DeckStatus};
 use crate::model::Document;
+use crate::sockets::{self, Socket};
 
 /// The width of the value a switch or button takes.
 pub fn input_width(kind: &PartKind) -> Option<u32> {
@@ -113,6 +114,15 @@ pub fn deck_key_at(
     let (x, y) = view.to_grid(canvas, at);
     let (x, y) = doc.placed_in(name, true)?.local(x, y);
     deck::Key::at(x, y, status)
+}
+
+/// The size of a part that looks otherwise on a front panel than on the
+/// schematic, in grid units.
+pub fn own_size(kind: &PartKind) -> Option<(i32, i32)> {
+    if is_deck(kind) {
+        return Some(deck::PANEL_SIZE);
+    }
+    Socket::of(kind).map(|_| sockets::PANEL_SIZE)
 }
 
 /// True for a cassette deck.

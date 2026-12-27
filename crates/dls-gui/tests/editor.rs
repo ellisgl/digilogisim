@@ -1845,3 +1845,64 @@ fn a_cassette_deck_is_worked_on_the_front_panel() {
     assert_eq!(face(&h).0.length, None, "the tape is out");
     let _ = std::fs::remove_file(path);
 }
+
+/// A ROM and an SD card on the front panel are changed in the windows a
+/// click on them opens. The circuit's file stays as it is.
+#[test]
+fn a_rom_and_a_card_are_changed_on_the_front_panel() {
+    use dls_format::ImageFile;
+    let path = std::env::temp_dir().join(format!("dls-panel-sockets-{}.ron", std::process::id()));
+    let circuit = r#"Circuit(format_version: 5, name: "sockets", nets: { "a": 1, "d": 8, "s": 1, "o": 1 }, parts: {
+        "address": (kind: Constant(value: "1", width: 1), pins: { "out": "a" }, pos: (0, 0)),
+        "rom": (kind: Rom(addr_width: 1, data_width: 8, contents: "11 22"), pins: { "addr": "a", "data": "d" }, pos: (8, 0)),
+        "probe": (kind: Probe(width: 8), pins: { "in": "d" }, pos: (24, 0)),
+        "card": (kind: Chip(name: "sd_card"), pins: {}, pos: (8, 12)),
+    }, panel: (parts: { "rom": (pos: (0, 0)), "card": (pos: (14, 0)) }))"#;
+    std::fs::write(&path, circuit).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.state_mut().toggle_panel();
+    h.state_mut().fit_on_next_frame();
+    h.run();
+    h.get_by_label("Interact").click();
+    h.run();
+    let holds = |h: &Harness<'_, EditorApp>, name: &str| match h.state().part_face(name) {
+        Some(dls_gui::canvas::Face::Socket { holds }) => holds,
+        other => panic!("{other:?}"),
+    };
+    let shown = |h: &Harness<'_, EditorApp>| h.state().part_value("probe").and_then(|v| v.to_u64());
+    assert_eq!(holds(&h, "rom").as_deref(), Some("its own words"));
+    assert_eq!(shown(&h), Some(0x22));
+    assert!(h.query_by_label("Load image…").is_none(), "no window yet");
+
+    let at = h.state().screen_pos(dls_gui::symbol::GridPos::new(6, 3));
+    click(&mut h, at);
+    h.run();
+    h.get_by_label("Load image…");
+    h.state_mut().insert_image("rom", ImageFile::new("other.bin", [0x33, 0x44]));
+    h.run();
+    assert_eq!((holds(&h, "rom").as_deref(), shown(&h)), (Some("other.bin"), Some(0x44)));
+    // One that does not fit changes nothing.
+    h.state_mut().insert_image("rom", ImageFile::new("big.bin", [0; 3]));
+    h.run();
+    assert_eq!((holds(&h, "rom").as_deref(), shown(&h)), (Some("other.bin"), Some(0x44)));
+    h.get_by_label("Back to its own words").click();
+    h.run();
+    h.run();
+    assert_eq!((holds(&h, "rom").as_deref(), shown(&h)), (Some("its own words"), Some(0x22)));
+    assert_eq!(h.state().document().file().images.len(), 0);
+
+    assert_eq!(holds(&h, "card").as_deref(), Some("empty card"));
+    let at = h.state().screen_pos(dls_gui::symbol::GridPos::new(24, 6));
+    click(&mut h, at);
+    h.run();
+    h.get_by_label("Insert card…");
+    h.get_by_label("Eject").click();
+    h.run();
+    h.run();
+    assert_eq!(holds(&h, "card"), None);
+    h.state_mut().insert_image("card", ImageFile::new("games.img", [1; 512]));
+    h.run();
+    assert_eq!(holds(&h, "card").as_deref(), Some("games.img"));
+    let _ = std::fs::remove_file(path);
+}

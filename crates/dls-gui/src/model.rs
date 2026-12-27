@@ -230,8 +230,7 @@ impl Document {
         let mut entry = self.part(name)?.clone();
         entry.pos = Some(at.pos);
         let mut placed = Placed::of(&entry);
-        if crate::panel::is_deck(&entry.kind) {
-            let (w, h) = crate::deck::PANEL_SIZE;
+        if let Some((w, h)) = crate::panel::own_size(&entry.kind) {
             let turned = placed.symbol.quarters % 2 == 1;
             placed.symbol.size = if turned { GridPos::new(h, w) } else { GridPos::new(w, h) };
         }

@@ -15,6 +15,7 @@ pub mod panel;
 pub mod route;
 pub mod saves;
 pub mod slots;
+pub mod sockets;
 pub mod symbol;
 pub mod terminal;
 pub mod theme;

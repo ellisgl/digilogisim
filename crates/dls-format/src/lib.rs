@@ -1399,7 +1399,7 @@ impl PartKind {
 
     /// What a part that can start with a memory image does start with;
     /// `None` for any other part.
-    fn starts_with(&self) -> Option<StartsWith> {
+    pub fn starts_with(&self) -> Option<StartsWith> {
         let (contents, image) = match self {
             PartKind::Rom { contents, image, .. } | PartKind::Ram { contents, image, .. } => {
                 (contents.as_deref(), image.as_deref())
