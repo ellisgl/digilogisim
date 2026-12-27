@@ -619,11 +619,7 @@ fn splitter(s: &Settings, around: &Around<'_>, mut r: Recipe) -> Made {
     let ends = s.number("fanout", 2).clamp(1, 64) as usize;
     let mut runs: Vec<(Option<usize>, u32)> = Vec::new();
     for bit in 0..width as usize {
-        let end = match s.text(&format!("bit{bit}")) {
-            "" => Some(bit),
-            text => text.parse().ok(),
-        };
-        let end = end.filter(|&e| e < ends);
+        let end = shape::end_of(s, bit).filter(|&e| e < ends);
         match runs.last_mut() {
             Some((last, n)) if *last == end => *n += 1,
             _ => runs.push((end, 1)),

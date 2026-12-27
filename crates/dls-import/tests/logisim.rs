@@ -319,6 +319,27 @@ fn splitters() {
     let mixed = clean("split_mixed", ORIGINAL, mixed);
     table(&mixed, "in", "a b", &["0b00010101 | 7 0", "0b10101000 | 0 7", "0b10110100 | 6 6", "0x42 | 0 0"]);
 
+    // An end without bits is as good as none: what it touches, here what
+    // enables a multiplexer, is not connected.
+    let list = [("facing", "north"), ("incoming", "3"), ("fanout", "3"), ("bit1", "2")];
+    let picks = main()
+        .part("0", "Splitter", (0, 0), &list)
+        .input("s", "3", (0, 0))
+        .output("low", "1", (-10, -20))
+        .part("2", "Multiplexer", (-10, -40), &[("select", "2")])
+        .input("a", "1", (-50, -60))
+        .input("b", "1", (-50, -50))
+        .input("c", "1", (-50, -40))
+        .input("d", "1", (-50, -30))
+        .output("y", "1", (-10, -40));
+    let picks = clean("split_none", ORIGINAL, picks);
+    table(
+        &picks,
+        "s a b c d",
+        "low y",
+        &["0 1 0 0 0 | 0 1", "3 0 1 0 0 | 1 1", "4 0 0 1 0 | 0 1", "7 1 1 1 0 | 1 0"],
+    );
+
     // The other way: the ends drive the bus.
     let join = main()
         .part("0", "Splitter", (0, 0), &[("facing", "west"), ("incoming", "2")])

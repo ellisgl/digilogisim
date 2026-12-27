@@ -31,6 +31,14 @@ pub fn gate_inputs(s: &Settings, original: bool) -> usize {
     s.number("inputs", if original { 5 } else { 2 }).clamp(1, 64) as usize
 }
 
+/// The end of a splitter that a bit goes to, if any.
+pub fn end_of(s: &Settings, bit: usize) -> Option<usize> {
+    match s.text(&format!("bit{bit}")) {
+        "" => Some(bit),
+        text => text.parse().ok(),
+    }
+}
+
 /// The number of bits that select one of `parts`.
 pub fn bits_for(parts: u32) -> u32 {
     (32 - parts.saturating_sub(1).leading_zeros()).max(1)
@@ -192,7 +200,10 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
                     };
                     (20 * m, first + gap * i)
                 };
-                pins.push((format!("end{}", i + 1), x, y));
+                // One without bits is not connected to what it touches.
+                if (0..s.width("incoming", 2) as usize).any(|bit| end_of(s, bit) == Some(i as usize)) {
+                    pins.push((format!("end{}", i + 1), x, y));
+                }
             }
             vec![pins]
         }
