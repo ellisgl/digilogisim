@@ -96,7 +96,8 @@ impl Importer {
             return Ok(p.clone());
         }
         let shown = path.display().to_string();
-        let bytes = std::fs::read(path).map_err(|source| ImportError::Io { path: shown.clone(), source })?;
+        let bytes = dls_format::files::read(path)
+            .map_err(|source| ImportError::Io { path: shown.clone(), source })?;
         // Older ones are in the character set of the computer they were
         // made on; only names and texts have anything but ASCII.
         let text = String::from_utf8_lossy(&bytes);
@@ -135,7 +136,8 @@ impl Importer {
             Library::Other => return Some(Err("it is of a library of Java code".into())),
         };
         let beside = file.parent().unwrap_or(Path::new(".")).join(library);
-        let path = if beside.is_file() { Some(beside) } else { self.finder.locate(library) };
+        let path =
+            if dls_format::files::is_file(&beside) { Some(beside) } else { self.finder.locate(library) };
         let short = library.rsplit('/').next().unwrap_or(library);
         let Some(path) = path else { return Some(Err(format!("its library {short} was not found"))) };
         Some(match self.read(&path) {

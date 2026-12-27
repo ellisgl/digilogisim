@@ -22,11 +22,7 @@ pub fn bring(test: &str, files: &[(&str, String)]) -> (Imported, CircuitFile) {
         std::fs::write(path, text).unwrap();
     }
     let imported = import(&dir.join(files[0].0), &[]).unwrap();
-    for (name, file) in &imported.files {
-        let path = dir.join("out").join(name);
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, file.to_ron()).unwrap();
-    }
+    imported.write(&dir.join("out")).unwrap();
     let circuit = CircuitFile::load(dir.join("out").join(&imported.main)).unwrap();
     (imported, circuit)
 }

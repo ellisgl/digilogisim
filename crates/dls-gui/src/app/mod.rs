@@ -12,6 +12,7 @@ mod describe;
 mod desktop_files;
 mod drawings;
 mod edit;
+mod import;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
 mod midi;
@@ -103,6 +104,8 @@ pub struct EditorApp {
     other_view: Option<View>,
     /// File > Export picture.
     picture: picture::PictureDialog,
+    /// File > Import.
+    import: import::ImportDialog,
     /// File > Compile.
     #[cfg(not(target_arch = "wasm32"))]
     compile: compile::CompileDialog,
@@ -193,6 +196,7 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            import: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             compile: Default::default(),
             weight: 1.0,
@@ -258,6 +262,7 @@ impl EditorApp {
             panel: false,
             other_view: None,
             picture: Default::default(),
+            import: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             compile: Default::default(),
             weight: 1.0,
@@ -362,7 +367,11 @@ impl EditorApp {
     // ---- Files ---------------------------------------------------------
 
     /// Loads a circuit file, replacing the current document.
+    /// One of another simulator is shown in the import window instead.
     pub fn open_path(&mut self, path: &Path) {
+        if import::can_import(path) {
+            return self.import_path(path);
+        }
         match CircuitFile::load(path) {
             Ok(file) => self.opened(file, Some(path.to_path_buf()), &path.display().to_string()),
             Err(e) => self.set_error(format!("Could not open {}: {e}", path.display())),
@@ -585,6 +594,13 @@ impl EditorApp {
                     self.request(Pending::Open(None));
                 }
                 self.examples_menu(ui);
+                if ui
+                    .button("Import...")
+                    .on_hover_text("A circuit made with Digital (.dig) or Logisim (.circ)")
+                    .clicked()
+                {
+                    self.pick_import();
+                }
                 #[cfg(not(target_arch = "wasm32"))]
                 {
                     if ui
@@ -948,6 +964,7 @@ impl EditorApp {
         self.midi_windows(&ctx);
         self.control_windows(&ctx);
         self.picture_window(&ctx);
+        self.import_window(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.compile_window(&ctx);
         self.confirm_dialog(&ctx);

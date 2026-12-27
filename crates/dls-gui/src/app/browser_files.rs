@@ -4,6 +4,7 @@
 //! waits here for the next frame.
 
 use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 
 use eframe::egui;
 
@@ -12,6 +13,7 @@ type Opened = Result<(String, String), String>;
 
 thread_local! {
     static OPENED: RefCell<Option<Opened>> = const { RefCell::new(None) };
+    static IMPORTS: RefCell<Option<Vec<PathBuf>>> = const { RefCell::new(None) };
     static SUBCIRCUIT: RefCell<Option<(String, Vec<u8>)>> = const { RefCell::new(None) };
 }
 
@@ -43,6 +45,28 @@ pub fn pick_subcircuit(ctx: egui::Context) {
         SUBCIRCUIT.with(|s| *s.borrow_mut() = Some(picked));
         ctx.request_repaint();
     });
+}
+
+/// Asks the user for a circuit of another simulator and those it uses,
+/// and keeps them; where arrives through [`take_imports`].
+pub fn pick_imports(ctx: egui::Context) {
+    wasm_bindgen_futures::spawn_local(async move {
+        let dialog = rfd::AsyncFileDialog::new().add_filter("Digital or Logisim circuits", &["dig", "circ"]);
+        let Some(files) = dialog.pick_files().await else { return };
+        let mut paths = Vec::new();
+        for file in files {
+            let path = Path::new(super::import::PICKED).join(file.file_name());
+            dls_format::files::add(&path, file.read().await);
+            paths.push(path);
+        }
+        IMPORTS.with(|i| *i.borrow_mut() = Some(paths));
+        ctx.request_repaint();
+    });
+}
+
+/// The files the user picked to import since the last call, if any.
+pub fn take_imports() -> Option<Vec<PathBuf>> {
+    IMPORTS.with(|i| i.borrow_mut().take())
 }
 
 /// The subcircuit file the user picked since the last call: its name and

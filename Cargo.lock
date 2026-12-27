@@ -1236,6 +1236,7 @@ dependencies = [
  "dls-compile",
  "dls-core",
  "dls-format",
+ "dls-import",
  "dls-parts",
  "dls-plugin-host",
  "eframe",
