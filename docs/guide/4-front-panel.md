@@ -150,6 +150,8 @@ A drive's `image` parameter is the file with what the disk holds: 77 tracks of 3
 
 A drive has the same menu as a card slot, and on the front panel it shows its disk. Click it to insert another, eject it, or write-protect it. **Insert blank disk** puts in a new one; what you wrote to the last blank disk is not lost, as its save file gets a number: `my-computer.drive.1.save.dsk`. What the circuit writes is always kept, and your image is never changed. The save file is an image of the whole disk, `my-computer.drive.1a2b3c4d.save.dsk`, which you can put in again or use in another simulator.
 
+The [Altair 8800 with floppy disks](../../examples/altair_cpm) has two drives. It starts CP/M 2.2 from the first, and its `FORMAT B` formats a blank disk in the second.
+
 ### Cassettes
 
 A `cassette` part is a deck with a tape in it. A circuit records on it with the `in` pin and hears it on `out`. Its `image` parameter is a WAV file with what is on the tape, such as a recording of a real one; without one, the tape is blank, and `minutes` long.

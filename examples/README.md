@@ -21,6 +21,7 @@ The bigger computers run slower than the real ones in the editor. [Compiled](../
 | [BE-6502-SD](BE-6502-SD) | The same with an SD card | Write programs, and keep them on the card |
 | [BE-6502-LCD](BE-6502-LCD) | Ben Eater's 6502 computer with an LCD and buttons | Look through its memory with a monitor |
 | [Altair 8800](altair8800) | Intel 8080 with switches and lamps, and a terminal | Key in programs in binary, or use its monitor |
+| [Altair 8800 with floppy disks](altair_cpm) | The same with 64K and two disk drives | Use CP/M 2.2, and write programs with it |
 | [COSMAC ELF](cosmac_elf) | CDP1802 with a hex display, graphics and a cassette deck | Key in programs, and load a picture from tape |
 | [SAP-1](sap1) | 8-bit microcoded computer with 16 bytes of RAM | Program it with its switches, and watch each step |
 | [i8008](i8008) | Intel 8008 board | Set its switches and watch its lights |

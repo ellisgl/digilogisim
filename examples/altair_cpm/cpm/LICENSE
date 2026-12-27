@@ -1,0 +1,12 @@
+The files in this folder are parts of CP/M 2.2, by Digital Research. They are
+here under this licence, given on 7 July 2022 by Bryan Sparks for DRDOS, Inc.:
+
+Let this paragraph represent a right to use, distribute, modify, enhance, and
+otherwise make available in a nonexclusive manner CP/M and its derivatives.
+This right comes from the company, DRDOS, Inc.'s purchase of Digital Research,
+the company and all assets, dating back to the mid-1990's. DRDOS, Inc. and I,
+Bryan Sparks, President of DRDOS, Inc. as its representative, is the owner of
+CP/M and the successor in interest of Digital Research assets.
+
+They are as they come from The Unofficial CP/M Web Site, http://www.cpm.z80.de:
+the .ASM files but DUMP.ASM from cpm2-plm.zip, the others from cpm22-b.zip.

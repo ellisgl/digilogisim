@@ -1823,3 +1823,47 @@ fn the_kernel_runs_a_floppy_disk_drive_as_the_simulator() {
     assert_eq!(disk.written().keys().copied().collect::<Vec<_>>(), [32 + 5], "track 1, sector 5");
     assert_eq!(disk.sector(32 + 5)[..], bytes);
 }
+
+/// The Altair with floppy disks starts CP/M from drive A with its boot ROM,
+/// and lists the files on the disk.
+#[test]
+#[ignore = "slow without optimization; run with --release"]
+fn the_altair_starts_cpm_from_a_disk() {
+    use dls_parts::io::SerialPort;
+    let mut file = example("altair_cpm/altair_cpm.ron");
+    // The serial line four times as fast as the example's, to save time.
+    for (part, param, value) in [("sio_chip", "clock", "614.4kHz"), ("terminal", "baud", "38400")] {
+        let dls_format::PartKind::Chip { params, .. } = &mut file.parts.get_mut(part).unwrap().kind else {
+            panic!("{part}")
+        };
+        params.insert(param.into(), value.into());
+    }
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    for (key, level) in [("examine_key", 1), ("examine_key", 0), ("run_key", 1), ("run_key", 0)] {
+        k.set_input(key, level).unwrap();
+        k.run_until(k.now() + 20 * dls_core::US).unwrap();
+    }
+    // Types `text`, and runs until the prompt: what is on the terminal.
+    let mut converse = |text: &str, most: Time| {
+        let end = k.now() + most;
+        let mut heard = String::new();
+        let mut typed = text.bytes();
+        while typed.len() > 0 || !heard.ends_with("\nA>") {
+            assert!(k.now() < end, "no prompt after {text:?} in {heard:?}");
+            let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
+            let port = port.downcast_mut::<SerialPort>().unwrap();
+            port.send(&typed.by_ref().take(1).collect::<Vec<_>>());
+            k.wake_part("terminal").unwrap();
+            k.run_until(k.now() + 2 * dls_core::MS).unwrap();
+            let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
+            let port = port.downcast_mut::<SerialPort>().unwrap();
+            heard.extend(port.take_received().iter().filter(|&&c| c != b'\r').map(|&c| c as char));
+        }
+        heard
+    };
+    assert_eq!(converse("", 3 * dls_core::SEC), "\n63K CP/M 2.2 for the Altair 8800\n\nA>");
+    assert_eq!(
+        converse("DIR *.ASM\r", dls_core::SEC),
+        "DIR *.ASM\nA: DUMP     ASM : FORMAT   ASM : HELLO    ASM\nA>"
+    );
+}
