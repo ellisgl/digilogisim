@@ -376,13 +376,14 @@ static CHIPS: &[ChipInfo] = &[
             ParamInfo {
                 name: "wiring",
                 default: "direct",
-                description: "direct (pin in: one bit per LED) or scanned (row high and col low light an LED)",
-                choices: &["direct", "scanned"],
+                description: "direct (pin in: one bit per LED), scanned (row high and col low light an LED), \
+                              crossed (both high), or rows or columns (a pin for each, one bit per LED)",
+                choices: &["direct", "scanned", "crossed", "rows", "columns"],
             },
             ParamInfo {
                 name: "order",
                 default: "lsb",
-                description: "lsb (bit 0 at the top left) or msb (the top bit at the top left)",
+                description: "lsb (bit 0 of each pin at the top or left) or msb (its top bit there)",
                 choices: &["lsb", "msb"],
             },
             ParamInfo {
@@ -406,13 +407,20 @@ static CHIPS: &[ChipInfo] = &[
                 "msb" => true,
                 other => return Err(format!("order: {other:?} is not lsb or msb")),
             };
-            let scanned = match p.get("wiring") {
-                "direct" => false,
-                "scanned" => true,
-                other => return Err(format!("wiring: {other:?} is not direct or scanned")),
+            use crate::io::MatrixWiring;
+            let wiring = match p.get("wiring") {
+                "direct" => MatrixWiring::Direct,
+                "scanned" => MatrixWiring::Scanned,
+                "crossed" => MatrixWiring::Crossed,
+                "rows" => MatrixWiring::Rows,
+                "columns" => MatrixWiring::Columns,
+                other => {
+                    let known = "direct, scanned, crossed, rows or columns";
+                    return Err(format!("wiring: {other:?} is not {known}"));
+                }
             };
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
-            Ok(Box::new(crate::io::LedMatrix::new(cols, rows, scanned, color_param(p)?)?.msb_first(msb)))
+            Ok(Box::new(crate::io::LedMatrix::new(cols, rows, wiring, color_param(p)?)?.msb_first(msb)))
         },
     },
     ChipInfo {

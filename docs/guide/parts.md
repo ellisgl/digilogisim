@@ -657,8 +657,8 @@ Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row
 |---|---|---|
 | `cols` | `8` | LEDs across. |
 | `rows` | `1` | LEDs down. |
-| `wiring` | `direct` | direct (pin in: one bit per LED) or scanned (row high and col low light an LED). |
-| `order` | `lsb` | lsb (bit 0 at the top left) or msb (the top bit at the top left). |
+| `wiring` | `direct` | direct (pin in: one bit per LED), scanned (row high and col low light an LED), crossed (both high), or rows or columns (a pin for each, one bit per LED). |
+| `order` | `lsb` | lsb (bit 0 of each pin at the top or left) or msb (its top bit there). |
 | `color` | `red` | red, green, yellow, amber, blue or white. |
 | `size` | `medium` | how far apart the LEDs are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 

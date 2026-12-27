@@ -266,34 +266,53 @@ impl BitCode for RgbLed {
     }
 }
 
+/// What the pins of an [`LedMatrix`] are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MatrixWiring {
+    /// `in` has a bit for each LED, row by row.
+    Direct,
+    /// `row` and `col` select LEDs: one lights while its row's bit is high
+    /// and its column's is low, as in a common-row matrix.
+    Scanned,
+    /// The same, but the column's bit is high too.
+    Crossed,
+    /// `r0`, `r1`, ... each have a bit for each LED of a row, from the top.
+    Rows,
+    /// `c0`, `c1`, ... each have a bit for each LED of a column, from the
+    /// left.
+    Columns,
+}
+
 /// A grid of LEDs: a bar graph, or a dot matrix.
 ///
-/// Wired directly, pin `in` has one bit per LED, row by row from the top
-/// left. Scanned, pins `row` and `col` select LEDs: one lights while its
-/// row bit is high and its column bit is low, as in a common-row matrix.
-/// Bit 0 is the top left LED, or with [`LedMatrix::msb_first`] the
-/// bottom right, so the top bit is first.
+/// Of each pin, bit 0 is for the first LED, the top or left one, or with
+/// [`LedMatrix::msb_first`] for the last.
 #[derive(Clone)]
 pub struct LedMatrix {
     cols: usize,
     rows: usize,
-    scanned: bool,
+    wiring: MatrixWiring,
     msb_first: bool,
     color: u32,
-    /// In the order of the pins' bits: in a line, or if scanned, by row.
+    /// In the order of the pins' bits: in a line, by column if a pin has a
+    /// column, or else by row.
     lamps: Lamps,
 }
 
 impl LedMatrix {
-    pub fn new(cols: usize, rows: usize, scanned: bool, color: u32) -> Result<LedMatrix, String> {
+    pub fn new(cols: usize, rows: usize, wiring: MatrixWiring, color: u32) -> Result<LedMatrix, String> {
         if cols == 0 || rows == 0 || cols > 64 || rows > 64 {
             return Err("from 1 to 64 columns and rows".into());
         }
-        let lamps = if scanned { Lamps::new(cols, rows) } else { Lamps::line(cols * rows) };
-        Ok(LedMatrix { cols, rows, scanned, msb_first: false, color, lamps })
+        let lamps = match wiring {
+            MatrixWiring::Direct => Lamps::line(cols * rows),
+            MatrixWiring::Columns => Lamps::new(rows, cols),
+            _ => Lamps::new(cols, rows),
+        };
+        Ok(LedMatrix { cols, rows, wiring, msb_first: false, color, lamps })
     }
 
-    /// Puts the most significant bit at the top left.
+    /// Puts the most significant bits at the top and left.
     pub fn msb_first(mut self, msb_first: bool) -> LedMatrix {
         self.msb_first = msb_first;
         self
@@ -303,13 +322,28 @@ impl LedMatrix {
         (self.cols, self.rows)
     }
 
+    /// Lights the LEDs that are in one of `rows` and one of `cols`.
+    #[inline(always)]
+    fn select(&mut self, rows: u64, cols: u64, now: Time) {
+        for r in 0..self.rows {
+            self.lamps.set(r, if rows >> r & 1 == 1 { cols } else { 0 }, now);
+        }
+    }
+
     /// LEDs that look lit at `now`, row by row; see [`SevenSegment::lit`].
     pub fn lit(&self, now: Time, window: Time) -> Vec<bool> {
-        let mut lit = self.lamps.lit(now, window);
-        if self.msb_first {
-            lit.reverse();
-        }
-        lit
+        let lit = self.lamps.lit(now, window);
+        let (cols, rows) = (self.cols, self.rows);
+        let last_first = |i: usize, n: usize| if self.msb_first { n - 1 - i } else { i };
+        let at = |i: usize| {
+            let (row, col) = (i / cols, i % cols);
+            match self.wiring {
+                MatrixWiring::Rows => row * cols + last_first(col, cols),
+                MatrixWiring::Columns => col * rows + last_first(row, rows),
+                _ => last_first(i, cols * rows),
+            }
+        };
+        (0..cols * rows).map(|i| lit[at(i)]).collect()
     }
 
     pub fn color(&self) -> u32 {
@@ -319,36 +353,49 @@ impl LedMatrix {
 
 impl Component for LedMatrix {
     dls_core::snapshot_by_clone!();
-    bit_code!("io::LedMatrix", |m: &LedMatrix| m.scanned || m.rows * m.cols <= 64);
+    bit_code!("io::LedMatrix", |m: &LedMatrix| m.wiring != MatrixWiring::Direct || m.rows * m.cols <= 64);
 
     fn type_name(&self) -> &'static str {
         "led_matrix"
     }
 
     fn pins(&self) -> Vec<PinSpec> {
-        if self.scanned {
-            vec![PinSpec::input("row", self.rows as u32), PinSpec::input("col", self.cols as u32)]
-        } else {
-            vec![PinSpec::input("in", (self.rows * self.cols) as u32)]
+        let (cols, rows) = (self.cols as u32, self.rows as u32);
+        let each = |name: char, n: u32, width: u32| -> Vec<PinSpec> {
+            (0..n).map(|i| PinSpec::input(format!("{name}{i}"), width)).collect()
+        };
+        match self.wiring {
+            MatrixWiring::Direct => vec![PinSpec::input("in", rows * cols)],
+            MatrixWiring::Scanned | MatrixWiring::Crossed => {
+                vec![PinSpec::input("row", rows), PinSpec::input("col", cols)]
+            }
+            MatrixWiring::Rows => each('r', rows, cols),
+            MatrixWiring::Columns => each('c', cols, rows),
         }
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let now = ctx.now();
-        let high = |pin: usize, bit: usize| ctx.input(pin).get(bit as u32) == Logic::One;
-        let low = |pin: usize, bit: usize| ctx.input(pin).get(bit as u32) == Logic::Zero;
-        if self.scanned {
-            for r in 0..self.rows {
-                let selected = high(0, r);
-                let row = (0..self.cols).fold(0, |row, c| row | ((selected && low(1, c)) as u64) << c);
-                self.lamps.set(r, row, now);
+        // Those of `n` bits of a pin, from bit `from` up, that are at `level`.
+        let bits = |pin: usize, from: usize, n: usize, level: Logic| {
+            let v = ctx.input(pin);
+            (0..n).fold(0, |bits, i| bits | ((v.get((from + i) as u32) == level) as u64) << i)
+        };
+        match self.wiring {
+            MatrixWiring::Direct => {
+                let leds = self.rows * self.cols;
+                for from in (0..leds).step_by(64) {
+                    self.lamps.set(from / 64, bits(0, from, (leds - from).min(64), Logic::One), now);
+                }
             }
-        } else {
-            let leds = self.rows * self.cols;
-            for from in (0..leds).step_by(64) {
-                let row =
-                    (from..leds.min(from + 64)).fold(0, |row, i| row | (high(0, i) as u64) << (i - from));
-                self.lamps.set(from / 64, row, now);
+            MatrixWiring::Scanned | MatrixWiring::Crossed => {
+                let lit = if self.wiring == MatrixWiring::Crossed { Logic::One } else { Logic::Zero };
+                self.select(bits(0, 0, self.rows, Logic::One), bits(1, 0, self.cols, lit), now);
+            }
+            MatrixWiring::Rows | MatrixWiring::Columns => {
+                for pin in 0..self.lamps.on.len() {
+                    self.lamps.set(pin, bits(pin, 0, self.lamps.cols, Logic::One), now);
+                }
             }
         }
     }
@@ -358,13 +405,18 @@ impl BitCode for LedMatrix {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
         let now = io.now();
-        if !self.scanned {
-            return self.lamps.set(0, io.input(0), now);
-        }
-        let columns = !(io.input(1) | io.floating(1)) & (!0 >> (64 - self.cols));
-        for r in 0..self.rows {
-            let row = if io.input(0) >> r & 1 == 1 { columns } else { 0 };
-            self.lamps.set(r, row, now);
+        match self.wiring {
+            MatrixWiring::Direct => self.lamps.set(0, io.input(0), now),
+            MatrixWiring::Scanned => {
+                let low = !(io.input(1) | io.floating(1)) & (!0 >> (64 - self.cols));
+                self.select(io.input(0), low, now);
+            }
+            MatrixWiring::Crossed => self.select(io.input(0), io.input(1), now),
+            MatrixWiring::Rows | MatrixWiring::Columns => {
+                for pin in 0..self.lamps.on.len() {
+                    self.lamps.set(pin, io.input(pin), now);
+                }
+            }
         }
     }
 }
@@ -404,12 +456,12 @@ mod tests {
 
     #[test]
     fn matrices_wired_directly_or_scanned() {
-        let mut b = Bench::new(LedMatrix::new(3, 2, false, 0).unwrap(), &[]);
+        let mut b = Bench::new(LedMatrix::new(3, 2, MatrixWiring::Direct, 0).unwrap(), &[]);
         b.set(&[("in", "0b100001")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [true, false, false, false, false, true]);
 
-        let mut b = Bench::new(LedMatrix::new(3, 2, true, 0).unwrap(), &[]);
+        let mut b = Bench::new(LedMatrix::new(3, 2, MatrixWiring::Scanned, 0).unwrap(), &[]);
         // Row 1 high, column 0 low: only (row 1, col 0) lights.
         b.set(&[("row", "0b10"), ("col", "0b110")]);
         let now = b.sim.now();
@@ -454,15 +506,33 @@ mod tests {
 
     #[test]
     fn a_matrix_can_put_the_top_bit_first() {
-        let mut b = Bench::new(LedMatrix::new(4, 1, false, 0).unwrap().msb_first(true), &[]);
+        let mut b = Bench::new(LedMatrix::new(4, 1, MatrixWiring::Direct, 0).unwrap().msb_first(true), &[]);
         b.set(&[("in", "0b0011")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, true, true]);
 
-        let mut b = Bench::new(LedMatrix::new(3, 2, true, 0).unwrap().msb_first(true), &[]);
+        let mut b = Bench::new(LedMatrix::new(3, 2, MatrixWiring::Scanned, 0).unwrap().msb_first(true), &[]);
         // Row bit 1 high, column bit 0 low: the top left LED.
         b.set(&[("row", "0b10"), ("col", "0b110")]);
         let now = b.sim.now();
         assert_eq!(b.part::<LedMatrix>().lit(now, PERSISTENCE), [false, false, true, false, false, false]);
+    }
+
+    #[test]
+    fn a_matrix_can_have_a_pin_for_each_row_or_column() {
+        let lit = |wiring, msb: bool, pins: &[(&str, &str)]| {
+            let mut b = Bench::new(LedMatrix::new(3, 2, wiring, 0).unwrap().msb_first(msb), &[]);
+            b.set(pins);
+            let now = b.sim.now();
+            let lit = b.part::<LedMatrix>().lit(now, 0);
+            lit.iter().map(|&l| if l { '#' } else { '.' }).collect::<String>()
+        };
+        use MatrixWiring::*;
+        assert_eq!(lit(Rows, false, &[("r0", "0b001"), ("r1", "0b110")]), "#...##");
+        assert_eq!(lit(Rows, true, &[("r0", "0b001"), ("r1", "0b110")]), "..###.");
+        assert_eq!(lit(Columns, false, &[("c0", "0b01"), ("c2", "0b10")]), "#....#");
+        assert_eq!(lit(Columns, true, &[("c0", "0b01"), ("c2", "0b10")]), "..##..");
+        assert_eq!(lit(Crossed, false, &[("row", "0b10"), ("col", "0b101")]), "...#.#");
+        assert_eq!(lit(Crossed, true, &[("row", "0b10"), ("col", "0b100")]), "#.....");
     }
 }

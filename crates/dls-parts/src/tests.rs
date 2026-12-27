@@ -716,7 +716,7 @@ fn wiring_in_a_loop_still_runs_and_is_reported() {
 /// levels on the pins, some of them floating.
 #[test]
 fn two_state_lamps_light_as_the_simulation_does() {
-    use crate::io::{LedMatrix, RgbLed, SevenSegment};
+    use crate::io::{LedMatrix, MatrixWiring, RgbLed, SevenSegment};
     use dls_core::sim::host::PartHost;
     use dls_core::{BitIo, Component, MS};
     fn compare<T: Component>(make: impl Fn() -> T, lit: impl Fn(&T, Time, Time) -> Vec<bool>) {
@@ -753,10 +753,22 @@ fn two_state_lamps_light_as_the_simulation_does() {
         }
         assert!(seen > 0);
     }
-    for (cols, rows, scanned) in [(8, 8, false), (16, 1, false), (3, 2, false), (5, 7, true), (64, 64, true)]
-    {
+    use MatrixWiring::*;
+    for (cols, rows, wiring) in [
+        (8, 8, Direct),
+        (16, 1, Direct),
+        (3, 2, Direct),
+        (5, 7, Scanned),
+        (64, 64, Scanned),
+        (5, 7, Crossed),
+        (64, 64, Crossed),
+        (5, 7, Rows),
+        (64, 3, Rows),
+        (5, 7, Columns),
+        (3, 64, Columns),
+    ] {
         for msb_first in [false, true] {
-            let make = || LedMatrix::new(cols, rows, scanned, 0).unwrap().msb_first(msb_first);
+            let make = || LedMatrix::new(cols, rows, wiring, 0).unwrap().msb_first(msb_first);
             compare(make, |m, now, window| m.lit(now, window));
         }
     }
@@ -773,7 +785,7 @@ fn two_state_lamps_light_as_the_simulation_does() {
             );
         }
     }
-    assert!(!LedMatrix::new(16, 16, false, 0).unwrap().has_bits(), "more bits than a word");
+    assert!(!LedMatrix::new(16, 16, Direct, 0).unwrap().has_bits(), "more bits than a word");
 }
 
 /// The plain parts' two-state code drives what their simulation code
