@@ -6,7 +6,7 @@ use dls_format::{MemoryInterface, PartKind};
 
 use super::read::{Component, Settings};
 use super::shape;
-use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, shifted, source};
+use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, source};
 
 /// What is known about a component's surroundings.
 pub struct Around<'a> {
@@ -278,18 +278,11 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             r.add("adder", PartKind::Adder { width }, &pins);
         }
         "Comparator" => {
-            let (mut a, mut b) = (r.input("a", width), r.input("b", width));
-            // Which is the greater goes by the signs, which are equal by
-            // all the bits.
-            let ordered = around.is_used("gt") || around.is_used("lt");
-            if s.text("mode") != "unsigned" && ordered {
-                a = shifted(&mut r, &a, width);
-                b = shifted(&mut r, &b, width);
-                r.name = "cmps".into(); // Short enough for its box.
-            }
+            let (a, b) = (r.input("a", width), r.input("b", width));
+            let signed = s.text("mode") != "unsigned";
             let (gt, eq, lt) = (r.output("gt", 1), r.output("eq", 1), r.output("lt", 1));
             let pins = [("a", &*a), ("b", &b), ("lt", &lt), ("eq", &eq), ("gt", &gt)];
-            r.add("comparator", PartKind::Comparator { width, signed: false }, &pins);
+            r.add("comparator", PartKind::Comparator { width, signed }, &pins);
         }
 
         "D Flip-Flop" | "T Flip-Flop" | "J-K Flip-Flop" | "S-R Flip-Flop" => {

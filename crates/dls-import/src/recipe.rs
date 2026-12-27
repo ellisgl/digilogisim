@@ -282,15 +282,3 @@ pub fn contents(data: &str, addr_width: u32, width: u32, low: u32) -> String {
     }
     text
 }
-
-/// `net` with its highest bit inverted: signed values so changed compare
-/// as unsigned ones.
-pub fn shifted(r: &mut Recipe, net: &str, width: u32) -> String {
-    if width == 1 {
-        return r.invert(net, 1);
-    }
-    let (low, sign) = (format!("low_{net}"), format!("sign_{net}"));
-    r.tap(net, &[(&low, width - 1), (&sign, 1)], false);
-    let sign = r.invert(&sign, 1);
-    r.join(&[(&low, width - 1), (&sign, 1)])
-}

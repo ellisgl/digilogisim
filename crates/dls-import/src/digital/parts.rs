@@ -6,7 +6,7 @@ use dls_format::{MemoryInterface, PartKind};
 
 use super::read::Element;
 use super::shape;
-use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, shifted, source};
+use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, source};
 
 /// What is known about an element's surroundings.
 pub struct Around<'a> {
@@ -209,15 +209,11 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
             r.add("adder", PartKind::Adder { width }, &pins);
         }
         "Comparator" => {
-            let (mut a, mut b) = (r.input("a", width), r.input("b", width));
-            if s.is("Signed", false) {
-                a = shifted(&mut r, &a, width);
-                b = shifted(&mut r, &b, width);
-                r.name = "cmps".into(); // Short enough for its box.
-            }
+            let (a, b) = (r.input("a", width), r.input("b", width));
+            let signed = s.is("Signed", false);
             let (gt, eq, lt) = (r.output(">", 1), r.output("=", 1), r.output("<", 1));
             let pins = [("a", &*a), ("b", &b), ("lt", &lt), ("eq", &eq), ("gt", &gt)];
-            r.add("comparator", PartKind::Comparator { width, signed: false }, &pins);
+            r.add("comparator", PartKind::Comparator { width, signed }, &pins);
         }
         "BitExtender" => {
             let (from, to) = (s.width("inputBits", 8), s.width("outputBits", 16));
