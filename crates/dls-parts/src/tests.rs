@@ -1043,3 +1043,79 @@ fn settled_parts_miss_nothing() {
         assert!(skipping < every, "{name}: {skipping} of {every}");
     }
 }
+
+/// What a clocked part says it knows after its clock was unknown is so,
+/// whichever level the clock really was at.
+#[test]
+fn clocked_parts_are_right_after_an_unknown_clock() {
+    use dls_core::Component;
+    type Make = fn() -> Box<dyn Component>;
+    let parts: [Make; 6] = [
+        || Box::new(Register::new(2, Some(Value::zero(2)))),
+        || Box::new(Counter::new(2, Some(Value::zero(2)))),
+        || Box::new(FlipFlop::new(FlipFlopKind::D, Some(false))),
+        || Box::new(FlipFlop::new(FlipFlopKind::T, Some(false))),
+        || Box::new(FlipFlop::new(FlipFlopKind::Jk, Some(false))),
+        || Box::new(Ram::new(2, 2, &[0, 1, 2, 3]).unwrap()),
+    ];
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut random = move |n: u64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed % n
+    };
+    for make in parts {
+        let pins = make().pins();
+        let name = make().type_name();
+        let clock = make().rising_clocks().trailing_zeros() as usize;
+        // With the clock unknown at times, and with it low, or high, then.
+        let mut sims = [Value::x(1), bit(false), bit(true)].map(|unknown| {
+            let mut c = Circuit::new("t");
+            let nets: Vec<NetId> =
+                pins.iter().map(|p| c.add_net(p.name.to_string(), p.width).unwrap()).collect();
+            let mut inputs = Vec::new();
+            for (p, &net) in pins.iter().zip(&nets) {
+                let input = Box::new(Input::new(Value::zero(p.width)));
+                inputs.push(
+                    p.is_input()
+                        .then(|| c.add_part(format!("set_{}", p.name), input, &[("out", net)]).unwrap()),
+                );
+            }
+            let connected: Vec<(&str, NetId)> =
+                pins.iter().zip(&nets).map(|(p, &net)| (p.name.as_ref(), net)).collect();
+            c.add_part("part", make(), &connected).unwrap();
+            let mut sim = Simulator::new(c);
+            sim.run_for(US, &mut NullObserver).unwrap();
+            (sim, nets, inputs, unknown)
+        });
+        let mut found = [0, 0];
+        for step in 0..10_000 {
+            let i = if random(2) == 0 { clock } else { random(pins.len() as u64) as usize };
+            if !pins[i].is_input() {
+                continue;
+            }
+            // Clears are rare, so that there is something to lose.
+            let one_in = if ["clr", "set", "reset"].contains(&pins[i].name.as_ref()) { 8 } else { 1 };
+            let level = random(1 << pins[i].width) * (random(one_in) == 0) as u64;
+            let lost = i == clock && random(8) == 0;
+            for (sim, _, inputs, unknown) in &mut sims {
+                let value = if lost { unknown.clone() } else { Value::from_u64(pins[i].width, level) };
+                sim.set_input(inputs[i].unwrap(), value).unwrap();
+                sim.run_for(US, &mut NullObserver).unwrap();
+            }
+            for (o, pin) in pins.iter().enumerate().filter(|(_, p)| p.is_output()) {
+                let [maybe, low, high] = [0, 1, 2].map(|s| sims[s].0.value(sims[s].1[o]).clone());
+                for b in 0..pin.width {
+                    let level = maybe.get(b);
+                    found[(level == Logic::X) as usize] += 1;
+                    if level != Logic::X {
+                        let is = format!("{name} {} after step {step}", pin.name);
+                        assert_eq!((level, level), (low.get(b), high.get(b)), "{is}");
+                    }
+                }
+            }
+        }
+        assert!(found[0] > 1000 && found[1] > 100, "{name}: {found:?} known and unknown");
+    }
+}

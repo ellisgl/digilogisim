@@ -12,6 +12,8 @@ mod ttl;
 
 use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, Value, WordIo, WordPins};
 
+use crate::edge::Edge;
+
 pub use cmos::CMOS;
 pub use ttl::TTL;
 
@@ -49,6 +51,9 @@ pub struct Pins {
     now: [Logic; 41],
     /// Input levels at the evaluation before this one, to find edges.
     before: [Logic; 41],
+    /// The pins that have had a known level before this evaluation, a bit
+    /// for each: see [`crate::edge`].
+    seen: u64,
     /// Output levels to drive.
     out: [Logic; 41],
     /// Free for the chip's registers and counters.
@@ -62,6 +67,7 @@ impl Pins {
         Pins {
             now: [Logic::X; 41],
             before: [Logic::X; 41],
+            seen: 0,
             out: [Logic::X; 41],
             state: [0; 8],
             mem: Vec::new(),
@@ -92,14 +98,49 @@ impl Pins {
         self.now[n as usize] == Logic::Zero
     }
 
-    /// True if pin `n` went from low to high since the last evaluation.
-    pub fn rose(&self, n: u8) -> bool {
-        self.before[n as usize] == Logic::Zero && self.now[n as usize] == Logic::One
+    /// Whether pin `n` went from low to high since the last evaluation.
+    pub(crate) fn rose(&self, n: u8) -> Edge {
+        Edge::rising(self.before[n as usize], self.now[n as usize], self.seen >> n & 1 == 1)
     }
 
-    /// True if pin `n` went from high to low since the last evaluation.
-    pub fn fell(&self, n: u8) -> bool {
-        self.before[n as usize] == Logic::One && self.now[n as usize] == Logic::Zero
+    /// Whether pin `n` went from high to low since the last evaluation.
+    pub(crate) fn fell(&self, n: u8) -> Edge {
+        Edge::falling(self.before[n as usize], self.now[n as usize], self.seen >> n & 1 == 1)
+    }
+
+    /// Has the chip do what it does on a clock's edge, `act`, if there was
+    /// one. That changes the number in `state[value]`, which is unknown
+    /// while `state[unknown]` is not 0: as it is after an edge that may not
+    /// have been, if it would have changed anything.
+    pub(crate) fn on(&mut self, edge: Edge, [value, unknown]: [usize; 2], act: impl FnOnce(&mut Pins)) {
+        let held = (self.state[value], self.state[unknown]);
+        if edge != Edge::No {
+            act(self);
+        }
+        if edge == Edge::Maybe && held != (self.state[value], self.state[unknown]) {
+            self.state[unknown] = 1;
+        }
+    }
+
+    /// [`Pins::on`] for a chip that knows of each bit of `state[value]`
+    /// whether it is unknown: `state[unknown]` has the bits that are.
+    pub(crate) fn on_bits(&mut self, edge: Edge, [value, unknown]: [usize; 2], act: impl FnOnce(&mut Pins)) {
+        let held = (self.state[value], self.state[unknown]);
+        if edge != Edge::No {
+            act(self);
+        }
+        if edge == Edge::Maybe {
+            self.state[unknown] |= held.1 | (held.0 ^ self.state[value]);
+        }
+    }
+
+    /// Drives pins from the bits of a number, first pin least significant,
+    /// of which those in `unknown` are not known.
+    pub(crate) fn set_bits(&mut self, pins: &[u8], value: u64, unknown: u64) {
+        for (i, &n) in pins.iter().enumerate() {
+            let known = unknown >> i & 1 == 0;
+            self.set(n, if known { Logic::from(value >> i & 1 == 1) } else { Logic::X });
+        }
     }
 
     /// Pins as a number, first pin least significant; `None` if any is not
@@ -507,7 +548,9 @@ impl DipChip {
         let s = &mut self.state;
         for (bit, &n) in code.inputs.iter().enumerate() {
             let of = |word: u64| word >> bit & 1 == 1;
-            let level = if of(code.clocks) {
+            let level = if of(code.clocks & io.unsure) {
+                Logic::X
+            } else if of(code.clocks) {
                 Logic::from(of(io.rose))
             } else {
                 Logic::from_planes(of(val), of(mask))
@@ -515,6 +558,7 @@ impl DipChip {
             s.now[n as usize] = level;
             s.before[n as usize] = if of(code.clocks) { Logic::Zero } else { level };
         }
+        s.seen = !0;
         let (q, held) = (self.registers, self.held);
         if self.known {
             (s.state[0], s.state[1]) = match held {
@@ -626,7 +670,7 @@ impl Component for DipChip {
         let (out, on) = (code.step)(val, io.rose, &mut q, &mut care);
         // An unknown level is no matter if the chip does not care for it;
         // when a clock rises, it may for any.
-        if !self.known || mask != 0 && (io.rose != 0 || mask & care != 0) {
+        if !self.known || io.unsure != 0 || mask != 0 && (io.rose != 0 || mask & care != 0) {
             return self.evaluate_levels(code, (val, mask), io);
         }
         self.registers = q;
@@ -647,7 +691,8 @@ impl Component for DipChip {
             if level == Logic::Z && self.ttl_inputs {
                 level = Logic::One;
             }
-            s.now[n as usize] = level;
+            let before = std::mem::replace(&mut s.now[n as usize], level);
+            s.seen |= (before.is_known() as u64) << n;
         }
         (self.def.eval)(s);
         for &(i, n, kind) in &self.outputs {
@@ -696,6 +741,9 @@ impl Component for DipChip {
         self.mark = 0;
         let s = &mut self.state;
         s.before = s.now;
+        // A program of two levels has none that is unknown: an edge is one
+        // or not, also of a pin that floats.
+        s.seen = 0;
         let open = if self.ttl_inputs { Logic::One } else { Logic::X };
         for &(i, n) in &self.inputs {
             let i = i as usize;

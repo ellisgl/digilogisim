@@ -71,6 +71,7 @@ pub mod cdp1861;
 mod combinational;
 pub mod contact;
 pub mod dip;
+mod edge;
 mod flipflop;
 pub mod i8008;
 pub mod i8080;

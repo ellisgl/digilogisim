@@ -62,6 +62,21 @@ When more than one driver is connected to a net, the drivers are resolved per bi
 
 Driver strength is two levels for now (strong, weak). Supporting more levels later would not require changing the representation.
 
+### Clock edges
+
+A clock that goes from `0` to `1` rises. If it goes through `X` or `Z` on the way, the simulator cannot tell when, or whether it went back in between, so an edge is one of three things (`dls_parts::edge::Edge`):
+
+| Clock | Rising edge |
+|---|---|
+| `0` to `1` | yes |
+| `0` to `X` or `Z`, and `X` or `Z` to `1` | maybe |
+| The first level it ever has | no |
+| Any other change | no |
+
+A falling edge is the same the other way round. After an edge that may have been, a part keeps what is the same with and without it, and the rest is `X`: a flip-flop with a 1 in it and a 1 on `d` still holds a 1. This goes for the flip-flops, the register, the counter, the RAM and the DIP chips. A TTL input that nothing drives reads high, so for one of those `Z` is `1` here. Processors and other large chips take only `0` to `1` for an edge.
+
+The first level is no edge because every net starts as `X`: if it were one, each counter and register whose clock starts high would begin with an unknown count, which some circuits never get rid of. A real chip starts with some value, and the DIP chips start with 0.
+
 ## Netlist
 
 * **Components** have typed pins (direction: in / out / inout, plus width).

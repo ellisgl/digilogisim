@@ -2,9 +2,10 @@
 
 use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
+use crate::edge::{Clock, Edge};
 use crate::{GATE_DELAY, known_bits, ones};
 
-/// Edge-triggered register: on each rising edge of `clk` (`0` to `1`)
+/// Edge-triggered register: on each rising edge of `clk` (see [`Edge`])
 /// while `en` is 1, `q` takes the value of `d`. `clr` sets `q` to 0 at
 /// once, whatever the clock. `q` starts at `initial`, or `X` if none is
 /// given.
@@ -15,7 +16,7 @@ use crate::{GATE_DELAY, known_bits, ones};
 pub struct Register {
     width: u32,
     initial: Option<Value>,
-    prev_clk: Logic,
+    clock: Clock,
     state: Value,
 }
 
@@ -24,7 +25,7 @@ impl Register {
         if let Some(v) = &initial {
             assert_eq!(v.width(), width, "initial value width must match register width");
         }
-        Register { width, initial, prev_clk: Logic::X, state: Value::x(width) }
+        Register { width, initial, clock: Clock::new(), state: Value::x(width) }
     }
 }
 
@@ -59,15 +60,13 @@ impl Component for Register {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_clk = ctx.input(1).get(0);
+        self.clock = Clock::at(ctx.input(1).get(0));
         self.state = self.initial.clone().unwrap_or_else(|| Value::x(self.width));
         ctx.drive_after(2, self.state.clone(), 0);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let clk = ctx.input(1).get(0);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        let edge = self.clock.step(ctx.input(1).get(0));
         let before = self.state.clone();
         match ctx.input(4).get(0) {
             Logic::One => {
@@ -80,16 +79,17 @@ impl Component for Register {
                 }
             }
             _ => {
-                if edge {
+                if edge != Edge::No {
                     let mut d = ctx.input(0).clone();
                     d.and_assign(&Value::ones(self.width)); // Z on d latches as X
                     match ctx.input(3).get(0) {
-                        Logic::One | Logic::Z => {
+                        Logic::One | Logic::Z if edge == Edge::Yes => {
                             self.state = d;
                             ctx.settle(1 << 0 | 1 << 3 | 1 << 4);
                         }
                         Logic::Zero => ctx.settle(1 << 3 | 1 << 4),
-                        Logic::X => {
+                        // It may take `d`, or not.
+                        _ => {
                             if d != self.state {
                                 self.state = Value::x(self.width);
                             }
@@ -108,7 +108,7 @@ impl Component for Register {
     }
 
     fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.prev_clk = Logic::from(io.input(1) & 1 == 1);
+        self.clock = Clock::at(Logic::from(io.input(1) & 1 == 1));
         let q = self.initial.as_ref().map_or(0, known_bits);
         self.state = Value::from_u64(self.width, q);
         io.drive(2, q);
@@ -119,7 +119,7 @@ impl Component for Register {
     }
 
     fn clocks_moved(&mut self, _fell: u64, rose: u64) {
-        self.prev_clk = Logic::from(rose != 0); // its one rising clock
+        self.clock = Clock::at(Logic::from(rose != 0)); // its one rising clock
     }
 
     #[inline]
@@ -150,7 +150,7 @@ impl Component for Register {
 pub struct Counter {
     width: u32,
     initial: Option<Value>,
-    prev_clk: Logic,
+    clock: Clock,
     state: Value,
 }
 
@@ -159,7 +159,7 @@ impl Counter {
         if let Some(v) = &initial {
             assert_eq!(v.width(), width, "initial value width must match counter width");
         }
-        Counter { width, initial, prev_clk: Logic::X, state: Value::x(width) }
+        Counter { width, initial, clock: Clock::new(), state: Value::x(width) }
     }
 
     fn outputs(&self, ctx: &mut EvalContext<'_>) {
@@ -217,16 +217,14 @@ impl Component for Counter {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_clk = ctx.input(1).get(0);
+        self.clock = Clock::at(ctx.input(1).get(0));
         self.state = self.initial.clone().unwrap_or_else(|| Value::x(self.width));
         ctx.drive_after(2, self.state.clone(), 0);
         ctx.drive_after(3, Value::x(1), 0);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let clk = ctx.input(1).get(0);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        let edge = self.clock.step(ctx.input(1).get(0));
         let w = self.width;
         match ctx.input(6).get(0) {
             Logic::One => self.state = Value::zero(w),
@@ -235,13 +233,17 @@ impl Component for Counter {
                     self.state = Value::x(w);
                 }
             }
-            _ if edge => {
+            _ if edge != Edge::No => {
                 let load = ctx.input(4).get(0);
                 let en = ctx.input(5).get(0);
                 let incremented = self.state.add(&Value::zero(w), Logic::One).0;
-                self.state = match (load, en) {
+                let next = match (load, en) {
                     (Logic::One, _) => {
-                        ctx.settle(1 << 0 | 1 << 4 | 1 << 5 | 1 << 6);
+                        // Only once it surely has `d` does another edge
+                        // change nothing.
+                        if edge == Edge::Yes {
+                            ctx.settle(1 << 0 | 1 << 4 | 1 << 5 | 1 << 6);
+                        }
                         let mut d = ctx.input(0).clone();
                         d.and_assign(&Value::ones(w));
                         d
@@ -253,6 +255,8 @@ impl Component for Counter {
                     }
                     _ => Value::x(w),
                 };
+                let held = std::mem::replace(&mut self.state, Value::x(w));
+                self.state = edge.hold(held, next, Value::x(w));
             }
             _ => {}
         }
@@ -264,7 +268,7 @@ impl Component for Counter {
     }
 
     fn init_bits(&mut self, io: &mut BitIo<'_>) {
-        self.prev_clk = Logic::from(io.input(1) & 1 == 1);
+        self.clock = Clock::at(Logic::from(io.input(1) & 1 == 1));
         let q = self.initial.as_ref().map_or(0, known_bits);
         self.state = Value::from_u64(self.width, q);
         let en = (io.input(5) | io.floating(5)) & 1 == 1;
@@ -277,7 +281,7 @@ impl Component for Counter {
     }
 
     fn clocks_moved(&mut self, _fell: u64, rose: u64) {
-        self.prev_clk = Logic::from(rose != 0); // its one rising clock
+        self.clock = Clock::at(Logic::from(rose != 0)); // its one rising clock
     }
 
     #[inline]

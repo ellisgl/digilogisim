@@ -69,32 +69,25 @@ fn dual4(p: &mut Pins, invert: bool) {
 
 /// One D flip-flop with asynchronous active-low preset and clear (7474).
 fn d_ff(p: &mut Pins, slot: usize, [clr, d, clk, pre, q, nq]: [u8; 6]) {
-    let clocked = if p.rose(clk) { p.level(d).map_or(FF_UNKNOWN, u64::from) } else { p.state[slot] };
+    let clocked = p.rose(clk).hold(p.state[slot], p.level(d).map_or(FF_UNKNOWN, u64::from), FF_UNKNOWN);
     ff_settle(p, slot, active_low(p, pre), active_low(p, clr), clocked, [q, nq]);
 }
 
 /// One J-K flip-flop clocked on the falling edge, with asynchronous
 /// active-low preset and clear (0 for a pin the chip lacks).
 fn jk_ff(p: &mut Pins, slot: usize, [j, k, clk, pre, clr, q, nq]: [u8; 7]) {
-    let clocked = if p.fell(clk) { jk_next(p.state[slot], p.level(j), p.level(k)) } else { p.state[slot] };
+    let held = p.state[slot];
+    let clocked = p.fell(clk).hold(held, jk_next(held, p.level(j), p.level(k)), FF_UNKNOWN);
     let async_pin = |n: u8| if n == 0 { Some(false) } else { active_low(p, n) };
     let (pre_on, clr_on) = (async_pin(pre), async_pin(clr));
     ff_settle(p, slot, pre_on, clr_on, clocked, [q, nq]);
 }
 
-/// Loads `d` into `state[slot]` on a rising edge of `clk` when `load`.
-/// Returns false if the data was unknown (the register then reads X,
-/// remembered in `state[slot + 1]`).
+/// Loads `d` into `state[slot]` on a rising edge of `clk` when `load`. If
+/// the data is unknown the register then reads X, remembered in
+/// `state[slot + 1]`.
 fn load_register(p: &mut Pins, slot: usize, d: &[u8], clk: u8, load: bool) {
-    if p.rose(clk) && load {
-        match p.bus(d) {
-            Some(v) => {
-                p.state[slot] = v;
-                p.state[slot + 1] = 0;
-            }
-            None => p.state[slot + 1] = 1,
-        }
-    }
+    p.on(p.rose(clk).when(load), [slot, slot + 1], |p| set_register(p, slot, d));
 }
 
 /// The register in `state[slot]` as a bus value (`None` when unknown).
@@ -189,23 +182,19 @@ fn sync_counter(p: &mut Pins, decade: bool, sync_clear: bool) {
     if !sync_clear && p.low(1) {
         p.state[0] = 0;
         p.state[1] = 0;
-    } else if p.rose(2) {
-        if sync_clear && p.low(1) {
-            p.state[0] = 0;
-            p.state[1] = 0;
-        } else if p.low(9) {
-            match p.bus(&D) {
-                Some(v) => {
-                    p.state[0] = v;
-                    p.state[1] = 0;
-                }
-                None => p.state[1] = 1,
+    } else {
+        p.on(p.rose(2), [0, 1], |p| {
+            if sync_clear && p.low(1) {
+                p.state[0] = 0;
+                p.state[1] = 0;
+            } else if p.low(9) {
+                set_register(p, 0, &D);
+            } else if p.high(7) && p.high(10) {
+                p.state[0] = if p.state[0] >= max { 0 } else { p.state[0] + 1 };
+            } else if !(p.low(7) || p.low(10)) {
+                p.state[1] = 1; // count enable unknown
             }
-        } else if p.high(7) && p.high(10) {
-            p.state[0] = if p.state[0] >= max { 0 } else { p.state[0] + 1 };
-        } else if !(p.low(7) || p.low(10)) {
-            p.state[1] = 1; // count enable unknown
-        }
+        });
     }
     let q = register(p, 0);
     p.set_bus(&Q, q);
@@ -235,23 +224,26 @@ fn up_down_counter(p: &mut Pins, decade: bool) {
             }
             None => p.state[1] = 1,
         }
-    } else if p.rose(5) && p.high(4) {
-        p.state[0] = if p.state[0] >= max { 0 } else { p.state[0] + 1 };
-    } else if p.rose(4) && p.high(5) {
-        p.state[0] = if p.state[0] == 0 { max } else { p.state[0] - 1 };
+    } else {
+        p.on(p.rose(5).when(p.level(4)), [0, 1], |p| {
+            p.state[0] = if p.state[0] >= max { 0 } else { p.state[0] + 1 };
+        });
+        p.on(p.rose(4).when(p.level(5)), [0, 1], |p| {
+            p.state[0] = if p.state[0] == 0 { max } else { p.state[0] - 1 };
+        });
     }
     let q = register(p, 0);
     p.set_bus(&Q, q);
-    let co = match q {
-        Some(v) => Logic::from(!(v == max && p.low(5))),
-        None => Logic::X,
-    };
-    let bo = match q {
-        Some(v) => Logic::from(!(v == 0 && p.low(4))),
-        None => Logic::X,
-    };
-    p.set(12, co);
-    p.set(13, bo);
+    // Low while the count is at its end and the clock is low.
+    for (clk, end, out) in [(5, max, 12), (4, 0, 13)] {
+        let level = match (q, p.level(clk)) {
+            (_, Some(true)) => Logic::One,
+            (Some(v), _) if v != end => Logic::One,
+            (Some(_), Some(false)) => Logic::Zero,
+            _ => Logic::X,
+        };
+        p.set(out, level);
+    }
 }
 
 /// 74181 in the active-high data convention.
@@ -487,19 +479,16 @@ pub static TTL: &[DipDef] = &[
         pinout: "CKB R0(1) R0(2) NC VCC NC NC >QC >QB GND >QD >QA NC CKA",
         delay_ns: 16,
         eval: |p| {
+            // The two counters are in state[0] and state[2].
             if p.high(2) && p.high(3) {
-                p.state[0] = 0;
-                p.state[1] = 0;
+                p.state[..4].fill(0);
             } else {
-                if p.fell(14) {
-                    p.state[0] ^= 1;
-                }
-                if p.fell(1) {
-                    p.state[1] = (p.state[1] + 1) & 7;
-                }
+                p.on(p.fell(14), [0, 1], |p| p.state[0] ^= 1);
+                p.on(p.fell(1), [2, 3], |p| p.state[2] = (p.state[2] + 1) & 7);
             }
-            p.set_bus(&[12], Some(p.state[0]));
-            p.set_bus(&[9, 8, 11], Some(p.state[1]));
+            let (a, bcd) = (register(p, 0), register(p, 2));
+            p.set_bus(&[12], a);
+            p.set_bus(&[9, 8, 11], bcd);
         },
     },
     DipDef {
@@ -668,17 +657,15 @@ pub static TTL: &[DipDef] = &[
             if p.low(9) {
                 p.state[0] = 0;
                 p.state[1] = 0;
-            } else if p.rose(8) {
-                let input = and(&[p.get(1), p.get(2)]);
-                // Unknown bits are tracked in state[1].
-                p.state[0] = (p.state[0] << 1 | (input == Logic::One) as u64) & 0xff;
-                p.state[1] = (p.state[1] << 1 | !input.is_known() as u64) & 0xff;
+            } else {
+                p.on_bits(p.rose(8), [0, 1], |p| {
+                    let input = and(&[p.get(1), p.get(2)]);
+                    // Unknown bits are tracked in state[1].
+                    p.state[0] = (p.state[0] << 1 | (input == Logic::One) as u64) & 0xff;
+                    p.state[1] = (p.state[1] << 1 | !input.is_known() as u64) & 0xff;
+                });
             }
-            for (i, q) in [3, 4, 5, 6, 10, 11, 12, 13].into_iter().enumerate() {
-                let level =
-                    if p.state[1] >> i & 1 == 1 { Logic::X } else { Logic::from(p.state[0] >> i & 1 == 1) };
-                p.set(q, level);
-            }
+            p.set_bits(&[3, 4, 5, 6, 10, 11, 12, 13], p.state[0], p.state[1]);
         },
     },
     DipDef {
@@ -699,11 +686,11 @@ pub static TTL: &[DipDef] = &[
                 }
             } else {
                 // CLK and CLK INH are ORed: either can make the edge.
-                let rose = (p.rose(2) && p.low(15)) || (p.rose(15) && p.low(2));
-                if rose && p.high(1) {
+                let rose = p.rose(2).when(active_low(p, 15)).max(p.rose(15).when(active_low(p, 2)));
+                p.on(rose.when(p.high(1)), [0, 1], |p| {
                     let ser = p.level(10).unwrap_or(false) as u64;
                     p.state[0] = (p.state[0] << 1 | ser) & 0xff;
-                }
+                });
             }
             let h = register(p, 0).map(|v| v >> 7 & 1);
             p.set_bus(&[9], h);
@@ -824,15 +811,17 @@ pub static TTL: &[DipDef] = &[
             if p.low(1) {
                 p.state[0] = 0;
                 p.state[1] = 0;
-            } else if p.rose(11) {
-                let bit = |n: u8, p: &Pins| p.level(n).unwrap_or(false) as u64;
-                match p.bus(&[9, 10]) {
-                    Some(0) => {}
-                    Some(1) => p.state[0] = (p.state[0] << 1 | bit(2, p)) & 0xf,
-                    Some(2) => p.state[0] = p.state[0] >> 1 | bit(7, p) << 3,
-                    Some(_) => load_register(p, 0, &[3, 4, 5, 6], 11, true),
-                    None => p.state[1] = 1,
-                }
+            } else {
+                p.on(p.rose(11), [0, 1], |p| {
+                    let bit = |n: u8, p: &Pins| p.level(n).unwrap_or(false) as u64;
+                    match p.bus(&[9, 10]) {
+                        Some(0) => {}
+                        Some(1) => p.state[0] = (p.state[0] << 1 | bit(2, p)) & 0xf,
+                        Some(2) => p.state[0] = p.state[0] >> 1 | bit(7, p) << 3,
+                        Some(_) => set_register(p, 0, &[3, 4, 5, 6]),
+                        None => p.state[1] = 1,
+                    }
+                });
             }
             let v = register(p, 0);
             p.set_bus(&[15, 14, 13, 12], v);
@@ -1014,20 +1003,25 @@ pub static TTL: &[DipDef] = &[
         pinout: "}QB }QC }QD }QE }QF }QG }QH GND >QH' ~SRCLR SRCLK RCLK ~OE SER }QA VCC",
         delay_ns: 20,
         eval: |p| {
-            // state[0]: shift register (bit 0 = A); state[2]: storage.
-            if p.rose(12) {
-                p.state[2] = p.state[0];
-            }
+            // state[0]: shift register (bit 0 = A); state[2]: storage. The
+            // one after each has its unknown bits.
+            p.on_bits(p.rose(12), [2, 3], |p| p.state.copy_within(0..2, 2));
             if p.low(10) {
                 p.state[0] = 0;
-            } else if p.rose(11) {
-                let ser = p.level(14).unwrap_or(false) as u64;
-                p.state[0] = (p.state[0] << 1 | ser) & 0xff;
+                p.state[1] = 0;
+            } else {
+                p.on_bits(p.rose(11), [0, 1], |p| {
+                    let ser = p.level(14).unwrap_or(false) as u64;
+                    p.state[0] = (p.state[0] << 1 | ser) & 0xff;
+                    p.state[1] = p.state[1] << 1 & 0xff;
+                });
             }
-            let stored = Some(p.state[2]);
-            let e = active_low(p, 13);
-            drive_tristate(p, &[15, 1, 2, 3, 4, 5, 6, 7], stored, e);
-            p.set_bool(9, p.state[0] >> 7 & 1 == 1);
+            const Q: [u8; 8] = [15, 1, 2, 3, 4, 5, 6, 7];
+            match active_low(p, 13) {
+                Some(true) => p.set_bits(&Q, p.state[2], p.state[3]),
+                enabled => drive_tristate(p, &Q, None, enabled),
+            }
+            p.set_bits(&[9], p.state[0] >> 7, p.state[1] >> 7);
         },
     },
     DipDef {
