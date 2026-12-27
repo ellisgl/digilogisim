@@ -45,6 +45,9 @@ thread_local! {
     static SAVING: RefCell<Slot<Option<Pending>>> = const { RefCell::new(None) };
     static PICTURE: RefCell<Slot<Vec<u8>>> = const { RefCell::new(None) };
     static FOLDER: RefCell<Slot<Folder>> = const { RefCell::new(None) };
+    static IMPORT: RefCell<Slot<()>> = const { RefCell::new(None) };
+    static IMPORT_OUT: RefCell<Slot<()>> = const { RefCell::new(None) };
+    static IMPORT_LIBRARY: RefCell<Slot<()>> = const { RefCell::new(None) };
 }
 
 /// A dialog for circuit files.
@@ -92,6 +95,42 @@ pub fn export_picture(name: &str, extension: &str, data: Vec<u8>, ctx: egui::Con
 pub fn pick_folder(title: &str, which: Folder, ctx: egui::Context) {
     let dialog = rfd::AsyncFileDialog::new().set_title(title);
     pick(&FOLDER, dialog.pick_folder(), which, ctx);
+}
+
+/// Asks the user for a circuit of another simulator; it arrives through
+/// [`take_import`].
+pub fn pick_import(ctx: egui::Context) {
+    let dialog = rfd::AsyncFileDialog::new().add_filter("Digital or Logisim circuit", &["dig", "circ"]);
+    pick(&IMPORT, dialog.pick_file(), (), ctx);
+}
+
+/// Asks the user where to write what was imported; it arrives through
+/// [`take_import_out`].
+pub fn pick_import_out(ctx: egui::Context) {
+    let dialog = rfd::AsyncFileDialog::new().set_title("Where to write the circuits");
+    pick(&IMPORT_OUT, dialog.pick_folder(), (), ctx);
+}
+
+/// Asks the user for a folder with circuits that the imported one uses; it
+/// arrives through [`take_import_library`].
+pub fn pick_import_library(ctx: egui::Context) {
+    let dialog = rfd::AsyncFileDialog::new().set_title("Where the circuits it uses are");
+    pick(&IMPORT_LIBRARY, dialog.pick_folder(), (), ctx);
+}
+
+/// The file the user picked to import since the last call, if any.
+pub fn take_import() -> Option<PathBuf> {
+    take(&IMPORT).map(|(path, ())| path)
+}
+
+/// Where the user said to write what is imported since the last call.
+pub fn take_import_out() -> Option<PathBuf> {
+    take(&IMPORT_OUT).map(|(path, ())| path)
+}
+
+/// The folder the user picked to look in since the last call, if any.
+pub fn take_import_library() -> Option<PathBuf> {
+    take(&IMPORT_LIBRARY).map(|(path, ())| path)
 }
 
 /// The file the user picked to open since the last call, if any.

@@ -1989,3 +1989,84 @@ fn a_rom_a_card_and_a_disk_are_changed_on_the_front_panel() {
     assert_eq!(holds(&h, "drive").as_deref(), Some("blank disk"));
     let _ = std::fs::remove_file(path);
 }
+
+/// A Logisim project: `main` uses `inner`, and a part that there is none
+/// for here.
+const PROJECT: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
+<project source="3.8.0" version="1.0">
+  <lib desc="#Wiring" name="0"/><lib desc="#Gates" name="1"/>
+  <main name="main"/>
+  <circuit name="main">
+    <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="a"/></comp>
+    <comp loc="(200,100)" name="inner"/>
+    <comp lib="0" loc="(300,300)" name="Transistor"/>
+  </circuit>
+  <circuit name="inner">
+    <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="x"/></comp>
+    <wire from="(100,100)" to="(130,100)"/>
+    <comp lib="1" loc="(160,100)" name="NOT Gate"/>
+    <comp lib="0" loc="(160,100)" name="Pin"><a name="label" val="y"/><a name="output" val="true"/><a name="facing" val="west"/></comp>
+  </circuit>
+</project>"##;
+
+fn button(h: &mut Harness<'_, EditorApp>, label: &str) {
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::Button, label).click();
+    h.run();
+}
+
+#[test]
+fn a_logisim_project_is_imported() {
+    let dir = std::env::temp_dir().join(format!("dls-editor-import-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("cpu.circ");
+    std::fs::write(&source, PROJECT).unwrap();
+
+    let mut h = harness();
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label_contains("Import...");
+    h.key_press(Key::Escape);
+    h.run();
+
+    // The window says what would come of it, and nothing is written yet.
+    h.state_mut().open_path(&source);
+    h.run();
+    h.get_by_label_contains("1 problem");
+    h.get_by_label_contains("Transistor");
+    let out = dir.join("cpu");
+    assert!(!out.exists());
+
+    // Then it is written and opened, and the list stays.
+    button(&mut h, "Import");
+    assert_eq!(h.state().document().file().name, "main");
+    assert!(!h.state().document().is_dirty());
+    assert!(out.join("main.ron").exists() && out.join("inner.ron").exists());
+    h.get_by_label_contains("Written: ");
+    h.get_by_label_contains("Transistor");
+
+    // Another time, what is there is not written over unasked.
+    button(&mut h, "Close window");
+    place(&mut h, "AND", 10, 30);
+    assert!(h.state().document().is_dirty());
+    std::fs::write(out.join("inner.ron"), "mine").unwrap();
+    h.state_mut().open_path(&source);
+    h.run();
+    let there = "files are there already: write over them";
+    h.get_by_label_contains(there);
+    button(&mut h, "Import");
+    assert_eq!(std::fs::read_to_string(out.join("inner.ron")).unwrap(), "mine");
+    // Nor is the circuit that is open and has changes.
+    h.get_by_label_contains(there).click();
+    h.run();
+    button(&mut h, "Import");
+    h.get_by_label_contains("is open and has changes");
+    assert_eq!(std::fs::read_to_string(out.join("inner.ron")).unwrap(), "mine");
+
+    // A file that cannot be read says so.
+    std::fs::write(&source, "not a project").unwrap();
+    h.state_mut().open_path(&source);
+    h.run();
+    h.get_by_label_contains("is not a circuit that can be read");
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -88,7 +88,8 @@ target/release/dls test examples/*.ron
 target/release/dls import adder.dig --out adder --lib ~/Digital/lib
 
 # The same for a project of Logisim or Logisim-evolution: each of its circuits
-# becomes a file, here in the directory cpu.
+# becomes a file, here in the directory cpu. The editor does both too: File >
+# Import.
 target/release/dls import cpu.circ
 
 # A plugin: chips written in Rust outside Digilogisim. The lfsr-noise
@@ -168,7 +169,6 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 ### Future versions
 
 * More parts, such as the Am2900 bit-slice family (Am2901, Am2909, Am2910, ...) and hex-decoding display chips
-* Importing circuits of other simulators from the editor, as `dls import` does
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first (Gowin, ECP5)
 * Ternary logic
