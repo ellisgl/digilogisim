@@ -229,3 +229,28 @@ fn import_a_circuit_of_digital() {
     assert!(dls(&[&args[..], &["--force"]].concat()).status.success());
     assert_ne!(std::fs::read_to_string(&made).unwrap(), "mine");
 }
+
+#[test]
+fn import_a_project_of_logisim() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("import_circ");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join("not.circ");
+    std::fs::write(
+        &source,
+        r##"<project source="2.7.1"><lib desc="#Wiring" name="0"/><lib desc="#Gates" name="1"/><main name="top"/>
+        <circuit name="spare"/><circuit name="top">
+        <comp lib="0" loc="(0,0)" name="Pin"><a name="label" val="a"/></comp>
+        <comp lib="1" loc="(80,0)" name="NOT Gate"/>
+        <comp lib="0" loc="(120,0)" name="Pin"><a name="output" val="true"/><a name="label" val="y"/></comp>
+        <wire from="(0,0)" to="(50,0)"/><wire from="(80,0)" to="(120,0)"/></circuit></project>"##,
+    )
+    .unwrap();
+    // Without --out, in a directory called as the file is.
+    let out = dls(&["import", source.to_str().unwrap()]);
+    let (stdout, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    let made = dir.join("not").join("top.ron");
+    assert_eq!(stdout.trim(), format!("wrote {} and 1 more circuit", made.display()));
+    assert!(dls(&["check", made.to_str().unwrap()]).status.success());
+}

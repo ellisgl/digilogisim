@@ -5,19 +5,21 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dls_format::{
-    CircuitFile, Drawing as Decoration, LabelPlace, PartEntry, PartKind, PortDir, PortInfo, Shape, TestCase,
+    CircuitFile, Drawing as Decoration, LabelPlace, PartKind, PortDir, PortInfo, Shape, TestCase,
 };
 
-use crate::place::{self, Piece};
-use crate::recipe::Recipe;
-use crate::{ImportError, Imported, Note, PARTS_DIR, clean_name, free_name, port_order};
+use crate::build::Draft;
+use crate::build::{self, Nets, Pin, PinMap, draft, entry, lay_out, same, subcircuit, widths};
+use crate::find::{Finder, circuit_file_name};
+use crate::recipe::Made;
+use crate::{ImportError, Imported, clean_name, free_name, port_order};
 
 mod parts;
 mod read;
 mod shape;
 mod testing;
 
-use parts::{Around, Made};
+use parts::Around;
 use read::{Drawing, Element};
 use testing::Cell;
 
@@ -25,14 +27,8 @@ use testing::Cell;
 /// equally far apart.
 const SCALE: f32 = 2.0 / shape::CELL as f32;
 
-/// How many files and directories to look at for the circuits used.
-const MOST_ENTRIES: usize = 20_000;
-
 pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportError> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut dirs = vec![dir.to_path_buf()];
-    dirs.extend_from_slice(libraries);
-    let mut importer = Importer { dirs, ..Importer::default() };
+    let mut importer = Importer { finder: Finder::new(path, libraries, ".dig"), ..Importer::default() };
     let drawing = importer.read(path)?;
     importer.out.main = importer.name_of(path);
     importer.convert(path, &drawing, true);
@@ -48,61 +44,14 @@ pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportErro
 
 #[derive(Default)]
 struct Importer {
-    /// Where to look for the circuits that are used.
-    dirs: Vec<PathBuf>,
-    /// The `.dig` files there, by name; made when it is first needed.
-    index: Option<HashMap<String, PathBuf>>,
+    /// Finds the circuits that are used.
+    finder: Finder,
     read: HashMap<PathBuf, Rc<Drawing>>,
     /// The file each circuit is written to.
     names: HashMap<PathBuf, String>,
     /// Circuits used by those done, still to do.
     waiting: Vec<PathBuf>,
     out: Imported,
-}
-
-/// A pin of an element, and where it is.
-struct Pin {
-    name: String,
-    at: (i32, i32),
-}
-
-/// The points that wires join.
-struct Nets {
-    parent: Vec<usize>,
-    at: HashMap<(i32, i32), usize>,
-}
-
-impl Nets {
-    fn point(&mut self, p: (i32, i32)) -> usize {
-        *self.at.entry(p).or_insert_with(|| {
-            self.parent.push(self.parent.len());
-            self.parent.len() - 1
-        })
-    }
-
-    fn find(&mut self, mut n: usize) -> usize {
-        while self.parent[n] != n {
-            self.parent[n] = self.parent[self.parent[n]];
-            n = self.parent[n];
-        }
-        n
-    }
-
-    fn join(&mut self, a: usize, b: usize) {
-        let (a, b) = (self.find(a), self.find(b));
-        self.parent[a] = b;
-    }
-}
-
-/// Our pins, each with the name of the one of Digital's that it is.
-type PinMap = Vec<(String, String)>;
-
-/// One of our parts, before it has a place, with the net on each pin.
-struct Draft {
-    name: String,
-    piece: Piece,
-    /// Our pin and the net it is on.
-    nets: Vec<(String, usize)>,
 }
 
 impl Importer {
@@ -125,32 +74,9 @@ impl Importer {
             return name.clone();
         }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("circuit");
-        let stem: String =
-            stem.chars().map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' }).collect();
-        let taken = |n: &str| self.names.values().any(|v| v.eq_ignore_ascii_case(&format!("{n}.ron")));
-        let name = format!("{}.ron", free_name(&stem, taken));
+        let name = circuit_file_name(stem, self.names.values());
         self.names.insert(path.to_path_buf(), name.clone());
         name
-    }
-
-    /// The circuit called `name`, beside the main one or in a directory
-    /// below it or a library, as Digital looks for it.
-    fn locate(&mut self, name: &str) -> Option<PathBuf> {
-        let name = name.rsplit(['/', '\\']).next()?;
-        let beside = self.dirs[0].join(name);
-        if beside.is_file() {
-            return Some(beside);
-        }
-        let dirs = &self.dirs;
-        let index = self.index.get_or_insert_with(|| {
-            let mut index = HashMap::new();
-            let mut left = MOST_ENTRIES;
-            for dir in dirs {
-                look_in(dir, 0, &mut left, &mut index);
-            }
-            index
-        });
-        index.get(name).cloned()
     }
 
     /// True if the circuit at `outer` is the one at `inner`, or uses it. A
@@ -167,11 +93,7 @@ impl Importer {
             .elements
             .iter()
             .filter(|e| e.kind.ends_with(".dig"))
-            .any(|e| self.locate(&e.kind).is_some_and(|used| self.contains(&used, inner, seen)))
-    }
-
-    fn note(&mut self, file: &str, broken: bool, text: String) {
-        self.out.notes.push(Note { broken, file: file.into(), text });
+            .any(|e| self.finder.locate(&e.kind).is_some_and(|used| self.contains(&used, inner, seen)))
     }
 
     fn convert(&mut self, path: &Path, drawing: &Drawing, is_main: bool) {
@@ -182,7 +104,7 @@ impl Importer {
         self.out.files.insert(file_name.clone(), CircuitFile::new(title)); // Its name is taken.
         if drawing.settings.is("isGeneric", false) {
             let text = "is made by a program inside it, which is not run: it is as it was drawn".into();
-            self.note(&file_name, true, text);
+            self.out.note(&file_name, true, text);
         }
         let port_names = port_names(drawing);
         let in_order = shape::ports(drawing).into_iter().map(|p| port_names[&p.element].clone());
@@ -195,7 +117,7 @@ impl Importer {
         for e in elements {
             let mut circuit = None;
             if e.kind.ends_with(".dig") {
-                circuit = self.locate(&e.kind).and_then(|p| Some((p.clone(), self.read(&p).ok()?)));
+                circuit = self.finder.locate(&e.kind).and_then(|p| Some((p.clone(), self.read(&p).ok()?)));
             }
             if let Some((inner, _)) = &circuit
                 && self.contains(inner, path, &mut BTreeSet::new())
@@ -302,7 +224,7 @@ impl Importer {
                         let text = format!(
                             "{name}: a clock worked by hand, as in Digital, is a switch. To have it run by itself, put a Clock in its place"
                         );
-                        self.note(&file_name, false, text);
+                        self.out.note(&file_name, false, text);
                     }
                     PartKind::Port { dir, width }
                 };
@@ -334,14 +256,14 @@ impl Importer {
                     None => free_name(&base, |n| taken.contains(n)),
                 };
                 taken.insert(name.clone());
-                let mut entry = entry(kind, e, 0);
+                let mut entry = entry(kind, turned(e, 0));
                 if port_names.contains_key(&i) {
                     signals.insert(e.label().into(), Signal::of(&name, e, e.kind != "Out"));
                 }
                 if label.is_empty() {
                     entry.label = Some(LabelPlace::Hidden);
                 }
-                drafts.push(draft(name, entry, &map, list, &net_of));
+                drafts.push(draft(name, entry, &map, list, &net_of, SCALE));
                 continue;
             }
 
@@ -358,7 +280,7 @@ impl Importer {
                 parts::make(e, &Around { used: &used, zero: &zero }, &mut remarks)
             };
             for remark in remarks {
-                self.note(&file_name, false, format!("{} {remark}", shown()));
+                self.out.note(&file_name, false, format!("{} {remark}", shown()));
             }
             let recipe = match made {
                 Made::Nothing => continue,
@@ -366,7 +288,7 @@ impl Importer {
                 Made::Missing(why) => {
                     let why = why.map(|w| format!(" ({w})")).unwrap_or_default();
                     let left = if list.is_empty() { "left out" } else { "an empty subcircuit with its pins" };
-                    self.note(&file_name, true, format!("{}{why} has no part here: {left}", shown()));
+                    self.out.note(&file_name, true, format!("{}{why} has no part here: {left}", shown()));
                     if !list.is_empty() {
                         let name = free_name(&base, |n| taken.contains(n));
                         taken.insert(name.clone());
@@ -378,8 +300,8 @@ impl Importer {
             let name = free_name(&base, |n| taken.contains(n));
             taken.insert(name.clone());
             let (mut entry, map) = match recipe.single() {
-                Some((kind, map)) => (entry(kind.clone(), e, turn_of(e)), map.to_vec()),
-                None => self.made(e, list, recipe.file(pin_name)),
+                Some((kind, map)) => (entry(kind.clone(), turned(e, turn_of(e))), map.to_vec()),
+                None => self.out.made(list, &recipe, turned(e, 0)),
             };
             if label.is_empty() && !matches!(entry.kind, PartKind::Subcircuit { .. }) {
                 entry.label = Some(LabelPlace::Hidden);
@@ -402,36 +324,29 @@ impl Importer {
             if e.kind == "LED" {
                 entry.color = Some("red".into());
             }
-            drafts.push(draft(name, entry, &map, list, &net_of));
+            drafts.push(draft(name, entry, &map, list, &net_of, SCALE));
         }
         // The widths and directions of the pins of parts we do not have are
         // what the others on their wires make them.
-        let (widths, driven) = widths(&drafts, &mut classes);
+        let found = widths(&drafts, &mut classes);
         for (name, i, net_of) in missing {
             let e = &elements[i];
             let list = pins[i].as_deref().unwrap_or(&[]);
             let kind = clean_name(e.kind.trim_end_matches(".dig")).to_lowercase();
-            let mut recipe = Recipe::new(kind, BTreeSet::new());
-            for pin in list {
-                let class = net_of.get(pin.name.as_str()).map(|&n| classes.find(n));
-                let width = class.and_then(|c| widths.get(&c)).copied().unwrap_or(1);
-                if class.is_some_and(|c| driven.contains(&c)) {
-                    recipe.input(&pin.name, width);
-                } else {
-                    recipe.output(&pin.name, width);
-                }
-            }
-            let (entry, map) = self.made(e, list, recipe.file(pin_name));
-            drafts.push(draft(name, entry, &map, list, &net_of));
+            let turn = turned(e, 0);
+            let (entry, map) = self.out.stand_in(kind, list, &net_of, turn, &found, &mut classes);
+            drafts.push(draft(name, entry, &map, list, &net_of, SCALE));
         }
-        self.connect(&file_name, &mut file, &mut drafts, &mut nets, &mut classes, &port_names, drawing);
+        let ports: Vec<(String, (i32, i32))> =
+            port_names.iter().map(|(&i, name)| (name.clone(), elements[i].pos)).collect();
+        self.out.connect(&file_name, &mut file, &mut drafts, &mut nets, &mut classes, &ports);
 
         if is_main {
             let differs = |e: &&Element| e.kind == "In" && matches!(start_of(e), Cell::Number(n) if n != 0);
             let names: Vec<String> = elements.iter().filter(differs).map(|e| plain(e.label())).collect();
             if !names.is_empty() {
                 let text = format!("inputs that do not start at 0 in Digital do here: {}", names.join(", "));
-                self.note(&file_name, false, text);
+                self.out.note(&file_name, false, text);
             }
         }
 
@@ -456,135 +371,36 @@ impl Importer {
                     if cut {
                         let most = testing::MOST_ROWS;
                         let text = format!("its test {name:?} is long: only its first {most} rows are here");
-                        self.note(&file_name, false, text);
+                        self.out.note(&file_name, false, text);
                     }
                     file.tests.push(test);
                 }
                 Err(why) => {
-                    self.note(&file_name, false, format!("its test {name:?} was not imported: {why}"));
+                    self.out.note(&file_name, false, format!("its test {name:?} was not imported: {why}"));
                 }
             }
         }
 
-        let mut pieces: Vec<Piece> = Vec::new();
-        let mut names = Vec::new();
-        for d in drafts {
-            names.push(d.name);
-            pieces.push(d.piece);
-        }
-        let stretch = place::place(&mut pieces);
-        for d in &mut file.drawings {
-            d.pos.0 = (d.pos.0 as f32 * stretch).round() as i32;
-            if let Shape::Rect { size, .. } = &mut d.shape {
-                size.0 = (size.0 as f32 * stretch).round() as i32;
-            }
-        }
-        for (name, piece) in names.into_iter().zip(pieces) {
-            file.parts.insert(name, piece.entry);
-        }
+        lay_out(&mut file, drafts);
         self.out.files.insert(file_name, file);
-    }
-
-    /// Names the nets, finds their widths, and connects the parts to them.
-    #[expect(clippy::too_many_arguments)]
-    fn connect(
-        &mut self,
-        file_name: &str,
-        file: &mut CircuitFile,
-        drafts: &mut [Draft],
-        nets: &mut Nets,
-        classes: &mut Nets,
-        port_names: &BTreeMap<usize, String>,
-        drawing: &Drawing,
-    ) {
-        let (width_of, _) = widths(drafts, classes);
-
-        // Names: a tunnel's label, a port's name, or a number.
-        let mut names: HashMap<usize, String> = HashMap::new();
-        let mut taken: BTreeSet<String> = BTreeSet::new();
-        let mut call = |names: &mut HashMap<usize, String>, net: usize, name: &str| {
-            if !name.is_empty() && !names.contains_key(&net) {
-                let name = free_name(name, |n| taken.contains(n));
-                taken.insert(name.clone());
-                names.insert(net, name);
-            }
-        };
-        for (i, name) in port_names {
-            if let Some(&point) = nets.at.get(&drawing.elements[*i].pos) {
-                call(&mut names, nets.find(point), name);
-            }
-        }
-        for d in drafts.iter() {
-            if let (PartKind::Tunnel { label, .. }, Some((_, net))) = (&d.piece.entry.kind, d.nets.first()) {
-                call(&mut names, *net, &clean_name(label));
-            }
-        }
-        let mut number = 0;
-        for d in drafts.iter() {
-            for (_, net) in &d.nets {
-                if !names.contains_key(net) {
-                    number += 1;
-                    call(&mut names, *net, &format!("n{number}"));
-                }
-            }
-        }
-
-        for d in drafts {
-            let entry = &mut d.piece.entry;
-            if let (PartKind::Tunnel { width, .. } | PartKind::Probe { width }, Some((_, net))) =
-                (&mut entry.kind, d.nets.first())
-            {
-                *width = width_of.get(&classes.find(*net)).copied().unwrap_or(1);
-            }
-            let specs = entry.kind.pin_specs().unwrap_or_default();
-            for (pin, net) in &d.nets {
-                let width = width_of.get(&classes.find(*net)).copied().unwrap_or(1);
-                let Some(own) = specs.iter().find(|s| s.name == *pin).map(|s| s.width) else { continue };
-                let name = &names[net];
-                if own != width {
-                    let text =
-                        format!("{}: pin {pin} has {own} bits and its wire {width}: not connected", d.name);
-                    self.note(file_name, true, text);
-                    continue;
-                }
-                file.nets.insert(name.clone(), width);
-                entry.pins.insert(pin.clone(), name.clone());
-            }
-        }
-    }
-
-    /// The part that uses `circuit`, made for `e`.
-    fn made(&mut self, e: &Element, list: &[Pin], circuit: CircuitFile) -> (PartEntry, PinMap) {
-        let ports = dls_format::ports_of(&circuit);
-        let map = list.iter().map(|p| (pin_name(&p.name), p.name.clone())).collect();
-        let path = self.part_file(circuit);
-        (entry(subcircuit(path, ports), e, 0), map)
-    }
-
-    /// Keeps a circuit made for a part, and returns where. One like it is
-    /// used again.
-    fn part_file(&mut self, mut made: CircuitFile) -> String {
-        let base = made.name.clone();
-        for n in 1.. {
-            let name = if n == 1 { base.clone() } else { format!("{base}_{n}") };
-            let path = format!("{PARTS_DIR}/{name}.ron");
-            made.name = name;
-            match self.out.files.get(&path) {
-                Some(other) if *other == made => return path,
-                Some(_) => {}
-                None => {
-                    self.out.files.insert(path.clone(), made);
-                    return path;
-                }
-            }
-        }
-        unreachable!("there are enough numbers")
     }
 }
 
-/// A pin that has the same name in both.
-fn same(pin: &str) -> (String, String) {
-    (pin.into(), pin.into())
+/// What we call a pin of Digital's.
+fn pin_name(name: &str) -> String {
+    build::pin_name(&plain(name))
+}
+
+/// Text without the translations that may follow it, `{{de ...}}`.
+fn plain(text: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = text;
+    while let Some(start) = rest.find("{{") {
+        plain.push_str(&rest[..start]);
+        rest = rest[start..].find("}}").map_or("", |end| &rest[start + end + 2..]);
+    }
+    plain.push_str(rest);
+    plain.trim().to_string()
 }
 
 /// What an input is until it is set.
@@ -693,23 +509,6 @@ fn test(
     Ok((case, cut))
 }
 
-/// Adds the circuits in `dir` and below it to `index`.
-fn look_in(dir: &Path, depth: usize, left: &mut usize, index: &mut HashMap<String, PathBuf>) {
-    let Ok(list) = std::fs::read_dir(dir) else { return };
-    let mut list: Vec<_> = list.flatten().take(*left).collect();
-    *left -= list.len();
-    list.sort_by_key(|e| e.file_name());
-    for entry in list {
-        let Ok(kind) = entry.file_type() else { continue };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if kind.is_dir() && depth < 12 && !name.starts_with('.') {
-            look_in(&entry.path(), depth + 1, left, index);
-        } else if name.ends_with(".dig") {
-            index.entry(name).or_insert_with(|| entry.path());
-        }
-    }
-}
-
 /// The name of each port of a circuit, by the number of its element.
 fn port_names(drawing: &Drawing) -> BTreeMap<usize, String> {
     let mut names: BTreeMap<usize, String> = BTreeMap::new();
@@ -724,45 +523,12 @@ fn port_names(drawing: &Drawing) -> BTreeMap<usize, String> {
     names
 }
 
-/// What we call a pin of Digital's.
-fn pin_name(name: &str) -> String {
-    match name {
-        ">" => "gt".into(),
-        "=" => "eq".into(),
-        "<" => "lt".into(),
-        _ => clean_name(&plain(name)),
-    }
-}
-
-/// Text without the translations that may follow it, `{{de ...}}`.
-fn plain(text: &str) -> String {
-    let mut plain = String::new();
-    let mut rest = text;
-    while let Some(start) = rest.find("{{") {
-        plain.push_str(&rest[..start]);
-        rest = rest[start..].find("}}").map_or("", |end| &rest[start + end + 2..]);
-    }
-    plain.push_str(rest);
-    plain.trim().to_string()
-}
-
 fn label_or(label: &str, e: &Element) -> String {
     if !label.is_empty() {
         return label.to_string();
     }
     let kind = clean_name(&e.kind.trim_end_matches(".dig").to_lowercase());
     format!("{}_1", if kind.is_empty() { "part".into() } else { kind })
-}
-
-fn subcircuit(path: String, ports: Vec<PortInfo>) -> PartKind {
-    PartKind::Subcircuit {
-        path,
-        params: BTreeMap::new(),
-        form: Default::default(),
-        ports,
-        param_names: Vec::new(),
-        has_behavioral: false,
-    }
 }
 
 /// How far a part of ours is turned, clockwise, to look as Digital's does
@@ -776,30 +542,10 @@ fn turn_of(e: &Element) -> i32 {
     }
 }
 
-fn entry(kind: PartKind, e: &Element, turn: i32) -> PartEntry {
-    let mut entry = PartEntry::new(kind);
-    entry.rotation = (turn - 90 * e.turns()).rem_euclid(360) as u16;
-    entry
-}
-
-fn draft(
-    name: String,
-    entry: PartEntry,
-    map: &[(String, String)],
-    list: &[Pin],
-    net_of: &HashMap<&str, usize>,
-) -> Draft {
-    let mut places = Vec::new();
-    let mut nets = Vec::new();
-    for (ours, theirs) in map {
-        if let Some(pin) = list.iter().find(|p| p.name == *theirs) {
-            places.push((ours.clone(), (pin.at.0 as f32 * SCALE, pin.at.1 as f32 * SCALE)));
-        }
-        if let Some(&net) = net_of.get(theirs.as_str()) {
-            nets.push((ours.clone(), net));
-        }
-    }
-    Draft { name, piece: Piece { entry, pins: places }, nets }
+/// The rotation of a part of ours that is turned by `turn` when the element
+/// is not turned.
+fn turned(e: &Element, turn: i32) -> u16 {
+    (turn - 90 * e.turns()).rem_euclid(360) as u16
 }
 
 /// Gives the elements we do not know pins where wires end at nothing near
@@ -835,33 +581,6 @@ fn guess_pins(elements: &[Element], pins: &mut [Option<Vec<Pin>>], ends: &HashMa
             list.push(Pin { name: format!("p{:02}", list.len() + 1), at: end });
         }
     }
-}
-
-/// True for a part that is as wide as its wire.
-fn takes_any_width(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Tunnel { .. } | PartKind::Probe { .. })
-}
-
-/// How wide each net is, and which of them something drives. A net is as
-/// wide as what drives it, or else as most of its pins.
-fn widths(drafts: &[Draft], classes: &mut Nets) -> (HashMap<usize, u32>, BTreeSet<usize>) {
-    let mut votes: HashMap<usize, BTreeMap<u32, usize>> = HashMap::new();
-    let mut driven = BTreeSet::new();
-    for d in drafts.iter().filter(|d| !takes_any_width(&d.piece.entry.kind)) {
-        let kind = &d.piece.entry.kind;
-        let specs = kind.pin_specs().unwrap_or_default();
-        for (pin, net) in &d.nets {
-            let Some(s) = specs.iter().find(|s| s.name == *pin) else { continue };
-            let drives = s.is_output() && !matches!(kind, PartKind::Tap { .. });
-            let net = classes.find(*net);
-            *votes.entry(net).or_default().entry(s.width).or_default() += if drives { 1000 } else { 1 };
-            if drives {
-                driven.insert(net);
-            }
-        }
-    }
-    let widest = |v: BTreeMap<u32, usize>| v.into_iter().max_by_key(|v| v.1).map_or(1, |v| v.0);
-    (votes.into_iter().map(|(net, v)| (net, widest(v))).collect(), driven)
 }
 
 /// Text or a box around parts, if that is all that the element is.

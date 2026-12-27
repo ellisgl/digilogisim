@@ -20,7 +20,7 @@ Both modes run the same netlist, and the same circuit must produce the same resu
 | `dls-format` | RON file format, schema versioning, migrations |
 | `dls-compile` | Netlist to Rust code generator: the two-state kernel and the code it runs |
 | `dls-runtime` | The window a compiled circuit runs in: screens, serial terminals, keyboards, speakers |
-| `dls-import` | Reads circuits made with other simulators: Digital's `.dig` |
+| `dls-import` | Reads circuits made with other simulators: Digital's `.dig`, and the `.circ` of Logisim and Logisim-evolution |
 | `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile, import |
 | `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
 | `dls-plugin-api` | Stable interface for third-party Rust components |

@@ -12,15 +12,27 @@ pub struct Piece {
     pub pins: Vec<(String, (f32, f32))>,
 }
 
-/// How much wider than the smallest scale a circuit may be drawn, to make
-/// room for parts of ours that are bigger than what they replace.
-const STRETCHES: [f32; 5] = [1.0, 1.25, 1.5, 2.0, 2.5];
+/// How much wider and higher than at the smallest scale a circuit may be
+/// drawn, to make room for parts of ours that are bigger than what they
+/// replace.
+const STRETCHES: [(f32, f32); 10] = [
+    (1.0, 1.0),
+    (1.25, 1.0),
+    (1.5, 1.0),
+    (2.0, 1.0),
+    (2.5, 1.0),
+    (1.5, 1.5),
+    (2.0, 1.5),
+    (2.0, 2.0),
+    (2.5, 2.5),
+    (3.0, 3.0),
+];
 
 /// Places the pieces, each so that its pins are where the old ones were as
 /// well as can be, and returns how much the circuit had to be stretched
-/// across for them not to lie on each other.
-pub fn place(pieces: &mut [Piece]) -> f32 {
-    let mut best = (usize::MAX, 1.0);
+/// across and down for them not to lie on each other.
+pub fn place(pieces: &mut [Piece]) -> (f32, f32) {
+    let mut best = (usize::MAX, STRETCHES[0]);
     for stretch in STRETCHES {
         put(pieces, stretch);
         let clashes = overlaps(pieces);
@@ -35,13 +47,13 @@ pub fn place(pieces: &mut [Piece]) -> f32 {
     best.1
 }
 
-fn put(pieces: &mut [Piece], stretch: f32) {
+fn put(pieces: &mut [Piece], stretch: (f32, f32)) {
     for piece in pieces {
         let symbol = symbol_of(&piece.entry);
         let pairs: Vec<(GridPos, (f32, f32))> = piece
             .pins
             .iter()
-            .filter_map(|(name, at)| Some((symbol.pin(name)?.offset, (at.0 * stretch, at.1))))
+            .filter_map(|(name, at)| Some((symbol.pin(name)?.offset, (at.0 * stretch.0, at.1 * stretch.1))))
             .collect();
         if pairs.is_empty() {
             continue;

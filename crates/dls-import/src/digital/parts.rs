@@ -6,18 +6,7 @@ use dls_format::{MemoryInterface, PartKind};
 
 use super::read::Element;
 use super::shape;
-use crate::recipe::{Recipe, constant};
-
-/// What an element becomes.
-#[derive(Debug)]
-pub enum Made {
-    Recipe(Recipe),
-    /// Nothing: it is not part of the circuit.
-    Nothing,
-    /// We have no such part, or not with these settings: why, if there is
-    /// more to say.
-    Missing(Option<&'static str>),
-}
+use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, shifted, source};
 
 /// What is known about an element's surroundings.
 pub struct Around<'a> {
@@ -326,7 +315,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
 
         "ROM" => {
             let addr_width = s.width("AddrBits", 2).min(24);
-            let contents = contents(s.text("Data"), addr_width, width);
+            let contents = contents(s.text("Data"), addr_width, width, 0);
             if s.is("autoReload", false) {
                 notes.push("holds what it did when it was saved: its file is not read again".into());
             }
@@ -375,71 +364,6 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
         r.name = format!("{}_{width}bit", r.name);
     }
     Made::Recipe(r)
-}
-
-fn chip(name: &str) -> PartKind {
-    PartKind::Chip { name: name.into(), params: Default::default() }
-}
-
-/// A part with one pin, an output.
-fn source(r: &mut Recipe, kind: PartKind, width: u32) {
-    r.output("out", width);
-    r.add("source", kind, &[("out", "out")]);
-}
-
-fn add(r: &mut Recipe, name: &str, kind: PartKind, pins: &[(&str, String)]) {
-    let pins: Vec<(&str, &str)> = pins.iter().map(|(p, n)| (*p, n.as_str())).collect();
-    r.add(name, kind, &pins);
-}
-
-fn ram(addr_width: u32, data_width: u32, interface: MemoryInterface) -> PartKind {
-    // Digital's memories hold zeros at first.
-    let contents = Some(format!("{}*0", 1u64 << addr_width));
-    PartKind::Ram { addr_width, data_width, contents, image: None, interface }
-}
-
-/// What a ROM holds: hex numbers with commas between them, `4*0` for four
-/// zeros. Those left out at the end are zeros.
-fn contents(data: &str, addr_width: u32, width: u32) -> String {
-    let size = 1usize << addr_width;
-    let mask = u64::MAX >> (64 - width);
-    let mut runs: Vec<(usize, u64)> = Vec::new();
-    let mut length = 0;
-    for token in data.split([',', ' ', '\n', '\r', '\t']).filter(|t| !t.is_empty()) {
-        let (count, word) = match token.split_once('*') {
-            Some((c, w)) => (c.trim().parse().unwrap_or(0), w),
-            None => (1usize, token),
-        };
-        let count = count.min(size - length);
-        let word = u64::from_str_radix(word.trim(), 16).unwrap_or(0) & mask;
-        length += count;
-        runs.push((count, word));
-    }
-    if length < size {
-        runs.push((size - length, 0));
-    }
-    let digits = width.div_ceil(4) as usize;
-    let mut text = String::new();
-    for (i, (count, word)) in runs.into_iter().filter(|r| r.0 > 0).enumerate() {
-        let many = if count > 1 { format!("{count}*") } else { String::new() };
-        if !text.is_empty() {
-            text.push(if i % 16 == 0 { '\n' } else { ' ' });
-        }
-        text.push_str(&format!("{many}{word:0digits$x}"));
-    }
-    text
-}
-
-/// `net` with its highest bit inverted: signed values so changed compare
-/// as unsigned ones.
-fn shifted(r: &mut Recipe, net: &str, width: u32) -> String {
-    if width == 1 {
-        return r.invert(net, 1);
-    }
-    let (low, sign) = (format!("low_{net}"), format!("sign_{net}"));
-    r.tap(net, &[(&low, width - 1), (&sign, 1)], false);
-    let sign = r.invert(&sign, 1);
-    r.join(&[(&low, width - 1), (&sign, 1)])
 }
 
 /// The counter that goes up and down between 0 and `max` (all ones, if

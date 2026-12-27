@@ -8,7 +8,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use dls_format::symbol::{GridPos, symbol_of};
-use dls_format::{CircuitFile, LabelPlace, PartEntry, PartKind, PortDir};
+use dls_format::{CircuitFile, LabelPlace, MemoryInterface, PartEntry, PartKind, PortDir};
 
 /// A pin of the part that is built.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -20,6 +20,17 @@ pub struct Outer {
 
 /// Its name, kind, and each of its pins with the net it is on.
 pub type Part = (String, PartKind, Vec<(String, String)>);
+
+/// What a part of another simulator becomes.
+#[derive(Debug)]
+pub enum Made {
+    Recipe(Recipe),
+    /// Nothing: it is not part of the circuit.
+    Nothing,
+    /// We have no such part, or not with these settings: why, if there is
+    /// more to say.
+    Missing(Option<&'static str>),
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Recipe {
@@ -213,4 +224,73 @@ pub fn constant(value: u64, width: u32) -> PartKind {
     let mask = if width >= 64 { u64::MAX } else { (1 << width) - 1 };
     let value = value & mask;
     PartKind::Constant { width, value: if value < 10 { value.to_string() } else { format!("{value:#x}") } }
+}
+
+/// One of our chips, as it is without settings.
+pub fn chip(name: &str) -> PartKind {
+    PartKind::Chip { name: name.into(), params: Default::default() }
+}
+
+/// A part with one pin, an output.
+pub fn source(r: &mut Recipe, kind: PartKind, width: u32) {
+    r.output("out", width);
+    r.add("source", kind, &[("out", "out")]);
+}
+
+/// [`Recipe::add`] for the names that it gives.
+pub fn add(r: &mut Recipe, name: &str, kind: PartKind, pins: &[(&str, String)]) {
+    let pins: Vec<(&str, &str)> = pins.iter().map(|(p, n)| (*p, n.as_str())).collect();
+    r.add(name, kind, &pins);
+}
+
+/// A memory that starts with zeros.
+pub fn ram(addr_width: u32, data_width: u32, interface: MemoryInterface) -> PartKind {
+    // Those of others hold zeros at first.
+    let contents = Some(format!("{}*0", 1u64 << addr_width));
+    PartKind::Ram { addr_width, data_width, contents, image: None, interface }
+}
+
+/// What a memory holds, from hex numbers with commas between them, `4*0` for four
+/// zeros. Those left out at the end are zeros. Of each, the `width` bits from
+/// `low` up.
+pub fn contents(data: &str, addr_width: u32, width: u32, low: u32) -> String {
+    let size = 1usize << addr_width;
+    let mask = u64::MAX >> (64 - width);
+    let mut runs: Vec<(usize, u64)> = Vec::new();
+    let mut length = 0;
+    for token in data.split([',', ' ', '\n', '\r', '\t']).filter(|t| !t.is_empty()) {
+        let (count, word) = match token.split_once('*') {
+            Some((c, w)) => (c.trim().parse().unwrap_or(0), w),
+            None => (1usize, token),
+        };
+        let count = count.min(size - length);
+        let word = u64::from_str_radix(word.trim(), 16).unwrap_or(0) >> low & mask;
+        length += count;
+        runs.push((count, word));
+    }
+    if length < size {
+        runs.push((size - length, 0));
+    }
+    let digits = width.div_ceil(4) as usize;
+    let mut text = String::new();
+    for (i, (count, word)) in runs.into_iter().filter(|r| r.0 > 0).enumerate() {
+        let many = if count > 1 { format!("{count}*") } else { String::new() };
+        if !text.is_empty() {
+            text.push(if i % 16 == 0 { '\n' } else { ' ' });
+        }
+        text.push_str(&format!("{many}{word:0digits$x}"));
+    }
+    text
+}
+
+/// `net` with its highest bit inverted: signed values so changed compare
+/// as unsigned ones.
+pub fn shifted(r: &mut Recipe, net: &str, width: u32) -> String {
+    if width == 1 {
+        return r.invert(net, 1);
+    }
+    let (low, sign) = (format!("low_{net}"), format!("sign_{net}"));
+    r.tap(net, &[(&low, width - 1), (&sign, 1)], false);
+    let sign = r.invert(&sign, 1);
+    r.join(&[(&low, width - 1), (&sign, 1)])
 }
