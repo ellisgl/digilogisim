@@ -1,5 +1,6 @@
 //! Reads circuits made with other logic simulators, as Digilogisim
-//! circuit files: [`digital`] those of Digital (`.dig`).
+//! circuit files: [`digital`] those of Digital (`.dig`) and [`logisim`]
+//! those of Logisim and Logisim-evolution (`.circ`).
 //!
 //! An imported circuit keeps its parts where they were, on a grid of the
 //! size of ours. A part that Digilogisim has under another name becomes
@@ -17,6 +18,7 @@ use dls_format::CircuitFile;
 mod build;
 pub mod digital;
 mod find;
+pub mod logisim;
 pub mod place;
 pub mod recipe;
 
@@ -48,9 +50,9 @@ pub struct Note {
 pub enum ImportError {
     #[error("cannot read {path}: {source}")]
     Io { path: String, source: std::io::Error },
-    #[error("{path} is not a circuit of Digital: {message}")]
+    #[error("{path} is not a circuit that can be read: {message}")]
     Format { path: String, message: String },
-    #[error("{0}: only Digital's circuits (.dig) can be imported")]
+    #[error("{0}: only circuits of Digital (.dig) and Logisim (.circ) can be imported")]
     Unknown(String),
 }
 
@@ -59,6 +61,7 @@ pub enum ImportError {
 pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportError> {
     match path.extension().and_then(|e| e.to_str()) {
         Some(e) if e.eq_ignore_ascii_case("dig") => digital::import(path, libraries),
+        Some(e) if e.eq_ignore_ascii_case("circ") => logisim::import(path, libraries),
         _ => Err(ImportError::Unknown(path.display().to_string())),
     }
 }
