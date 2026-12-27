@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use dls_format::{
-    CircuitFile, Drawing as Decoration, LabelPlace, PartEntry, PartKind, PortDir, PortInfo, Shape,
+    CircuitFile, Drawing as Decoration, LabelPlace, PartEntry, PartKind, PortDir, PortInfo, Shape, TestCase,
 };
 
 use crate::place::{self, Piece};
@@ -15,9 +15,11 @@ use crate::{ImportError, Imported, Note, PARTS_DIR, clean_name, free_name, port_
 mod parts;
 mod read;
 mod shape;
+mod testing;
 
 use parts::{Around, Made};
 use read::{Drawing, Element};
+use testing::Cell;
 
 /// Our grid squares to a cell of Digital's: the pins of both are then
 /// equally far apart.
@@ -255,12 +257,8 @@ impl Importer {
         let mut taken: BTreeSet<String> = port_names.values().cloned().collect();
         let mut drafts: Vec<Draft> = Vec::new();
         let mut missing: Vec<(String, usize, HashMap<&str, usize>)> = Vec::new();
-        let mut tests = 0;
+        let mut signals: Signals = BTreeMap::new();
         for (i, e) in elements.iter().enumerate() {
-            if e.kind == "Testcase" {
-                tests += 1;
-                continue;
-            }
             if let Some(decoration) = decoration(e) {
                 file.drawings.extend(decoration);
                 continue;
@@ -337,6 +335,9 @@ impl Importer {
                 };
                 taken.insert(name.clone());
                 let mut entry = entry(kind, e, 0);
+                if port_names.contains_key(&i) {
+                    signals.insert(e.label().into(), Signal::of(&name, e, e.kind != "Out"));
+                }
                 if label.is_empty() {
                     entry.label = Some(LabelPlace::Hidden);
                 }
@@ -389,6 +390,15 @@ impl Importer {
                 entry.mirror = bus.starts_with("out") != e.settings.is("mirror", false);
                 entry.fan = Some(dls_format::FanStyle::Left);
             }
+            match e.kind.as_str() {
+                "Button" | "DipSwitch" => {
+                    signals.entry(e.label().into()).or_insert_with(|| Signal::of(&name, e, true));
+                }
+                "LED" | "Probe" | "LightBulb" => {
+                    signals.entry(e.label().into()).or_insert_with(|| Signal::of(&name, e, false));
+                }
+                _ => {}
+            }
             if e.kind == "LED" {
                 entry.color = Some("red".into());
             }
@@ -414,15 +424,47 @@ impl Importer {
             let (entry, map) = self.made(e, list, recipe.file(pin_name));
             drafts.push(draft(name, entry, &map, list, &net_of));
         }
-        if tests > 0 {
-            let text = format!(
-                "its {} not imported",
-                if tests == 1 { "test was".into() } else { format!("{tests} tests were") }
-            );
-            self.note(&file_name, false, text);
+        self.connect(&file_name, &mut file, &mut drafts, &mut nets, &mut classes, &port_names, drawing);
+
+        if is_main {
+            let differs = |e: &&Element| e.kind == "In" && matches!(start_of(e), Cell::Number(n) if n != 0);
+            let names: Vec<String> = elements.iter().filter(differs).map(|e| plain(e.label())).collect();
+            if !names.is_empty() {
+                let text = format!("inputs that do not start at 0 in Digital do here: {}", names.join(", "));
+                self.note(&file_name, false, text);
+            }
         }
 
-        self.connect(&file_name, &mut file, &mut drafts, &mut nets, &mut classes, &port_names, drawing);
+        // What is on the wire of a port that is also driven from inside.
+        for (&i, name) in &port_names {
+            let e = &elements[i];
+            let port = drafts.iter().find(|d| d.name == *name);
+            if e.settings.is("isHighZ", false)
+                && let Some(net) = port.and_then(|d| d.piece.entry.pins.get("out"))
+            {
+                signals.insert(format!("{}_out", e.label()), Signal::of(net, e, false));
+            }
+        }
+        for e in elements.iter().filter(|e| e.kind == "Testcase") {
+            let name = match plain(e.label()) {
+                name if name.is_empty() => "test".into(),
+                name => name,
+            };
+            let name = free_name(&name, |n| file.tests.iter().any(|t| t.name() == n));
+            match test(&name, e, elements, &signals) {
+                Ok((test, cut)) => {
+                    if cut {
+                        let most = testing::MOST_ROWS;
+                        let text = format!("its test {name:?} is long: only its first {most} rows are here");
+                        self.note(&file_name, false, text);
+                    }
+                    file.tests.push(test);
+                }
+                Err(why) => {
+                    self.note(&file_name, false, format!("its test {name:?} was not imported: {why}"));
+                }
+            }
+        }
 
         let mut pieces: Vec<Piece> = Vec::new();
         let mut names = Vec::new();
@@ -543,6 +585,112 @@ impl Importer {
 /// A pin that has the same name in both.
 fn same(pin: &str) -> (String, String) {
     (pin.into(), pin.into())
+}
+
+/// What an input is until it is set.
+fn start_of(e: &Element) -> Cell {
+    match e.settings.text("InDefault").trim() {
+        "Z" => Cell::Open,
+        other => Cell::Number(other.parse().unwrap_or(0)),
+    }
+}
+
+/// Something that a test can set or check: one of our parts.
+struct Signal {
+    name: String,
+    width: u32,
+    is_input: bool,
+}
+
+/// The signals of a circuit, by their labels.
+type Signals = BTreeMap<String, Signal>;
+
+impl Signal {
+    fn of(name: &str, e: &Element, is_input: bool) -> Signal {
+        let width = if e.kind == "Clock" { 1 } else { e.settings.bits() };
+        Signal { name: name.into(), width, is_input }
+    }
+
+    /// A value for it, as a test of ours has it.
+    fn text(&self, cell: Cell) -> String {
+        match cell {
+            Cell::Any => "-".into(),
+            Cell::Open => "Z".into(),
+            Cell::Clock => "C".into(),
+            Cell::Number(n) => match n as u64 & (u64::MAX >> (64 - self.width)) {
+                n if n < 10 => n.to_string(),
+                n => format!("{n:#X}").replacen("0X", "0x", 1),
+            },
+        }
+    }
+}
+
+/// The test that `e` holds, and whether it is only the start of it.
+fn test(
+    name: &str,
+    e: &Element,
+    elements: &[Element],
+    signals: &Signals,
+) -> Result<(TestCase, bool), String> {
+    let table = testing::table(e.settings.text("Testdata"))?;
+    let mut columns: Vec<&Signal> = Vec::new();
+    for name in &table.names {
+        // A signal may be given by the number of its pin.
+        let label = name.strip_prefix('/').and_then(|number| {
+            let has_it = |e: &&Element| e.settings.text("pinNumber").trim() == number;
+            elements.iter().find(has_it).map(Element::label)
+        });
+        let signal = signals.get(label.unwrap_or(name));
+        columns.push(signal.ok_or_else(|| format!("{name:?} in it is no port, probe or LED here"))?);
+    }
+    let of =
+        |is_input: bool| (0..columns.len()).filter(|&i| columns[i].is_input == is_input).collect::<Vec<_>>();
+    let (inputs, outputs) = (of(true), of(false));
+    if inputs.is_empty() || outputs.is_empty() {
+        return Err("it needs an input and an output".into());
+    }
+    let mut cut = table.cut;
+    let mut rows = Vec::new();
+    for mut row in table.rows {
+        if outputs.iter().any(|&i| row[i] == Cell::Clock) {
+            return Err("it has a clock pulse for an output".into());
+        }
+        // An input that may be anything is tried with 0 and with 1.
+        let any: Vec<usize> = inputs.iter().copied().filter(|&i| row[i] == Cell::Any).collect();
+        for n in 0..1usize << any.len().min(16) {
+            for (bit, &i) in any.iter().enumerate() {
+                row[i] = Cell::Number((n >> bit.min(63) & 1) as i64);
+            }
+            let side =
+                |of: &[usize]| of.iter().map(|&i| columns[i].text(row[i])).collect::<Vec<_>>().join(" ");
+            rows.push(format!("{} | {}", side(&inputs), side(&outputs)));
+        }
+        if rows.len() > testing::MOST_ROWS {
+            rows.truncate(testing::MOST_ROWS);
+            cut = true;
+            break;
+        }
+    }
+    let names = |of: &[usize]| -> Vec<String> { of.iter().map(|&i| columns[i].name.clone()).collect() };
+    let (mut inputs, outputs) = (names(&inputs), names(&outputs));
+    // An input that the test leaves out is at its default, which for a port
+    // of ours is 0.
+    let mut others = String::new();
+    for e in elements.iter().filter(|e| e.kind == "In") {
+        let start = start_of(e);
+        if let Some(signal) = signals.get(e.label())
+            && start != Cell::Number(0)
+            && !inputs.contains(&signal.name)
+        {
+            inputs.push(signal.name.clone());
+            others += &format!("{} ", signal.text(start));
+        }
+    }
+    if !others.is_empty() {
+        rows.iter_mut().for_each(|row| *row = row.replacen("| ", &format!("{others}| "), 1));
+    }
+    let case = TestCase::Table { name: name.into(), inputs, outputs, rows };
+    Ok((case, cut))
 }
 
 /// Adds the circuits in `dir` and below it to `index`.

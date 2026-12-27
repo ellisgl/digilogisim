@@ -213,7 +213,10 @@ fn import_a_circuit_of_digital() {
     let first = dls(&args);
     let (stdout, stderr) = text(&first);
     assert!(first.status.success(), "{stderr}");
-    assert!(stdout.contains("note: inverter.ron: its test was not imported"), "{stdout}");
+    assert!(
+        stdout.contains("note: inverter.ron: its test \"test\" was not imported: it is empty"),
+        "{stdout}"
+    );
     let made = out.join("inverter.ron");
     assert!(stdout.contains(&format!("wrote {}", made.display())), "{stdout}");
     assert!(dls(&["check", made.to_str().unwrap()]).status.success());

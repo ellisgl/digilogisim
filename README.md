@@ -84,7 +84,7 @@ python3 -m http.server -d ttl8-web
 target/release/dls test examples/*.ron
 
 # Import a circuit made with Digital (github.com/hneemann/Digital), with the
-# circuits it uses. What could not be brought over is listed.
+# circuits it uses and their tests. What could not be brought over is listed.
 target/release/dls import adder.dig --out adder --lib ~/Digital/lib
 
 # A plugin: chips written in Rust outside Digilogisim. The lfsr-noise
