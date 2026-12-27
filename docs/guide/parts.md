@@ -180,6 +180,15 @@ op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
 * Inputs: `a` (8), `b` (8), `op` (3)
 * Outputs: `out` (8), `carry` (1), `zero` (1)
 
+### Shifter
+
+Shifts or rotates by any number of bits, either way.
+
+`Shifter(width: 8)`
+
+* Inputs: `in` (8), `by` (3)
+* Outputs: `out` (8)
+
 ### Comparator
 
 Compares two numbers, unsigned or signed: lt, eq, gt.

@@ -499,6 +499,8 @@ fn combinational_parts_load() {
             "dec": (kind: Decoder(select: 3)),
             "cmp": (kind: Comparator(width: 8)),
             "signed": (kind: Comparator(width: 8, signed: true)),
+            "shift": (kind: Shifter(width: 8)),
+            "rotate": (kind: Shifter(width: 8, shift: RotateRight)),
             "alu": (kind: Alu(width: 8)),
             "pc": (kind: Counter(width: 4, initial: "0")),
         },

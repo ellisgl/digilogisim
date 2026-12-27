@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use dls_format::{CircuitFile, PartKind};
+use dls_format::{CircuitFile, PartKind, Shift};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
 
 use super::EditorApp;
@@ -108,6 +108,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 label: "ALU",
                 kind: || PartKind::Alu { width: 8 },
                 help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
+            },
+            PaletteItem {
+                label: "Shifter",
+                kind: || PartKind::Shifter { width: 8, shift: Shift::Left },
+                help: "Shifts or rotates by any number of bits, either way",
             },
             PaletteItem {
                 label: "Comparator",

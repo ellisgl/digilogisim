@@ -312,6 +312,22 @@ fn is_gates(form: &Form) -> bool {
     *form == Form::Gates
 }
 
+/// Which way a shifter moves bits, and what comes in at the other end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shift {
+    /// Towards the highest bit; zeros come in.
+    #[default]
+    Left,
+    /// Towards bit 0; zeros come in.
+    Right,
+    /// Towards bit 0; copies of the highest bit, the sign, come in.
+    Arithmetic,
+    /// Towards the highest bit; the bits that go out come in.
+    RotateLeft,
+    /// Towards bit 0; the bits that go out come in.
+    RotateRight,
+}
+
 /// The pins a ROM or RAM has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryInterface {
@@ -737,6 +753,13 @@ pub enum PartKind {
         /// They are two's complement numbers.
         #[serde(default, skip_serializing_if = "is_default")]
         signed: bool,
+    },
+    /// Shifts `in` by `by` bits.
+    Shifter {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        shift: Shift,
     },
     /// Arithmetic / logic unit with carry and zero flags.
     Alu {
@@ -1300,6 +1323,7 @@ impl PartKind {
             | Counter { width, .. }
             | Mux { width, .. }
             | Comparator { width, .. }
+            | Shifter { width, .. }
             | Alu { width }
             | Rom { data_width: width, .. }
             | Port { width, .. }
@@ -1559,6 +1583,16 @@ fn instantiate(
         PartKind::Encoder { select } => Box::new(parts::Encoder::new(select)?),
         PartKind::Comparator { width, signed } => {
             Box::new(parts::Comparator::new(check_width(width)?, signed))
+        }
+        PartKind::Shifter { width, shift } => {
+            let kind = match shift {
+                Shift::Left => parts::ShiftKind::Left,
+                Shift::Right => parts::ShiftKind::Right,
+                Shift::Arithmetic => parts::ShiftKind::Arithmetic,
+                Shift::RotateLeft => parts::ShiftKind::RotateLeft,
+                Shift::RotateRight => parts::ShiftKind::RotateRight,
+            };
+            Box::new(parts::Shifter::new(check_width(width)?, kind))
         }
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),

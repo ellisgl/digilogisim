@@ -667,6 +667,7 @@ fn numbers_text() -> String {
     r#"Circuit(format_version: 2, name: "numbers", nets: {
         "clk": 1, "count": 8, "a": 4, "b": 4,
         "lt": 1, "eq": 1, "gt": 1, "slt": 1, "seq": 1, "sgt": 1,
+        "left": 8, "sar": 8, "ror": 8, "by": 3, "rest": 5,
     }, parts: {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
         "counter": (kind: Counter(width: 8, initial: "0"), pins: { "clk": "clk", "q": "count" }),
@@ -674,6 +675,10 @@ fn numbers_text() -> String {
         "compare": (kind: Comparator(width: 4), pins: { "a": "a", "b": "b", "lt": "lt", "eq": "eq", "gt": "gt" }),
         "signed": (kind: Comparator(width: 4, signed: true),
             pins: { "a": "a", "b": "b", "lt": "slt", "eq": "seq", "gt": "sgt" }),
+        "low": (kind: Split(fields: [3, 5]), pins: { "in": "count", "out0": "by", "out1": "rest" }),
+        "left": (kind: Shifter(width: 8), pins: { "in": "count", "by": "by", "out": "left" }),
+        "sar": (kind: Shifter(width: 8, shift: Arithmetic), pins: { "in": "left", "by": "by", "out": "sar" }),
+        "ror": (kind: Shifter(width: 8, shift: RotateRight), pins: { "in": "count", "by": "by", "out": "ror" }),
     })"#
     .to_string()
 }

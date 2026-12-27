@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir};
+use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
 use eframe::egui;
 
 use super::EditorApp;
@@ -135,6 +135,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Decoder { .. } => "Decoder",
         Encoder { .. } => "Priority encoder",
         Comparator { .. } => "Comparator",
+        Shifter { .. } => "Shifter",
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",
         Merge { .. } => "Bus splitter",
@@ -148,6 +149,16 @@ fn interface_label(interface: MemoryInterface) -> &'static str {
     match interface {
         MemoryInterface::Basic => "Basic",
         MemoryInterface::Bus => "Bus (as chips)",
+    }
+}
+
+fn shift_label(shift: Shift) -> &'static str {
+    match shift {
+        Shift::Left => "Left",
+        Shift::Right => "Right",
+        Shift::Arithmetic => "Right, signed",
+        Shift::RotateLeft => "Rotate left",
+        Shift::RotateRight => "Rotate right",
     }
 }
 
@@ -651,6 +662,30 @@ impl EditorApp {
                     if let PartKind::Subcircuit { form, .. } = &mut kind {
                         *form = chosen;
                     }
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            let mut kind = entry.kind.clone();
+            if let PartKind::Shifter { shift, .. } = &mut kind {
+                let label = ui.label("Shift");
+                let before = *shift;
+                egui::ComboBox::from_id_salt("shift")
+                    .selected_text(shift_label(before))
+                    .show_ui(ui, |ui| {
+                        use Shift::*;
+                        for s in [Left, Right, Arithmetic, RotateLeft, RotateRight] {
+                            ui.selectable_value(shift, s, shift_label(s));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "Left and right: zeros come in. Right, signed: copies of the highest bit, the \
+                         sign, come in. Rotate: the bits that go out come in at the other end",
+                    );
+                ui.end_row();
+                if *shift != before {
                     self.apply_kind(&name, kind);
                 }
             }

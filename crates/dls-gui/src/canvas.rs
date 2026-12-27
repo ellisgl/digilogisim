@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::{Drawing, LabelAt, PartKind, PortDir, Shape as Drawn, SwitchStyle};
+use dls_format::{Drawing, LabelAt, PartKind, PortDir, Shape as Drawn, Shift, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::deck::{self, DeckStatus};
@@ -1733,6 +1733,13 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::Decoder { .. } => "DEC",
         PartKind::Encoder { .. } => "ENC",
         PartKind::Comparator { .. } => "CMP",
+        PartKind::Shifter { shift, .. } => match shift {
+            Shift::Left => "SHL",
+            Shift::Right => "SHR",
+            Shift::Arithmetic => "SAR",
+            Shift::RotateLeft => "ROL",
+            Shift::RotateRight => "ROR",
+        },
         PartKind::Alu { .. } => "ALU",
         _ => return None,
     })

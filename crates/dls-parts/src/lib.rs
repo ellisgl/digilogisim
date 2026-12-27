@@ -64,6 +64,7 @@ macro_rules! bit_code {
     };
 }
 
+mod arithmetic;
 pub mod bits;
 mod bus_memory;
 pub mod cdp1802;
@@ -85,6 +86,7 @@ pub mod storage;
 pub mod timer555;
 pub mod z80;
 
+pub use arithmetic::{ShiftKind, Shifter};
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
 pub use cdp1861::Cdp1861;
