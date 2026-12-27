@@ -165,10 +165,12 @@ fn setting(value: Node<'_, '_>) -> Setting {
     match value.tag_name().name() {
         "rotation" => Setting::Text(value.attribute("rotation").unwrap_or("0").into()),
         // A value that may be undriven.
+        "value" if value.attribute("z") == Some("true") => Setting::Text("Z".into()),
         "value" => Setting::Text(value.attribute("v").unwrap_or("0").into()),
         "inverterConfig" => Setting::Names(
             value.children().filter(|n| n.is_element()).filter_map(|n| Some(n.text()?.to_string())).collect(),
         ),
+        "testData" => Setting::Text(child(value, "dataString").and_then(|n| n.text()).unwrap_or("").into()),
         "shape" => {
             let mut pins = BTreeMap::new();
             for entry in value.descendants().filter(|n| n.tag_name().name() == "entry") {

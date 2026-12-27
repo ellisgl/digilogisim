@@ -21,6 +21,8 @@ fn entries(settings: &[(&str, &str)]) -> String {
     for (name, value) in settings {
         let value = match *name {
             "rotation" => format!("<rotation rotation=\"{value}\"/>"),
+            "Testdata" => format!("<testData><dataString>{value}</dataString></testData>"),
+            "InDefault" => format!("<value v=\"{value}\" z=\"false\"/>"),
             "Value" => format!("<long>{value}</long>"),
             "inverterConfig" => {
                 let names: String = value.split(' ').map(|v| format!("<string>{v}</string>")).collect();
@@ -381,13 +383,14 @@ fn what_we_lack_keeps_its_pins() {
         .input("b", "4", (0, 2))
         .output("out", "8", (3, 1))
         .part("gone.dig", (0, 40), &[])
-        .part("Testcase", (0, 60), &[]);
+        .part("Testcase", (0, 60), &[("Label", "t"), ("Testdata", "a b other\n1 1 1")]);
     let (imported, circuit) = bring("lacking", &[("main.dig", dig.xml())]);
     let notes: Vec<(bool, &str)> = imported.notes.iter().map(|n| (n.broken, &n.text[..])).collect();
     assert_eq!(notes.len(), 3, "{notes:?}");
     assert!(notes.iter().any(|(broken, t)| *broken && t.starts_with("a Mul has no part here")));
     assert!(notes.iter().any(|(broken, t)| *broken && t.contains("gone") && t.contains("not found")));
-    assert!(notes.contains(&(false, "its test was not imported")));
+    let left_out = "its test \"t\" was not imported: \"other\" in it is no port, probe or LED here";
+    assert!(notes.contains(&(false, left_out)), "{notes:?}");
     let [PartKind::Subcircuit { ports, .. }] = &kinds(&circuit)[..] else { panic!("{:?}", kinds(&circuit)) };
     let ports: Vec<_> = ports.iter().map(|p| (&p.name[..], p.width, p.dir)).collect();
     use dls_format::PortDir::{In, Out};
@@ -504,4 +507,74 @@ fn files_that_are_no_circuits() {
     assert!(matches!(of("b.dig", "<project/>"), ImportError::Format { .. }));
     assert!(matches!(of("c.txt", "<circuit/>"), ImportError::Unknown(_)));
     assert!(matches!(import(&dir.join("d.dig"), &[]), Err(ImportError::Io { .. })));
+}
+
+/// A test comes along, with its loops worked out, and works a clock that
+/// runs by itself.
+#[test]
+fn tests_come_along() {
+    let counts = "n en C clr full # their order does not matter\n0 X 0 0 0\nrepeat(4) (n+1) 1 C 0 X\n4 0 C 0 0\n0 1 C 1 0";
+    let dig = {
+        Dig::new()
+            .part("Clock", (-9, 1), &[("Label", "C"), ("runRealTime", "true")])
+            .wire((-9, 1), (0, 1))
+            .part("Counter", (0, 0), &[("Bits", "4")])
+            .input("en", "1", (0, 0))
+            .input("clr", "1", (0, 2))
+            .output("n", "4", (3, 0))
+            .part("LED", (3, 1), &[("Label", "full")])
+            .part("Testcase", (0, 30), &[("Label", "counts"), ("Testdata", counts)])
+    };
+    let (imported, circuit) = bring("tests", &[("main.dig", dig.xml())]);
+    assert_eq!(imported.notes, []);
+    let [TestCase::Table { name, inputs, outputs, rows }] = &circuit.tests[..] else { panic!() };
+    assert_eq!(
+        (&name[..], inputs.join(" "), outputs.join(" ")),
+        ("counts", "en C clr".into(), "n full".into())
+    );
+    let expected = [
+        "0 0 0 | 0 0",
+        "1 0 0 | 0 0",
+        "1 C 0 | 1 -",
+        "1 C 0 | 2 -",
+        "1 C 0 | 3 -",
+        "1 C 0 | 4 -",
+        "0 C 0 | 4 0",
+        "1 C 1 | 0 0",
+    ];
+    assert_eq!(rows[..], expected);
+    let reports = circuit.run_tests();
+    assert!(reports[0].passed(), "{}", reports[0]);
+}
+
+/// A pin that is driven from both sides is set, and read as `_out`.
+#[test]
+fn a_port_that_goes_both_ways() {
+    let test = "en io io_out\n1 z 5\n0 9 9\n0 z z";
+    let dig = Dig::new()
+        .part("Driver", (0, 0), &[("Bits", "4")])
+        .part("Const", (-1, 0), &[("Value", "5"), ("Bits", "4")])
+        .input("en", "1", (0, -1))
+        .part("In", (9, 0), &[("Label", "io"), ("Bits", "4"), ("isHighZ", "true")])
+        .wire((1, 0), (9, 0))
+        .part("Testcase", (0, 30), &[("Testdata", test)]);
+    let (_, circuit) = bring("both_ways", &[("main.dig", dig.xml())]);
+    let reports = circuit.run_tests();
+    assert!(reports.len() == 1 && reports[0].passed(), "{reports:?}\n{}", circuit.to_ron());
+}
+
+/// Inputs that a test does not name are at their defaults in it.
+#[test]
+fn inputs_left_out_of_a_test() {
+    let dig = Dig::new()
+        .part("And", (0, 0), &[])
+        .input("a", "1", (0, 0))
+        .part("In", (-9, 2), &[("Label", "b"), ("InDefault", "1")])
+        .wire((-9, 2), (0, 2))
+        .output("y", "1", (3, 1))
+        .part("Testcase", (0, 30), &[("Testdata", "a y\n0 0\n1 1")]);
+    let (imported, circuit) = bring("defaults", &[("main.dig", dig.xml())]);
+    assert!(imported.notes.len() == 1 && imported.notes[0].text.ends_with("do here: b"));
+    let report = &circuit.run_tests()[0];
+    assert!(report.passed(), "{report}");
 }
