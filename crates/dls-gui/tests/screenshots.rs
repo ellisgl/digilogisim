@@ -42,6 +42,19 @@ fn click(h: &mut Harness<'_, EditorApp>, at: Pos2) {
     }
 }
 
+/// Moves to `at`, and presses the button there or lets it go.
+fn press(h: &mut Harness<'_, EditorApp>, at: Pos2, pressed: bool) {
+    h.event(Event::PointerMoved(at));
+    h.step();
+    h.event(Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    });
+    h.step();
+}
+
 /// Types `text` in the screen window, running the circuit for `each` after
 /// every character.
 fn type_on_screen(h: &mut Harness<'_, EditorApp>, text: &str, each: u64) {
@@ -373,5 +386,44 @@ fn screenshots() {
     shoot("counter_selected", app, |h| {
         h.key_press(eframe::egui::Key::CloseBracket);
         h.key_press(eframe::egui::Key::CloseBracket);
+    });
+}
+
+/// The Altair with floppy disks, its boot ROM started with EXAMINE and RUN,
+/// and the files on the disk listed in the terminal.
+#[test]
+#[ignore = "needs a GPU; run explicitly for visual review"]
+fn the_altair_running_cpm() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("altair_cpm/altair_cpm.ron"));
+    shoot("altair_cpm", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+        h.key_press(Key::I);
+        h.run();
+        for x in [26, 8] {
+            let key = h.state().screen_pos(dls_gui::symbol::GridPos::new(x, 33));
+            for pressed in [true, false] {
+                press(h, key, pressed);
+                h.state_mut().run_for(20 * dls_core::US).unwrap();
+            }
+        }
+        h.state_mut().run_for(2500 * dls_core::MS).unwrap();
+        h.run();
+        let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+        click(h, hint.left_top() + vec2(40.0, -40.0));
+        for c in "DIR".chars() {
+            h.event(Event::Text(c.to_string()));
+            h.run();
+            h.state_mut().run_for(5 * dls_core::MS).unwrap();
+        }
+        h.key_press(Key::Enter);
+        h.run();
+        h.state_mut().run_for(900 * dls_core::MS).unwrap();
+        h.event(Event::PointerGone);
+        h.run();
     });
 }

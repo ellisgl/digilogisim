@@ -49,10 +49,11 @@ def processor_section(b, x, y):
     ], x + 43, y)
 
 
-def switches_section(b, x, y):
+def switches_section(b, x, y, at="0"):
+    """`at` is the address the switches are at first."""
     sw = {"out": (48, 2, "R")}
     x1 = b.row([
-        (Part("switches", 'Input(width: 16, initial: "0")', (48, 4), sw, {"out": "sw"},
+        (Part("switches", f'Input(width: 16, initial: "{at}")', (48, 4), sw, {"out": "sw"},
               ", style: Toggle, spacing: 1.0", ["out"]), 0),
     ], x, y)
     b.row([(tap("sw_split", "sw", [("sw_lo", 8), ("sw_hi", 8)]), 0)], x1 + 4, y)
@@ -199,10 +200,11 @@ def io_section(b, x, y):
                  {"rx": (0, 1, "L"), "tx": (8, 1, "R")}, {"rx": "to_term", "tx": "from_term"}, "", ["tx"]), 9)], x, y)
 
 
-def build_panel():
+def build_panel(more=()):
     """The front panel: two rows of eighteen lamps 3 apart, with the address
-    switches under the address lamps, and the keys below."""
-    parts, drawings = [], []
+    switches under the address lamps, and the keys below. `more` are other
+    parts on it."""
+    parts, drawings = list(more), []
 
     def text(s, x, y, size=1.0, middle=True):
         """`s` with its middle near x, or starting there."""
