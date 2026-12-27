@@ -727,6 +727,39 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "FD-400",
+        category: "Memory",
+        description: "Pertec 8-inch floppy disk drive, on the cable of an 88-DCDD; what is written to its disk is kept beside the image",
+        params: &[
+            ParamInfo {
+                name: "image",
+                default: "",
+                description: "file with what the disk holds, relative to the circuit; left out, a blank disk",
+                choices: &[],
+            },
+            ParamInfo {
+                name: "address",
+                default: "0",
+                description: "which drive on the cable it is, 0 to 15",
+                choices: &[],
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let disk = crate::io::floppy::Disk::new(p.bytes()?.unwrap_or_default())?;
+            let address = u8::try_from(p.number("address")?).map_err(|_| "address: expected 0 to 15")?;
+            Ok(Box::new(crate::io::FloppyDrive::new(address, Some(disk))?))
+        },
+    },
+    ChipInfo {
+        name: "88-DCDD",
+        category: "Interfaces",
+        description: "MITS floppy disk controller of the Altair 8800, for up to 16 FD-400 drives",
+        params: &[],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::FloppyController::default())),
+    },
+    ChipInfo {
         name: "i4001",
         category: "Memory",
         description: "Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip number",
