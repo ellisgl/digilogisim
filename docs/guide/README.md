@@ -42,6 +42,7 @@ Each tutorial builds on the one before it. Do them in order. The circuit each on
 ## Reference
 
 * [Parts](parts.md): every part in the palette, with its settings and pins.
+* [Importing from Digital and Logisim](importing.md): how to bring circuits over, what differs, and what to do about a part that is missing.
 
 ## BASIC
 
