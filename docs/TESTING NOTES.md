@@ -107,10 +107,15 @@ The names and groups below match the palette and the
 - Arithmetic:
   - Adder:
   - ALU:
+  - Multiplier:
+  - Divider:
+  - Shifter:
   - Comparator:
 - Memory:
   - Register:
   - Counter:
+  - Shift register:
+  - Random source:
   - ROM:
   - RAM:
   - 62256:
