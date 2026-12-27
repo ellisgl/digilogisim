@@ -1634,8 +1634,21 @@ Circuit(
     },
     panel: (
         parts: {
+            "card": (
+                pos: (3, 16),
+                label: "SD CARD",
+            ),
+            "chip5": (
+                pos: (16, 16),
+                label: "ROM",
+            ),
             "chip6": (
-                pos: (2, 2),
+                pos: (12, 4),
+                label: "",
+            ),
+            "chip7": (
+                pos: (2, 7),
+                label: "",
             ),
         },
     ),

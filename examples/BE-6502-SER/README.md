@@ -31,8 +31,9 @@ To keep a program you typed, press **Capture**, type `LIST`, and then press **Sa
 
 To change the ROM:
 
-* **In the editor**, click the ROM (`chip5`) on the schematic and set its **image** in Properties.
-* **In the compiled program**, pick **Machine**, the ROM, and **Load image…**, or start it with `--rom`:
+* **On the front panel**, in the editor (press P, and pick the Interact tool) or in the compiled program: click the ROM, then **Load image…**. The computer starts again with it. It stays until you close the circuit or the program.
+* **For good**, click the ROM (`chip5`) on the schematic with the Edit tool and set its **image** in Properties.
+* **From the command line**, start the compiled program with `--rom`:
 
 ```sh
 dls compile examples/BE-6502-SER/BE-6502-SER.ron --out ser --build
