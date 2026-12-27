@@ -741,18 +741,25 @@ impl EditorApp {
 
     fn status_bar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
-            let status = match &self.status {
-                Some((text, true)) => ui.colored_label(self.theme.palette().error, text),
-                Some((text, false)) => ui.label(text),
-                None => ui.label("Ready"),
-            };
-            // Read out when it changes.
-            ui.ctx().accesskit_node_builder(status.id, |node| node.set_live(egui::accesskit::Live::Polite));
+            // The right end first, so that a long status is cut off before it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!("{:.0}%", self.view.scale / View::default().scale * 100.0));
                 ui.separator();
                 let f = self.doc.file();
                 ui.label(format!("{} parts, {} nets", f.parts.len(), f.nets.len()));
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    let text = match &self.status {
+                        Some((text, true)) => egui::RichText::new(text).color(self.theme.palette().error),
+                        Some((text, false)) => text.into(),
+                        None => "Ready".into(),
+                    };
+                    // The pointer over it shows all of one that is cut off.
+                    let status = ui.add(egui::Label::new(text).truncate());
+                    // Read out when it changes.
+                    ui.ctx().accesskit_node_builder(status.id, |node| {
+                        node.set_live(egui::accesskit::Live::Polite);
+                    });
+                });
             });
         });
     }

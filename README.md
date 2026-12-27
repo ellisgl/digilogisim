@@ -93,6 +93,8 @@ cargo build --release -p lfsr-noise --target wasm32-unknown-unknown --features w
 cargo run --release -p dls-cli -- --plugin target/wasm32-unknown-unknown/release/lfsr_noise.wasm test examples/plugins/lfsr-noise/noise.ron
 ```
 
+`digilogisim --help` lists the editor's options, and `dls --help` those of the command line tool.
+
 See `dls run --help` for all options, and [examples/README.md](examples/README.md) for what to do with each example. The computers that run BASIC have manuals: [the EGL80's](docs/guide/basic-egl80.md) and [the 6502 computers'](docs/guide/basic-6502.md).
 
 ## Example computers

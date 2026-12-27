@@ -1732,6 +1732,49 @@ fn a_kept_memory_outlives_the_circuit() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// The status bar says that a memory could not be kept, until it is.
+#[test]
+fn a_save_error_goes_once_saving_works() {
+    let folder = std::env::temp_dir().join(format!("dls-full-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("diary.ron");
+    let circuit = r#"Circuit(format_version: 5, name: "diary",
+        nets: { "clk": 1, "a": 1, "d": 8, "we": 1, "q": 8 },
+        parts: {
+            "clock": (kind: Clock(period: "2us"), pins: { "out": "clk" }),
+            "a": (kind: Constant(width: 1, value: "0"), pins: { "out": "a" }),
+            "d": (kind: Constant(width: 8, value: "0x5a"), pins: { "out": "d" }),
+            "we": (kind: Input(initial: "1"), pins: { "out": "we" }),
+            "ram": (kind: Ram(addr_width: 1, data_width: 8), saved: true,
+                pins: { "clk": "clk", "addr": "a", "d": "d", "we": "we", "q": "q" }),
+        })"#;
+    std::fs::write(&path, circuit).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    h.run();
+    // It is written under another name first. A folder of that name is in
+    // the way, so it can be read but not written.
+    let save = folder.join("diary.ram.save.bin");
+    let in_the_way = folder.join("diary.ram.save.bin.new");
+    std::fs::create_dir(&in_the_way).unwrap();
+    h.state_mut().run_for(5 * dls_core::US).unwrap();
+    // Memories are kept every two seconds.
+    let wait = std::time::Duration::from_millis(2100);
+    std::thread::sleep(wait);
+    h.run();
+    assert!(h.query_by_label_contains("cannot write").is_some());
+
+    std::fs::remove_dir(&in_the_way).unwrap();
+    std::thread::sleep(wait);
+    h.run();
+    assert_eq!(std::fs::read(&save).unwrap(), [0x5a, 0]);
+    assert!(h.query_by_label_contains("cannot write").is_none());
+    assert!(h.query_by_label("Ready").is_some());
+    drop(h);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// A cassette deck has a window with its buttons, and its tape in the
 /// Simulation menu.
 #[test]
