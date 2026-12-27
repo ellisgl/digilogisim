@@ -223,6 +223,47 @@ fn open_outputs() {
     table(&clean("pulled_bus", ORIGINAL, bus), "in en", "y", &["0xA5 1 | 0xA5", "0xA5 0 | 0"]);
 }
 
+/// They let through only one way, and the newer one only the value that a
+/// real one does well.
+#[test]
+fn transistors() {
+    let one = |list: Settings<'_>, width: &str, gate: (i32, i32)| {
+        main()
+            .part("0", "Transistor", (0, 0), &[&[("width", width)], list].concat())
+            .input("in", width, (-40, 0))
+            .input("gate", "1", gate)
+            .output("y", width, (0, 0))
+    };
+    let n = one(&[("type", "n")], "4", (-20, -20));
+    table(&clean("nmos", ORIGINAL, n), "in gate", "y", &["9 1 | 9", "9 0 | Z"]);
+    let p = one(&[("gate", "br")], "4", (-20, 20));
+    table(&clean("pmos", ORIGINAL, p), "in gate", "y", &["9 0 | 9", "9 1 | Z"]);
+    let n = one(&[("type", "n"), ("selloc", "bl")], "1", (-20, 20));
+    table(&clean("nmos_new", EVOLUTION, n), "in gate", "y", &["0 1 | 0", "1 1 | Z", "0 0 | Z", "1 0 | Z"]);
+    let p = one(&[], "1", (-20, -20));
+    table(&clean("pmos_new", EVOLUTION, p), "in gate", "y", &["0 0 | Z", "1 0 | 1", "0 1 | Z", "1 1 | Z"]);
+
+    // Turned, the gate stays at the top, or for one that is upright, at
+    // the left in the old and at the right in the new.
+    for (version, facing, input, gate) in [
+        (ORIGINAL, "west", (40, 0), (20, -20)),
+        (ORIGINAL, "north", (0, 40), (-20, 20)),
+        (ORIGINAL, "south", (0, -40), (-20, -20)),
+        (EVOLUTION, "west", (40, 0), (20, -20)),
+        (EVOLUTION, "north", (0, 40), (20, 20)),
+        (EVOLUTION, "south", (0, -40), (20, -20)),
+    ] {
+        let gates = main()
+            .part("0", "Transmission Gate", (0, 0), &[("facing", facing)])
+            .input("in", "1", input)
+            .input("p", "1", gate)
+            .input("n", "1", if facing == "west" { (gate.0, -gate.1) } else { (-gate.0, gate.1) })
+            .output("y", "1", (0, 0));
+        let name = format!("pass_{version}_{facing}");
+        table(&clean(&name, version, gates), "in p n", "y", &["1 0 1 | 1", "0 0 1 | 0", "1 1 0 | Z"]);
+    }
+}
+
 #[test]
 fn wires_join_at_their_ends() {
     // An end or a pin in the middle of a wire is on it; wires that cross
@@ -891,19 +932,19 @@ fn circuits_of_libraries() {
 #[test]
 fn what_we_lack_keeps_its_pins() {
     let lacks = main()
-        .part("0", "Transistor", (0, 0), &[])
-        .input("a", "1", (-40, 0))
+        .part("0", "Transistor", (0, 0), &[("width", "4")])
+        .input("a", "4", (-40, 0))
         .input("b", "1", (-20, -20))
-        .output("y", "1", (0, 0))
+        .output("y", "4", (0, 0))
         .part("x0", "Thing", (0, 500), &[]);
-    let text = project(ORIGINAL, &["jar#thing.jar#Thing"], &[lacks]);
+    let text = project(EVOLUTION, &["jar#thing.jar#Thing"], &[lacks]);
     let (imported, circuit) = bring("lacks", &[("p.circ", text)]);
     let texts: Vec<&str> = imported.notes.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(
         texts,
         [
             "a Thing (it is of a library of Java code) has no part here: left out",
-            "a Transistor has no part here: an empty subcircuit with its pins",
+            "a Transistor (one of several bits) has no part here: an empty subcircuit with its pins",
         ]
     );
     assert!(imported.notes.iter().all(|n| n.broken));

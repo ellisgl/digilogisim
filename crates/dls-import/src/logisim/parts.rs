@@ -102,6 +102,30 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             r.add("driver", PartKind::TriState { width }, &[("in", &i), ("en", &en), ("out", &o)]);
         }
 
+        // Both let through only one way.
+        "Transistor" => {
+            let (i, gate, o) = (r.input("in", width), r.input("gate", 1), r.output("out", width));
+            let is_p = s.text_or("type", "p") == "p";
+            let on = if is_p { r.invert(&gate, 1) } else { gate };
+            if original {
+                let pins = [("in", &*i), ("en", &on), ("out", &o)];
+                r.add("driver", PartKind::TriState { width }, &pins);
+            } else if width == 1 {
+                // A P one passes only a 1, and an N one only a 0.
+                let passed = if is_p { i } else { r.invert(&i, 1) };
+                let en = and(&mut r, &on, &passed);
+                let value = r.constant(u64::from(is_p), 1);
+                r.add("driver", PartKind::TriState { width: 1 }, &[("in", &value), ("en", &en), ("out", &o)]);
+            } else {
+                return Made::Missing(Some("one of several bits"));
+            }
+        }
+        "Transmission Gate" => {
+            let (i, p, n) = (r.input("in", width), r.input_not("p", 1), r.input("n", 1));
+            let (en, o) = (and(&mut r, &p, &n), r.output("out", width));
+            r.add("driver", PartKind::TriState { width }, &[("in", &i), ("en", &en), ("out", &o)]);
+        }
+
         "Constant" => source(&mut r, constant(s.number("value", 1) as u64, width), width),
         "Ground" => source(&mut r, constant(0, width), width),
         "Power" => source(&mut r, constant(u64::MAX, width), width),

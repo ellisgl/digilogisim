@@ -134,13 +134,34 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
             turned(&[("out", 0, 0), ("in", -20 - more, 0), ("en", -10 - more, en)], "east")
         }
         "Bit Extender" => one(&[("out", 0, 0), ("in", -40, 0), ("bit", -20, -20)]),
-        "Transistor" => {
-            let gate = if s.text_or("gate", "tr") == "tr" { -20 } else { 20 };
-            turned(&[("out", 0, 0), ("in", -40, 0), ("gate", -20, gate)], "east")
-        }
-        "Transmission Gate" => {
-            let way = if s.text_or("gate", "tr") == "tr" { -20 } else { 20 };
-            turned(&[("out", 0, 0), ("in", -40, 0), ("n", -20, way), ("p", -20, -way)], "east")
+        "Transistor" | "Transmission Gate" => {
+            // The gate is at a side of the drawing, however it is turned.
+            let old = s.text_or("gate", if original { "tl" } else { "" });
+            let side = match if old.is_empty() { s.text_or("selloc", "tr") } else { old } {
+                "tl" => -20,
+                "br" => 20,
+                "tr" => {
+                    if upright {
+                        20
+                    } else {
+                        -20
+                    }
+                }
+                _ => {
+                    if upright {
+                        -20
+                    } else {
+                        20
+                    }
+                }
+            };
+            let mut pins = vec![("out", across(0, 0)), ("in", across(-40, 0))];
+            if c.kind == "Transistor" {
+                pins.push(("gate", across(-20, side)));
+            } else {
+                pins.extend([("p", across(-20, side)), ("n", across(-20, -side))]);
+            }
+            vec![pins.into_iter().map(|(name, (x, y))| (name.into(), x, y)).collect()]
         }
         "Splitter" => {
             let n = s.number("fanout", 2).clamp(1, 64) as i32;

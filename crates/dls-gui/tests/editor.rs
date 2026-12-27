@@ -1999,7 +1999,7 @@ const PROJECT: &str = r##"<?xml version="1.0" encoding="UTF-8"?>
   <circuit name="main">
     <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="a"/></comp>
     <comp loc="(200,100)" name="inner"/>
-    <comp lib="0" loc="(300,300)" name="Transistor"/>
+    <comp lib="0" loc="(300,300)" name="Transistor"><a name="width" val="8"/></comp>
   </circuit>
   <circuit name="inner">
     <comp lib="0" loc="(100,100)" name="Pin"><a name="label" val="x"/></comp>
