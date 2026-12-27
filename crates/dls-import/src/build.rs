@@ -43,7 +43,7 @@ impl Nets {
     }
 }
 
-/// Our pins, each with the name of the one of Digital's that it is.
+/// Our pins, each with the name of the other's that it is.
 pub type PinMap = Vec<(String, String)>;
 
 /// One of our parts, before it has a place, with the net on each pin.
@@ -52,6 +52,8 @@ pub struct Draft {
     pub piece: Piece,
     /// Our pin and the net it is on.
     pub nets: Vec<(String, usize)>,
+    /// It is as wide as its wire.
+    pub follows: bool,
 }
 
 impl Imported {
@@ -103,8 +105,8 @@ impl Imported {
 
         for d in drafts {
             let entry = &mut d.piece.entry;
-            if let (PartKind::Tunnel { width, .. } | PartKind::Probe { width }, Some((_, net))) =
-                (&mut entry.kind, d.nets.first())
+            if d.follows
+                && let (Some(width), Some((_, net))) = (entry.kind.width_mut(), d.nets.first())
             {
                 *width = width_of.get(&classes.find(*net)).copied().unwrap_or(1);
             }
@@ -132,6 +134,31 @@ impl Imported {
         let map = list.iter().map(|p| (pin_name(&p.name), p.name.clone())).collect();
         let path = self.part_file(circuit);
         (entry(subcircuit(path, ports), rotation), map)
+    }
+
+    /// An empty subcircuit with the pins of a part that we do not have:
+    /// their widths and directions are what the others on their wires make
+    /// them, from [`widths`].
+    pub fn stand_in(
+        &mut self,
+        name: String,
+        list: &[Pin],
+        net_of: &HashMap<&str, usize>,
+        rotation: u16,
+        (widths, driven): &(HashMap<usize, u32>, BTreeSet<usize>),
+        classes: &mut Nets,
+    ) -> (PartEntry, PinMap) {
+        let mut recipe = Recipe::new(name, BTreeSet::new());
+        for pin in list {
+            let class = net_of.get(pin.name.as_str()).map(|&n| classes.find(n));
+            let width = class.and_then(|c| widths.get(&c)).copied().unwrap_or(1);
+            if class.is_some_and(|c| driven.contains(&c)) {
+                recipe.input(&pin.name, width);
+            } else {
+                recipe.output(&pin.name, width);
+            }
+        }
+        self.made(list, &recipe, rotation)
     }
 
     /// Keeps a circuit made for a part, and returns where. One like it is
@@ -197,12 +224,8 @@ pub fn draft(
             nets.push((ours.clone(), net));
         }
     }
-    Draft { name, piece: Piece { entry, pins: places }, nets }
-}
-
-/// True for a part that is as wide as its wire.
-pub fn takes_any_width(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Tunnel { .. } | PartKind::Probe { .. })
+    let follows = matches!(entry.kind, PartKind::Tunnel { .. } | PartKind::Probe { .. });
+    Draft { name, piece: Piece { entry, pins: places }, nets, follows }
 }
 
 /// How wide each net is, and which of them something drives. A net is as
@@ -210,7 +233,7 @@ pub fn takes_any_width(kind: &PartKind) -> bool {
 pub fn widths(drafts: &[Draft], classes: &mut Nets) -> (HashMap<usize, u32>, BTreeSet<usize>) {
     let mut votes: HashMap<usize, BTreeMap<u32, usize>> = HashMap::new();
     let mut driven = BTreeSet::new();
-    for d in drafts.iter().filter(|d| !takes_any_width(&d.piece.entry.kind)) {
+    for d in drafts.iter().filter(|d| !d.follows) {
         let kind = &d.piece.entry.kind;
         let specs = kind.pin_specs().unwrap_or_default();
         for (pin, net) in &d.nets {

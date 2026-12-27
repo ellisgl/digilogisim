@@ -10,7 +10,8 @@ use dls_format::{
 
 use crate::build::Draft;
 use crate::build::{self, Nets, Pin, PinMap, draft, entry, lay_out, same, subcircuit, widths};
-use crate::recipe::Recipe;
+use crate::find::{Finder, circuit_file_name};
+use crate::recipe::Made;
 use crate::{ImportError, Imported, clean_name, free_name, port_order};
 
 mod parts;
@@ -18,7 +19,7 @@ mod read;
 mod shape;
 mod testing;
 
-use parts::{Around, Made};
+use parts::Around;
 use read::{Drawing, Element};
 use testing::Cell;
 
@@ -26,14 +27,8 @@ use testing::Cell;
 /// equally far apart.
 const SCALE: f32 = 2.0 / shape::CELL as f32;
 
-/// How many files and directories to look at for the circuits used.
-const MOST_ENTRIES: usize = 20_000;
-
 pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportError> {
-    let dir = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut dirs = vec![dir.to_path_buf()];
-    dirs.extend_from_slice(libraries);
-    let mut importer = Importer { dirs, ..Importer::default() };
+    let mut importer = Importer { finder: Finder::new(path, libraries, ".dig"), ..Importer::default() };
     let drawing = importer.read(path)?;
     importer.out.main = importer.name_of(path);
     importer.convert(path, &drawing, true);
@@ -49,10 +44,8 @@ pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportErro
 
 #[derive(Default)]
 struct Importer {
-    /// Where to look for the circuits that are used.
-    dirs: Vec<PathBuf>,
-    /// The `.dig` files there, by name; made when it is first needed.
-    index: Option<HashMap<String, PathBuf>>,
+    /// Finds the circuits that are used.
+    finder: Finder,
     read: HashMap<PathBuf, Rc<Drawing>>,
     /// The file each circuit is written to.
     names: HashMap<PathBuf, String>,
@@ -81,32 +74,9 @@ impl Importer {
             return name.clone();
         }
         let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("circuit");
-        let stem: String =
-            stem.chars().map(|c| if c.is_alphanumeric() || "-_ .".contains(c) { c } else { '_' }).collect();
-        let taken = |n: &str| self.names.values().any(|v| v.eq_ignore_ascii_case(&format!("{n}.ron")));
-        let name = format!("{}.ron", free_name(&stem, taken));
+        let name = circuit_file_name(stem, self.names.values());
         self.names.insert(path.to_path_buf(), name.clone());
         name
-    }
-
-    /// The circuit called `name`, beside the main one or in a directory
-    /// below it or a library, as Digital looks for it.
-    fn locate(&mut self, name: &str) -> Option<PathBuf> {
-        let name = name.rsplit(['/', '\\']).next()?;
-        let beside = self.dirs[0].join(name);
-        if beside.is_file() {
-            return Some(beside);
-        }
-        let dirs = &self.dirs;
-        let index = self.index.get_or_insert_with(|| {
-            let mut index = HashMap::new();
-            let mut left = MOST_ENTRIES;
-            for dir in dirs {
-                look_in(dir, 0, &mut left, &mut index);
-            }
-            index
-        });
-        index.get(name).cloned()
     }
 
     /// True if the circuit at `outer` is the one at `inner`, or uses it. A
@@ -123,7 +93,7 @@ impl Importer {
             .elements
             .iter()
             .filter(|e| e.kind.ends_with(".dig"))
-            .any(|e| self.locate(&e.kind).is_some_and(|used| self.contains(&used, inner, seen)))
+            .any(|e| self.finder.locate(&e.kind).is_some_and(|used| self.contains(&used, inner, seen)))
     }
 
     fn convert(&mut self, path: &Path, drawing: &Drawing, is_main: bool) {
@@ -147,7 +117,7 @@ impl Importer {
         for e in elements {
             let mut circuit = None;
             if e.kind.ends_with(".dig") {
-                circuit = self.locate(&e.kind).and_then(|p| Some((p.clone(), self.read(&p).ok()?)));
+                circuit = self.finder.locate(&e.kind).and_then(|p| Some((p.clone(), self.read(&p).ok()?)));
             }
             if let Some((inner, _)) = &circuit
                 && self.contains(inner, path, &mut BTreeSet::new())
@@ -358,22 +328,13 @@ impl Importer {
         }
         // The widths and directions of the pins of parts we do not have are
         // what the others on their wires make them.
-        let (widths, driven) = widths(&drafts, &mut classes);
+        let found = widths(&drafts, &mut classes);
         for (name, i, net_of) in missing {
             let e = &elements[i];
             let list = pins[i].as_deref().unwrap_or(&[]);
             let kind = clean_name(e.kind.trim_end_matches(".dig")).to_lowercase();
-            let mut recipe = Recipe::new(kind, BTreeSet::new());
-            for pin in list {
-                let class = net_of.get(pin.name.as_str()).map(|&n| classes.find(n));
-                let width = class.and_then(|c| widths.get(&c)).copied().unwrap_or(1);
-                if class.is_some_and(|c| driven.contains(&c)) {
-                    recipe.input(&pin.name, width);
-                } else {
-                    recipe.output(&pin.name, width);
-                }
-            }
-            let (entry, map) = self.out.made(list, &recipe, turned(e, 0));
+            let turn = turned(e, 0);
+            let (entry, map) = self.out.stand_in(kind, list, &net_of, turn, &found, &mut classes);
             drafts.push(draft(name, entry, &map, list, &net_of, SCALE));
         }
         let ports: Vec<(String, (i32, i32))> =
@@ -546,23 +507,6 @@ fn test(
     }
     let case = TestCase::Table { name: name.into(), inputs, outputs, rows };
     Ok((case, cut))
-}
-
-/// Adds the circuits in `dir` and below it to `index`.
-fn look_in(dir: &Path, depth: usize, left: &mut usize, index: &mut HashMap<String, PathBuf>) {
-    let Ok(list) = std::fs::read_dir(dir) else { return };
-    let mut list: Vec<_> = list.flatten().take(*left).collect();
-    *left -= list.len();
-    list.sort_by_key(|e| e.file_name());
-    for entry in list {
-        let Ok(kind) = entry.file_type() else { continue };
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if kind.is_dir() && depth < 12 && !name.starts_with('.') {
-            look_in(&entry.path(), depth + 1, left, index);
-        } else if name.ends_with(".dig") {
-            index.entry(name).or_insert_with(|| entry.path());
-        }
-    }
 }
 
 /// The name of each port of a circuit, by the number of its element.

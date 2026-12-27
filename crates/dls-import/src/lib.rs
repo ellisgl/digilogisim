@@ -16,6 +16,7 @@ use dls_format::CircuitFile;
 
 mod build;
 pub mod digital;
+mod find;
 pub mod place;
 pub mod recipe;
 
