@@ -46,10 +46,58 @@ pub struct Note {
     pub text: String,
 }
 
+impl Imported {
+    /// The files to write in `dir`, and what goes in each.
+    pub fn files_in(&self, dir: &Path) -> impl Iterator<Item = (PathBuf, &CircuitFile)> {
+        self.files.iter().map(move |(name, file)| (dir.join(name), file))
+    }
+
+    /// Those of its files that are in `dir` already.
+    pub fn already_in(&self, dir: &Path) -> Vec<PathBuf> {
+        self.files_in(dir).map(|(path, _)| path).filter(|path| path.exists()).collect()
+    }
+
+    /// Writes its files in `dir`, over any that are there.
+    pub fn write(&self, dir: &Path) -> Result<(), ImportError> {
+        for (path, file) in self.files_in(dir) {
+            path.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&path, file.to_ron()))
+                .map_err(|source| ImportError::Write { path: path.display().to_string(), source })?;
+        }
+        Ok(())
+    }
+
+    /// Its main circuit in `dir`, and how many more there are, in words.
+    pub fn summary(&self, dir: &Path) -> String {
+        let main = dir.join(&self.main).display().to_string();
+        match self.files.len().saturating_sub(1) {
+            0 => main,
+            1 => format!("{main} and 1 more circuit"),
+            n => format!("{main} and {n} more circuits"),
+        }
+    }
+}
+
+/// Where the circuits from the file at `path` go unless told otherwise:
+/// beside it, or for a file of several circuits, in a directory of its
+/// name.
+pub fn default_dir(path: &Path) -> PathBuf {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("circ")) {
+        return path.with_extension("");
+    }
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum ImportError {
     #[error("cannot read {path}: {source}")]
     Io { path: String, source: std::io::Error },
+    #[error("cannot write {path}: {source}")]
+    Write { path: String, source: std::io::Error },
     #[error("{path} is not a circuit that can be read: {message}")]
     Format { path: String, message: String },
     #[error("{0}: only circuits of Digital (.dig) and Logisim (.circ) can be imported")]

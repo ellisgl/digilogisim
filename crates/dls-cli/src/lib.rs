@@ -404,37 +404,19 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
 
 fn import(args: ImportArgs) -> Result<ExitCode, String> {
     let imported = dls_import::import(&args.file, &args.lib).map_err(|e| e.to_string())?;
-    let of_several = args.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("circ"));
-    let out = match (&args.out, args.file.parent()) {
-        (None, _) if of_several => args.file.with_extension(""),
-        (Some(out), _) => out.clone(),
-        (None, Some(dir)) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let files: Vec<(PathBuf, &CircuitFile)> =
-        imported.files.iter().map(|(name, file)| (out.join(name), file)).collect();
+    let out = args.out.clone().unwrap_or_else(|| dls_import::default_dir(&args.file));
     if !args.force
-        && let Some((path, _)) = files.iter().find(|(path, _)| path.exists())
+        && let Some(path) = imported.already_in(&out).first()
     {
         return Err(format!(
             "{} is there already: give another directory with --out, or --force to write over it",
             path.display()
         ));
     }
-    for (path, file) in &files {
-        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all);
-        written
-            .and_then(|()| std::fs::write(path, file.to_ron()))
-            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
-    }
+    imported.write(&out).map_err(|e| e.to_string())?;
     for note in &imported.notes {
         println!("{}: {}: {}", if note.broken { "problem" } else { "note" }, note.file, note.text);
     }
-    let more = match files.len() - 1 {
-        0 => String::new(),
-        1 => " and 1 more circuit".into(),
-        n => format!(" and {n} more circuits"),
-    };
-    println!("wrote {}{more}", out.join(&imported.main).display());
+    println!("wrote {}", imported.summary(&out));
     Ok(ExitCode::SUCCESS)
 }
