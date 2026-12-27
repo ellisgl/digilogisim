@@ -16,7 +16,7 @@ pub mod route;
 pub mod saves;
 pub mod slots;
 pub mod sockets;
-pub mod symbol;
+pub use dls_format::symbol;
 pub mod terminal;
 pub mod theme;
 pub mod waves;

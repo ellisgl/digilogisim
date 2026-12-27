@@ -20,7 +20,8 @@ Both modes run the same netlist, and the same circuit must produce the same resu
 | `dls-format` | RON file format, schema versioning, migrations |
 | `dls-compile` | Netlist to Rust code generator: the two-state kernel and the code it runs |
 | `dls-runtime` | The window a compiled circuit runs in: screens, serial terminals, keyboards, speakers |
-| `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile |
+| `dls-import` | Reads circuits made with other simulators: Digital's `.dig` |
+| `dls-cli` | Headless runner: run circuits, run tests, export VCD, compile, import |
 | `dls-gui` | Editor and simulator UI, built with [egui](https://github.com/emilk/egui) (desktop and WASM) |
 | `dls-plugin-api` | Stable interface for third-party Rust components |
 | `dls-plugin-host` | Loads plugins compiled to WASM modules: wasmtime on desktop, the browser's engine on the web |
@@ -329,7 +330,7 @@ In the editor, the palette's Drawing group places them. One is picked on its lin
 
 ### Subcircuits and parameters
 
-A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:
+A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts, by name, or in the order that the file's `port_order: ["d", "clk", "q"]` gives. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:
 
 ```ron
 params: { "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"] },

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime", "crates/dls-plugin-api", "crates/dls-plugin-host", "crates/dls-web", "examples/plugins/lfsr-noise", "crates/dls-plugin-host/tests/test-parts"]
+members = ["crates/dls-core", "crates/dls-parts", "crates/dls-format", "crates/dls-import", "crates/dls-cli", "crates/dls-gui", "crates/dls-compile", "crates/dls-runtime", "crates/dls-plugin-api", "crates/dls-plugin-host", "crates/dls-web", "examples/plugins/lfsr-noise", "crates/dls-plugin-host/tests/test-parts"]
 
 [workspace.package]
 version = "0.22.0"
@@ -11,6 +11,7 @@ license = "BSD-3-Clause"
 dls-core = { path = "crates/dls-core" }
 dls-parts = { path = "crates/dls-parts" }
 dls-format = { path = "crates/dls-format" }
+dls-import = { path = "crates/dls-import" }
 dls-compile = { path = "crates/dls-compile" }
 dls-gui = { path = "crates/dls-gui" }
 dls-plugin-api = { path = "crates/dls-plugin-api" }

@@ -1194,6 +1194,7 @@ dependencies = [
  "dls-compile",
  "dls-core",
  "dls-format",
+ "dls-import",
  "dls-plugin-host",
 ]
 
@@ -1250,6 +1251,15 @@ dependencies = [
  "wasm-bindgen-futures",
  "web-sys",
  "web-time",
+]
+
+[[package]]
+name = "dls-import"
+version = "0.22.0"
+dependencies = [
+ "dls-format",
+ "roxmltree 0.21.3",
+ "thiserror 2.0.24",
 ]
 
 [[package]]

@@ -182,3 +182,47 @@ fn plugins_are_loaded_from_modules() {
     assert!(!out.status.success());
     assert!(text(&out).1.contains("Cargo.toml: not a WASM module"), "{:?}", text(&out));
 }
+
+#[test]
+fn import_a_circuit_of_digital() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("import");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let element = |kind: &str, label: &str, x: i32| {
+        format!(
+            "<visualElement><elementName>{kind}</elementName><elementAttributes><entry>\
+             <string>Label</string><string>{label}</string></entry></elementAttributes>\
+             <pos x=\"{x}\" y=\"0\"/></visualElement>"
+        )
+    };
+    let wire = |a: i32, b: i32| format!("<wire><p1 x=\"{a}\" y=\"0\"/><p2 x=\"{b}\" y=\"0\"/></wire>");
+    let dig = format!(
+        "<circuit><visualElements>{}{}{}{}</visualElements><wires>{}{}</wires></circuit>",
+        element("In", "a", 0),
+        element("Not", "", 100),
+        element("Out", "y", 200),
+        element("Testcase", "", 300),
+        wire(0, 100),
+        wire(140, 200)
+    );
+    let source = dir.join("inverter.dig");
+    std::fs::write(&source, dig).unwrap();
+    let (source, out) = (source.to_str().unwrap(), dir.join("out"));
+    let args = ["import", source, "--out", out.to_str().unwrap()];
+
+    let first = dls(&args);
+    let (stdout, stderr) = text(&first);
+    assert!(first.status.success(), "{stderr}");
+    assert!(stdout.contains("note: inverter.ron: its test was not imported"), "{stdout}");
+    let made = out.join("inverter.ron");
+    assert!(stdout.contains(&format!("wrote {}", made.display())), "{stdout}");
+    assert!(dls(&["check", made.to_str().unwrap()]).status.success());
+
+    std::fs::write(&made, "mine").unwrap();
+    let second = dls(&args);
+    assert!(!second.status.success());
+    assert!(text(&second).1.contains("is there already"), "{:?}", text(&second));
+    assert_eq!(std::fs::read_to_string(&made).unwrap(), "mine");
+    assert!(dls(&[&args[..], &["--force"]].concat()).status.success());
+    assert_ne!(std::fs::read_to_string(&made).unwrap(), "mine");
+}

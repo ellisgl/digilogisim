@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 pub mod files;
 mod flatten;
 pub mod image;
+pub mod symbol;
 pub mod taps;
 pub mod testbench;
 
@@ -81,6 +82,10 @@ pub struct CircuitFile {
     /// are the defaults.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub params: BTreeMap<String, Vec<String>>,
+    /// The order of its pins when it is used as a subcircuit, from the top,
+    /// by port name. Ports not listed come after these, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub port_order: Vec<String>,
     /// The same circuit as one behavioral part, for subcircuit instances
     /// that choose [`Form::Behavioral`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -339,13 +344,16 @@ pub struct PortInfo {
 
 /// The ports a circuit offers when used as a subcircuit, by name.
 pub fn ports_of(file: &CircuitFile) -> Vec<PortInfo> {
-    file.parts
-        .iter()
-        .filter_map(|(name, e)| match e.kind {
-            PartKind::Port { dir, width } => Some(PortInfo { name: name.clone(), width, dir }),
-            _ => None,
-        })
-        .collect()
+    let port = |(name, e): (&String, &PartEntry)| match e.kind {
+        PartKind::Port { dir, width } => Some(PortInfo { name: name.clone(), width, dir }),
+        _ => None,
+    };
+    let mut ports: Vec<PortInfo> = file.parts.iter().filter_map(port).collect();
+    if !file.port_order.is_empty() {
+        let place = |p: &PortInfo| file.port_order.iter().position(|n| *n == p.name);
+        ports.sort_by_cached_key(|p| place(p).unwrap_or(usize::MAX));
+    }
+    ports
 }
 
 /// One part in a circuit file.
@@ -918,6 +926,7 @@ impl CircuitFile {
             nets: BTreeMap::new(),
             parts: BTreeMap::new(),
             params: BTreeMap::new(),
+            port_order: Vec::new(),
             behavioral: None,
             tests: Vec::new(),
             panel: None,

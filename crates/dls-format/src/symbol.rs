@@ -5,8 +5,8 @@
 
 use std::ops::{Add, Sub};
 
+use crate::{PartEntry, PartKind, PortDir};
 use dls_core::{PinDir, PinSpec};
-use dls_format::{PartEntry, PartKind, PortDir};
 
 /// A point on the schematic grid.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -373,14 +373,14 @@ pub fn lcd_size(params: &std::collections::BTreeMap<String, String>) -> (usize, 
 /// The dot and glass colors a character LCD chip is set to.
 pub fn lcd_colors(params: &std::collections::BTreeMap<String, String>) -> (u32, u32) {
     let name = params.get("color").map_or("green", |c| c.trim());
-    let (ink, paper) = dls_format::parts_lcd_colors(name).unwrap_or((0x1c2810, 0x9ec23a));
+    let (ink, paper) = crate::parts_lcd_colors(name).unwrap_or((0x1c2810, 0x9ec23a));
     if params.get("inverted").is_some_and(|v| v.trim() == "yes") { (paper, ink) } else { (ink, paper) }
 }
 
 /// The lamp color a display chip is set to.
 pub fn chip_color(params: &std::collections::BTreeMap<String, String>) -> u32 {
     let name = params.get("color").map_or("red", |c| c.trim());
-    dls_format::parts_lamp_color(name).unwrap_or(0xff3030)
+    crate::parts_lamp_color(name).unwrap_or(0xff3030)
 }
 
 /// True for box-shaped parts whose pins need names: everything except
@@ -568,7 +568,7 @@ fn mirror(s: &mut Symbol) {
 fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
     if entry.package
         && let PartKind::Chip { name, .. } = &entry.kind
-        && let Some(def) = dls_format::library::chip(name).and_then(|c| c.dip)
+        && let Some(def) = crate::library::chip(name).and_then(|c| c.dip)
     {
         return package_symbol(def, entry.rotation);
     }
@@ -617,7 +617,7 @@ fn unmirrored_symbol(entry: &PartEntry) -> Symbol {
 pub fn new_entry(kind: PartKind) -> PartEntry {
     let mut entry = PartEntry::new(kind);
     if splitter(&entry).is_some() {
-        entry.fan = Some(dls_format::FanStyle::Left);
+        entry.fan = Some(crate::FanStyle::Left);
     }
     entry
 }
@@ -667,8 +667,8 @@ pub fn field_ranges(fields: &[u32]) -> Vec<String> {
 /// the bus's y, and the y of each field, low field first. The fan is two
 /// units wide, its spine at x = 1, with a unit above and below for the
 /// labels.
-pub fn fan_layout(fan: dls_format::FanStyle, n: usize, msb_first: bool) -> (i32, Vec<i32>) {
-    use dls_format::FanStyle;
+pub fn fan_layout(fan: crate::FanStyle, n: usize, msb_first: bool) -> (i32, Vec<i32>) {
+    use crate::FanStyle;
     let n = n.max(1) as i32;
     let (bus, first) = match fan {
         FanStyle::Left => (1, 3),
@@ -680,7 +680,7 @@ pub fn fan_layout(fan: dls_format::FanStyle, n: usize, msb_first: bool) -> (i32,
 }
 
 /// A splitter or merger drawn as a fan.
-fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: dls_format::FanStyle) -> Symbol {
+fn fan_symbol(entry: &PartEntry, fields: &[u32], merge: bool, fan: crate::FanStyle) -> Symbol {
     let specs = entry.kind.pin_specs().unwrap_or_default();
     let (bus_y, ys) = fan_layout(fan, fields.len(), entry.msb_first);
     let w = 2;
@@ -717,7 +717,7 @@ pub const SWITCH_CELL: f32 = 2.0;
 
 /// A switch or button drawn in a style, and how many switches it has: one
 /// per bit, most significant on the left.
-pub fn styled_switch(entry: &PartEntry) -> Option<(dls_format::SwitchStyle, u32)> {
+pub fn styled_switch(entry: &PartEntry) -> Option<(crate::SwitchStyle, u32)> {
     let bits = match entry.kind {
         PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => width,
         PartKind::Button { .. } | PartKind::Throw { .. } => 1,
@@ -872,12 +872,12 @@ impl SwitchRow {
 
 /// A DIP package: pin 1 at the top left, numbers running down the left
 /// side and back up the right.
-fn package_symbol(def: &dls_format::library::DipDef, rotation: u16) -> Symbol {
-    use dls_format::library::DipPinKind;
+fn package_symbol(def: &crate::library::DipDef, rotation: u16) -> Symbol {
+    use crate::library::DipPinKind;
     let all = def.pins();
     let half = all.len().div_ceil(2);
     let longest =
-        |side: &[dls_format::library::DipPin]| side.iter().map(|p| p.name.len()).max().unwrap_or(0) as f32;
+        |side: &[crate::library::DipPin]| side.iter().map(|p| p.name.len()).max().unwrap_or(0) as f32;
     let (left, right) = all.split_at(half);
     let w = ((longest(left) + longest(right)) * 0.45 + def.name.len() as f32 * 0.55 + 2.0).ceil() as i32;
     let h = 2 * half as i32;
@@ -1014,7 +1014,7 @@ mod tests {
     #[test]
     fn a_styled_switch_row_maps_clicks_to_bits() {
         let mut e = PartEntry::new(PartKind::Input { width: 12, initial: None });
-        e.style = Some(dls_format::SwitchStyle::Paddle);
+        e.style = Some(crate::SwitchStyle::Paddle);
         let s = symbol_of(&e);
         assert_eq!(s.size, GridPos::new(25, 4));
         let row = SwitchRow::of(&e).unwrap();
@@ -1061,7 +1061,7 @@ mod tests {
         assert_eq!(look(and2()), PanelLook::Body);
         // A switch drawn in a style is the real thing, whatever it is.
         let mut dip = PartEntry::new(PartKind::Input { width: 8, initial: None });
-        dip.style = Some(dls_format::SwitchStyle::Dip);
+        dip.style = Some(crate::SwitchStyle::Dip);
         assert_eq!(panel_look(&dip), PanelLook::Bare);
     }
 
@@ -1143,7 +1143,7 @@ mod tests {
     #[test]
     fn room_between_switches_goes_where_the_groups_are() {
         let mut e = PartEntry::new(PartKind::Input { width: 12, initial: None });
-        e.style = Some(dls_format::SwitchStyle::Paddle);
+        e.style = Some(crate::SwitchStyle::Paddle);
         e.spacing = Some(1.0);
         e.group = Some(3);
         let row = SwitchRow::of(&e).unwrap();
@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!([pin(&s, "out0").y, pin(&s, "out1").y, pin(&s, "out2").y], [7, 5, 3]);
         // Right-handed merger: the bus at the bottom right, fields on the left.
         let mut m = new_entry(PartKind::Merge { fields: vec![4, 4] });
-        m.fan = Some(dls_format::FanStyle::Right);
+        m.fan = Some(crate::FanStyle::Right);
         let s = symbol_of(&m);
         assert_eq!(pin(&s, "out"), GridPos::new(2, 5));
         assert_eq!([pin(&s, "in0"), pin(&s, "in1")], [GridPos::new(0, 1), GridPos::new(0, 3)]);
