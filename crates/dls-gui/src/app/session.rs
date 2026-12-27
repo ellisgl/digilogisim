@@ -334,13 +334,14 @@ impl Session {
         Ok(())
     }
 
-    /// Why a memory could not be kept or read back, once.
-    fn new_save_error(&mut self) -> Option<String> {
+    /// If why a memory could not be kept or read back changed: what was
+    /// wrong before, and what is now.
+    fn save_error_change(&mut self) -> Option<(Option<String>, Option<String>)> {
         if self.save_error == self.saves.error {
             return None;
         }
-        self.save_error.clone_from(&self.saves.error);
-        self.save_error.clone()
+        let before = std::mem::replace(&mut self.save_error, self.saves.error.clone());
+        Some((before, self.save_error.clone()))
     }
 
     /// Back to time 0 with switches at their initial values.
@@ -665,8 +666,13 @@ impl EditorApp {
         if self.session.saves.is_due() {
             self.session.keep();
         }
-        if let Some(e) = self.session.new_save_error() {
-            self.set_error(e);
+        match self.session.save_error_change() {
+            Some((_, Some(e))) => self.set_error(e),
+            // It works again, so do not go on saying that it does not.
+            Some((Some(before), None)) if self.status.as_ref().is_some_and(|(s, _)| *s == before) => {
+                self.status = None;
+            }
+            _ => {}
         }
         if self.session.running {
             let now = Instant::now();
