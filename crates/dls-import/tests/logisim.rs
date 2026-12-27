@@ -88,6 +88,8 @@ fn project(version: &str, libraries: &[&str], circuits: &[Circ]) -> String {
 
 const ORIGINAL: &str = "2.7.1";
 const EVOLUTION: &str = "3.9.0";
+/// Logisim-evolution before it was drawn anew.
+const EARLY: &str = "2.15.0";
 
 /// Imports one circuit that nothing has to be said about.
 fn clean(test: &str, version: &str, circuit: Circ) -> CircuitFile {
@@ -242,6 +244,9 @@ fn transistors() {
     table(&clean("nmos_new", EVOLUTION, n), "in gate", "y", &["0 1 | 0", "1 1 | Z", "0 0 | Z", "1 0 | Z"]);
     let p = one(&[], "1", (-20, -20));
     table(&clean("pmos_new", EVOLUTION, p), "in gate", "y", &["0 0 | Z", "1 0 | 1", "0 1 | Z", "1 1 | Z"]);
+
+    let p = one(&[], "4", (-20, -20));
+    table(&clean("pmos_early", EARLY, p), "in gate", "y", &["9 0 | 9", "9 1 | Z"]);
 
     // Turned, the gate stays at the top, or for one that is upright, at
     // the left in the old and at the right in the new.
@@ -817,6 +822,24 @@ fn memories_of_evolution() {
         .output("D", "8", (240, 90));
     let bus = clean("ram_bidir", EVOLUTION, bus);
     script(&bus, "D?Z oe=1 D?0 oe=0 drive=1 Din=7 we=1 ^C we=0 drive=0 oe=1 D?7");
+
+    // The early ones have that unless they say otherwise, and take over what
+    // they read with their output off as well.
+    let early = main()
+        .part("4", "RAM", (0, 0), &[("addrWidth", "4"), ("contents", WORDS)])
+        .input("A", "4", (0, 10))
+        .input("we", "1", (0, 50))
+        .input("oe", "1", (0, 60))
+        .input("C", "1", (0, 70))
+        .part("1", "Controlled Buffer", (340, 90), &[("width", "8"), ("facing", "west")])
+        .wire((250, 90), (340, 90))
+        .input("Din", "8", (360, 90))
+        .input("drive", "1", (350, 80))
+        .output("D", "8", (250, 90));
+    let early = clean("ram_early", EARLY, early);
+    script(&early, "A=1 ^C D?Z oe=1 D?2 A=4 D?2 oe=0 drive=1 Din=7 we=1 ^C we=0 drive=0 oe=1 D?7");
+    let apart = clean("ram_early_apart", EARLY, ram(&[("databus", "bibus")], 70, 90));
+    script(&apart, "A=1 D?0 ^C D?2 we=1 Din=7 ^C D?7");
 
     // Bytes that are written by themselves; the last is the uppermost.
     let bytes = main()

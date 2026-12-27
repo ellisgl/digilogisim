@@ -55,6 +55,18 @@ pub fn matrix_size(s: &Settings) -> (u32, u32) {
     (s.width("matrixcols", 5), s.width("matrixrows", 7))
 }
 
+/// True for Logisim-evolution before 3.0, which still did some things as
+/// the original does.
+pub fn is_early(version: (u32, u32)) -> bool {
+    ((2, 8)..(3, 0)).contains(&version)
+}
+
+/// Whether Logisim-evolution's memory is written through the pins that show
+/// what it reads.
+pub fn is_two_way(s: &Settings, version: (u32, u32)) -> bool {
+    s.text_or("databus", if is_early(version) { "bidir" } else { "bibus" }) == "bidir"
+}
+
 /// Whether a multiplexer, demultiplexer or decoder has its enable pin.
 pub fn has_enable(c: &Component, version: (u32, u32)) -> bool {
     c.settings.is("enable", c.kind == "Decoder" || version < (3, 7))
@@ -144,7 +156,7 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
         "Bit Extender" => one(&[("out", 0, 0), ("in", -40, 0), ("bit", -20, -20)]),
         "Transistor" | "Transmission Gate" => {
             // The gate is at a side of the drawing, however it is turned.
-            let old = s.text_or("gate", if original { "tl" } else { "" });
+            let old = s.text_or("gate", if version < (3, 0) { "tl" } else { "" });
             let side = match if old.is_empty() { s.text_or("selloc", "tr") } else { old } {
                 "tl" => -20,
                 "br" => 20,
@@ -419,7 +431,7 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
                 return ways;
             }
             for classic in [false, true] {
-                let way = new_ram(s, classic);
+                let way = new_ram(s, classic, version);
                 ways.insert(if original { ways.len() } else { usize::from(classic) }, way);
             }
             if !original && s.text("appearance") == "classic" {
@@ -461,8 +473,9 @@ pub fn is_level(s: &Settings) -> bool {
 }
 
 /// Logisim-evolution's memory.
-fn new_ram(s: &Settings, classic: bool) -> Vec<At> {
-    let two_way = s.text("databus") == "bidir";
+fn new_ram(s: &Settings, classic: bool, version: (u32, u32)) -> Vec<At> {
+    let two_way = is_two_way(s, version);
+    let right = if two_way && is_early(version) { 250 } else { 240 };
     let line = s.text("enables") == "line";
     let several = match s.text("line") {
         "dual" => 2,
@@ -499,7 +512,7 @@ fn new_ram(s: &Settings, classic: bool) -> Vec<At> {
     }
     for i in 0..lines.max(1) {
         let name = |of: &str| if i == 0 { of.to_string() } else { format!("{of}{i}") };
-        pins.push((name("D"), 240, data + 10 * i));
+        pins.push((name("D"), right, data + 10 * i));
         if !two_way {
             pins.push((name("Din"), 0, data + 10 * i));
         }

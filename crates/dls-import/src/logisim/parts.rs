@@ -107,7 +107,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             let (i, gate, o) = (r.input("in", width), r.input("gate", 1), r.output("out", width));
             let is_p = s.text_or("type", "p") == "p";
             let on = if is_p { r.invert(&gate, 1) } else { gate };
-            if original {
+            if around.version < (3, 0) {
                 let pins = [("in", &*i), ("en", &on), ("out", &o)];
                 r.add("driver", PartKind::TriState { width }, &pins);
             } else if width == 1 {
@@ -1005,7 +1005,8 @@ fn memory(s: &Settings, around: &Around<'_>, mut r: Recipe, notes: &mut Remarks)
         return Made::Recipe(r);
     }
 
-    let two_way = s.text("databus") == "bidir";
+    let early = shape::is_early(around.version);
+    let two_way = shape::is_two_way(s, around.version);
     let opens = two_way || s.text("databus") == "bibusControlled";
     let level = shape::is_level(s);
     let at_once = level || s.text("enables") == "line" || s.is("asyncread", false);
@@ -1079,7 +1080,10 @@ fn memory(s: &Settings, around: &Around<'_>, mut r: Recipe, notes: &mut Remarks)
                 next = new;
             }
             let mut pins = vec![("d", next), ("clk", clk.clone()), ("q", out)];
-            pins.extend(oe.clone().map(|n| ("en", n)));
+            // It is taken over with the output off only by early ones.
+            if !(early && two_way) {
+                pins.extend(oe.clone().map(|n| ("en", n)));
+            }
             add(&mut r, "out", PartKind::Register { width: bits, initial: Some("0".into()) }, &pins);
         }
         if !whole {
