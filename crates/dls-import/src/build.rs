@@ -260,9 +260,11 @@ pub fn lay_out(file: &mut CircuitFile, drafts: Vec<Draft>) {
     }
     let stretch = place::place(&mut pieces);
     for d in &mut file.drawings {
-        d.pos.0 = (d.pos.0 as f32 * stretch).round() as i32;
+        d.pos.0 = (d.pos.0 as f32 * stretch.0).round() as i32;
+        d.pos.1 = (d.pos.1 as f32 * stretch.1).round() as i32;
         if let Shape::Rect { size, .. } = &mut d.shape {
-            size.0 = (size.0 as f32 * stretch).round() as i32;
+            size.0 = (size.0 as f32 * stretch.0).round() as i32;
+            size.1 = (size.1 as f32 * stretch.1).round() as i32;
         }
     }
     for (name, piece) in names.into_iter().zip(pieces) {
