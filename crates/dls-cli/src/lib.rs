@@ -46,6 +46,27 @@ enum Command {
     /// two-state, a gate delay at a time, its gates, chips and memories as
     /// code of their own.
     Compile(CompileArgs),
+    /// Import a circuit made with Digital (.dig), and those it uses.
+    Import(ImportArgs),
+}
+
+#[derive(clap::Args)]
+struct ImportArgs {
+    /// Circuit file (.dig).
+    file: PathBuf,
+
+    /// Directory to write the circuits to. Default: the one FILE is in.
+    #[arg(long, value_name = "DIR")]
+    out: Option<PathBuf>,
+
+    /// Another directory to look for the circuits it uses in, such as
+    /// Digital's own `lib`. May be repeated.
+    #[arg(long, value_name = "DIR")]
+    lib: Vec<PathBuf>,
+
+    /// Write over files that are there already.
+    #[arg(long)]
+    force: bool,
 }
 
 #[derive(clap::Args)]
@@ -130,6 +151,7 @@ pub fn main() -> ExitCode {
         Command::Run(args) => run(args),
         Command::Test { files } => test(files),
         Command::Compile(args) => compile(args),
+        Command::Import(args) => import(args),
     };
     match result {
         Ok(code) => code,
@@ -375,5 +397,40 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
             );
         }
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn import(args: ImportArgs) -> Result<ExitCode, String> {
+    let imported = dls_import::import(&args.file, &args.lib).map_err(|e| e.to_string())?;
+    let out = match (&args.out, args.file.parent()) {
+        (Some(out), _) => out.clone(),
+        (None, Some(dir)) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
+        _ => PathBuf::from("."),
+    };
+    let files: Vec<(PathBuf, &CircuitFile)> =
+        imported.files.iter().map(|(name, file)| (out.join(name), file)).collect();
+    if !args.force
+        && let Some((path, _)) = files.iter().find(|(path, _)| path.exists())
+    {
+        return Err(format!(
+            "{} is there already: give another directory with --out, or --force to write over it",
+            path.display()
+        ));
+    }
+    for (path, file) in &files {
+        let written = path.parent().map_or(Ok(()), std::fs::create_dir_all);
+        written
+            .and_then(|()| std::fs::write(path, file.to_ron()))
+            .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+    }
+    for note in &imported.notes {
+        println!("{}: {}: {}", if note.broken { "problem" } else { "note" }, note.file, note.text);
+    }
+    let more = match files.len() - 1 {
+        0 => String::new(),
+        1 => " and 1 circuit it uses".into(),
+        n => format!(" and {n} circuits it uses"),
+    };
+    println!("wrote {}{more}", out.join(&imported.main).display());
     Ok(ExitCode::SUCCESS)
 }
