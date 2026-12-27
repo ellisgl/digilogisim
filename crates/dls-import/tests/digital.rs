@@ -367,6 +367,21 @@ fn circuits_in_circuits() {
     assert_eq!(ports.iter().map(|p| &p.name[..]).collect::<Vec<_>>(), ["z", "a", "same", "other"]);
 }
 
+/// As in a browser, where the files are those that the user picked.
+#[test]
+fn circuits_not_on_disk() {
+    let inner = Dig::new().input("a", "1", (0, 0)).output("b", "1", (0, 0));
+    let outer = Dig::new().part("inner.dig", (0, 0), &[]).input("p", "1", (0, 0)).output("x", "1", (3, 0));
+    let dir = std::path::Path::new("/not/on/disk");
+    dls_format::files::add(dir.join("outer.dig"), outer.xml().into_bytes());
+    let main = dir.join("outer.dig");
+    assert_eq!(import(&main, &[]).unwrap().notes.len(), 1, "the inner one is not there yet");
+    dls_format::files::add(dir.join("inner.dig"), inner.xml().into_bytes());
+    let imported = import(&main, &[]).unwrap();
+    assert_eq!(imported.notes, []);
+    assert_eq!(imported.files.keys().collect::<Vec<_>>(), ["inner.ron", "outer.ron"]);
+}
+
 #[test]
 fn what_we_lack_keeps_its_pins() {
     let dig = Dig::new()

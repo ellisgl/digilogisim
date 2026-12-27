@@ -94,8 +94,13 @@ pub fn record<T>(f: impl FnOnce() -> T) -> (T, Recorded) {
     (result, recorded)
 }
 
+/// True if there is a file at `path`, on disk or not.
+pub fn is_file(path: &Path) -> bool {
+    added(path).is_some() || BUILTIN.get().is_some_and(|b| b.files.contains_key(path)) || path.is_file()
+}
+
 /// Reads the file at `path`.
-pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
+pub fn read(path: &Path) -> io::Result<Vec<u8>> {
     let bytes = match (added(path), BUILTIN.get().and_then(|b| b.files.get(path))) {
         (Some(bytes), _) => bytes.to_vec(),
         (None, Some(bytes)) => bytes.to_vec(),
@@ -112,7 +117,7 @@ pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Reads the text file at `path`.
-pub(crate) fn read_to_string(path: &Path) -> io::Result<String> {
+pub fn read_to_string(path: &Path) -> io::Result<String> {
     String::from_utf8(read(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 

@@ -33,7 +33,7 @@ impl Finder {
     pub fn locate(&mut self, name: &str) -> Option<PathBuf> {
         let name = name.rsplit(['/', '\\']).next()?;
         let beside = self.dirs.first()?.join(name);
-        if beside.is_file() {
+        if dls_format::files::is_file(&beside) {
             return Some(beside);
         }
         let index = self.index.get_or_insert_with(|| {

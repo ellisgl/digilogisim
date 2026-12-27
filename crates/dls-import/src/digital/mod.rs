@@ -60,7 +60,7 @@ impl Importer {
             return Ok(d.clone());
         }
         let shown = path.display().to_string();
-        let text = std::fs::read_to_string(path)
+        let text = dls_format::files::read_to_string(path)
             .map_err(|source| ImportError::Io { path: shown.clone(), source })?;
         let drawing = read::read(&text).map_err(|message| ImportError::Format { path: shown, message })?;
         let drawing = Rc::new(drawing);
