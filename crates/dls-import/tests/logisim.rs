@@ -914,6 +914,56 @@ fn inner(look: &str) -> Circ {
 }
 
 #[test]
+fn open_inputs_behind_inverters() {
+    // A flip-flop's `set` that is inverted before it gets to the gate.
+    let inner = Circ::new("inner")
+        .part("0", "Pin", (0, 0), &[("label", "a")])
+        .part("0", "Pin", (0, 100), &[("label", "set")])
+        .part("1", "NOT Gate", (30, 100), &[])
+        .part("1", "Buffer", (100, 100), &[])
+        .part("0", "Pin", (300, 0), &[("label", "y"), ("facing", "west"), ("output", "true")])
+        .part("1", "NAND Gate", (200, 0), &[("inputs", "2"), ("size", "30")])
+        .wire((0, 0), (160, -10))
+        .wire((30, 100), (80, 100))
+        .wire((100, 100), (160, 10))
+        .wire((200, 0), (300, 0));
+    let outer = main().part("", "inner", (0, 0), &[]).input("a", "1", (-30, 0)).output("y", "1", (0, 0));
+    let (imported, circuit) = bring("inverted", &[("p.circ", project(ORIGINAL, &[], &[outer, inner]))]);
+    let texts: Vec<&str> = imported.notes.iter().map(|n| n.text.as_str()).collect();
+    assert!(matches!(texts[..], [t] if t.ends_with("set of a inner")), "{texts:?}");
+    table(&circuit, "a", "y", &["1 | 0", "0 | 1"]);
+}
+
+#[test]
+fn open_inputs_that_count_as_0() {
+    // Before 4.0, unless the pin may float: the AND gate then does not
+    // mind.
+    let y = |name: &str, version: &str, list: Settings<'_>| {
+        let inner = Circ::new("inner")
+            .part("0", "Pin", (0, 0), &[("label", "a")])
+            .part("0", "Pin", (0, 100), &[&[("label", "b")], list].concat())
+            .part("0", "Pin", (300, 0), &[("label", "y"), ("facing", "west"), ("output", "true")])
+            .part("1", "AND Gate", (200, 0), &[("inputs", "2"), ("size", "30")])
+            .wire((0, 0), (170, -10))
+            .wire((0, 100), (170, 10))
+            .wire((200, 0), (300, 0));
+        let outer = main().part("", "inner", (0, 0), &[]).input("a", "1", (-30, 0)).output("y", "1", (0, 0));
+        let (imported, circuit) = bring(name, &[("p.circ", project(version, &[], &[outer, inner]))]);
+        (imported.notes.len(), circuit)
+    };
+    for version in [EARLY, EVOLUTION] {
+        let (notes, circuit) = y("open_0", version, &[]);
+        assert_eq!(notes, 0, "it is what Logisim does");
+        table(&circuit, "a", "y", &["1 | 0", "0 | 0"]);
+    }
+    for (version, list) in [(EVOLUTION, &[("tristate", "true")][..]), (ORIGINAL, &[]), ("4.0.0", &[])] {
+        let (notes, circuit) = y("open_1", version, list);
+        assert_eq!(notes, 1);
+        table(&circuit, "a", "y", &["1 | 1", "0 | 0"]);
+    }
+}
+
+#[test]
 fn circuits_in_circuits() {
     let outer = |a: (i32, i32), b: (i32, i32), list: Settings<'_>| {
         main().part("", "inner", (0, 0), list).input("a", "1", a).input("b", "1", b).output("y", "1", (0, 0))
@@ -931,8 +981,8 @@ fn circuits_in_circuits() {
         ("turned", ORIGINAL, String::new(), (0, -30), (-20, -20), "south"),
         ("custom", ORIGINAL, custom.to_string(), (-60, 0), (-60, 20), "east"),
         // A box with the inputs on the left, by their height.
-        ("boxed", EVOLUTION, is("logisim_evolution"), (-100, 0), (-100, 10), "east"),
-        ("named", EVOLUTION, is("evolution"), (-80, 0), (-80, 20), "east"),
+        ("boxed", "4.0.0", is("logisim_evolution"), (-100, 0), (-100, 10), "east"),
+        ("named", "4.0.0", is("evolution"), (-80, 0), (-80, 20), "east"),
     ];
     for (name, version, look, a, b, facing) in ways {
         let text = project(version, &[], &[outer(a, b, &[("facing", facing)]), inner(&look)]);

@@ -61,6 +61,14 @@ pub fn is_early(version: (u32, u32)) -> bool {
     ((2, 8)..(3, 0)).contains(&version)
 }
 
+/// Whether a circuit takes one of its inputs for 0 when that is open: in
+/// Logisim-evolution before 4.0, unless its pin may float.
+pub fn takes_open_as_0(pin: &Settings, version: (u32, u32)) -> bool {
+    ((2, 8)..(4, 0)).contains(&version)
+        && !pin.is("tristate", false)
+        && !matches!(pin.text("pull"), "up" | "down")
+}
+
 /// Whether Logisim-evolution's memory is written through the pins that show
 /// what it reads.
 pub fn is_two_way(s: &Settings, version: (u32, u32)) -> bool {
