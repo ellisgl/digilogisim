@@ -120,11 +120,18 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             r.add("probe", PartKind::Probe { width }, &[("in", "pin")]);
         }
         "LED" => {
-            let mut lit = r.input("pin", 1);
-            if !s.is("active", true) {
-                lit = r.invert(&lit, 1);
+            r.input("pin", 1);
+            if s.is("active", true) {
+                r.add("led", PartKind::Led, &[("in", "pin")]);
+            } else {
+                // One part, for an inverter and an LED would be in a circuit
+                // of their own, where nobody sees it.
+                let mut led = chip("rgb_led");
+                if let PartKind::Chip { params, .. } = &mut led {
+                    params.insert("common".into(), "anode".into());
+                }
+                r.add("led", led, &[("r", "pin")]);
             }
-            r.add("led", PartKind::Led, &[("in", &lit)]);
         }
         "Hex Digit Display" => {
             r.input("d", 4);

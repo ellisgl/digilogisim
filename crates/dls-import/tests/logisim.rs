@@ -801,6 +801,8 @@ fn lamps_and_switches() {
     let kind = |name: &str| &circuit.parts[name].kind;
     assert!(matches!(kind("go"), PartKind::Button { active_low: false }));
     assert!(matches!(kind("on"), PartKind::Led));
+    let PartKind::Chip { name, params } = kind("off") else { panic!("{:?}", kind("off")) };
+    assert_eq!((name.as_str(), params["common"].as_str()), ("rgb_led", "anode"), "lit while it is 0");
     assert!(matches!(kind("clock_1"), PartKind::Clock { duty: Some(d), .. } if *d == 0.75));
     assert!(
         matches!(&circuit.drawings[..], [d] if matches!(&d.shape, Shape::Text { text, .. } if text == "A lamp"))
