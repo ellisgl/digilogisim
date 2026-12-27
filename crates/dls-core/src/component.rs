@@ -188,6 +188,9 @@ pub struct WordIo {
     pub mask: u64,
     /// The clocks that have risen.
     pub rose: u64,
+    /// The clocks that may have risen: that went from 0 to an unknown level,
+    /// or from one to 1, but for the first level a clock ever has.
+    pub unsure: u64,
     /// The planes of its outputs, for the part to set.
     pub out: u64,
     pub off: u64,

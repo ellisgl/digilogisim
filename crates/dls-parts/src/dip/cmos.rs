@@ -33,11 +33,18 @@ fn dual4(p: &mut Pins, invert: bool) {
     }
 }
 
-/// Ripple counter outputs: `pins[i]` shows bit `bits[i]` of the count.
-fn show_bits(p: &mut Pins, count: u64, pins: &[(u8, u32)]) {
+/// Outputs that each show a bit of a number: for each, its pin and which
+/// bit. Those in `unknown` are not known.
+fn show_bits(p: &mut Pins, value: u64, unknown: u64, pins: &[(u8, u32)]) {
     for &(pin, bit) in pins {
-        p.set_bool(pin, count >> bit & 1 == 1);
+        p.set_bits(&[pin], value >> bit, unknown >> bit);
     }
+}
+
+/// The count in `state[slot]`, or `None` while `state[unknown]` says that
+/// it is not known: after a clock edge that may not have been.
+fn count(p: &Pins, slot: usize, unknown: usize) -> Option<u64> {
+    (p.state[unknown] == 0).then_some(p.state[slot])
 }
 
 /// A binary ripple counter clocked on the falling edge, with an
@@ -45,11 +52,12 @@ fn show_bits(p: &mut Pins, count: u64, pins: &[(u8, u32)]) {
 fn ripple(p: &mut Pins, clk: u8, reset: u8, stages: u32, pins: &[(u8, u32)]) {
     if p.high(reset) {
         p.state[0] = 0;
-    } else if p.fell(clk) {
-        p.state[0] = (p.state[0] + 1) & ((1 << stages) - 1);
+        p.state[1] = 0;
+    } else {
+        p.on(p.fell(clk), [0, 1], |p| p.state[0] = (p.state[0] + 1) & ((1 << stages) - 1));
     }
-    let count = p.state[0];
-    show_bits(p, count, pins);
+    let unknown = if p.state[1] == 0 { 0 } else { !0 };
+    show_bits(p, p.state[0], unknown, pins);
 }
 
 /// 4510 / 4516: presettable up / down counter.
@@ -58,21 +66,30 @@ fn up_down(p: &mut Pins, decade: bool) {
     let max = if decade { 9 } else { 15 };
     if p.high(9) {
         p.state[0] = 0;
+        p.state[1] = 0;
     } else if p.high(1) {
         p.state[0] = p.bus(&[4, 12, 13, 3]).unwrap_or(0);
-    } else if p.rose(15) && p.low(5) {
-        p.state[0] = match p.level(10) {
-            Some(true) if p.state[0] >= max => 0,
-            Some(true) => p.state[0] + 1,
-            Some(false) if p.state[0] == 0 => max,
-            Some(false) => p.state[0] - 1,
-            None => p.state[0],
-        };
+        p.state[1] = 0;
+    } else {
+        p.on(p.rose(15).when(p.low(5)), [0, 1], |p| {
+            p.state[0] = match p.level(10) {
+                Some(true) if p.state[0] >= max => 0,
+                Some(true) => p.state[0] + 1,
+                Some(false) if p.state[0] == 0 => max,
+                Some(false) => p.state[0] - 1,
+                None => p.state[0],
+            };
+        });
     }
-    let count = p.state[0];
-    p.set_bus(&[6, 11, 14, 2], Some(count));
-    let at_end = if p.high(10) { count == max } else { count == 0 };
-    p.set_bool(7, !(at_end && p.low(5)));
+    let count = count(p, 0, 1);
+    p.set_bus(&[6, 11, 14, 2], count);
+    let end = if p.high(10) { max } else { 0 };
+    let carry = match count {
+        _ if !p.low(5) => Logic::One,
+        Some(count) => Logic::from(count != end),
+        None => Logic::X,
+    };
+    p.set(7, carry);
 }
 
 /// 4518 / 4520: dual counters, counting on a rising clock while enabled
@@ -80,13 +97,18 @@ fn up_down(p: &mut Pins, decade: bool) {
 fn dual_counter(p: &mut Pins, decade: bool) {
     let max = if decade { 9 } else { 15 };
     for (slot, clk, en, reset, q) in [(0, 1, 2, 7, [3, 4, 5, 6]), (1, 9, 10, 15, [11, 12, 13, 14])] {
+        let unknown = slot + 2;
         if p.high(reset) {
             p.state[slot] = 0;
-        } else if (p.rose(clk) && p.high(en)) || (p.fell(en) && p.low(clk)) {
-            p.state[slot] = if p.state[slot] >= max { 0 } else { p.state[slot] + 1 };
+            p.state[unknown] = 0;
+        } else {
+            let edge = p.rose(clk).when(p.level(en)).max(p.fell(en).when(p.level(clk).map(|high| !high)));
+            p.on(edge, [slot, unknown], |p| {
+                p.state[slot] = if p.state[slot] >= max { 0 } else { p.state[slot] + 1 };
+            });
         }
-        let v = p.state[slot];
-        p.set_bus(&q, Some(v));
+        let v = count(p, slot, unknown);
+        p.set_bus(&q, v);
     }
 }
 
@@ -141,8 +163,8 @@ pub static CMOS: &[DipDef] = &[
         eval: |p| {
             for (slot, [q, nq, clk, reset, d, set]) in [(0, [1, 2, 3, 4, 5, 6]), (1, [13, 12, 11, 10, 9, 8])]
             {
-                let clocked =
-                    if p.rose(clk) { p.level(d).map_or(FF_UNKNOWN, u64::from) } else { p.state[slot] };
+                let next = p.level(d).map_or(FF_UNKNOWN, u64::from);
+                let clocked = p.rose(clk).hold(p.state[slot], next, FF_UNKNOWN);
                 let (set_on, reset_on) = (p.level(set), p.level(reset));
                 ff_settle(p, slot, set_on, reset_on, clocked, [q, nq]);
             }
@@ -156,14 +178,19 @@ pub static CMOS: &[DipDef] = &[
         eval: |p| {
             for (slot, clk, reset, data, q) in [(0, 9, 6, 7, [5, 4, 3, 10]), (1, 1, 14, 15, [13, 12, 11, 2])]
             {
+                // Which of its bits are unknown.
+                let unknown = slot + 2;
                 if p.high(reset) {
                     p.state[slot] = 0;
-                } else if p.rose(clk) {
-                    let bit = p.level(data).unwrap_or(false) as u64;
-                    p.state[slot] = (p.state[slot] << 1 | bit) & 0xf;
+                    p.state[unknown] = 0;
+                } else {
+                    p.on_bits(p.rose(clk), [slot, unknown], |p| {
+                        let bit = p.level(data).unwrap_or(false) as u64;
+                        p.state[slot] = (p.state[slot] << 1 | bit) & 0xf;
+                        p.state[unknown] = p.state[unknown] << 1 & 0xf;
+                    });
                 }
-                let v = p.state[slot];
-                p.set_bus(&q, Some(v));
+                p.set_bits(&q, p.state[slot], p.state[unknown]);
             }
         },
     },
@@ -176,14 +203,14 @@ pub static CMOS: &[DipDef] = &[
             const Q: [u8; 10] = [3, 2, 4, 7, 10, 1, 5, 6, 9, 11];
             if p.high(15) {
                 p.state[0] = 0;
-            } else if (p.rose(14) && p.low(13)) || (p.fell(13) && p.high(14)) {
-                p.state[0] = (p.state[0] + 1) % 10;
+                p.state[1] = 0;
+            } else {
+                let edge = p.rose(14).when(p.level(13).map(|high| !high)).max(p.fell(13).when(p.level(14)));
+                p.on(edge, [0, 1], |p| p.state[0] = (p.state[0] + 1) % 10);
             }
-            let n = p.state[0];
-            for (i, q) in Q.into_iter().enumerate() {
-                p.set_bool(q, i as u64 == n);
-            }
-            p.set_bool(12, n < 5);
+            let n = count(p, 0, 1);
+            p.set_bus(&Q, n.map(|n| 1 << n));
+            p.set_bus(&[12], n.map(|n| (n < 5) as u64));
         },
     },
     DipDef {
@@ -218,12 +245,16 @@ pub static CMOS: &[DipDef] = &[
             // Bit 0 is stage 1.
             if p.high(9) {
                 p.state[0] = p.bus(&[7, 6, 5, 4, 13, 14, 15, 1]).unwrap_or(0);
-            } else if p.rose(10) {
-                let bit = p.level(11).unwrap_or(false) as u64;
-                p.state[0] = (p.state[0] << 1 | bit) & 0xff;
+                p.state[1] = 0;
+            } else {
+                // state[1] has the bits that are unknown.
+                p.on_bits(p.rose(10), [0, 1], |p| {
+                    let bit = p.level(11).unwrap_or(false) as u64;
+                    p.state[0] = (p.state[0] << 1 | bit) & 0xff;
+                    p.state[1] = p.state[1] << 1 & 0xff;
+                });
             }
-            let v = p.state[0];
-            show_bits(p, v, &[(2, 5), (12, 6), (3, 7)]);
+            show_bits(p, p.state[0], p.state[1], &[(2, 5), (12, 6), (3, 7)]);
         },
     },
     DipDef {
@@ -245,8 +276,8 @@ pub static CMOS: &[DipDef] = &[
             for (slot, [q, nq, clk, reset, k, j, set]) in
                 [(0, [15, 14, 13, 12, 11, 10, 9]), (1, [1, 2, 3, 4, 5, 6, 7])]
             {
-                let clocked =
-                    if p.rose(clk) { jk_next(p.state[slot], p.level(j), p.level(k)) } else { p.state[slot] };
+                let held = p.state[slot];
+                let clocked = p.rose(clk).hold(held, jk_next(held, p.level(j), p.level(k)), FF_UNKNOWN);
                 let (set_on, reset_on) = (p.level(set), p.level(reset));
                 ff_settle(p, slot, set_on, reset_on, clocked, [q, nq]);
             }
@@ -376,26 +407,28 @@ pub static CMOS: &[DipDef] = &[
         pinout: "STROBE DATA CLK }Q1 }Q2 }Q3 }Q4 VSS >QS >Q'S }Q8 }Q7 }Q6 }Q5 OE VDD",
         delay_ns: 300,
         eval: |p| {
-            // state[0]: shift register, bit 0 = stage 1; state[2]: latches.
-            if p.rose(3) {
+            // state[0]: shift register, bit 0 = stage 1; state[2]: latches;
+            // state[4]: Q'S. The one after each has its unknown bits.
+            p.on_bits(p.rose(3), [0, 1], |p| {
                 let bit = p.level(2).unwrap_or(false) as u64;
                 p.state[0] = (p.state[0] << 1 | bit) & 0xff;
-            }
-            if p.fell(3) {
-                p.state[3] = p.state[0] >> 7 & 1;
-            }
+                p.state[1] = p.state[1] << 1 & 0xff;
+            });
+            p.on_bits(p.fell(3), [4, 5], |p| {
+                p.state[4] = p.state[0] >> 7 & 1;
+                p.state[5] = p.state[1] >> 7 & 1;
+            });
             if p.high(1) {
-                p.state[2] = p.state[0];
+                p.state.copy_within(0..2, 2);
             }
             const Q: [u8; 8] = [4, 5, 6, 7, 14, 13, 12, 11];
-            let (v, oe) = (p.state[2], p.level(15));
-            match oe {
-                Some(true) => p.set_bus(&Q, Some(v)),
+            match p.level(15) {
+                Some(true) => p.set_bits(&Q, p.state[2], p.state[3]),
                 Some(false) => p.set_all(&Q, Logic::Z),
                 None => p.set_all(&Q, Logic::X),
             }
-            p.set_bool(9, p.state[0] >> 7 & 1 == 1);
-            p.set_bool(10, p.state[3] == 1);
+            p.set_bits(&[9], p.state[0] >> 7, p.state[1] >> 7);
+            p.set_bits(&[10], p.state[4], p.state[5]);
         },
     },
     DipDef {

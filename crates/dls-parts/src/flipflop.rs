@@ -6,6 +6,7 @@
 use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
 use crate::GATE_DELAY;
+use crate::edge::{Clock, Edge};
 
 /// `Z` (unconnected) reads as `0`.
 fn z_low(l: Logic) -> Logic {
@@ -46,7 +47,7 @@ pub struct FlipFlop {
     kind: FlipFlopKind,
     initial: Logic,
     state: Logic,
-    prev_clk: Logic,
+    clock: Clock,
     /// True while set or reset is (or may be) overriding the state.
     forced: bool,
 }
@@ -55,7 +56,7 @@ impl FlipFlop {
     /// `initial` is the power-on state; `X` if `None`.
     pub fn new(kind: FlipFlopKind, initial: Option<bool>) -> FlipFlop {
         let initial = initial.map_or(Logic::X, Logic::from);
-        FlipFlop { kind, initial, state: initial, prev_clk: Logic::X, forced: false }
+        FlipFlop { kind, initial, state: initial, clock: Clock::new(), forced: false }
     }
 
     fn data_pins(&self) -> usize {
@@ -121,7 +122,7 @@ impl Component for FlipFlop {
         // Inputs are not settled yet at time 0; their changes evaluate the
         // part again.
         let n = self.data_pins();
-        self.prev_clk = ctx.input(n).get(0);
+        self.clock = Clock::at(ctx.input(n).get(0));
         self.state = self.initial;
         self.forced = false;
         self.drive(ctx, self.state, not(self.state), Some(0));
@@ -129,15 +130,13 @@ impl Component for FlipFlop {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let n = self.data_pins();
-        let clk = ctx.input(n).get(0);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
+        let edge = self.clock.step(ctx.input(n).get(0));
         if self.evaluate_async(ctx) {
             return;
         }
-        if edge {
+        if edge != Edge::No {
             let input = |i: usize| known(ctx.input(i).get(0));
-            self.state = match self.kind {
+            let next = match self.kind {
                 FlipFlopKind::D => input(0),
                 FlipFlopKind::T => match input(0) {
                     Logic::Zero => self.state,
@@ -152,13 +151,14 @@ impl Component for FlipFlop {
                     _ => Logic::X,
                 },
             };
+            self.state = edge.hold(self.state, next, Logic::X);
             let toggles = match self.kind {
                 FlipFlopKind::D => false,
                 FlipFlopKind::T => input(0) != Logic::Zero,
                 FlipFlopKind::Jk => input(0) != Logic::Zero && input(1) != Logic::Zero,
             };
             self.drive(ctx, self.state, not(self.state), None);
-            if !toggles {
+            if !toggles && edge == Edge::Yes {
                 let data = (1 << n) - 1;
                 ctx.settle(data | 1 << (n + 1) | 1 << (n + 2));
             }
@@ -171,7 +171,7 @@ impl Component for FlipFlop {
 
     fn init_bits(&mut self, io: &mut BitIo<'_>) {
         let n = self.data_pins();
-        self.prev_clk = Logic::from(io.input(n) & 1 == 1);
+        self.clock = Clock::at(Logic::from(io.input(n) & 1 == 1));
         self.state = Logic::from(self.initial == Logic::One);
         self.forced = false;
         self.drive_bits(io, self.state == Logic::One, self.state != Logic::One);
@@ -182,7 +182,7 @@ impl Component for FlipFlop {
     }
 
     fn clocks_moved(&mut self, _fell: u64, rose: u64) {
-        self.prev_clk = Logic::from(rose != 0); // its one rising clock
+        self.clock = Clock::at(Logic::from(rose != 0)); // its one rising clock
     }
 
     /// An unknown state is 0 here.

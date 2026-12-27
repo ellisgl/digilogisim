@@ -1335,9 +1335,132 @@ fn chips_do_the_same_by_words_as_pin_by_pin() {
     assert!(events[0] < events[1], "{events:?}");
 }
 
+/// What a clock of unknown level does to the chips that work on its edges.
+#[test]
+fn an_unknown_clock_may_be_an_edge() {
+    // It matters only if the edge would change something.
+    let d = |chip: &str, set: &str| {
+        let rows = [
+            format!("{set} 1D=1 ^1CLK 1CLK=0 => 1Q=1"),
+            "1CLK=x => 1Q=1 ~1Q=0".into(),
+            "1CLK=1 => 1Q=1".into(),
+            "1D=0 1CLK=x => 1Q=1".into(),
+            "1CLK=1 => 1Q=x ~1Q=x".into(),
+            "^1CLK => 1Q=0 ~1Q=1".into(),
+        ];
+        table(chip, &rows.iter().map(String::as_str).collect::<Vec<_>>());
+    };
+    d("7474", "~1PRE=1 ~1CLR=1");
+    d("4013", "");
+    // It works on the falling edge: a rise is no matter.
+    table(
+        "7476",
+        &[
+            "~1PRE=1 ~1CLR=0 1J=1 1K=1 => 1Q=0",
+            "~1CLR=1 1CLK=x 1CLK=1 => 1Q=0",
+            "1CLK=x => 1Q=x",
+            "1J=0 1K=1 1CLK=1 1CLK=0 => 1Q=0",
+            "1CLK=1 1CLK=x 1CLK=0 => 1Q=0",
+        ],
+    );
+    let load = "D=1 C=0 B=1 A=0 ~LOAD=0";
+    table(
+        "74161",
+        &[
+            &format!("~CLR=1 {load} ^CLK => QD=1 QC=0 QB=1 QA=0"),
+            // The same number again.
+            "CLK=0 CLK=x CLK=1 => QD=1 QC=0 QB=1 QA=0",
+            // Counting, disabled and enabled.
+            "~LOAD=1 CLK=0 CLK=x CLK=0 => QB=1",
+            "ENP=1 ENT=1 CLK=x => QD=x QA=x RCO=x",
+            "CLK=0 ^CLK => QA=x",
+            "~CLR=0 => QA=0 RCO=0",
+            "~CLR=1 ^CLK => QA=1",
+        ],
+    );
+    // Only the bits that would differ are unknown, and are shifted on.
+    table(
+        "74164",
+        &[
+            "~CLR=0 A=1 B=1 => QA=0",
+            "~CLR=1 ^CLK CLK=0 => QA=1 QB=0",
+            "CLK=x => QA=1 QB=x QC=0",
+            "CLK=0 ^CLK => QB=1 QC=x",
+        ],
+    );
+    table(
+        "74595",
+        &[
+            "~SRCLR=1 SER=1 ^SRCLK RCLK=x => QA=x QB=0",
+            "RCLK=0 ^RCLK => QA=1",
+            "SER=0 SRCLK=0 SRCLK=x ^RCLK => QA=x QB=x QC=0",
+        ],
+    );
+    table("7493", &["R0(1)=1 R0(2)=1 => QA=0", "R0(1)=0 CKA=1 CKA=x => QA=x QB=0", "R0(1)=1 => QA=0"]);
+    table("4040", &["RESET=1 => Q1=0", "RESET=0 ~CLK=1 ~CLK=x => Q1=x Q12=x", "RESET=1 => Q1=0"]);
+    // Whether the clock is enabled is unknown.
+    table(
+        "4017",
+        &["RESET=1 => Q0=1", "RESET=0 CLKINH=x ^CLK => Q0=x Q1=x CO=x", "RESET=1 CLKINH=0 => Q0=1"],
+    );
+}
+
+/// What a chip says it knows while a clock is unknown is so, whichever
+/// level the clock really is at; and it does not say so of everything.
+#[test]
+fn what_is_known_after_an_unknown_clock_is_right() {
+    let is_clock = |chip: &str, pin: &str| {
+        pin.contains("CLK")
+            || pin.starts_with("CK")
+            || matches!((chip, pin), ("74192" | "74193", "UP" | "DOWN") | ("4518" | "4520", "AEN" | "BEN"))
+    };
+    let mut chips = 0;
+    for def in all() {
+        let family = if def.name.starts_with("74") { &TTL_FAMILIES[0] } else { &CMOS_SUPPLIES[0] };
+        // With the clock unknown at times, and with it low, or high, then.
+        let mut duts = ["x", "0", "1"].map(|unknown| (Dut::new(def.name, family), unknown));
+        let mut pins: Vec<String> = duts[0].0.inputs.keys().cloned().collect();
+        pins.sort();
+        let clocks: Vec<String> = pins.iter().filter(|p| is_clock(def.name, p)).cloned().collect();
+        // The 4042's clock is no edge: its latches are open while it is high.
+        if clocks.is_empty() || def.name == "4042" {
+            continue;
+        }
+        chips += 1;
+        let mut outputs: Vec<String> = duts[0].0.nets.keys().filter(|p| !pins.contains(p)).cloned().collect();
+        outputs.sort();
+        let mut r = random(7);
+        let mut found = [0, 0];
+        for step in 0..3000 {
+            // The clocks half of the time, and the rest in turn.
+            let from = if r(2) == 0 { &clocks } else { &pins };
+            let pin = &from[r(from.len() as u64) as usize];
+            let level = match r(8) {
+                0 if clocks.contains(pin) => "x",
+                n if n % 2 == 0 => "0",
+                _ => "1",
+            };
+            for (dut, unknown) in &mut duts {
+                dut.set(pin, if level == "x" { unknown } else { level });
+            }
+            for output in &outputs {
+                let [maybe, low, high] = [0, 1, 2].map(|i| duts[i].0.get(output));
+                found[(maybe == 'x') as usize] += 1;
+                if maybe != 'x' {
+                    let is = format!("{} {output} after step {step}, {pin}={level}", def.name);
+                    assert_eq!((maybe, maybe), (low, high), "{is}");
+                }
+            }
+        }
+        assert!(found[0] > 500 && found[1] > 100, "{}: {found:?} known and unknown", def.name);
+    }
+    assert!(chips > 30, "{chips}");
+}
+
 /// A wire that only one chip drives, clocking another: it rises from 0 to
 /// 1, and for a TTL input, which reads high while nothing drives it, from 0
-/// to being let go. No other change is a rise.
+/// to being let go. From 0 to an unknown level, and from one to 1, it may
+/// have risen. No other change is a rise.
 #[test]
 fn a_chip_that_lets_go_of_a_clock() {
     let ttl = &TTL_FAMILIES[0];
@@ -1364,34 +1487,39 @@ fn a_chip_that_lets_go_of_a_clock() {
         chip("7474", &pins);
         let config = dls_core::SimConfig { word_pins, ..Default::default() };
         let mut sim = Simulator::with_config(c, config);
-        let mut set = |levels: [(PartId, &str); 2]| {
-            for (input, level) in levels {
+        let mut set = |levels: &[(PartId, &str)]| {
+            for &(input, level) in levels {
                 sim.set_input(input, bit(level)).unwrap();
             }
             sim.run_for(US, &mut NullObserver).unwrap();
             (sim.value(clock).to_string(), sim.value(q).to_string())
         };
-        set([(clear.0, "0"), (off.0, "0")]);
-        set([(clear.0, "1"), (off.0, "0")]);
-        let mut high = false;
-        for (level, let_go, clock, rises) in [
-            ("1", "0", "1", true),
-            ("1", "1", "Z", false),
-            ("1", "0", "1", false),
-            ("0", "0", "0", false),
-            ("0", "1", "Z", family.ttl_inputs),
-            ("1", "0", "1", false),
-            ("x", "0", "X", false),
-            ("1", "0", "1", false),
-            ("0", "0", "0", false),
-            ("x", "0", "X", false),
-            ("0", "0", "0", false),
-            ("1", "0", "1", true),
+        let ttl = family.ttl_inputs;
+        // Each step from a clock that is known and Q at 0: it goes to
+        // `from`, and then to `to`; what Q is then.
+        for (from, to, after) in [
+            ("0", "1", "1"),
+            ("0", "z", if ttl { "1" } else { "X" }),
+            ("0", "x", "X"),
+            ("1", "0", "0"),
+            ("1", "z", "0"),
+            ("1", "x", "0"),
+            ("z", "1", if ttl { "0" } else { "X" }),
+            ("z", "0", "0"),
+            ("x", "1", "X"),
+            ("x", "0", "0"),
         ] {
-            high ^= rises;
-            let expected = (clock.to_string(), if high { "1" } else { "0" }.to_string());
-            let found = set([(a.0, level), (off.0, let_go)]);
-            assert_eq!(found, expected, "{}, by words: {word_pins}", family.name);
+            let at = |level| if level == "z" { (off.0, "1") } else { (a.0, level) };
+            set(&[(clear.0, "0"), (off.0, "0"), (a.0, "1")]);
+            set(&[at(from)]);
+            set(&[(clear.0, "1")]);
+            let found = set(&[(off.0, "0"), at(to)]);
+            assert_eq!(
+                found,
+                (to.to_uppercase(), after.into()),
+                "{} {from}, by words: {word_pins}",
+                family.name
+            );
         }
     }
 }

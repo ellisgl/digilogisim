@@ -5,6 +5,7 @@
 use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
 
 use crate::GATE_DELAY;
+use crate::edge::{Clock, Edge};
 
 /// Largest address width.
 pub const MAX_ADDR_WIDTH: u32 = 24;
@@ -194,7 +195,7 @@ impl Component for Rom {
 pub struct Ram {
     addr_width: u32,
     cells: Cells,
-    prev_clk: Logic,
+    clock: Clock,
 }
 
 impl Ram {
@@ -202,7 +203,7 @@ impl Ram {
         check(addr_width, data_width)?;
         let mut cells = Cells::new(addr_width, data_width, true);
         cells.load(image)?;
-        Ok(Ram { addr_width, cells, prev_clk: Logic::X })
+        Ok(Ram { addr_width, cells, clock: Clock::new() })
     }
 
     /// The words, two-state: an unknown word reads 0.
@@ -253,23 +254,24 @@ impl Component for Ram {
     }
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
-        self.prev_clk = ctx.input(3).get(0);
+        self.clock = Clock::at(ctx.input(3).get(0));
         self.evaluate(ctx);
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let clk = ctx.input(3).get(0);
-        let edge = self.prev_clk == Logic::Zero && clk == Logic::One;
-        self.prev_clk = clk;
-        if edge {
+        let edge = self.clock.step(ctx.input(3).get(0));
+        if edge != Edge::No {
             let we = ctx.input(2).get(0);
             match (we, ctx.input(0).to_u64()) {
-                (Logic::One, Some(a)) => self.cells.set(a as usize, ctx.input(1).to_u64()),
+                (Logic::One, Some(a)) if edge == Edge::Yes => {
+                    self.cells.set(a as usize, ctx.input(1).to_u64())
+                }
                 (Logic::One | Logic::X, None) => {
                     // Unknown address: any word may have changed.
                     self.cells = Cells::new(self.addr_width, self.cells.data_width, true);
                 }
-                (Logic::X, Some(a)) if self.cells.get(a as usize) != *ctx.input(1) => {
+                // It may be written, or not.
+                (Logic::One | Logic::X, Some(a)) if self.cells.get(a as usize) != *ctx.input(1) => {
                     self.cells.set(a as usize, None);
                 }
                 _ => {}
@@ -299,7 +301,7 @@ impl Component for Ram {
     }
 
     fn clocks_moved(&mut self, _fell: u64, rose: u64) {
-        self.prev_clk = Logic::from(rose != 0); // its one rising clock
+        self.clock = Clock::at(Logic::from(rose != 0)); // its one rising clock
     }
 
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {

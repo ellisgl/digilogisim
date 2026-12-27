@@ -46,6 +46,9 @@ struct Port {
     queued: bool,
     woken: bool,
     part: u32,
+    /// The clocks whose level is not known, and those that have had one.
+    unknown: u64,
+    seen: u64,
     /// The inputs that wake it, and those read only when a clock rises.
     wakes: u64,
     sampled: u64,
@@ -142,6 +145,40 @@ impl Port {
     #[inline(always)]
     fn is_idle(&self) -> bool {
         self.idle.iter().any(|&(of, are)| ((self.io.val ^ are) | self.io.mask) & of == 0)
+    }
+
+    /// Notes the level of a clock, `input`, that is unknown or was; `low`
+    /// says that it was 0. Returns whether it rose, or may have.
+    #[cold]
+    #[inline(never)]
+    fn clock_level(&mut self, input: &Input, level: Logic, low: bool) -> bool {
+        let field = input.field;
+        // A TTL input that nothing drives reads high.
+        let level = if level == Logic::Z && input.open != 0 { Logic::One } else { level };
+        let was_unknown = self.unknown & field != 0;
+        let mut rose = false;
+        if level.is_known() {
+            if level == Logic::One && low {
+                self.io.rose |= field;
+                rose = true;
+            } else if level == Logic::One && was_unknown && self.seen & field != 0 {
+                self.io.unsure |= field;
+                rose = true;
+            }
+            self.unknown &= !field;
+            self.seen |= field;
+        } else {
+            if low {
+                self.io.unsure |= field;
+                rose = true;
+            }
+            self.unknown |= field;
+            // It had a level, unless it never was known.
+            if !was_unknown {
+                self.seen |= field;
+            }
+        }
+        rose
     }
 
     /// Takes the next change on its way, which comes now: the bits that
@@ -247,7 +284,7 @@ impl Simulator {
                 value.copy_from(&Value::from_planes_u64(o.width, val, mask));
                 let mut derived = std::mem::take(&mut self.dirty_derived);
                 let done =
-                    self.net_changed::<true, O>(n, moved, !(v | m) & (val ^ mask), t, obs, &mut derived);
+                    self.net_changed::<true, O>(n, moved, !(v | m) & (val | mask), t, obs, &mut derived);
                 self.dirty_derived = derived;
                 done?;
                 continue;
@@ -269,7 +306,7 @@ impl Simulator {
     }
 
     /// Net `n`, with bits that are parts' inputs, has changed in the bits
-    /// `changed`, of which `rises` went from 0 to 1 or `Z`.
+    /// `changed`, of which `rises` were 0.
     #[inline(never)]
     pub(super) fn change_inputs(&mut self, n: usize, changed: u64, rises: u64) {
         let (val, mask) = self.nets[n].value.to_planes_u64().expect("words are of narrow nets");
@@ -281,11 +318,18 @@ impl Simulator {
             }
             let p = &mut words.ports[input.port as usize];
             if input.clock {
-                if input.bits & rises & (val | input.open) == 0 {
+                // Its level is unknown, or was.
+                if input.bits & mask != 0 || p.unknown & input.field != 0 {
+                    let level = Logic::from_planes(input.bits & val != 0, input.bits & mask != 0);
+                    if !p.clock_level(input, level, input.bits & rises != 0) {
+                        continue;
+                    }
+                } else if input.bits & rises & (val | input.open) == 0 {
                     self.stats.falls_skipped += 1;
                     continue;
+                } else {
+                    p.io.rose |= input.field;
                 }
-                p.io.rose |= input.field;
             } else {
                 let moved = p.put(input.field, input.run.take(val), input.run.take(mask));
                 if moved & p.io.care == 0 {
@@ -316,9 +360,9 @@ impl Simulator {
         let p = &mut words.ports[port as usize];
         p.queued = false;
         let woken = std::mem::take(&mut p.woken);
-        if p.io.rose != 0 {
+        if p.io.rose | p.io.unsure != 0 {
             if !woken && p.is_idle() {
-                p.io.rose = 0;
+                (p.io.rose, p.io.unsure) = (0, 0);
                 self.stats.falls_skipped += 1;
                 return;
             }
@@ -330,7 +374,7 @@ impl Simulator {
         }
         self.stats.evaluations += 1;
         self.components[p.part as usize].evaluate_word(&mut p.io);
-        p.io.rose = 0;
+        (p.io.rose, p.io.unsure) = (0, 0);
         p.io.care &= p.wakes;
         // What was sampled does not matter any more, known or not.
         p.io.mask &= !p.sampled;
@@ -364,6 +408,13 @@ impl Simulator {
             let value = &self.nets[input.net as usize].value;
             let (val, mask) = value.to_planes_u64().expect("words are of narrow nets");
             words.ports[input.port as usize].put(input.field, input.run.take(val), input.run.take(mask));
+        }
+        for input in words.inputs.iter().filter(|i| i.clock) {
+            let value = &self.nets[input.net as usize].value;
+            let (val, mask) = value.to_planes_u64().expect("words are of narrow nets");
+            let level = Logic::from_planes(input.bits & val != 0, input.bits & mask != 0);
+            // The first level is no edge.
+            words.ports[input.port as usize].clock_level(input, level, false);
         }
         for port in 0..words.ports.len() as u32 {
             self.evaluate_word(port);
@@ -572,10 +623,12 @@ impl Words {
             idle[..w.pins.idle.len()].copy_from_slice(&w.pins.idle);
             all.port_of[w.part as usize] = all.ports.len() as u32;
             all.ports.push(Port {
-                io: WordIo { val: 0, mask: 0, rose: 0, out: x, off: x, care: !0 },
+                io: WordIo { val: 0, mask: 0, rose: 0, unsure: 0, out: x, off: x, care: !0 },
                 queued: false,
                 woken: false,
                 part: w.part,
+                unknown: w.pins.clocks,
+                seen: 0,
                 wakes: 0,
                 sampled: 0,
                 idle,
