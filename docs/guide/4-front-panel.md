@@ -142,6 +142,14 @@ The [BE-6502-SD](../../examples/BE-6502-SD) example is Ben Eater's 6502 computer
 
 Names are up to eight letters and digits, with an extension of up to three if you give one. The card can be any in the FAT16 format, the usual one for cards of up to 2 GB, and files are the Commodore 64's program files, whose BASIC this one is.
 
+### Floppy disks
+
+An `FD-400` part is an 8-inch floppy disk drive with a disk in it, and the `88-DCDD` is the controller that the Altair 8800 has for up to 16 of them. Connect the controller's `to_drives` and `from_drives` to those of each drive, and give every drive an `address` of its own. The controller's registers are the real one's, so programs written for the Altair's drives work.
+
+A drive's `image` parameter is the file with what the disk holds: 77 tracks of 32 sectors of 137 bytes, 337,568 bytes in all, as other Altair simulators use and often call `.dsk`. Without one the disk is blank. A blank disk has to be formatted before a program can read it.
+
+A drive has the same menu as a card slot, and on the front panel it shows its disk. Click it to insert another, eject it, or write-protect it. **Insert blank disk** puts in a new one; what you wrote to the last blank disk is not lost, as its save file gets a number: `my-computer.drive.1.save.dsk`. What the circuit writes is always kept, and your image is never changed. The save file is an image of the whole disk, `my-computer.drive.1a2b3c4d.save.dsk`, which you can put in again or use in another simulator.
+
 ### Cassettes
 
 A `cassette` part is a deck with a tape in it. A circuit records on it with the `in` pin and hears it on `out`. Its `image` parameter is a WAV file with what is on the tape, such as a recording of a real one; without one, the tape is blank, and `minutes` long.

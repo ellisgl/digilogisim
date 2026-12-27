@@ -1097,7 +1097,7 @@ impl Scene<'_> {
         }
     }
 
-    /// The socket of a ROM or an SD card on a front panel, with the name of
+    /// The socket of a ROM or SD card, or a disk drive, on a front panel, with the name of
     /// what is in it, and the key to change that.
     fn draw_socket(&self, painter: &egui::Painter, local: &LocalFrame, socket: Socket, holds: Option<&str>) {
         let area = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
@@ -1116,6 +1116,7 @@ impl Scene<'_> {
         match (socket, holds) {
             (Socket::Rom, None) => text(middle.0, middle.1, "BLANK", 1.0, dim),
             (Socket::Card, None) => text(middle.0, middle.1, "NO CARD", 1.0, dim),
+            (Socket::Disk, None) => text(middle.0, middle.1, "NO DISK", 1.0, dim),
             (Socket::Rom, Some(name)) => {
                 // A chip, its pins above and below, with a paper label.
                 for i in 0..12 {
@@ -1137,12 +1138,21 @@ impl Scene<'_> {
                 text(middle.0, t + 1.7, &shortened(name), 0.7, Color32::from_gray(0x22));
                 fill((x0, y1 - 0.6, x1, y1), 0.0, dark);
             }
+            (Socket::Disk, Some(name)) => {
+                // The edge of a disk in its black sleeve, with a paper
+                // label, behind the bar that locks the drive's door.
+                fill((x0 + 0.3, y0 + 0.3, x1 - 0.3, y1), 0.1, Color32::from_rgb(0x3a, 0x38, 0x3c));
+                fill((x0 + 0.8, y0 + 0.6, x1 - 0.8, y0 + 2.0), 0.1, pale);
+                text(middle.0, y0 + 1.3, &shortened(name), 0.7, Color32::from_gray(0x22));
+                fill((x0, y1 - 1.5, x1, y1), 0.1, Color32::from_gray(0x24));
+                fill((middle.0 - 1.6, y1 - 1.8, middle.0 + 1.6, y1 - 0.5), 0.15, Color32::from_gray(0x78));
+            }
         }
         let (x0, y0, x1, y1) = sockets::KEY;
         fill(sockets::KEY, 0.2, Color32::from_gray(0x3e));
         let key = match (socket, holds) {
             (Socket::Rom, None) => "LOAD…",
-            (Socket::Card, None) => "INSERT…",
+            (Socket::Card | Socket::Disk, None) => "INSERT…",
             _ => "CHANGE…",
         };
         text((x0 + x1) / 2.0, (y0 + y1) / 2.0, key, 0.75, pale);

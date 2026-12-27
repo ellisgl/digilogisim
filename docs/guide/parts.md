@@ -271,6 +271,20 @@ SD card in its slot, on an SPI bus; what is written to it is kept beside its ima
 | `size` | `8` | megabytes, if the image is not bigger. One of `1`, `8`, `32`, `128`, `512`, `2048`, `8192`. |
 | `type` | `SDHC` | SDHC: addressed by block; SDSC, up to 1 GB: older, addressed by byte. |
 
+### FD-400
+
+Pertec 8-inch floppy disk drive, on the cable of an 88-DCDD; what is written to its disk is kept beside the image.
+
+`Chip(name: "FD-400")`
+
+* Inputs: `to_drives` (10)
+* Outputs: `from_drives` (4)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `image` | none | file with what the disk holds, relative to the circuit; left out, a blank disk. |
+| `address` | `0` | which drive on the cable it is, 0 to 15. |
+
 ### i4001
 
 Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip number.
@@ -854,6 +868,16 @@ WDC W65C51N ACIA: a 6551 whose TDRE always reads 1, so software waits a characte
 | Parameter | Default | What it sets |
 |---|---|---|
 | `xtal` | `1.8432MHz` | crystal frequency. |
+
+### 88-DCDD
+
+MITS floppy disk controller of the Altair 8800, for up to 16 FD-400 drives.
+
+`Chip(name: "88-DCDD")`
+
+* Inputs: `rs` (2), `rw` (1), `e` (1), `cs` (1), `inte` (1), `from_drives` (4)
+* Outputs: `int_n` (1), `to_drives` (10)
+* Both ways: `d` (8)
 
 ### i4003
 

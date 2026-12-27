@@ -129,7 +129,7 @@ impl Memories {
                     .resizable(false)
             };
             if let Some(slot) = saves.slots().find(|s| s.name == name) {
-                let shown = window(title(Socket::Card)).open(&mut open);
+                let shown = window(title(Socket::of_slot(&slot))).open(&mut open);
                 let shown = shown.show(ctx, |ui| show_slot_window(ui, &slot));
                 match shown.and_then(|r| r.inner.flatten()) {
                     Some(slots::Asked::Pick) => self.slot_menus.pick(&slot, ctx),

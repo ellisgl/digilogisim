@@ -1846,10 +1846,10 @@ fn a_cassette_deck_is_worked_on_the_front_panel() {
     let _ = std::fs::remove_file(path);
 }
 
-/// A ROM and an SD card on the front panel are changed in the windows a
+/// A ROM, an SD card and a floppy disk on the front panel are changed in the windows a
 /// click on them opens. The circuit's file stays as it is.
 #[test]
-fn a_rom_and_a_card_are_changed_on_the_front_panel() {
+fn a_rom_a_card_and_a_disk_are_changed_on_the_front_panel() {
     use dls_format::ImageFile;
     let path = std::env::temp_dir().join(format!("dls-panel-sockets-{}.ron", std::process::id()));
     let circuit = r#"Circuit(format_version: 5, name: "sockets", nets: { "a": 1, "d": 8, "s": 1, "o": 1 }, parts: {
@@ -1857,7 +1857,8 @@ fn a_rom_and_a_card_are_changed_on_the_front_panel() {
         "rom": (kind: Rom(addr_width: 1, data_width: 8, contents: "11 22"), pins: { "addr": "a", "data": "d" }, pos: (8, 0)),
         "probe": (kind: Probe(width: 8), pins: { "in": "d" }, pos: (24, 0)),
         "card": (kind: Chip(name: "sd_card"), pins: {}, pos: (8, 12)),
-    }, panel: (parts: { "rom": (pos: (0, 0)), "card": (pos: (14, 0)) }))"#;
+        "drive": (kind: Chip(name: "FD-400"), pins: {}, pos: (8, 24)),
+    }, panel: (parts: { "rom": (pos: (0, 0)), "card": (pos: (14, 0)), "drive": (pos: (28, 0)) }))"#;
     std::fs::write(&path, circuit).unwrap();
     let mut h = harness();
     h.state_mut().open_path(&path);
@@ -1904,5 +1905,18 @@ fn a_rom_and_a_card_are_changed_on_the_front_panel() {
     h.state_mut().insert_image("card", ImageFile::new("games.img", [1; 512]));
     h.run();
     assert_eq!(holds(&h, "card").as_deref(), Some("games.img"));
+
+    assert_eq!(holds(&h, "drive").as_deref(), Some("blank disk"));
+    h.state_mut().insert_image("drive", ImageFile::new("cpm.dsk", [0x80; 137]));
+    h.run();
+    assert_eq!(holds(&h, "drive").as_deref(), Some("cpm.dsk"));
+    let at = h.state().screen_pos(dls_gui::symbol::GridPos::new(38, 6));
+    click(&mut h, at);
+    h.run();
+    h.get_by_label("Insert disk…");
+    h.get_by_label("Insert blank disk").click();
+    h.run();
+    h.run();
+    assert_eq!(holds(&h, "drive").as_deref(), Some("blank disk"));
     let _ = std::fs::remove_file(path);
 }

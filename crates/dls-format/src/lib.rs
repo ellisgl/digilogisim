@@ -414,11 +414,11 @@ pub struct PartEntry {
     #[serde(default, skip_serializing_if = "is_false")]
     pub msb_first: bool,
     /// Keep what a RAM or an EEPROM holds from one run to the next, as one
-    /// with a battery does. A card's or tape's changes always are. Where that is kept is up to the program that
+    /// with a battery does. Changes to a card, tape or disk always are. Where that is kept is up to the program that
     /// runs the circuit: see [`NetlistPart::saved`].
     #[serde(default, skip_serializing_if = "is_false")]
     pub saved: bool,
-    /// Start an EEPROM, a card or a tape write-protected: it is read, but not written.
+    /// Start an EEPROM, a card, a tape or a disk write-protected: it is read, but not written.
     #[serde(default, skip_serializing_if = "is_false")]
     pub write_protected: bool,
 }
@@ -1431,11 +1431,11 @@ pub struct Memory {
     /// What it holds is to be kept between runs: see
     /// [`NetlistPart::saved`].
     pub saved: bool,
-    /// It is a slot for a card or a tape, which can be changed while the
+    /// It is a slot for a card, a tape or a disk, which can be changed while the
     /// circuit runs.
     pub slot: bool,
     /// Whether it starts write-protected; `None` if it is not an
-    /// EEPROM, a card or a tape.
+    /// EEPROM, a card, a tape or a disk.
     pub write_protected: Option<bool>,
 }
 

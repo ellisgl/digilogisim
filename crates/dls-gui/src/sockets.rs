@@ -1,4 +1,4 @@
-//! ROMs and SD cards as something to change by hand: how a socket looks on
+//! ROMs, SD cards and floppy disks as something to change by hand: how a socket looks on
 //! a front panel, and what can be done to what is in it, in the editor and
 //! in compiled programs.
 
@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use dls_format::{ImageFile, PartKind, StartsWith};
 use eframe::egui;
 
-use crate::saves::Saves;
+use crate::saves::{BLANK_DISK, EMPTY_CARD, Saves, SlotStatus};
 
 /// A part that has a socket or slot on a front panel. A cassette deck has
 /// more to it: see [`crate::deck`].
@@ -17,6 +17,8 @@ pub enum Socket {
     Rom,
     /// An SD card's slot.
     Card,
+    /// A floppy disk drive.
+    Disk,
 }
 
 impl Socket {
@@ -26,6 +28,7 @@ impl Socket {
             PartKind::Chip { name, .. } => match name.as_str() {
                 "28C256" | "i4001" => Some(Socket::Rom),
                 "sd_card" => Some(Socket::Card),
+                "FD-400" => Some(Socket::Disk),
                 _ => None,
             },
             _ => None,
@@ -37,6 +40,15 @@ impl Socket {
         match self {
             Socket::Rom => "ROM",
             Socket::Card => "SD card",
+            Socket::Disk => "Disk drive",
+        }
+    }
+
+    /// The one that `slot` is.
+    pub fn of_slot(slot: &SlotStatus) -> Socket {
+        match slot.noun {
+            "disk" => Socket::Disk,
+            _ => Socket::Card,
         }
     }
 }
@@ -44,7 +56,7 @@ impl Socket {
 /// The size of a socket on a front panel, in grid units.
 pub const PANEL_SIZE: (i32, i32) = (12, 7);
 
-/// Where the chip or card is on it, and where the key to change it is.
+/// Where the chip, card or disk is on it, and where the key to change it is.
 pub const HOLDER: (f32, f32, f32, f32) = (0.6, 0.6, 11.4, 4.6);
 pub const KEY: (f32, f32, f32, f32) = (0.6, 5.0, 11.4, 6.5);
 
@@ -63,8 +75,11 @@ pub fn holds(
         return Some(image.name().to_string());
     }
     match kind.starts_with()? {
-        StartsWith::Nothing if Socket::of(kind) == Some(Socket::Card) => Some("empty card".into()),
-        StartsWith::Nothing => None,
+        StartsWith::Nothing => match Socket::of(kind)? {
+            Socket::Card => Some(EMPTY_CARD.into()),
+            Socket::Disk => Some(BLANK_DISK.into()),
+            Socket::Rom => None,
+        },
         own => Some(own_name(&own)),
     }
 }

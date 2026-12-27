@@ -1727,3 +1727,99 @@ fn basic_manual_is_right() {
         }
     });
 }
+
+/// A program moves the head of a floppy disk drive, writes a sector and
+/// reads it back the same in the kernel as in the simulator.
+#[test]
+fn the_kernel_runs_a_floppy_disk_drive_as_the_simulator() {
+    use dls_core::{MS, US, Value};
+    const TEXT: &str = r#"Circuit(format_version: 5, name: "floppy",
+        nets: { "e": 1, "w": 1, "rw": 1, "rs": 2, "out": 8, "d": 8, "inte": 1, "int": 1, "to": 10, "from": 4 },
+        parts: {
+            "strobe": (kind: Input(), pins: { "out": "e" }),
+            "write": (kind: Input(), pins: { "out": "w" }),
+            "port": (kind: Input(width: 2), pins: { "out": "rs" }),
+            "data": (kind: Input(width: 8), pins: { "out": "out" }),
+            "on": (kind: Constant(value: "1"), pins: { "out": "inte" }),
+            "not": (kind: Not(), pins: { "in": "w", "out": "rw" }),
+            "buffer": (kind: TriState(width: 8), pins: { "in": "out", "en": "w", "out": "d" }),
+            "pull": (kind: PullUp(), pins: { "out": "int" }),
+            "controller": (kind: Chip(name: "88-DCDD"), pins: { "d": "d", "rs": "rs", "rw": "rw", "e": "e",
+                "inte": "inte", "int_n": "int", "to_drives": "to", "from_drives": "from" }),
+            "a": (kind: Chip(name: "FD-400"), pins: { "to_drives": "to", "from_drives": "from" }),
+            "b": (kind: Chip(name: "FD-400", params: { "address": "1" }),
+                pins: { "to_drives": "to", "from_drives": "from" }),
+        })"#;
+    struct Both {
+        sim: Simulator,
+        kernel: kernel::Kernel,
+        now: Time,
+    }
+    impl Both {
+        fn set(&mut self, name: &str, width: u32, value: u64) {
+            let id = self.sim.part(name).unwrap();
+            self.sim.set_input(id, Value::from_u64(width, value)).unwrap();
+            self.kernel.set_input(name, value).unwrap();
+        }
+        fn run(&mut self, time: Time) {
+            self.now += time;
+            self.sim.run_until(self.now, &mut NullObserver).unwrap();
+            self.kernel.run_until(self.now).unwrap();
+        }
+        /// What both read; what is between is not compared, as the kernel
+        /// has no delays, so that signals change a little earlier.
+        fn cycle(&mut self, port: u64, write: Option<u8>) -> u8 {
+            self.set("port", 2, port);
+            self.set("write", 1, write.is_some().into());
+            self.set("data", 8, write.unwrap_or(0).into());
+            self.run(500 * NS);
+            self.set("strobe", 1, 1);
+            self.run(500 * NS);
+            let d = self.kernel.value(self.kernel.net("d").unwrap());
+            let simulated = self.sim.value(self.sim.net("d").unwrap()).to_u64();
+            assert_eq!(Some(d), simulated, "read from port {port} at {} ps", self.now);
+            self.set("strobe", 1, 0);
+            self.run(US);
+            d as u8
+        }
+        /// Reads `port` until its bits `mask` are `is`.
+        fn wait(&mut self, port: u64, mask: u8, is: u8) {
+            let end = self.now + 400 * MS;
+            while self.cycle(port, None) & mask != is {
+                assert!(self.now < end, "port {port} never has {is:#x}");
+            }
+        }
+    }
+    let file = CircuitFile::from_ron(TEXT).unwrap();
+    let mut both = Both {
+        sim: Simulator::new(file.build().unwrap()),
+        kernel: kernel::Kernel::new(file.netlist().unwrap()).unwrap(),
+        now: 0,
+    };
+    both.run(US);
+    both.cycle(0, Some(1));
+    both.cycle(1, Some(0x14));
+    both.wait(0, 4, 0);
+    both.wait(0, 2, 0);
+    both.cycle(1, Some(1));
+    both.wait(0, 4, 0);
+    let bytes: Vec<u8> = (0..137).map(|i| if i == 0 { 0x81 } else { (i * 3) as u8 }).collect();
+    both.wait(1, 0xff, 0xc0 | 5 << 1);
+    both.cycle(1, Some(0x80));
+    for &b in bytes.iter().chain(&[0]) {
+        both.wait(0, 1, 0);
+        both.cycle(2, Some(b));
+    }
+    both.wait(1, 0xff, 0xc0 | 5 << 1);
+    for &b in &bytes {
+        both.wait(0, 0x80, 0);
+        assert_eq!(both.cycle(2, None), b);
+    }
+    use dls_parts::storage::{Held, Medium};
+    let id = both.sim.part("b").unwrap();
+    let simulated = both.sim.component(id).and_then(dls_parts::storage::held).unwrap();
+    assert_eq!(both.kernel.held("b"), Some(simulated));
+    let Some(Held::Medium(Medium::Disk(disk))) = both.kernel.held("b") else { panic!("no disk") };
+    assert_eq!(disk.written().keys().copied().collect::<Vec<_>>(), [32 + 5], "track 1, sector 5");
+    assert_eq!(disk.sector(32 + 5)[..], bytes);
+}

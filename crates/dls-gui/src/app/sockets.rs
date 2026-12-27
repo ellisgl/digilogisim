@@ -1,4 +1,5 @@
-//! The windows that change what is in a ROM's socket or a card's slot.
+//! The windows that change what is in a ROM's socket, a card's slot or a
+//! disk drive.
 
 use dls_format::ImageFile;
 use eframe::egui;
@@ -12,7 +13,7 @@ use crate::sockets::{MemoryAsked, MemoryStatus, Socket, own_name};
 const LASTS: &str = "Another image stays until you close the circuit. To change it for good, set image in the ROM's Properties.";
 
 impl EditorApp {
-    /// Opens the window of the ROM or card slot `name`.
+    /// Opens the window of the ROM, card slot or disk drive `name`.
     pub(super) fn show_socket(&mut self, name: &str) {
         self.sockets.insert(name.to_string());
     }
@@ -33,7 +34,7 @@ impl EditorApp {
                 .default_width(260.0)
                 .resizable(false);
             match socket {
-                Socket::Card => {
+                Socket::Card | Socket::Disk => {
                     let Some(slot) = self.session.saves.slots().find(|s| s.name == name) else { continue };
                     let asked = window.show(ctx, |ui| show_slot_window(ui, &slot));
                     match asked.and_then(|r| r.inner.flatten()) {
