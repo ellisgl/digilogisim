@@ -20,6 +20,7 @@ pub use dls_format::symbol;
 pub mod terminal;
 pub mod theme;
 pub mod waves;
+pub mod zip;
 
 /// Runs the editor in a window of its own, opening the circuit `open` if
 /// it is given. A program with plugins installs them first: this is the
