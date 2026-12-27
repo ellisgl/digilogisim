@@ -2,9 +2,9 @@
 
 use std::collections::BTreeSet;
 
-use dls_format::{MemoryInterface, PartKind};
+use dls_format::{MemoryInterface, PartKind, Shift};
 
-use super::read::Element;
+use super::read::{Element, Settings};
 use super::shape;
 use crate::recipe::{Made, Recipe, add, chip, constant, contents, ram, source};
 
@@ -14,6 +14,86 @@ pub struct Around<'a> {
     pub used: &'a BTreeSet<String>,
     /// The pins that are always 0.
     pub zero: &'a BTreeSet<String>,
+}
+
+/// The quotient and the remainder: that of signed numbers is not less than
+/// 0, unless it is set to have the sign of the dividend, as ours has.
+fn divider(s: &Settings, width: u32, r: &mut Recipe) {
+    let signed = s.is("Signed", false);
+    let (a, b) = (r.input("a", width), r.input("b", width));
+    let (q, rest) = (r.output("q", width), r.output("r", width));
+    let kind = PartKind::Divider { width, signed };
+    if !signed || !s.is("remainderPositive", true) {
+        r.add("divider", kind, &[("a", &a), ("b", &b), ("q", &q), ("r", &rest)]);
+        return;
+    }
+    r.add("divider", kind, &[("a", &a), ("b", &b), ("q", "quotient"), ("r", "left")]);
+    // One divisor more, whatever its sign, makes the remainder positive if
+    // it is not; the quotient makes up for it by one.
+    let sign = |r: &mut Recipe, net: &str, name: &str| {
+        if width == 1 {
+            return net.to_string();
+        }
+        r.tap(net, &[("", width - 1), (name, 1)], false);
+        name.into()
+    };
+    let (less, minus) = (sign(r, "left", "less"), sign(r, &b, "minus"));
+    let plus = r.invert(&minus, 1);
+    let zeros = r.constant(0, 2);
+    let step = |r: &mut Recipe, name: &str, from: &str, by: &str, down: &str, to: &str| {
+        let op = r.join(&[(down, 1), (&zeros, 2)]);
+        r.add(name, PartKind::Alu { width }, &[("a", from), ("b", by), ("op", &op), ("out", to)]);
+    };
+    let zero = r.constant(0, width);
+    let kind = PartKind::Mux { width, select: 1 };
+    r.add("mux", kind, &[("in0", &zero), ("in1", &b), ("sel", &less), ("out", "more")]);
+    step(r, "rest", "left", "more", &minus, &rest);
+    let one = if width == 1 {
+        less
+    } else {
+        let above = r.constant(0, width - 1);
+        r.join(&[(&less, 1), (&above, width - 1)])
+    };
+    step(r, "count", "quotient", &one, &plus, &q);
+}
+
+/// A shifter. The number of bits to shift by can be the width itself.
+fn shifter(s: &Settings, width: u32, r: &mut Recipe) {
+    let is_right = s.text("direction") == "right";
+    let shift = match s.text("barrelShifterMode") {
+        "rotate" if is_right => Shift::RotateRight,
+        "rotate" => Shift::RotateLeft,
+        "arithmetic" if is_right => Shift::Arithmetic,
+        _ if is_right => Shift::Right,
+        _ => Shift::Left,
+    };
+    let by_width = width.ilog2() + 1;
+    let (i, by) = (r.input("in", width), r.input("shift", by_width));
+    r.output("out", width);
+    if !width.is_power_of_two() || width == 1 {
+        r.add("shifter", PartKind::Shifter { width, shift }, &[("in", &i), ("by", &by), ("out", "out")]);
+        return;
+    }
+    // Ours takes one bit less for this width. All the way round is no way.
+    if matches!(shift, Shift::RotateLeft | Shift::RotateRight) {
+        r.tap(&by, &[("turn", by_width - 1), ("", 1)], false);
+        r.add("shifter", PartKind::Shifter { width, shift }, &[("in", &i), ("by", "turn"), ("out", "out")]);
+        return;
+    }
+    // One twice as wide takes as many: the upper half has what comes in.
+    let mut fields = vec![(i.clone(), width)];
+    if shift == Shift::Arithmetic {
+        r.tap(&i, &[("", width - 1), ("sign", 1)], false);
+        fields.extend((0..width).map(|_| ("sign".to_string(), 1)));
+    } else {
+        fields.push((r.constant(0, width), width));
+    }
+    let fields: Vec<(&str, u32)> = fields.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+    let wide = r.join(&fields);
+    let kind = PartKind::Shifter { width: 2 * width, shift };
+    r.add("shifter", kind, &[("in", &wide), ("by", &by), ("out", "shifted")]);
+    r.tap("shifted", &[("low", width), ("", width)], false);
+    r.add("out", PartKind::Buffer { width }, &[("in", "low"), ("out", "out")]);
 }
 
 /// The initial state of a flip-flop.
@@ -214,6 +294,21 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
             let (gt, eq, lt) = (r.output(">", 1), r.output("=", 1), r.output("<", 1));
             let pins = [("a", &*a), ("b", &b), ("lt", &lt), ("eq", &eq), ("gt", &gt)];
             r.add("comparator", PartKind::Comparator { width, signed }, &pins);
+        }
+        "Mul" => {
+            let signed = s.is("Signed", false);
+            let (a, b) = (r.input("a", width), r.input("b", width));
+            r.output("mul", 2 * width);
+            let kind = PartKind::Multiplier { width, signed };
+            r.add("multiplier", kind, &[("a", &a), ("b", &b), ("low", "low"), ("high", "high")]);
+            r.tap("mul", &[("low", width), ("high", width)], true);
+        }
+        "Div" => divider(s, width, &mut r),
+        "BarrelShifter" => {
+            if s.is("barrelSigned", false) {
+                return Made::Missing(Some("one that shifts either way"));
+            }
+            shifter(s, width, &mut r);
         }
         "BitExtender" => {
             let (from, to) = (s.width("inputBits", 8), s.width("outputBits", 16));
