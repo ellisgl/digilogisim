@@ -289,7 +289,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             add_all(&mut r, "mux", PartKind::Mux { width: group, select }, &pins);
         }
         "Splitter" => return splitter(s, around, r),
-        "Bit Extender" => return extender(s, r),
+        "Bit Extender" => return extender(s, original, r),
 
         "Adder" => {
             let mut pins = vec![("a", r.input("a", width)), ("b", r.input("b", width))];
@@ -642,7 +642,7 @@ fn splitter(s: &Settings, around: &Around<'_>, mut r: Recipe) -> Made {
     Made::Recipe(r)
 }
 
-fn extender(s: &Settings, mut r: Recipe) -> Made {
+fn extender(s: &Settings, original: bool, mut r: Recipe) -> Made {
     let (from, to) = (s.width("in_width", 8), s.width("out_width", 16));
     r.input("in", from);
     r.output("out", to);
@@ -655,7 +655,8 @@ fn extender(s: &Settings, mut r: Recipe) -> Made {
     }
     let more = to - from;
     let mut fields = vec![("in", from)];
-    let how = s.text_or("type", "sign");
+    // Logisim-evolution has another default than Logisim.
+    let how = s.text_or("type", if original { "zero" } else { "sign" });
     let fill;
     match how {
         "zero" | "one" => {

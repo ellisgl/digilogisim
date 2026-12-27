@@ -347,7 +347,10 @@ fn arithmetic() {
             .output("y", to, (0, 0))
     };
     let rows = ["0x9 | 0xF9", "0x5 | 0x05"];
-    table(&clean("extend", ORIGINAL, extend(&[], "8")), "a", "y", &rows);
+    table(&clean("extend", ORIGINAL, extend(&[("type", "sign")], "8")), "a", "y", &rows);
+    // What it is unless the file says differs between the two.
+    table(&clean("extend_new", EVOLUTION, extend(&[], "8")), "a", "y", &rows);
+    table(&clean("extend_old", ORIGINAL, extend(&[], "8")), "a", "y", &["0x9 | 0x09"]);
     let zeros = extend(&[("type", "zero")], "8");
     table(&clean("extend_zero", ORIGINAL, zeros), "a", "y", &["0x9 | 0x09"]);
     let given = extend(&[("type", "input")], "8").input("fill", "1", (-20, -20));
