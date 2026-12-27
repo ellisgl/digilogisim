@@ -37,6 +37,7 @@ use std::path::{Path, PathBuf};
 pub mod files;
 mod flatten;
 pub mod image;
+pub mod symbol;
 pub mod taps;
 pub mod testbench;
 
