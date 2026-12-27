@@ -32,7 +32,7 @@ pub fn gate_inputs(s: &Settings, original: bool) -> usize {
 }
 
 /// The number of bits that select one of `parts`.
-fn bits_for(parts: u32) -> u32 {
+pub fn bits_for(parts: u32) -> u32 {
     (32 - parts.saturating_sub(1).leading_zeros()).max(1)
 }
 
@@ -40,6 +40,11 @@ fn bits_for(parts: u32) -> u32 {
 pub fn groups(s: &Settings) -> (u32, u32) {
     let groups = s.width("width", 8).div_ceil(s.width("group", 1));
     (groups, bits_for(groups))
+}
+
+/// The LEDs across and down of a dot matrix.
+pub fn matrix_size(s: &Settings) -> (u32, u32) {
+    (s.width("matrixcols", 5), s.width("matrixrows", 7))
 }
 
 /// Whether a multiplexer, demultiplexer or decoder has its enable pin.
@@ -318,16 +323,44 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
             let length = s.number("length", 8).clamp(1, 64) as i32;
             let parallel = s.is("parallel", true);
             let end = if parallel { 20 + 10 * length } else { 30 };
-            let mut pins =
+            let mut old =
                 list(&[("out", end, 0), ("in", 0, 0), ("shift", 0, -10), ("C", 0, 10), ("clr", 10, 20)]);
+            let last = 70 + 20 * length;
+            let mut new =
+                list(&[("out", 120, last), ("in", 0, 80), ("shift", 0, 40), ("C", 0, 50), ("clr", 0, 20)]);
             if parallel {
-                pins.push(("ld".into(), 10, -20));
+                old.push(("ld".into(), 10, -20));
+                new.push(("ld".into(), 0, 30));
                 for i in 0..length {
-                    pins.push((format!("D{i}"), 20 + 10 * i, -20));
-                    pins.push((format!("Q{i}"), 20 + 10 * i, 20));
+                    old.push((format!("D{i}"), 20 + 10 * i, -20));
+                    old.push((format!("Q{i}"), 20 + 10 * i, 20));
+                    new.push((format!("D{i}"), 0, 90 + 20 * i));
+                    // The last is `out`.
+                    if i + 1 < length {
+                        new.push((format!("Q{i}"), 120, 90 + 20 * i));
+                    }
                 }
             }
-            vec![pins]
+            both(old, new)
+        }
+        "DotMatrix" => {
+            let (cols, rows) = matrix_size(s);
+            let (cols, rows) = (cols as i32, rows as i32);
+            vec![match s.text_or("inputtype", "column") {
+                "row" => {
+                    let x = if bottom { 0 } else { 10 * cols };
+                    (0..rows).map(|i| (format!("row{i}"), x, 10 * i)).collect()
+                }
+                "select" if rows == 1 => list(&[("cols", 0, 0), ("rows", 10 * cols, 0)]),
+                "select" => {
+                    let x = if bottom { 0 } else { 10 * cols };
+                    list(&[("cols", x, 0), ("rows", x, 10)])
+                }
+                _ => {
+                    let y = if bottom { 0 } else { -10 * rows };
+                    (0..cols).map(|i| (format!("col{i}"), 10 * i, y)).collect()
+                }
+            }]
         }
         "ROM" => {
             let old = list(&[("A", -140, 0), ("D", 0, 0), ("cs", -90, 40)]);

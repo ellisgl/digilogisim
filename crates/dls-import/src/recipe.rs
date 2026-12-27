@@ -217,7 +217,13 @@ impl Recipe {
 
 /// A part that keeps a value, whose output does not follow its inputs.
 fn is_stored(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Register { .. } | PartKind::Counter { .. })
+    matches!(
+        kind,
+        PartKind::Register { .. }
+            | PartKind::Counter { .. }
+            | PartKind::ShiftRegister { .. }
+            | PartKind::Random { .. }
+    )
 }
 
 pub fn constant(value: u64, width: u32) -> PartKind {

@@ -430,6 +430,47 @@ fn plexers() {
 }
 
 #[test]
+fn products_and_quotients() {
+    let two = |kind: &str, list: Settings<'_>| {
+        main()
+            .part("3", kind, (0, 0), &[&[("width", "4")], list].concat())
+            .input("a", "4", (-40, -10))
+            .input("b", "4", (-40, 10))
+            .output("y", "4", (0, 0))
+            .output("more", "4", (-20, 20))
+    };
+    let signed = [("mode", "twosComplement")];
+    let mul = clean("mul", ORIGINAL, two("Multiplier", &[]).input("add", "4", (-20, -20)));
+    table(&mul, "a b add", "y more", &["7 5 0 | 3 2", "15 15 15 | 0 15"]);
+    assert!(matches!(kinds(&mul)[..], [PartKind::Multiplier { width: 4, signed: false }]));
+    let mul = clean("mul_signed", EVOLUTION, two("Multiplier", &signed));
+    table(&mul, "a b", "y more", &["0xE 3 | 0xA 0xF", "0xE 0xF | 2 0"]);
+
+    let div = clean("div", ORIGINAL, two("Divider", &[]).input("up", "4", (-20, -20)));
+    table(&div, "up a b", "y more", &["0 13 4 | 3 1", "2 3 5 | 7 0", "0 9 0 | 9 0"]);
+    let div = clean("div_signed", EVOLUTION, two("Divider", &signed));
+    table(&div, "a b", "y more", &["0xD 2 | 0xF 0xF", "7 0xE | 0xD 1"]);
+
+    let shift = |list: Settings<'_>| {
+        main()
+            .part("3", "Shifter", (0, 0), &[&[("width", "6")], list].concat())
+            .input("a", "6", (-40, -10))
+            .input("by", "3", (-40, 10))
+            .output("y", "6", (0, 0))
+    };
+    for (kind, by_2, by_7) in [
+        ("ll", "0b100100", "0"),
+        ("lr", "0b001010", "0"),
+        ("ar", "0b111010", "0b111111"),
+        ("rl", "0b100110", "0b010011"),
+        ("rr", "0b011010", "0b110100"),
+    ] {
+        let circuit = clean(&format!("shift_{kind}"), ORIGINAL, shift(&[("shift", kind)]));
+        table(&circuit, "a by", "y", &[&format!("0b101001 2 | {by_2}"), &format!("0b101001 7 | {by_7}")]);
+    }
+}
+
+#[test]
 fn flip_flops() {
     let d = |list: Settings<'_>| {
         main()
@@ -474,6 +515,101 @@ fn flip_flops() {
         .input("en", "1", (-20, 30))
         .output("Q", "1", (0, 0));
     script(&clean("tff", ORIGINAL, toggle), "T=1 ^C Q?0 en=1 ^C Q?1 ^C Q?0 T=0 ^C Q?0");
+}
+
+#[test]
+fn shift_registers() {
+    let old = |list: Settings<'_>| {
+        main()
+            .part("4", "Shift Register", (0, 0), &[&[("length", "3")], list].concat())
+            .input("d", "1", (0, 0))
+            .input("C", "1", (0, 10))
+    };
+    let serial = old(&[("parallel", "false")]).output("y", "1", (30, 0));
+    let serial = clean("shift_serial", ORIGINAL, serial);
+    script(&serial, "y?0 d=1 ^C d=0 ^C y?0 ^C y?1 ^C y?0");
+    assert!(matches!(kinds(&serial)[..], [PartKind::ShiftRegister { width: 1, length: 3, .. }]));
+
+    // Its first stage is the first of the parallel pins.
+    let all = old(&[("trigger", "falling")])
+        .input("shift", "1", (0, -10))
+        .input("clr", "1", (10, 20))
+        .input("ld", "1", (10, -20))
+        .input("d0", "1", (20, -20))
+        .input("d1", "1", (30, -20))
+        .input("d2", "1", (40, -20))
+        .output("q0", "1", (20, 20))
+        .output("q2", "1", (40, 20))
+        .output("y", "1", (50, 0));
+    let all = clean("shift_parallel", ORIGINAL, all);
+    script(
+        &all,
+        "C=1 d=1 shift=1 C=0 q0?1 q2?0 shift=0 C=1 C=0 q0?1 ld=1 d0=0 d1=1 d2=0 C=1 q0?1 C=0 q0?0 q2?0 \
+         ld=0 shift=1 C=1 C=0 q0?1 q2?1 y?1 clr=1 q0?0 y?0",
+    );
+
+    // Logisim-evolution leaves out the last pin, which is the output.
+    let new = main()
+        .part("4", "Shift Register", (0, 0), &[("length", "2"), ("width", "4")])
+        .input("d", "4", (0, 80))
+        .input("C", "1", (0, 50))
+        .input("ld", "1", (0, 30))
+        .input("d0", "4", (0, 90))
+        .input("d1", "4", (0, 110))
+        .output("q0", "4", (120, 90))
+        .output("y", "4", (120, 110));
+    let new = clean("shift_new", EVOLUTION, new);
+    script(&new, "d=5 ^C q0?5 y?0 ^C y?5 ld=1 d0=1 d1=2 ^C q0?1 y?2");
+}
+
+#[test]
+fn random_numbers() {
+    let random = |list: Settings<'_>| {
+        main()
+            .part("4", "Random", (0, 0), &[&[("width", "16"), ("appearance", "classic")], list].concat())
+            .input("C", "1", (10, 40))
+            .input("en", "1", (0, 30))
+            .input("clr", "1", (30, 40))
+            .output("Q", "16", (40, 20))
+    };
+    let circuit = clean("random", EVOLUTION, random(&[("seed", "18")]));
+    assert!(matches!(kinds(&circuit)[..], [PartKind::Random { width: 16, seed: 18 }]));
+}
+
+#[test]
+fn dot_matrices() {
+    let list = |input: &'static str| [("matrixcols", "3"), ("matrixrows", "2"), ("inputtype", input)];
+    let made = |name: &str, circuit: Circ| -> Vec<String> {
+        let circuit = clean(name, ORIGINAL, circuit);
+        let matrix = circuit.parts.values().find(|p| matches!(p.kind, PartKind::Chip { .. })).unwrap();
+        let PartKind::Chip { name, params } = &matrix.kind else { unreachable!() };
+        assert_eq!(name, "led_matrix");
+        let get = |p: &str| params[p].clone();
+        let mut text = vec![["cols", "rows", "wiring", "order", "color"].map(get).join(" ")];
+        // Each pin, and the port that its wire goes to.
+        text.extend(matrix.pins.iter().map(|(pin, net)| {
+            let mut ports = circuit.parts.iter().filter(|(_, p)| matches!(p.kind, PartKind::Port { .. }));
+            let port = ports.find(|(_, p)| p.pins.values().any(|n| n == net)).unwrap();
+            format!("{pin} {}", port.0)
+        }));
+        text
+    };
+    let rows = main()
+        .part("5", "DotMatrix", (0, 0), &[&list("row")[..], &[("color", "#f00000")]].concat())
+        .input("top", "3", (0, 0))
+        .input("low", "3", (0, 10));
+    assert_eq!(made("matrix_rows", rows), ["3 2 rows msb red", "r0 top", "r1 low"]);
+    let columns = main()
+        .part("5", "DotMatrix", (0, 0), &[&list("column")[..], &[("selloc", "tr")]].concat())
+        .input("left", "2", (0, -20))
+        .input("right", "2", (20, -20));
+    assert_eq!(made("matrix_columns", columns), ["3 2 columns msb green", "c0 left", "c2 right"]);
+    let select = main().part("5", "DotMatrix", (0, 0), &list("select")).input("cols", "3", (0, 0)).input(
+        "rows",
+        "2",
+        (0, 10),
+    );
+    assert_eq!(made("matrix_select", select), ["3 2 crossed msb green", "col cols", "row rows"]);
 }
 
 #[test]
@@ -750,10 +886,10 @@ fn circuits_of_libraries() {
 #[test]
 fn what_we_lack_keeps_its_pins() {
     let lacks = main()
-        .part("3", "Multiplier", (0, 0), &[("width", "4")])
-        .input("a", "4", (-40, -10))
-        .input("b", "4", (-40, 10))
-        .output("y", "4", (0, 0))
+        .part("0", "Transistor", (0, 0), &[])
+        .input("a", "1", (-40, 0))
+        .input("b", "1", (-20, -20))
+        .output("y", "1", (0, 0))
         .part("x0", "Thing", (0, 500), &[]);
     let text = project(ORIGINAL, &["jar#thing.jar#Thing"], &[lacks]);
     let (imported, circuit) = bring("lacks", &[("p.circ", text)]);
@@ -761,13 +897,13 @@ fn what_we_lack_keeps_its_pins() {
     assert_eq!(
         texts,
         [
-            "a Multiplier has no part here: an empty subcircuit with its pins",
             "a Thing (it is of a library of Java code) has no part here: left out",
+            "a Transistor has no part here: an empty subcircuit with its pins",
         ]
     );
     assert!(imported.notes.iter().all(|n| n.broken));
-    let part = &circuit.parts["multiplier_1"];
-    assert!(["a", "b", "out"].iter().all(|p| part.pins.contains_key(*p)));
+    let part = &circuit.parts["transistor_1"];
+    assert!(["in", "gate", "out"].iter().all(|p| part.pins.contains_key(*p)));
 }
 
 #[test]

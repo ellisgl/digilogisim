@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{MemoryInterface, PartKind};
+use dls_format::{MemoryInterface, PartKind, Shift};
 
 use super::read::{Component, Settings};
 use super::shape;
@@ -57,8 +57,10 @@ pub fn idle(c: &Component, pin: &str, original: bool) -> Option<bool> {
         }
         ("Controlled Buffer" | "Controlled Inverter", "en") => Some(false),
         ("RAM", "we") => Some(original),
+        // Without its upper half, a dividend may be less than 0.
+        ("Divider", "c_in") => None,
         (_, "set" | "reset" | "clr" | "ld" | "c_in" | "T" | "J" | "K" | "S" | "R") => Some(false),
-        (_, "en" | "cs" | "oe" | "up") => Some(true),
+        (_, "en" | "cs" | "oe" | "up" | "shift") => Some(true),
         _ => None,
     }
 }
@@ -73,7 +75,8 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
     let original = around.version < (2, 8);
     let kind = c.kind.trim_end_matches(" Gate").to_lowercase().replace([' ', '-'], "_");
     let usual_width = match c.kind.as_str() {
-        "Adder" | "Subtractor" | "Negator" | "Comparator" | "Register" | "Counter" | "BitSelector" => 8,
+        "Adder" | "Subtractor" | "Multiplier" | "Divider" | "Negator" | "Comparator" | "Shifter"
+        | "Register" | "Counter" | "Random" | "BitSelector" => 8,
         _ => 1,
     };
     let mut width = s.width("width", usual_width);
@@ -139,6 +142,40 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
                 params.insert("common".into(), "anode".into());
             }
             r.add("digit", digit, &segments.map(|p| (p, p)));
+        }
+
+        "DotMatrix" => {
+            let (cols, rows) = shape::matrix_size(s);
+            let (wiring, pins) = match s.text_or("inputtype", "column") {
+                "select" => (
+                    "crossed",
+                    vec![("cols".to_string(), "col".to_string(), cols), ("rows".into(), "row".into(), rows)],
+                ),
+                "row" => ("rows", (0..rows).map(|i| (format!("row{i}"), format!("r{i}"), cols)).collect()),
+                _ => ("columns", (0..cols).map(|i| (format!("col{i}"), format!("c{i}"), rows)).collect()),
+            };
+            let mut matrix = chip("led_matrix");
+            if let PartKind::Chip { params, .. } = &mut matrix {
+                let color = lamp(s.text_or("color", "#00ff00"));
+                let (cols, rows) = (cols.to_string(), rows.to_string());
+                // Its LEDs are as far apart as they were.
+                let given = [
+                    ("cols", &*cols),
+                    ("rows", &rows),
+                    ("wiring", wiring),
+                    ("order", "msb"),
+                    ("color", color),
+                    ("size", "2"),
+                ];
+                params.extend(given.map(|(name, value)| (name.to_string(), value.to_string())));
+            }
+            let pins: Vec<(String, String)> = pins
+                .into_iter()
+                .filter(|(pin, ..)| around.is_used(pin))
+                .map(|(pin, ours, width)| (ours, r.input(&pin, width)))
+                .collect();
+            add_all(&mut r, "matrix", matrix, &pins);
+            return Made::Recipe(r);
         }
 
         "Multiplexer" => {
@@ -288,6 +325,84 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
         "D Flip-Flop" | "T Flip-Flop" | "J-K Flip-Flop" | "S-R Flip-Flop" => {
             return flip_flop(c, around, r, notes);
         }
+        "Multiplier" | "Divider" => {
+            let signed = match s.text_or("mode", "unsigned") {
+                "unsigned" => false,
+                "twosComplement" => true,
+                _ => return Made::Missing(Some("one of a signed and an unsigned number")),
+            };
+            let mut pins = vec![("a", r.input("a", width)), ("b", r.input("b", width))];
+            let (low, high) = (r.output("out", width), r.output("c_out", width));
+            let more = around.is_used("c_in").then(|| r.input("c_in", width));
+            if c.kind == "Multiplier" {
+                pins.extend(more.map(|n| ("add", n)));
+                pins.extend([("low", low), ("high", high)]);
+                add(&mut r, "multiplier", PartKind::Multiplier { width, signed }, &pins);
+            } else {
+                pins.extend(more.map(|n| ("high", n)));
+                pins.extend([("q", low), ("r", high)]);
+                add(&mut r, "divider", PartKind::Divider { width, signed }, &pins);
+            }
+        }
+        "Shifter" => {
+            let shift = match s.text_or("shift", "ll") {
+                "lr" => Shift::Right,
+                "ar" => Shift::Arithmetic,
+                "rl" => Shift::RotateLeft,
+                "rr" => Shift::RotateRight,
+                _ => Shift::Left,
+            };
+            let (i, by) = (r.input("in", width), r.input("by", shape::bits_for(width)));
+            let o = r.output("out", width);
+            r.add("shifter", PartKind::Shifter { width, shift }, &[("in", &i), ("by", &by), ("out", &o)]);
+        }
+        "Random" => {
+            let mut pins = vec![("clk", clock(&mut r, s, around))];
+            pins.extend(around.enable(&mut r, "en").map(|n| ("en", n)));
+            pins.extend(around.action(&mut r, "clr").map(|n| ("clr", n)));
+            pins.push(("q", r.output("Q", width)));
+            let seed = s.number("seed", 0) as u64;
+            add(&mut r, "random", PartKind::Random { width, seed }, &pins);
+        }
+        "Shift Register" => {
+            let length = s.number("length", 8).clamp(1, 64) as u32;
+            let mut pins = vec![("clk", clock(&mut r, s, around))];
+            if around.is_used("in") {
+                pins.push(("in", r.input("in", width)));
+            }
+            pins.extend(around.enable(&mut r, "shift").map(|n| ("shift", n)));
+            pins.extend(around.action(&mut r, "clr").map(|n| ("clr", n)));
+            // The stages with a wire at them, the first lowest.
+            let used = |name: &str| -> Vec<(String, u32)> {
+                let pins = (0..length).map(|i| format!("{name}{i}"));
+                pins.map(|pin| (if around.is_used(&pin) { pin } else { String::new() }, width)).collect()
+            };
+            if let Some(load) = around.action(&mut r, "ld") {
+                let stages = used("D");
+                for (pin, _) in stages.iter().filter(|(pin, _)| !pin.is_empty()) {
+                    r.input(pin, width);
+                }
+                let stages: Vec<(&str, u32)> = stages.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+                pins.extend([("load", load), ("d", r.join(&stages))]);
+            }
+            let stages = used("Q");
+            for (pin, _) in stages.iter().filter(|(pin, _)| !pin.is_empty()) {
+                r.output(pin, width);
+            }
+            if around.is_used("out") {
+                pins.push(("out", r.output("out", width)));
+            }
+            let parallel = stages.iter().any(|(pin, _)| !pin.is_empty());
+            if parallel {
+                pins.push(("q", "stages".into()));
+            }
+            let kind = PartKind::ShiftRegister { width, length, initial: Some("0".into()) };
+            add(&mut r, "shift", kind, &pins);
+            if parallel {
+                let stages: Vec<(&str, u32)> = stages.iter().map(|(n, w)| (n.as_str(), *w)).collect();
+                r.tap("stages", &stages, false);
+            }
+        }
         "Register" => {
             let d = r.input("D", width);
             let clock = clock(&mut r, s, around);
@@ -343,6 +458,17 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
         r.name = format!("{}_{width}bit", r.name);
     }
     Made::Recipe(r)
+}
+
+/// Our lamp color that is the nearest to `#rrggbb`, whatever follows.
+fn lamp(color: &str) -> &'static str {
+    let digits = color.trim_start_matches('#').get(..6).unwrap_or("");
+    let wanted = u32::from_str_radix(digits, 16).unwrap_or(0xff00);
+    let far = |name: &&str| {
+        let ours = dls_format::parts_lamp_color(name).unwrap_or(0);
+        [0, 8, 16].map(|at| (wanted >> at & 0xff).abs_diff(ours >> at & 0xff).pow(2)).iter().sum::<u32>()
+    };
+    ["red", "green", "yellow", "amber", "blue", "white"].into_iter().min_by_key(far).unwrap_or("red")
 }
 
 /// Whether what is not enabled leaves its outputs open.
