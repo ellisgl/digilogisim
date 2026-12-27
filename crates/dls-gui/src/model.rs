@@ -68,6 +68,7 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Adder { .. } => "adder",
         PartKind::Register { .. } => "reg",
         PartKind::Counter { .. } => "counter",
+        PartKind::ShiftRegister { .. } => "sr",
         PartKind::Rom { .. } => "rom",
         PartKind::Ram { .. } => "ram",
         PartKind::Mux { .. } => "mux",

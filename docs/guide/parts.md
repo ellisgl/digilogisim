@@ -236,6 +236,15 @@ Binary counter with load, enable, clear and carry out.
 * Inputs: `d` (4), `clk` (1), `load` (1), `en` (1), `clr` (1)
 * Outputs: `q` (4), `carry` (1)
 
+### Shift register
+
+Shifts in towards out on the rising clock edge, with load, enable and clear.
+
+`ShiftRegister(length: 8, initial: "0")`
+
+* Inputs: `in` (1), `clk` (1), `shift` (1), `d` (8), `load` (1), `clr` (1)
+* Outputs: `q` (8), `out` (1)
+
 ### ROM
 
 Read-only memory; contents as hex words or an image file. With the bus interface and a write time, an EEPROM.

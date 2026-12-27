@@ -98,7 +98,7 @@ pub use i8080::I8080;
 pub use mcs4::{I4001, I4002, I4003, I4004};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;
-pub use sequential::{Counter, Register};
+pub use sequential::{Counter, Register, ShiftRegister};
 pub use z80::Z80;
 
 /// Default propagation delay for logic, roughly a 74LS gate.

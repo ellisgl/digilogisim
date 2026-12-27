@@ -729,6 +729,17 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// Shift register of `length` stages with parallel load, shift enable
+    /// and clear.
+    ShiftRegister {
+        /// Bits of each stage.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        length: u32,
+        /// Power-on value of all the stages, the first lowest; default `X`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
     /// Selects one of `2^select` inputs.
     Mux {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -1338,6 +1349,7 @@ impl PartKind {
             | Adder { width }
             | Register { width, .. }
             | Counter { width, .. }
+            | ShiftRegister { width, .. }
             | Mux { width, .. }
             | Comparator { width, .. }
             | Multiplier { width, .. }
@@ -1392,6 +1404,14 @@ impl PartKind {
             PartKind::Mux { select, .. } | PartKind::Decoder { select } | PartKind::Encoder { select } => {
                 Some(select)
             }
+            _ => None,
+        }
+    }
+
+    /// The number of stages, for a shift register.
+    pub fn length_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            PartKind::ShiftRegister { length, .. } => Some(length),
             _ => None,
         }
     }
@@ -1598,6 +1618,12 @@ fn instantiate(
             let width = check_width(width)?;
             let init = initial.as_deref().map(|t| parse_value(t, width)).transpose()?;
             Box::new(parts::Counter::new(width, init))
+        }
+        PartKind::ShiftRegister { width, length, ref initial } => {
+            let new = |initial| parts::ShiftRegister::new(width, length, initial);
+            new(None)?; // Before its bits are counted.
+            let init = initial.as_deref().map(|t| parse_value(t, width * length)).transpose()?;
+            Box::new(new(init)?)
         }
         PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
         PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),

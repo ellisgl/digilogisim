@@ -1,6 +1,6 @@
-//! Registers and counters.
+//! Registers, counters and shift registers.
 
-use dls_core::{BitIo, Component, Delay, EvalContext, Logic, PinSpec, Value};
+use dls_core::{BitCode, BitIo, Component, Delay, EvalContext, Logic, PinBits, PinSpec, Value};
 
 use crate::edge::{Clock, Edge};
 use crate::{GATE_DELAY, known_bits, ones};
@@ -305,6 +305,179 @@ impl Component for Counter {
     }
 }
 
+/// A shift register: `length` stages of `width` bits. On each rising edge
+/// of `clk`: if `load` is 1, every stage takes its part of `d`; otherwise,
+/// if `shift` is 1, the first stage takes `in` and every other what the one
+/// before it had. `clr` sets them all to 0 at once.
+///
+/// Pins: `in`, `clk`, `shift` (unconnected means it shifts), `d` (all
+/// stages, the first lowest), `load`, `clr` (unconnected, both are
+/// inactive), `q` (all stages, the first lowest), `out` (the last).
+#[derive(Clone)]
+pub struct ShiftRegister {
+    width: u32,
+    length: u32,
+    initial: Option<Value>,
+    clock: Clock,
+    state: Value,
+}
+
+impl ShiftRegister {
+    /// The most bits that all the stages may have.
+    pub const MAX_BITS: u32 = 4096;
+
+    /// `initial` is for all the stages, as `q` gives them.
+    pub fn new(width: u32, length: u32, initial: Option<Value>) -> Result<ShiftRegister, String> {
+        let bits = width.checked_mul(length).filter(|bits| (1..=Self::MAX_BITS).contains(bits));
+        let Some(bits) = bits else {
+            return Err(format!("the stages have 1 to {} bits together", Self::MAX_BITS));
+        };
+        if let Some(v) = &initial {
+            assert_eq!(v.width(), bits, "initial value width must match all the stages");
+        }
+        Ok(ShiftRegister { width, length, initial, clock: Clock::new(), state: Value::x(bits) })
+    }
+
+    fn bits(&self) -> u32 {
+        self.width * self.length
+    }
+
+    fn outputs(&self, ctx: &mut EvalContext<'_>) {
+        ctx.drive(6, self.state.clone());
+        ctx.drive(7, self.state.slice(self.bits() - self.width, self.width));
+    }
+
+    #[inline(always)]
+    fn keep(&mut self, q: u64, io: &mut impl PinBits) {
+        self.state = Value::from_u64(self.bits(), q);
+        io.drive(6, q);
+        io.drive(7, q >> (self.bits() - self.width));
+    }
+}
+
+impl Component for ShiftRegister {
+    dls_core::snapshot_by_clone!();
+    bit_code!("ShiftRegister", |s: &ShiftRegister| s.bits() <= 64);
+
+    fn is_timeless(&self) -> bool {
+        true
+    }
+
+    fn type_name(&self) -> &'static str {
+        "shift_register"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        vec![
+            PinSpec::sampled("in", self.width),
+            PinSpec::input("clk", 1),
+            PinSpec::sampled("shift", 1),
+            PinSpec::sampled("d", self.bits()),
+            PinSpec::sampled("load", 1),
+            PinSpec::input("clr", 1),
+            PinSpec::output("q", self.bits()),
+            PinSpec::output("out", self.width),
+        ]
+    }
+
+    fn default_delay(&self) -> Delay {
+        Delay::uniform(GATE_DELAY)
+    }
+
+    fn is_sequential(&self) -> bool {
+        true
+    }
+
+    fn init(&mut self, ctx: &mut EvalContext<'_>) {
+        self.clock = Clock::at(ctx.input(1).get(0));
+        self.state = self.initial.clone().unwrap_or_else(|| Value::x(self.bits()));
+        self.outputs(ctx);
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let edge = self.clock.step(ctx.input(1).get(0));
+        let bits = self.bits();
+        let zero = Value::zero(bits);
+        match ctx.input(5).get(0) {
+            Logic::One => {
+                self.state = zero;
+                ctx.settle(1 << 5);
+            }
+            Logic::X => {
+                if self.state != zero {
+                    self.state = Value::x(bits);
+                }
+            }
+            _ if edge != Edge::No => {
+                // Z that is taken in is X from then on.
+                let taken = |pin: usize| {
+                    let mut v = ctx.input(pin).clone();
+                    v.and_assign(&Value::ones(v.width()));
+                    v
+                };
+                let shifted = || {
+                    let mut v = zero.clone();
+                    v.splice(0, &taken(0));
+                    if self.length > 1 {
+                        v.splice(self.width, &self.state.slice(0, bits - self.width));
+                    }
+                    v
+                };
+                let (load, shift) = (ctx.input(4).get(0), ctx.input(2).get(0));
+                let next = match (load, shift) {
+                    (Logic::One, _) => taken(3),
+                    (Logic::Zero | Logic::Z, Logic::Zero) => self.state.clone(),
+                    (Logic::Zero | Logic::Z, Logic::One | Logic::Z) => shifted(),
+                    _ => Value::x(bits),
+                };
+                match (load, shift) {
+                    // Only once it surely has `d` does another edge change
+                    // nothing.
+                    (Logic::One, _) if edge == Edge::Yes => ctx.settle(1 << 3 | 1 << 4 | 1 << 5),
+                    (Logic::Zero, Logic::Zero) => ctx.settle(1 << 2 | 1 << 4 | 1 << 5),
+                    _ => {}
+                }
+                let held = std::mem::replace(&mut self.state, Value::x(bits));
+                self.state = edge.hold(held, next, Value::x(bits));
+            }
+            _ => {}
+        }
+        self.outputs(ctx);
+    }
+
+    fn rising_clocks(&self) -> u64 {
+        1 << 1
+    }
+
+    fn clocks_moved(&mut self, _fell: u64, rose: u64) {
+        self.clock = Clock::at(Logic::from(rose != 0)); // its one rising clock
+    }
+}
+
+impl BitCode for ShiftRegister {
+    fn init_code(&mut self, io: &mut impl PinBits) {
+        self.clock = Clock::at(Logic::from(io.input(1) & 1 == 1));
+        self.keep(self.initial.as_ref().map_or(0, known_bits), io);
+    }
+
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        let q = if io.input(5) & 1 == 1 {
+            0
+        } else if !io.rose(1) {
+            return;
+        } else if io.input(4) & 1 == 1 {
+            io.input(3)
+        } else if (io.input(2) | io.floating(2)) & 1 == 1 {
+            let q = known_bits(&self.state).checked_shl(self.width).unwrap_or(0);
+            (q | io.input(0)) & ones(self.bits())
+        } else {
+            return;
+        };
+        self.keep(q, io);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,5 +525,30 @@ mod tests {
         assert_eq!(b.get("q"), "1011");
         b.set(&[("clr", "1")]);
         assert_eq!(b.get("q"), "0000");
+    }
+
+    #[test]
+    fn a_shift_register_shifts_loads_and_clears() {
+        let zero = Some(Value::zero(8));
+        let mut b = Bench::new(ShiftRegister::new(2, 4, zero).unwrap(), &["shift", "load", "clr", "d"]);
+        for v in ["1", "2", "3", "0"] {
+            b.set(&[("in", v)]).clock("clk");
+        }
+        assert_eq!((b.get("q"), b.get("out")), ("01101100".into(), "01".into()), "the first is the last out");
+
+        let mut b = Bench::new(ShiftRegister::new(1, 4, None).unwrap(), &[]);
+        assert_eq!(b.get("q"), "xxxx", "unknown until loaded, cleared or shifted in");
+        b.set(&[("in", "1"), ("shift", "1")]).clock("clk");
+        assert_eq!(b.get("q"), "xxx1");
+        b.set(&[("d", "0b0110"), ("load", "1")]).clock("clk");
+        assert_eq!((b.get("q"), b.get("out")), ("0110".into(), "0".into()), "loading comes first");
+        b.set(&[("load", "0")]).clock("clk");
+        assert_eq!((b.get("q"), b.get("out")), ("1101".into(), "1".into()));
+        b.set(&[("shift", "0")]).clock("clk");
+        assert_eq!(b.get("q"), "1101", "held");
+        b.set(&[("clr", "1")]);
+        assert_eq!(b.get("q"), "0000", "cleared without a clock");
+        let bad = [(1, 0), (0, 1), (64, 65), (u32::MAX, 2)];
+        assert!(bad.iter().all(|&(width, length)| ShiftRegister::new(width, length, None).is_err()));
     }
 }

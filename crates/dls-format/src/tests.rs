@@ -504,6 +504,7 @@ fn combinational_parts_load() {
             "shift": (kind: Shifter(width: 8)),
             "rotate": (kind: Shifter(width: 8, shift: RotateRight)),
             "alu": (kind: Alu(width: 8)),
+            "sr": (kind: ShiftRegister(length: 8, initial: "0x5a")),
             "pc": (kind: Counter(width: 4, initial: "0")),
         },
     )"#;
@@ -512,6 +513,8 @@ fn combinational_parts_load() {
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
     assert!(PartKind::Split { fields: vec![] }.instantiate().is_err());
     assert!(PartKind::Mux { width: 1, select: 0 }.instantiate().is_err());
+    let shift = |width, length| PartKind::ShiftRegister { width, length, initial: Some("0".into()) };
+    assert!(shift(1, 0).instantiate().is_err() && shift(4096, u32::MAX).instantiate().is_err());
 }
 
 #[test]

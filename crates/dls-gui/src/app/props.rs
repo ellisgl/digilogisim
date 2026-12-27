@@ -124,6 +124,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         DLatch => "D latch",
         SrLatch => "SR latch",
         Counter { .. } => "Counter",
+        ShiftRegister { .. } => "Shift register",
         Rom { .. } => "ROM",
         Port { dir: dls_format::PortDir::In, .. } => "Input port",
         Port { dir: dls_format::PortDir::Out, .. } => "Output port",
@@ -178,6 +179,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Input { .. }
         | PartKind::Register { .. }
         | PartKind::Counter { .. }
+        | PartKind::ShiftRegister { .. }
         | PartKind::DFlipFlop { .. }
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
@@ -203,6 +205,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
             | PartKind::Counter { initial, .. }
+            | PartKind::ShiftRegister { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -243,6 +246,7 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
             | PartKind::Counter { initial, .. }
+            | PartKind::ShiftRegister { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -573,6 +577,15 @@ impl EditorApp {
             if let Some(select) = kind.select_mut() {
                 let label = ui.label("Select bits");
                 let r = ui.add(egui::DragValue::new(select).range(1..=8).speed(0.05)).labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind);
+                }
+            }
+            let mut kind = entry.kind.clone();
+            if let Some(length) = kind.length_mut() {
+                let label = ui.label("Stages");
+                let r = ui.add(egui::DragValue::new(length).range(1..=4096).speed(0.1)).labelled_by(label.id);
                 ui.end_row();
                 if r.changed() {
                     self.apply_kind(&name, kind);

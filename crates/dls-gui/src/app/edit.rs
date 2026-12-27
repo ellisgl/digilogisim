@@ -146,6 +146,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "Binary counter with load, enable, clear and carry out",
             },
             PaletteItem {
+                label: "Shift register",
+                kind: || PartKind::ShiftRegister { width: 1, length: 8, initial: Some("0".into()) },
+                help: "Shifts in towards out on the rising clock edge, with load, enable and clear",
+            },
+            PaletteItem {
                 label: "ROM",
                 kind: || PartKind::Rom {
                     addr_width: 4,
