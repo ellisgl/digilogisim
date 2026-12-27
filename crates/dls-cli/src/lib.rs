@@ -46,16 +46,18 @@ enum Command {
     /// two-state, a gate delay at a time, its gates, chips and memories as
     /// code of their own.
     Compile(CompileArgs),
-    /// Import a circuit made with Digital (.dig), and those it uses.
+    /// Import a circuit made with Digital (.dig), and those it uses, or the
+    /// circuits of a project of Logisim or Logisim-evolution (.circ).
     Import(ImportArgs),
 }
 
 #[derive(clap::Args)]
 struct ImportArgs {
-    /// Circuit file (.dig).
+    /// Circuit file (.dig or .circ).
     file: PathBuf,
 
-    /// Directory to write the circuits to. Default: the one FILE is in.
+    /// Directory to write the circuits to. Default: the one FILE is in, or
+    /// for a .circ, which has several circuits, one beside it of its name.
     #[arg(long, value_name = "DIR")]
     out: Option<PathBuf>,
 
@@ -402,7 +404,9 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
 
 fn import(args: ImportArgs) -> Result<ExitCode, String> {
     let imported = dls_import::import(&args.file, &args.lib).map_err(|e| e.to_string())?;
+    let of_several = args.file.extension().is_some_and(|e| e.eq_ignore_ascii_case("circ"));
     let out = match (&args.out, args.file.parent()) {
+        (None, _) if of_several => args.file.with_extension(""),
         (Some(out), _) => out.clone(),
         (None, Some(dir)) if !dir.as_os_str().is_empty() => dir.to_path_buf(),
         _ => PathBuf::from("."),
@@ -428,8 +432,8 @@ fn import(args: ImportArgs) -> Result<ExitCode, String> {
     }
     let more = match files.len() - 1 {
         0 => String::new(),
-        1 => " and 1 circuit it uses".into(),
-        n => format!(" and {n} circuits it uses"),
+        1 => " and 1 more circuit".into(),
+        n => format!(" and {n} more circuits"),
     };
     println!("wrote {}{more}", out.join(&imported.main).display());
     Ok(ExitCode::SUCCESS)
