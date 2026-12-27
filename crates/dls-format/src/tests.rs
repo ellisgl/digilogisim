@@ -1478,3 +1478,27 @@ fn ports_in_a_stated_order() {
     assert_eq!(names(&file), ["a", "b", "c", "z"]);
     assert!(!file.to_ron().contains("port_order"), "only written where it is set");
 }
+
+/// A table pulses clocks after its other inputs, and takes over a clock
+/// that would run by itself.
+#[test]
+fn a_test_works_the_clock() {
+    let text = r#"(
+        format_version: 5, name: "toggle", nets: { "c": 1, "d": 1, "q": 1 },
+        parts: {
+            "clk": (kind: Clock(frequency: "1MHz"), pins: { "out": "c" }),
+            "d": (kind: Port(dir: In, width: 1), pins: { "out": "d" }),
+            "ff": (kind: DFlipFlop(initial: "0"), pins: { "clk": "c", "d": "d", "q": "q" }),
+            "q": (kind: Port(dir: Out, width: 1), pins: { "in": "q" }),
+        },
+        tests: [
+            Table(name: "table", inputs: ["clk", "d"], outputs: ["q"],
+                rows: ["0 1 | 0", "C 1 | 1", "0 0 | 1", "C 0 | 0"]),
+            Script(name: "script", steps: [Set({ "clk": "0", "d": "1" }), Expect({ "q": "0" }),
+                Run("10us"), Expect({ "q": "0" }), Pulse("clk"), Expect({ "q": "1" })]),
+            Script(name: "it runs", steps: [Set({ "d": "1" }), Until(name: "q", value: "1", within: "2us")]),
+        ])"#;
+    for report in CircuitFile::from_ron(text).unwrap().run_tests() {
+        assert!(report.passed(), "{report}");
+    }
+}

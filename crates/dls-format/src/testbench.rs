@@ -3,7 +3,9 @@
 //! Each test starts from a freshly built circuit that has settled after
 //! power-on. Names in a test are input parts for values to set, and parts
 //! (a probe, an output port, any one-pin part) or nets for values to check.
+//! A clock that a test sets does not run in that test: it is worked by hand.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -34,7 +36,8 @@ pub enum TestCase {
         inputs: Vec<String>,
         outputs: Vec<String>,
         /// One value per column, separated by spaces; `|` is ignored. An
-        /// output of `-` is not checked.
+        /// output of `-` is not checked. An input of `C` is a clock pulse:
+        /// it goes to 1 and back to 0 once the other inputs are set.
         rows: Vec<String>,
     },
     /// Steps run in order.
@@ -45,6 +48,18 @@ impl TestCase {
     pub fn name(&self) -> &str {
         match self {
             TestCase::Table { name, .. } | TestCase::Script { name, .. } => name,
+        }
+    }
+
+    /// True if it sets the input called `name`.
+    fn sets(&self, name: &str) -> bool {
+        match self {
+            TestCase::Table { inputs, .. } => inputs.iter().any(|i| i == name),
+            TestCase::Script { steps, .. } => steps.iter().any(|step| match step {
+                Step::Set(values) => values.contains_key(name),
+                Step::Pulse(input) => input == name,
+                _ => false,
+            }),
         }
     }
 
@@ -126,10 +141,23 @@ impl CircuitFile {
     pub fn run_test(&self, test: &TestCase) -> TestReport {
         let mut report =
             TestReport { name: test.name().to_string(), checks: 0, failures: 0, messages: Vec::new() };
-        if let Err(msg) = Bench::new(self).and_then(|mut bench| bench.run(test, &mut report)) {
+        let file = self.with_clocks_by_hand(test);
+        if let Err(msg) = Bench::new(&file).and_then(|mut bench| bench.run(test, &mut report)) {
             report.fail(msg);
         }
         report
+    }
+
+    /// The circuit with a switch in place of each clock that `test` sets.
+    fn with_clocks_by_hand(&self, test: &TestCase) -> Cow<'_, CircuitFile> {
+        let mut file = Cow::Borrowed(self);
+        for (name, entry) in &self.parts {
+            if matches!(entry.kind, PartKind::Clock { .. }) && test.sets(name) {
+                let switch = PartKind::Input { width: 1, initial: None };
+                file.to_mut().parts.get_mut(name).expect("it is a copy").kind = switch;
+            }
+        }
+        file
     }
 }
 
@@ -280,10 +308,18 @@ impl<'a> Bench<'a> {
                             inputs.len() + outputs.len()
                         ));
                     }
-                    for (name, text) in inputs.iter().zip(&cells) {
+                    let (clocks, levels): (Vec<_>, Vec<_>) =
+                        inputs.iter().zip(&cells).partition(|(_, text)| **text == "C");
+                    for (name, text) in levels {
                         self.set(name, text)?;
                     }
                     self.settle()?;
+                    for level in ["1", "0"].iter().filter(|_| !clocks.is_empty()) {
+                        for (name, _) in &clocks {
+                            self.set(name, level)?;
+                        }
+                        self.settle()?;
+                    }
                     let context = format!("row {} ({})", i + 1, cells[..inputs.len()].join(" "));
                     for (name, text) in outputs.iter().zip(&cells[inputs.len()..]) {
                         self.check(name, text, report, &context)?;
