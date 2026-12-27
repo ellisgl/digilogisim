@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 
 use dls_format::CircuitFile;
 
+mod build;
 pub mod digital;
 pub mod place;
 pub mod recipe;
