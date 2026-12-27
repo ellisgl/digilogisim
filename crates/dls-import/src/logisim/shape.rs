@@ -31,6 +31,14 @@ pub fn gate_inputs(s: &Settings, original: bool) -> usize {
     s.number("inputs", if original { 5 } else { 2 }).clamp(1, 64) as usize
 }
 
+/// The end of a splitter that a bit goes to, if any.
+pub fn end_of(s: &Settings, bit: usize) -> Option<usize> {
+    match s.text(&format!("bit{bit}")) {
+        "" => Some(bit),
+        text => text.parse().ok(),
+    }
+}
+
 /// The number of bits that select one of `parts`.
 pub fn bits_for(parts: u32) -> u32 {
     (32 - parts.saturating_sub(1).leading_zeros()).max(1)
@@ -45,6 +53,26 @@ pub fn groups(s: &Settings) -> (u32, u32) {
 /// The LEDs across and down of a dot matrix.
 pub fn matrix_size(s: &Settings) -> (u32, u32) {
     (s.width("matrixcols", 5), s.width("matrixrows", 7))
+}
+
+/// True for Logisim-evolution before 3.0, which still did some things as
+/// the original does.
+pub fn is_early(version: (u32, u32)) -> bool {
+    ((2, 8)..(3, 0)).contains(&version)
+}
+
+/// Whether a circuit takes one of its inputs for 0 when that is open: in
+/// Logisim-evolution before 4.0, unless its pin may float.
+pub fn takes_open_as_0(pin: &Settings, version: (u32, u32)) -> bool {
+    ((2, 8)..(4, 0)).contains(&version)
+        && !pin.is("tristate", false)
+        && !matches!(pin.text("pull"), "up" | "down")
+}
+
+/// Whether Logisim-evolution's memory is written through the pins that show
+/// what it reads.
+pub fn is_two_way(s: &Settings, version: (u32, u32)) -> bool {
+    s.text_or("databus", if is_early(version) { "bidir" } else { "bibus" }) == "bidir"
 }
 
 /// Whether a multiplexer, demultiplexer or decoder has its enable pin.
@@ -134,13 +162,34 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
             turned(&[("out", 0, 0), ("in", -20 - more, 0), ("en", -10 - more, en)], "east")
         }
         "Bit Extender" => one(&[("out", 0, 0), ("in", -40, 0), ("bit", -20, -20)]),
-        "Transistor" => {
-            let gate = if s.text_or("gate", "tr") == "tr" { -20 } else { 20 };
-            turned(&[("out", 0, 0), ("in", -40, 0), ("gate", -20, gate)], "east")
-        }
-        "Transmission Gate" => {
-            let way = if s.text_or("gate", "tr") == "tr" { -20 } else { 20 };
-            turned(&[("out", 0, 0), ("in", -40, 0), ("n", -20, way), ("p", -20, -way)], "east")
+        "Transistor" | "Transmission Gate" => {
+            // The gate is at a side of the drawing, however it is turned.
+            let old = s.text_or("gate", if version < (3, 0) { "tl" } else { "" });
+            let side = match if old.is_empty() { s.text_or("selloc", "tr") } else { old } {
+                "tl" => -20,
+                "br" => 20,
+                "tr" => {
+                    if upright {
+                        20
+                    } else {
+                        -20
+                    }
+                }
+                _ => {
+                    if upright {
+                        -20
+                    } else {
+                        20
+                    }
+                }
+            };
+            let mut pins = vec![("out", across(0, 0)), ("in", across(-40, 0))];
+            if c.kind == "Transistor" {
+                pins.push(("gate", across(-20, side)));
+            } else {
+                pins.extend([("p", across(-20, side)), ("n", across(-20, -side))]);
+            }
+            vec![pins.into_iter().map(|(name, (x, y))| (name.into(), x, y)).collect()]
         }
         "Splitter" => {
             let n = s.number("fanout", 2).clamp(1, 64) as i32;
@@ -171,7 +220,10 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
                     };
                     (20 * m, first + gap * i)
                 };
-                pins.push((format!("end{}", i + 1), x, y));
+                // One without bits is not connected to what it touches.
+                if (0..s.width("incoming", 2) as usize).any(|bit| end_of(s, bit) == Some(i as usize)) {
+                    pins.push((format!("end{}", i + 1), x, y));
+                }
             }
             vec![pins]
         }
@@ -387,7 +439,7 @@ pub fn pins(c: &Component, version: (u32, u32)) -> Vec<Vec<At>> {
                 return ways;
             }
             for classic in [false, true] {
-                let way = new_ram(s, classic);
+                let way = new_ram(s, classic, version);
                 ways.insert(if original { ways.len() } else { usize::from(classic) }, way);
             }
             if !original && s.text("appearance") == "classic" {
@@ -429,8 +481,9 @@ pub fn is_level(s: &Settings) -> bool {
 }
 
 /// Logisim-evolution's memory.
-fn new_ram(s: &Settings, classic: bool) -> Vec<At> {
-    let two_way = s.text("databus") == "bidir";
+fn new_ram(s: &Settings, classic: bool, version: (u32, u32)) -> Vec<At> {
+    let two_way = is_two_way(s, version);
+    let right = if two_way && is_early(version) { 250 } else { 240 };
     let line = s.text("enables") == "line";
     let several = match s.text("line") {
         "dual" => 2,
@@ -467,7 +520,7 @@ fn new_ram(s: &Settings, classic: bool) -> Vec<At> {
     }
     for i in 0..lines.max(1) {
         let name = |of: &str| if i == 0 { of.to_string() } else { format!("{of}{i}") };
-        pins.push((name("D"), 240, data + 10 * i));
+        pins.push((name("D"), right, data + 10 * i));
         if !two_way {
             pins.push((name("Din"), 0, data + 10 * i));
         }

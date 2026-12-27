@@ -4,22 +4,50 @@
 //!   commas or newlines, with an optional `0x` prefix. `N*word` repeats a
 //!   word N times (N in decimal). `#` and `//` start comments. A first line
 //!   of `v2.0 raw` (Logisim's image header) is skipped. The same syntax is
-//!   used for contents written inline in a circuit file.
+//!   used for contents written inline in a circuit file. After a first line
+//!   that starts with `v3.0 hex words` (Logisim-evolution's), a line may
+//!   start with the address of its first word, as in `01f0: 12 34`; what is
+//!   left out before it is 0.
 //! * **Binary** (`.bin`): raw bytes. Words wider than 8 bits take several
 //!   bytes each, least significant first.
 
 use std::path::Path;
 use std::sync::Arc;
 
+/// The most words a text may stand for.
+const MOST_WORDS: usize = 1 << 24;
+
 /// Parses image text into words. Each word must fit in `data_width` bits.
 pub fn parse_text(text: &str, data_width: u32) -> Result<Vec<u64>, String> {
     let limit = if data_width >= 64 { u64::MAX } else { (1u64 << data_width) - 1 };
     let mut words = Vec::new();
+    let mut may_have_addresses = false;
     for (n, line) in text.lines().enumerate() {
         let line = line.split('#').next().unwrap_or("");
-        let line = line.split("//").next().unwrap_or("");
+        let mut line = line.split("//").next().unwrap_or("");
         if n == 0 && line.trim() == "v2.0 raw" {
             continue;
+        }
+        if n == 0 && line.trim().starts_with("v3.0 hex") {
+            if !line.trim().starts_with("v3.0 hex words") {
+                return Err("an image of bytes: save it as \"v3.0 hex words\" or \"v2.0 raw\"".into());
+            }
+            may_have_addresses = true;
+            continue;
+        }
+        if may_have_addresses && let Some((address, rest)) = line.split_once(':') {
+            let at = |why: &str| format!("line {}: {:?}: {why}", n + 1, address.trim());
+            let digits = address.trim().trim_start_matches("0x");
+            let address = usize::from_str_radix(digits, 16).map_err(|_| at("not an address"))?;
+            if address < words.len() {
+                return Err(at("the addresses have to go up"));
+            }
+            if address > MOST_WORDS {
+                return Err(at("image too large"));
+            }
+            words.resize(address, 0);
+            // Two spaces start what the words are as text.
+            line = rest.trim_start().split("  ").next().unwrap_or("");
         }
         for token in line.split(|c: char| c == ',' || c.is_whitespace()).filter(|t| !t.is_empty()) {
             let at = || format!("line {}: {token:?}", n + 1);
@@ -32,7 +60,7 @@ pub fn parse_text(text: &str, data_width: u32) -> Result<Vec<u64>, String> {
             if value > limit {
                 return Err(format!("{}: does not fit in {data_width} bits", at()));
             }
-            if words.len() + count > 1 << 24 {
+            if words.len() + count > MOST_WORDS {
                 return Err(format!("{}: image too large", at()));
             }
             words.extend(std::iter::repeat_n(value, count));
@@ -137,6 +165,19 @@ mod tests {
         assert!(parse_text("zz", 8).unwrap_err().contains("line 1"));
         assert!(parse_text("x*1", 8).is_err());
         assert_eq!(parse_text("", 8).unwrap(), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn text_images_with_addresses() {
+        let plain = "v3.0 hex words plain\n1 2\nff\n";
+        assert_eq!(parse_text(plain, 8).unwrap(), [1, 2, 0xff]);
+        let text = "v3.0 hex words addressed\n0: 01 02  .:\n004: 05\n0x5: ff # end\n";
+        assert_eq!(parse_text(text, 8).unwrap(), [1, 2, 0, 0, 5, 0xff]);
+        let fails = |lines: &str| parse_text(&format!("v3.0 hex words\n{lines}"), 8).unwrap_err();
+        assert!(fails("0: 1 2\n1: 3").contains("line 3"));
+        assert!(fails("fffffff: 1").contains("too large"));
+        assert!(fails("g: 1").contains("not an address"));
+        assert!(parse_text("v3.0 hex bytes plain\n0102", 8).unwrap_err().contains("hex words"));
     }
 
     #[test]

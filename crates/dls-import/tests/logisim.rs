@@ -88,6 +88,8 @@ fn project(version: &str, libraries: &[&str], circuits: &[Circ]) -> String {
 
 const ORIGINAL: &str = "2.7.1";
 const EVOLUTION: &str = "3.9.0";
+/// Logisim-evolution before it was drawn anew.
+const EARLY: &str = "2.15.0";
 
 /// Imports one circuit that nothing has to be said about.
 fn clean(test: &str, version: &str, circuit: Circ) -> CircuitFile {
@@ -223,6 +225,50 @@ fn open_outputs() {
     table(&clean("pulled_bus", ORIGINAL, bus), "in en", "y", &["0xA5 1 | 0xA5", "0xA5 0 | 0"]);
 }
 
+/// They let through only one way, and the newer one only the value that a
+/// real one does well.
+#[test]
+fn transistors() {
+    let one = |list: Settings<'_>, width: &str, gate: (i32, i32)| {
+        main()
+            .part("0", "Transistor", (0, 0), &[&[("width", width)], list].concat())
+            .input("in", width, (-40, 0))
+            .input("gate", "1", gate)
+            .output("y", width, (0, 0))
+    };
+    let n = one(&[("type", "n")], "4", (-20, -20));
+    table(&clean("nmos", ORIGINAL, n), "in gate", "y", &["9 1 | 9", "9 0 | Z"]);
+    let p = one(&[("gate", "br")], "4", (-20, 20));
+    table(&clean("pmos", ORIGINAL, p), "in gate", "y", &["9 0 | 9", "9 1 | Z"]);
+    let n = one(&[("type", "n"), ("selloc", "bl")], "1", (-20, 20));
+    table(&clean("nmos_new", EVOLUTION, n), "in gate", "y", &["0 1 | 0", "1 1 | Z", "0 0 | Z", "1 0 | Z"]);
+    let p = one(&[], "1", (-20, -20));
+    table(&clean("pmos_new", EVOLUTION, p), "in gate", "y", &["0 0 | Z", "1 0 | 1", "0 1 | Z", "1 1 | Z"]);
+
+    let p = one(&[], "4", (-20, -20));
+    table(&clean("pmos_early", EARLY, p), "in gate", "y", &["9 0 | 9", "9 1 | Z"]);
+
+    // Turned, the gate stays at the top, or for one that is upright, at
+    // the left in the old and at the right in the new.
+    for (version, facing, input, gate) in [
+        (ORIGINAL, "west", (40, 0), (20, -20)),
+        (ORIGINAL, "north", (0, 40), (-20, 20)),
+        (ORIGINAL, "south", (0, -40), (-20, -20)),
+        (EVOLUTION, "west", (40, 0), (20, -20)),
+        (EVOLUTION, "north", (0, 40), (20, 20)),
+        (EVOLUTION, "south", (0, -40), (20, -20)),
+    ] {
+        let gates = main()
+            .part("0", "Transmission Gate", (0, 0), &[("facing", facing)])
+            .input("in", "1", input)
+            .input("p", "1", gate)
+            .input("n", "1", if facing == "west" { (gate.0, -gate.1) } else { (-gate.0, gate.1) })
+            .output("y", "1", (0, 0));
+        let name = format!("pass_{version}_{facing}");
+        table(&clean(&name, version, gates), "in p n", "y", &["1 0 1 | 1", "0 0 1 | 0", "1 1 0 | Z"]);
+    }
+}
+
 #[test]
 fn wires_join_at_their_ends() {
     // An end or a pin in the middle of a wire is on it; wires that cross
@@ -277,6 +323,27 @@ fn splitters() {
     let mixed = split(&list, &[("a", "3", (20, -20)), ("b", "3", (20, -10))]);
     let mixed = clean("split_mixed", ORIGINAL, mixed);
     table(&mixed, "in", "a b", &["0b00010101 | 7 0", "0b10101000 | 0 7", "0b10110100 | 6 6", "0x42 | 0 0"]);
+
+    // An end without bits is as good as none: what it touches, here what
+    // enables a multiplexer, is not connected.
+    let list = [("facing", "north"), ("incoming", "3"), ("fanout", "3"), ("bit1", "2")];
+    let picks = main()
+        .part("0", "Splitter", (0, 0), &list)
+        .input("s", "3", (0, 0))
+        .output("low", "1", (-10, -20))
+        .part("2", "Multiplexer", (-10, -40), &[("select", "2")])
+        .input("a", "1", (-50, -60))
+        .input("b", "1", (-50, -50))
+        .input("c", "1", (-50, -40))
+        .input("d", "1", (-50, -30))
+        .output("y", "1", (-10, -40));
+    let picks = clean("split_none", ORIGINAL, picks);
+    table(
+        &picks,
+        "s a b c d",
+        "low y",
+        &["0 1 0 0 0 | 0 1", "3 0 1 0 0 | 1 1", "4 0 0 1 0 | 0 1", "7 1 1 1 0 | 1 0"],
+    );
 
     // The other way: the ends drive the bus.
     let join = main()
@@ -347,7 +414,10 @@ fn arithmetic() {
             .output("y", to, (0, 0))
     };
     let rows = ["0x9 | 0xF9", "0x5 | 0x05"];
-    table(&clean("extend", ORIGINAL, extend(&[], "8")), "a", "y", &rows);
+    table(&clean("extend", ORIGINAL, extend(&[("type", "sign")], "8")), "a", "y", &rows);
+    // What it is unless the file says differs between the two.
+    table(&clean("extend_new", EVOLUTION, extend(&[], "8")), "a", "y", &rows);
+    table(&clean("extend_old", ORIGINAL, extend(&[], "8")), "a", "y", &["0x9 | 0x09"]);
     let zeros = extend(&[("type", "zero")], "8");
     table(&clean("extend_zero", ORIGINAL, zeros), "a", "y", &["0x9 | 0x09"]);
     let given = extend(&[("type", "input")], "8").input("fill", "1", (-20, -20));
@@ -753,6 +823,24 @@ fn memories_of_evolution() {
     let bus = clean("ram_bidir", EVOLUTION, bus);
     script(&bus, "D?Z oe=1 D?0 oe=0 drive=1 Din=7 we=1 ^C we=0 drive=0 oe=1 D?7");
 
+    // The early ones have that unless they say otherwise, and take over what
+    // they read with their output off as well.
+    let early = main()
+        .part("4", "RAM", (0, 0), &[("addrWidth", "4"), ("contents", WORDS)])
+        .input("A", "4", (0, 10))
+        .input("we", "1", (0, 50))
+        .input("oe", "1", (0, 60))
+        .input("C", "1", (0, 70))
+        .part("1", "Controlled Buffer", (340, 90), &[("width", "8"), ("facing", "west")])
+        .wire((250, 90), (340, 90))
+        .input("Din", "8", (360, 90))
+        .input("drive", "1", (350, 80))
+        .output("D", "8", (250, 90));
+    let early = clean("ram_early", EARLY, early);
+    script(&early, "A=1 ^C D?Z oe=1 D?2 A=4 D?2 oe=0 drive=1 Din=7 we=1 ^C we=0 drive=0 oe=1 D?7");
+    let apart = clean("ram_early_apart", EARLY, ram(&[("databus", "bibus")], 70, 90));
+    script(&apart, "A=1 D?0 ^C D?2 we=1 Din=7 ^C D?7");
+
     // Bytes that are written by themselves; the last is the uppermost.
     let bytes = main()
         .part(
@@ -826,6 +914,56 @@ fn inner(look: &str) -> Circ {
 }
 
 #[test]
+fn open_inputs_behind_inverters() {
+    // A flip-flop's `set` that is inverted before it gets to the gate.
+    let inner = Circ::new("inner")
+        .part("0", "Pin", (0, 0), &[("label", "a")])
+        .part("0", "Pin", (0, 100), &[("label", "set")])
+        .part("1", "NOT Gate", (30, 100), &[])
+        .part("1", "Buffer", (100, 100), &[])
+        .part("0", "Pin", (300, 0), &[("label", "y"), ("facing", "west"), ("output", "true")])
+        .part("1", "NAND Gate", (200, 0), &[("inputs", "2"), ("size", "30")])
+        .wire((0, 0), (160, -10))
+        .wire((30, 100), (80, 100))
+        .wire((100, 100), (160, 10))
+        .wire((200, 0), (300, 0));
+    let outer = main().part("", "inner", (0, 0), &[]).input("a", "1", (-30, 0)).output("y", "1", (0, 0));
+    let (imported, circuit) = bring("inverted", &[("p.circ", project(ORIGINAL, &[], &[outer, inner]))]);
+    let texts: Vec<&str> = imported.notes.iter().map(|n| n.text.as_str()).collect();
+    assert!(matches!(texts[..], [t] if t.ends_with("set of a inner")), "{texts:?}");
+    table(&circuit, "a", "y", &["1 | 0", "0 | 1"]);
+}
+
+#[test]
+fn open_inputs_that_count_as_0() {
+    // Before 4.0, unless the pin may float: the AND gate then does not
+    // mind.
+    let y = |name: &str, version: &str, list: Settings<'_>| {
+        let inner = Circ::new("inner")
+            .part("0", "Pin", (0, 0), &[("label", "a")])
+            .part("0", "Pin", (0, 100), &[&[("label", "b")], list].concat())
+            .part("0", "Pin", (300, 0), &[("label", "y"), ("facing", "west"), ("output", "true")])
+            .part("1", "AND Gate", (200, 0), &[("inputs", "2"), ("size", "30")])
+            .wire((0, 0), (170, -10))
+            .wire((0, 100), (170, 10))
+            .wire((200, 0), (300, 0));
+        let outer = main().part("", "inner", (0, 0), &[]).input("a", "1", (-30, 0)).output("y", "1", (0, 0));
+        let (imported, circuit) = bring(name, &[("p.circ", project(version, &[], &[outer, inner]))]);
+        (imported.notes.len(), circuit)
+    };
+    for version in [EARLY, EVOLUTION] {
+        let (notes, circuit) = y("open_0", version, &[]);
+        assert_eq!(notes, 0, "it is what Logisim does");
+        table(&circuit, "a", "y", &["1 | 0", "0 | 0"]);
+    }
+    for (version, list) in [(EVOLUTION, &[("tristate", "true")][..]), (ORIGINAL, &[]), ("4.0.0", &[])] {
+        let (notes, circuit) = y("open_1", version, list);
+        assert_eq!(notes, 1);
+        table(&circuit, "a", "y", &["1 | 1", "0 | 0"]);
+    }
+}
+
+#[test]
 fn circuits_in_circuits() {
     let outer = |a: (i32, i32), b: (i32, i32), list: Settings<'_>| {
         main().part("", "inner", (0, 0), list).input("a", "1", a).input("b", "1", b).output("y", "1", (0, 0))
@@ -843,8 +981,8 @@ fn circuits_in_circuits() {
         ("turned", ORIGINAL, String::new(), (0, -30), (-20, -20), "south"),
         ("custom", ORIGINAL, custom.to_string(), (-60, 0), (-60, 20), "east"),
         // A box with the inputs on the left, by their height.
-        ("boxed", EVOLUTION, is("logisim_evolution"), (-100, 0), (-100, 10), "east"),
-        ("named", EVOLUTION, is("evolution"), (-80, 0), (-80, 20), "east"),
+        ("boxed", "4.0.0", is("logisim_evolution"), (-100, 0), (-100, 10), "east"),
+        ("named", "4.0.0", is("evolution"), (-80, 0), (-80, 20), "east"),
     ];
     for (name, version, look, a, b, facing) in ways {
         let text = project(version, &[], &[outer(a, b, &[("facing", facing)]), inner(&look)]);
@@ -888,19 +1026,19 @@ fn circuits_of_libraries() {
 #[test]
 fn what_we_lack_keeps_its_pins() {
     let lacks = main()
-        .part("0", "Transistor", (0, 0), &[])
-        .input("a", "1", (-40, 0))
+        .part("0", "Transistor", (0, 0), &[("width", "4")])
+        .input("a", "4", (-40, 0))
         .input("b", "1", (-20, -20))
-        .output("y", "1", (0, 0))
+        .output("y", "4", (0, 0))
         .part("x0", "Thing", (0, 500), &[]);
-    let text = project(ORIGINAL, &["jar#thing.jar#Thing"], &[lacks]);
+    let text = project(EVOLUTION, &["jar#thing.jar#Thing"], &[lacks]);
     let (imported, circuit) = bring("lacks", &[("p.circ", text)]);
     let texts: Vec<&str> = imported.notes.iter().map(|n| n.text.as_str()).collect();
     assert_eq!(
         texts,
         [
             "a Thing (it is of a library of Java code) has no part here: left out",
-            "a Transistor has no part here: an empty subcircuit with its pins",
+            "a Transistor (one of several bits) has no part here: an empty subcircuit with its pins",
         ]
     );
     assert!(imported.notes.iter().all(|n| n.broken));

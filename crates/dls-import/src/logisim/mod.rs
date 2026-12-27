@@ -267,7 +267,8 @@ impl Importer {
     }
 
     /// What each input of a circuit does nothing at, if there is such a
-    /// value, by the number of its component.
+    /// value, or what it takes an open one for, by the number of its
+    /// component.
     fn idle(&mut self, place: &Place) -> Rc<HashMap<usize, bool>> {
         if let Some(known) = self.idle.get(place) {
             return known.clone();
@@ -277,29 +278,72 @@ impl Importer {
             && let Some(circuit) = project.circuit(&place.circuit)
         {
             let mut links = self.links(place, &project, circuit);
+            let components = &circuit.components;
+            let list: Vec<(usize, Option<bool>)> = (components.iter().enumerate())
+                .flat_map(|(i, c)| {
+                    let inside = match &links.inner[i] {
+                        Some(Ok((used, _))) => Some(self.idle(used)),
+                        _ => None,
+                    };
+                    let mut list = Vec::new();
+                    for pin in links.pins[i].iter().flatten() {
+                        let value = match &inside {
+                            Some(inside) => {
+                                pin.name.parse().ok().and_then(|n: usize| inside.get(&n).copied())
+                            }
+                            None => parts::idle(c, &pin.name, project.version < (2, 8)),
+                        };
+                        let net = links.nets.find(links.nets.at[&pin.at]);
+                        list.push((links.classes.find(net), value));
+                    }
+                    list
+                })
+                .collect();
+            // What goes only through inverters and buffers first: the nets
+            // before and after them, and whether they invert.
+            let mut through: Vec<(usize, usize, bool)> = Vec::new();
+            for (i, c) in components.iter().enumerate() {
+                let inverts = c.kind == "NOT Gate";
+                if links.inner[i].is_none()
+                    && (inverts || c.kind == "Buffer")
+                    && let Some(pins) = &links.pins[i]
+                {
+                    let mut net_of = |name: &str| {
+                        let pin = pins.iter().find(|p| p.name == name)?;
+                        let net = links.nets.find(links.nets.at[&pin.at]);
+                        Some(links.classes.find(net))
+                    };
+                    if let (Some(from), Some(to)) = (net_of("in"), net_of("out")) {
+                        through.push((from, to, inverts));
+                    }
+                }
+            }
             // What those on each net take it for: none if they differ.
             let mut taken_for: HashMap<usize, Option<bool>> = HashMap::new();
-            for (i, c) in circuit.components.iter().enumerate() {
-                let inside = match &links.inner[i] {
-                    Some(Ok((used, _))) => Some(self.idle(used)),
-                    _ => None,
-                };
-                for pin in links.pins[i].iter().flatten() {
-                    let value = match &inside {
-                        Some(inside) => pin.name.parse().ok().and_then(|n: usize| inside.get(&n).copied()),
-                        None => parts::idle(c, &pin.name, project.version < (2, 8)),
-                    };
-                    if value.is_some() {
-                        let net = links.nets.find(links.nets.at[&pin.at]);
-                        let known = taken_for.entry(links.classes.find(net)).or_insert(value);
-                        if *known != value {
-                            *known = None;
-                        }
+            for _ in 0..=through.len().min(16) {
+                let mut next: HashMap<usize, Option<bool>> = HashMap::new();
+                let direct = list.iter().copied();
+                let behind = through.iter().map(|(from, to, inverts)| {
+                    (*from, taken_for.get(to).copied().flatten().map(|value| value != *inverts))
+                });
+                for (net, value) in direct.chain(behind).filter(|(_, value)| value.is_some()) {
+                    let known = next.entry(net).or_insert(value);
+                    if *known != value {
+                        *known = None;
                     }
+                }
+                let is_settled = next == taken_for;
+                taken_for = next;
+                if is_settled {
+                    break;
                 }
             }
             for port in shape::ports(circuit).iter().filter(|p| p.is_input) {
                 if matches!(port.component.settings.text("pull"), "up" | "down") {
+                    continue;
+                }
+                if shape::takes_open_as_0(&port.component.settings, project.version) {
+                    idle.insert(port.number, false);
                     continue;
                 }
                 let net = links.nets.find(links.nets.at[&port.component.at]);
@@ -403,7 +447,8 @@ impl Importer {
                         let width = p.component.settings.width("width", 1);
                         let pin = list.iter().find(|pin| pin.name == p.number.to_string());
                         if let Some(pin) = pin.filter(|pin| p.is_input && !net_of.contains_key(&*pin.name)) {
-                            open.push((p.number, name.clone(), width, pin));
+                            let is_0 = shape::takes_open_as_0(&p.component.settings, project.version);
+                            open.push((p.number, name.clone(), width, pin, is_0));
                         }
                         ports.push(PortInfo { name, width, dir });
                     }
@@ -411,7 +456,7 @@ impl Importer {
                     // open; ours in there are given a value that does as
                     // little.
                     let idle = if open.is_empty() { Default::default() } else { self.idle(used) };
-                    for (number, port, width, pin) in open {
+                    for (number, port, width, pin, is_0) in open {
                         let Some(&value) = idle.get(&number) else { continue };
                         let net = nets.at[&pin.at];
                         let net = nets.find(net);
@@ -424,7 +469,9 @@ impl Importer {
                         let map = [("out".to_string(), "out".to_string())];
                         let net_of = HashMap::from([("out", net)]);
                         drafts.push(draft(name, part, &map, &list, &net_of, SCALE));
-                        held.push(format!("{port} of {}", shown()));
+                        if !is_0 {
+                            held.push(format!("{port} of {}", shown()));
+                        }
                     }
                     direct = Some((subcircuit(self.name_of(used), ports), map));
                 }

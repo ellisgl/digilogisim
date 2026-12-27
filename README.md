@@ -38,6 +38,8 @@ To try it without installing anything, open the editor in a browser: <https://el
 
 New to it? The [user guide](docs/guide/README.md) has tutorials that start from an empty circuit.
 
+Have circuits made with Digital or Logisim already? File > Import brings them over: see [Importing from Digital and Logisim](docs/guide/importing.md).
+
 Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed (from 0.20.0 the binaries are built with [scripts/build-pgo.sh](scripts/build-pgo.sh) instead, which takes longer and makes programs that simulate faster):
 
 ```sh
@@ -89,7 +91,7 @@ target/release/dls import adder.dig --out adder --lib ~/Digital/lib
 
 # The same for a project of Logisim or Logisim-evolution: each of its circuits
 # becomes a file, here in the directory cpu. The editor does both too: File >
-# Import.
+# Import. docs/guide/importing.md says what to expect.
 target/release/dls import cpu.circ
 
 # A plugin: chips written in Rust outside Digilogisim. The lfsr-noise

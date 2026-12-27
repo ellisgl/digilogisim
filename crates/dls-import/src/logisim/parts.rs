@@ -102,6 +102,30 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             r.add("driver", PartKind::TriState { width }, &[("in", &i), ("en", &en), ("out", &o)]);
         }
 
+        // Both let through only one way.
+        "Transistor" => {
+            let (i, gate, o) = (r.input("in", width), r.input("gate", 1), r.output("out", width));
+            let is_p = s.text_or("type", "p") == "p";
+            let on = if is_p { r.invert(&gate, 1) } else { gate };
+            if around.version < (3, 0) {
+                let pins = [("in", &*i), ("en", &on), ("out", &o)];
+                r.add("driver", PartKind::TriState { width }, &pins);
+            } else if width == 1 {
+                // A P one passes only a 1, and an N one only a 0.
+                let passed = if is_p { i } else { r.invert(&i, 1) };
+                let en = and(&mut r, &on, &passed);
+                let value = r.constant(u64::from(is_p), 1);
+                r.add("driver", PartKind::TriState { width: 1 }, &[("in", &value), ("en", &en), ("out", &o)]);
+            } else {
+                return Made::Missing(Some("one of several bits"));
+            }
+        }
+        "Transmission Gate" => {
+            let (i, p, n) = (r.input("in", width), r.input_not("p", 1), r.input("n", 1));
+            let (en, o) = (and(&mut r, &p, &n), r.output("out", width));
+            r.add("driver", PartKind::TriState { width }, &[("in", &i), ("en", &en), ("out", &o)]);
+        }
+
         "Constant" => source(&mut r, constant(s.number("value", 1) as u64, width), width),
         "Ground" => source(&mut r, constant(0, width), width),
         "Power" => source(&mut r, constant(u64::MAX, width), width),
@@ -289,7 +313,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             add_all(&mut r, "mux", PartKind::Mux { width: group, select }, &pins);
         }
         "Splitter" => return splitter(s, around, r),
-        "Bit Extender" => return extender(s, r),
+        "Bit Extender" => return extender(s, original, r),
 
         "Adder" => {
             let mut pins = vec![("a", r.input("a", width)), ("b", r.input("b", width))];
@@ -595,11 +619,7 @@ fn splitter(s: &Settings, around: &Around<'_>, mut r: Recipe) -> Made {
     let ends = s.number("fanout", 2).clamp(1, 64) as usize;
     let mut runs: Vec<(Option<usize>, u32)> = Vec::new();
     for bit in 0..width as usize {
-        let end = match s.text(&format!("bit{bit}")) {
-            "" => Some(bit),
-            text => text.parse().ok(),
-        };
-        let end = end.filter(|&e| e < ends);
+        let end = shape::end_of(s, bit).filter(|&e| e < ends);
         match runs.last_mut() {
             Some((last, n)) if *last == end => *n += 1,
             _ => runs.push((end, 1)),
@@ -642,7 +662,7 @@ fn splitter(s: &Settings, around: &Around<'_>, mut r: Recipe) -> Made {
     Made::Recipe(r)
 }
 
-fn extender(s: &Settings, mut r: Recipe) -> Made {
+fn extender(s: &Settings, original: bool, mut r: Recipe) -> Made {
     let (from, to) = (s.width("in_width", 8), s.width("out_width", 16));
     r.input("in", from);
     r.output("out", to);
@@ -655,7 +675,8 @@ fn extender(s: &Settings, mut r: Recipe) -> Made {
     }
     let more = to - from;
     let mut fields = vec![("in", from)];
-    let how = s.text_or("type", "sign");
+    // Logisim-evolution has another default than Logisim.
+    let how = s.text_or("type", if original { "zero" } else { "sign" });
     let fill;
     match how {
         "zero" | "one" => {
@@ -984,7 +1005,8 @@ fn memory(s: &Settings, around: &Around<'_>, mut r: Recipe, notes: &mut Remarks)
         return Made::Recipe(r);
     }
 
-    let two_way = s.text("databus") == "bidir";
+    let early = shape::is_early(around.version);
+    let two_way = shape::is_two_way(s, around.version);
     let opens = two_way || s.text("databus") == "bibusControlled";
     let level = shape::is_level(s);
     let at_once = level || s.text("enables") == "line" || s.is("asyncread", false);
@@ -1058,7 +1080,10 @@ fn memory(s: &Settings, around: &Around<'_>, mut r: Recipe, notes: &mut Remarks)
                 next = new;
             }
             let mut pins = vec![("d", next), ("clk", clk.clone()), ("q", out)];
-            pins.extend(oe.clone().map(|n| ("en", n)));
+            // It is taken over with the output off only by early ones.
+            if !(early && two_way) {
+                pins.extend(oe.clone().map(|n| ("en", n)));
+            }
             add(&mut r, "out", PartKind::Register { width: bits, initial: Some("0".into()) }, &pins);
         }
         if !whole {
