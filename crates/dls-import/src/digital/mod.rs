@@ -27,6 +27,11 @@ use testing::Cell;
 /// equally far apart.
 const SCALE: f32 = 2.0 / shape::CELL as f32;
 
+/// The most a clock is set to, in Hz. Files ask for up to 2 GHz to have
+/// Digital run as fast as it can, and it waits until all is settled; our
+/// parts need time between two edges.
+const FASTEST: i64 = 1_000_000;
+
 pub fn import(path: &Path, libraries: &[PathBuf]) -> Result<Imported, ImportError> {
     let mut importer = Importer { finder: Finder::new(path, libraries, ".dig"), ..Importer::default() };
     let drawing = importer.read(path)?;
@@ -211,7 +216,14 @@ impl Importer {
                 let width = if e.kind == "Clock" { 1 } else { e.settings.bits() };
                 let own_time = e.settings.is("runRealTime", false);
                 let kind = if e.kind == "Clock" && is_main && own_time {
-                    let hz = e.settings.number("Frequency", 1).max(1);
+                    let asked = e.settings.number("Frequency", 1).max(1);
+                    let hz = asked.min(FASTEST);
+                    if hz < asked {
+                        let text = format!(
+                            "{name}: the clock runs at 1MHz here, not at {asked}Hz: parts take time here, and Digital waits for them"
+                        );
+                        self.out.note(&file_name, false, text);
+                    }
                     PartKind::Clock {
                         frequency: Some(format!("{hz}Hz")),
                         period: None,

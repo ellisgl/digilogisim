@@ -423,6 +423,13 @@ fn clocks() {
     let PartKind::Clock { frequency, .. } = &own.parts["C"].kind else { panic!() };
     assert_eq!(frequency.as_deref(), Some("50Hz"));
 
+    // Digital waits for its parts however fast a clock is.
+    let fast = clock(&[("Label", "C"), ("runRealTime", "true"), ("Frequency", "2147483647")]);
+    let (imported, fast) = bring("fast_clock", &[("main.dig", fast.xml())]);
+    let PartKind::Clock { frequency, .. } = &fast.parts["C"].kind else { panic!() };
+    assert_eq!(frequency.as_deref(), Some("1000000Hz"));
+    assert!(!imported.notes[0].broken && imported.notes[0].text.contains("runs at 1MHz here"));
+
     let (imported, by_hand) = bring("hand_clock", &[("main.dig", clock(&[("Label", "C")]).xml())]);
     assert!(matches!(by_hand.parts["C"].kind, PartKind::Port { .. }));
     assert!(!imported.notes[0].broken && imported.notes[0].text.contains("worked by hand"));
