@@ -1,5 +1,6 @@
 //! Keeps what memories hold from one run to the next: those whose part is
-//! `saved` (see [`dls_format::PartEntry::saved`]), SD cards and tapes.
+//! `saved` (see [`dls_format::PartEntry::saved`]), SD cards, tapes and
+//! floppy disks.
 //!
 //! What a memory holds goes to a save file of its own, as raw bytes, and
 //! never to the image it started with. The save file is beside the circuit
@@ -12,12 +13,13 @@
 //! A card's save file is an image of the card (`computer.card.….save.img`),
 //! which other programs can open as they can the original. Only the blocks
 //! that changed are written to it, as a card can be big. A tape's is a WAV
-//! file (`computer.deck.….save.wav`). Cards and tapes can also be changed
+//! file (`computer.deck.….save.wav`), a disk's an image of the whole disk
+//! (`computer.drive.….save.dsk`). Cards, tapes and disks can be changed
 //! while the circuit runs ([`Saves::change`]); which one was in is only
 //! remembered until the program ends.
 //!
 //! In a browser, which has no files, the browser's storage for the site
-//! holds the same under the same names, of a card or tape only what was
+//! holds the same under the same names, of what is in a slot only what was
 //! written.
 
 use std::borrow::Cow;
@@ -30,6 +32,9 @@ use std::path::PathBuf;
 use dls_format::storage::Held;
 use dls_format::{ImageFile, Netlist, PartKind, image, storage};
 use dls_parts::io::cassette::{CHUNK, Chunks, Tape};
+use dls_parts::io::floppy::{Disk, Written};
+#[cfg(target_arch = "wasm32")]
+use dls_parts::io::floppy::{SECTOR, SECTORS, TRACKS};
 use dls_parts::io::sd_card::{BLOCK, Blocks, Card};
 use dls_parts::storage::Medium;
 use web_time::{Duration, Instant};
@@ -122,6 +127,18 @@ impl Place {
             Ok(())
         };
         write().map_err(|e| e.to_string())
+    }
+
+    /// The sectors in which the image in `file`, if there is one, differs
+    /// from what `disk` held at first.
+    fn read_disk(&self, file: &str, disk: &Disk) -> Result<Option<Written>, String> {
+        let Some(bytes) = self.read(file)? else { return Ok(None) };
+        disk.written_in(&bytes).map(Some).ok_or_else(|| NOT_ITS_OWN.into())
+    }
+
+    /// Writes `disk` to `file`, whole: a disk is small.
+    fn write_disk(&self, file: &str, disk: &Disk) -> Result<(), String> {
+        self.write(file, &disk.to_image())
     }
 
     /// What was recorded on `tape`, by the WAV file `file` if there is one.
@@ -222,6 +239,31 @@ impl Place {
         self.write(file, &bytes)
     }
 
+    /// The sectors kept of `disk` in `file`: each its number, then what it
+    /// holds.
+    fn read_disk(&self, file: &str, _: &Disk) -> Result<Option<Written>, String> {
+        let Some(bytes) = self.read(file)? else { return Ok(None) };
+        let mut written = Written::new();
+        for kept in bytes.chunks(4 + SECTOR) {
+            match kept.split_first_chunk::<4>().map(|(n, sector)| (u32::from_le_bytes(*n), sector)) {
+                Some((n, sector)) if n < TRACKS * SECTORS && sector.len() == SECTOR => {
+                    written.insert(n, sector.into())
+                }
+                _ => return Err(NOT_ITS_OWN.into()),
+            };
+        }
+        Ok(Some(written))
+    }
+
+    fn write_disk(&self, file: &str, disk: &Disk) -> Result<(), String> {
+        let mut bytes = Vec::new();
+        for (n, sector) in disk.written() {
+            bytes.extend(n.to_le_bytes());
+            bytes.extend(&sector[..]);
+        }
+        self.write(file, &bytes)
+    }
+
     /// What is kept in `file` of what was recorded on `tape`: how long it
     /// is, then its chunks, each after its number.
     fn read_tape(&self, file: &str, tape: &Tape) -> Result<Option<(Chunks, u32)>, String> {
@@ -274,6 +316,11 @@ impl Place {
                 tape.set_recorded(chunks, len);
                 Medium::Tape(tape)
             }),
+            Medium::Disk(disk) => self.read_disk(file, disk)?.map(|written| {
+                let mut disk = disk.clone();
+                disk.set_written(written);
+                Medium::Disk(disk)
+            }),
         })
     }
 
@@ -286,6 +333,7 @@ impl Place {
             (Medium::Tape(tape), Some(Medium::Tape(saved))) => self.write_tape(file, tape, Some(saved)),
             (Medium::Card(card), _) => self.write_card(file, card, None),
             (Medium::Tape(tape), _) => self.write_tape(file, tape, None),
+            (Medium::Disk(disk), _) => self.write_disk(file, disk),
         }
     }
 }
@@ -293,7 +341,7 @@ impl Place {
 /// Why a save file is not used.
 const NOT_ITS_OWN: &str = "it is not what this held, so it is not used, or written over";
 
-/// A memory, card or tape that is kept.
+/// A memory, card, tape or disk that is kept.
 struct Kept {
     name: String,
     /// Its save file's name, after the circuit's.
@@ -312,14 +360,14 @@ enum What {
         saved: Option<Vec<u64>>,
     },
     Medium {
-        /// The card or tape as it was at first, by which it is known.
+        /// The card, tape or disk as it was at first, by which it is known.
         first: Medium,
         /// It with what the save file holds, if there is one.
         saved: Option<Medium>,
     },
 }
 
-/// A slot for a card or a tape, and the user's say in what is in it.
+/// A slot for a card, a tape or a disk, and the user's say in what is in it.
 struct Slot {
     name: String,
     /// What the circuit's file puts in, and what to call it.
@@ -344,23 +392,35 @@ enum Choice {
     #[default]
     Own,
     Other(ImageFile),
-    /// A blank tape, where the circuit's own is not.
+    /// A blank tape or disk, where the circuit's own is not.
     Blank,
     Empty,
 }
 
 /// What a tape with nothing on it is called.
 pub const BLANK_TAPE: &str = "blank tape";
+/// What such a card and such a disk are.
+pub const EMPTY_CARD: &str = "empty card";
+pub const BLANK_DISK: &str = "blank disk";
+
+/// What one like `medium`, but with nothing on it, is called.
+fn blank_name(medium: &Medium) -> &'static str {
+    match medium {
+        Medium::Card(_) => EMPTY_CARD,
+        Medium::Tape(_) => BLANK_TAPE,
+        Medium::Disk(_) => BLANK_DISK,
+    }
+}
 
 /// What the user does to a slot: see [`Saves::change`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum SlotAction {
-    /// Put in the card or tape that holds this image.
+    /// Put in the card, tape or disk that holds this image.
     Insert(ImageFile),
     /// Put the circuit's own in again.
     InsertOwn,
-    /// Put in a tape with nothing on it. What was recorded on the last such
-    /// tape stays, in a file with a number.
+    /// Put in a tape or disk with nothing on it. What was written to the
+    /// last such one stays, in a file with a number.
     InsertBlank,
     Eject,
     Protect(bool),
@@ -390,8 +450,10 @@ impl SlotChange {
 /// A slot as a menu shows it.
 pub struct SlotStatus<'a> {
     pub name: &'a str,
-    /// What it is for: a `card` or a `tape`.
+    /// What it is for: a `card`, a `tape` or a `disk`.
     pub noun: &'static str,
+    /// What one with nothing on it is called.
+    pub blank: &'static str,
     /// What the circuit's own is called.
     pub own: &'a str,
     /// What is in, by its name, or nothing. An empty one that was written
@@ -453,10 +515,7 @@ impl Saves {
                 let before = self.slots.iter().find(|s| s.name == part.name);
                 let own_file = before.and_then(|s| s.own_file.clone());
                 let choice = before.map(|s| s.choice.clone());
-                let own_name = own_name.unwrap_or(match own {
-                    Medium::Card(_) => "empty card",
-                    Medium::Tape(_) => BLANK_TAPE,
-                });
+                let own_name = own_name.unwrap_or(blank_name(&own));
                 let own_name = own_name.to_string();
                 let choice = choice.unwrap_or_default();
                 saves.slots.push(Slot { name: part.name.clone(), own, own_name, own_file, choice });
@@ -565,7 +624,7 @@ impl Saves {
         })
     }
 
-    /// The slots for cards and tapes.
+    /// The slots for cards, tapes and disks.
     pub fn slots(&self) -> impl Iterator<Item = SlotStatus<'_>> {
         self.slots.iter().map(|s| {
             let kept_in = self.kept_in(&s.name);
@@ -575,12 +634,13 @@ impl Saves {
             SlotStatus {
                 name: &s.name,
                 noun: s.own.noun(),
+                blank: blank_name(&s.own),
                 own: s.own_file.as_ref().unwrap_or(&s.own_name),
                 holds: match (&s.choice, &kept_in) {
                     (Choice::Own, Some(file)) if s.own_is_empty() => Some(file.clone().into()),
                     (Choice::Own, _) => Some(s.own_name.as_str().into()),
                     (Choice::Blank, Some(file)) => Some(file.clone().into()),
-                    (Choice::Blank, None) => Some(BLANK_TAPE.into()),
+                    (Choice::Blank, None) => Some(blank_name(&s.own).into()),
                     (Choice::Other(image), _) => Some(image.name().into()),
                     (Choice::Empty, _) => None,
                 },
@@ -844,6 +904,7 @@ fn extension(medium: &Medium) -> &'static str {
     match medium {
         Medium::Card(_) => "img",
         Medium::Tape(_) => "wav",
+        Medium::Disk(_) => "dsk",
     }
 }
 
@@ -1090,6 +1151,45 @@ mod tests {
             files(&folder).iter().map(|f| std::fs::read(folder.join(f)).unwrap()[0]).collect();
         images.sort();
         assert_eq!(images, [0x22, 0x33]);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    /// A disk's save file is an image of it, and a new blank disk leaves
+    /// the last one's.
+    #[test]
+    fn a_disk_is_kept_as_an_image() {
+        use dls_parts::io::FloppyDrive;
+        use dls_parts::io::floppy::{DISK, SECTOR};
+        let (folder, place) = place("disk");
+        let circuit = || {
+            let text = r#"Circuit(format_version: 5, name: "c", nets: {}, parts: {
+                "drive": (kind: Chip(name: "FD-400")),
+            })"#;
+            CircuitFile::from_ron(text).unwrap().netlist().unwrap()
+        };
+        fn drive(netlist: &mut Netlist) -> &mut FloppyDrive {
+            netlist.parts[0].component.as_any_mut().unwrap().downcast_mut().unwrap()
+        }
+        let mut first = circuit();
+        let mut saves = Saves::open(&mut first, Some(place.clone()));
+        assert_eq!(saves.slots().next().unwrap().holds.as_deref(), Some(BLANK_DISK));
+        let sector: std::sync::Arc<[u8]> = [0x85; SECTOR].into();
+        drive(&mut first).disk_mut().unwrap().set_written([(40, sector.clone())].into());
+        let held = saves.contents(|_| storage::held(drive(&mut first)));
+        saves.keep(&held);
+        assert_eq!(saves.error, None);
+        let image = std::fs::read(folder.join("computer.drive.save.dsk")).unwrap();
+        assert_eq!(image.len(), DISK);
+        assert_eq!(image[40 * SECTOR..][..SECTOR], *sector);
+
+        let mut again = circuit();
+        let mut saves = Saves::open(&mut again, Some(place));
+        assert_eq!(drive(&mut again).disk(), drive(&mut first).disk());
+        saves.change("drive", SlotAction::InsertBlank).unwrap().apply(drive(&mut again));
+        assert!(drive(&mut again).disk().unwrap().written().is_empty());
+        assert_eq!(files(&folder), ["computer.drive.1.save.dsk"]);
+        let too_long = ImageFile::new("card.img", vec![0; 1 << 20]);
+        assert!(saves.change("drive", SlotAction::Insert(too_long)).is_err());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

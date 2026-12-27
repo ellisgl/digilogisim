@@ -1,4 +1,4 @@
-//! What a memory, a card or a tape holds, to keep after a run and to start
+//! What a memory, a card, a tape or a disk holds, to keep after a run and to start
 //! the next one with; and write protection.
 //!
 //! A memory here is a part that can be written: a RAM, or an EEPROM (a
@@ -9,8 +9,9 @@ use std::any::Any;
 use std::sync::Arc;
 
 use crate::io::cassette::Tape;
+use crate::io::floppy::Disk;
 use crate::io::sd_card::Card;
-use crate::io::{Deck, SdCard};
+use crate::io::{Deck, FloppyDrive, SdCard};
 use crate::memory::Cells;
 use crate::{BusRam, BusRom, Ram};
 
@@ -61,15 +62,17 @@ pub fn set_contents(part: &mut dyn Any, words: &[u64]) -> Result<(), String> {
 pub enum Held {
     /// A memory's words: see [`contents`].
     Words(Vec<Option<u64>>),
-    /// The card or tape in a slot, with what was written to it.
+    /// The card, tape or disk in a slot, with what was written to it.
     Medium(Medium),
 }
 
-/// What goes in a slot: a card or, in a cassette deck, a tape.
+/// What goes in a slot: a card, or in a cassette deck a tape, or in a
+/// floppy disk drive a disk.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Medium {
     Card(Card),
     Tape(Tape),
+    Disk(Disk),
 }
 
 impl Medium {
@@ -78,6 +81,7 @@ impl Medium {
         match self {
             Medium::Card(_) => "card",
             Medium::Tape(_) => "tape",
+            Medium::Disk(_) => "disk",
         }
     }
 
@@ -86,6 +90,7 @@ impl Medium {
         match self {
             Medium::Card(card) => Card::new(bytes.clone(), 0, card.is_high_capacity()).map(Medium::Card),
             Medium::Tape(tape) => Tape::from_wav(bytes, tape.minutes()).map(Medium::Tape),
+            Medium::Disk(_) => Disk::new(bytes.clone()).map(Medium::Disk),
         }
     }
 
@@ -94,6 +99,7 @@ impl Medium {
         match self {
             Medium::Card(card) => Medium::Card(card.blank()),
             Medium::Tape(tape) => Medium::Tape(Tape::blank(tape.minutes())),
+            Medium::Disk(_) => Medium::Disk(Disk::blank()),
         }
     }
 
@@ -102,6 +108,7 @@ impl Medium {
         match self {
             Medium::Card(card) => card.image(),
             Medium::Tape(tape) => tape.image(),
+            Medium::Disk(disk) => disk.image(),
         }
     }
 
@@ -110,6 +117,7 @@ impl Medium {
         match self {
             Medium::Card(card) => Medium::Card(card.at_first()),
             Medium::Tape(tape) => Medium::Tape(tape.at_first()),
+            Medium::Disk(disk) => Medium::Disk(disk.at_first()),
         }
     }
 
@@ -118,6 +126,7 @@ impl Medium {
         match (self, other) {
             (Medium::Card(a), Medium::Card(b)) => a.written() == b.written(),
             (Medium::Tape(a), Medium::Tape(b)) => a.recorded() == b.recorded(),
+            (Medium::Disk(a), Medium::Disk(b)) => a.written() == b.written(),
             _ => false,
         }
     }
@@ -126,7 +135,7 @@ impl Medium {
     pub fn is(&self, other: &Medium) -> bool {
         let (a, b) = (self.image(), other.image());
         let kind = match (self, other) {
-            (Medium::Card(_), Medium::Card(_)) => true,
+            (Medium::Card(_), Medium::Card(_)) | (Medium::Disk(_), Medium::Disk(_)) => true,
             (Medium::Tape(a), Medium::Tape(b)) => a.rate() == b.rate(),
             _ => false,
         };
@@ -137,6 +146,7 @@ impl Medium {
         match self {
             Medium::Card(card) => card.write_protected,
             Medium::Tape(tape) => tape.write_protected,
+            Medium::Disk(disk) => disk.write_protected,
         }
     }
 
@@ -144,13 +154,14 @@ impl Medium {
         match self {
             Medium::Card(card) => card.write_protected = on,
             Medium::Tape(tape) => tape.write_protected = on,
+            Medium::Disk(disk) => disk.write_protected = on,
         }
     }
 }
 
-/// True if `part` is a slot for a card or a tape.
+/// True if `part` is a slot for a card, a tape or a disk.
 pub fn is_slot(part: &dyn Any) -> bool {
-    part.is::<SdCard>() || part.is::<Deck>()
+    part.is::<SdCard>() || part.is::<Deck>() || part.is::<FloppyDrive>()
 }
 
 /// Puts `medium` in slot `part`, or leaves it empty. One that does not go
@@ -166,6 +177,11 @@ pub fn put(part: &mut dyn Any, medium: Option<Medium>) {
             Some(Medium::Tape(tape)) => Some(tape),
             _ => None,
         });
+    } else if let Some(drive) = part.downcast_mut::<FloppyDrive>() {
+        drive.put(match medium {
+            Some(Medium::Disk(disk)) => Some(disk),
+            _ => None,
+        });
     }
 }
 
@@ -177,6 +193,9 @@ pub fn held(part: &dyn Any) -> Option<Held> {
     }
     if let Some(deck) = part.downcast_ref::<Deck>() {
         return deck.tape().cloned().map(|tape| Held::Medium(Medium::Tape(tape)));
+    }
+    if let Some(drive) = part.downcast_ref::<FloppyDrive>() {
+        return drive.disk().cloned().map(|disk| Held::Medium(Medium::Disk(disk)));
     }
     contents(part).map(Held::Words)
 }
@@ -190,6 +209,9 @@ pub fn write_protected(part: &dyn Any) -> Option<bool> {
     if let Some(deck) = part.downcast_ref::<Deck>() {
         return deck.tape().map(|t| t.write_protected);
     }
+    if let Some(drive) = part.downcast_ref::<FloppyDrive>() {
+        return drive.disk().map(|d| d.write_protected);
+    }
     let rom = part.downcast_ref::<BusRom>()?;
     rom.is_writable().then(|| rom.write_protected())
 }
@@ -202,6 +224,9 @@ pub fn set_write_protected(part: &mut dyn Any, protected: bool) -> bool {
     }
     if let Some(deck) = part.downcast_mut::<Deck>() {
         return deck.tape_mut().map(|t| t.write_protected = protected).is_some();
+    }
+    if let Some(drive) = part.downcast_mut::<FloppyDrive>() {
+        return drive.disk_mut().map(|d| d.write_protected = protected).is_some();
     }
     match part.downcast_mut::<BusRom>() {
         Some(rom) if rom.is_writable() => {

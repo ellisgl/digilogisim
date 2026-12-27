@@ -1,5 +1,5 @@
-//! The menus for the slots of a running circuit, for SD cards and tapes, in
-//! the editor and in compiled programs: put one in, take it out,
+//! The menus for the slots of a running circuit, for SD cards, tapes and
+//! floppy disks, in the editor and in compiled programs: put one in, take it out,
 //! write-protect it.
 //!
 //! An image comes from a file the user picks. It is read whole and handed
@@ -11,11 +11,12 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use dls_format::ImageFile;
 use eframe::egui;
 
-use crate::saves::{BLANK_TAPE, Saves, SlotAction, SlotStatus};
+use crate::saves::{Saves, SlotAction, SlotStatus};
 use crate::terminal::aside;
 
 /// What becomes of a recording when a blank tape goes in.
 pub const BLANK_HINT: &str = "What you recorded before is not lost: it stays in its own WAV file";
+const BLANK_DISK_HINT: &str = "What was written to the last one is not lost: it stays in its own file";
 
 /// An image picked for a slot, or why it could not be read.
 type Picked = (String, Result<ImageFile, String>);
@@ -102,7 +103,7 @@ impl SlotMenus {
 /// What the user asked of a slot.
 #[derive(Debug, PartialEq)]
 pub enum Asked {
-    /// To pick another card or tape for it.
+    /// To pick another card, tape or disk for it.
     Pick,
     Slot(SlotAction),
 }
@@ -115,13 +116,23 @@ pub fn show_slot(ui: &mut egui::Ui, slot: &SlotStatus) -> Option<Asked> {
     let own = egui::Button::new(format!("Insert {}", slot.own));
     let insert = ui.button(format!("Insert {noun}…")).on_hover_text(match noun {
         "tape" => "A WAV file",
+        "disk" => "An image of an Altair disk; their names often end in .dsk",
         _ => "Any file is a card that holds its bytes",
     });
-    if !slot.is_own && slot.own != BLANK_TAPE && ui.add(own).clicked() {
+    let blank_hint = match noun {
+        "tape" => Some(BLANK_HINT),
+        "disk" => Some(BLANK_DISK_HINT),
+        _ => None,
+    };
+    // The button for a blank one does the same.
+    let own_is_blank = blank_hint.is_some() && slot.own == slot.blank;
+    if !slot.is_own && !own_is_blank && ui.add(own).clicked() {
         ask(SlotAction::InsertOwn);
     }
-    if noun == "tape" && slot.holds.as_deref() != Some(BLANK_TAPE) {
-        let blank = ui.button("Insert blank tape").on_hover_text(BLANK_HINT);
+    if let Some(hint) = blank_hint
+        && slot.holds.as_deref() != Some(slot.blank)
+    {
+        let blank = ui.button(format!("Insert {}", slot.blank)).on_hover_text(hint);
         if blank.clicked() {
             ask(SlotAction::InsertBlank);
         }
