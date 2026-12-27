@@ -1728,6 +1728,7 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::SrLatch => "SR",
         PartKind::Counter { .. } => "CTR",
         PartKind::ShiftRegister { .. } => "SHIFT",
+        PartKind::Random { .. } => "RND",
         PartKind::Rom { .. } => "ROM",
         PartKind::Ram { .. } => "RAM",
         PartKind::Mux { .. } => "MUX",

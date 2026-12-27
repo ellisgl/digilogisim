@@ -245,6 +245,15 @@ Shifts in towards out on the rising clock edge, with load, enable and clear.
 * Inputs: `in` (1), `clk` (1), `shift` (1), `d` (8), `load` (1), `clr` (1)
 * Outputs: `q` (8), `out` (1)
 
+### Random source
+
+A new random number on each rising clock edge, the same ones in every run.
+
+`Random(width: 8)`
+
+* Inputs: `clk` (1), `en` (1), `clr` (1)
+* Outputs: `q` (8)
+
 ### ROM
 
 Read-only memory; contents as hex words or an image file. With the bus interface and a write time, an EEPROM.

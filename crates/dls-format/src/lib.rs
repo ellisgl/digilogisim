@@ -740,6 +740,14 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// A new random number on each rising clock edge: the same ones in
+    /// every run, and others for another `seed`.
+    Random {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        seed: u64,
+    },
     /// Selects one of `2^select` inputs.
     Mux {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -1350,6 +1358,7 @@ impl PartKind {
             | Register { width, .. }
             | Counter { width, .. }
             | ShiftRegister { width, .. }
+            | Random { width, .. }
             | Mux { width, .. }
             | Comparator { width, .. }
             | Multiplier { width, .. }
@@ -1625,6 +1634,7 @@ fn instantiate(
             let init = initial.as_deref().map(|t| parse_value(t, width * length)).transpose()?;
             Box::new(new(init)?)
         }
+        PartKind::Random { width, seed } => Box::new(parts::Random::new(width, seed)?),
         PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
         PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),
         PartKind::Encoder { select } => Box::new(parts::Encoder::new(select)?),

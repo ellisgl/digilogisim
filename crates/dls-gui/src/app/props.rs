@@ -27,6 +27,7 @@ pub(super) enum Field {
     Label,
     PanelLabel,
     Poles,
+    Seed,
 }
 
 impl Field {
@@ -48,6 +49,7 @@ impl Field {
             Field::Label => "Label",
             Field::PanelLabel => "Panel label",
             Field::Poles => "Poles",
+            Field::Seed => "Seed",
         }
     }
 
@@ -67,6 +69,7 @@ impl Field {
             Field::Path => "path, relative to this circuit",
             Field::Label => "tunnels with one label connect",
             Field::Poles => "1 for SPDT, 2 for DPDT",
+            Field::Seed => "a number: others for each",
             Field::Name | Field::PanelLabel => "",
         }
     }
@@ -125,6 +128,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         SrLatch => "SR latch",
         Counter { .. } => "Counter",
         ShiftRegister { .. } => "Shift register",
+        Random { .. } => "Random source",
         Rom { .. } => "ROM",
         Port { dir: dls_format::PortDir::In, .. } => "Input port",
         Port { dir: dls_format::PortDir::Out, .. } => "Output port",
@@ -191,6 +195,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
         PartKind::Throw { .. } => &[Field::Poles],
+        PartKind::Random { .. } => &[Field::Seed],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -225,6 +230,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
         (PartKind::Throw { poles, .. }, Field::Poles) => poles.to_string(),
+        (PartKind::Random { seed, .. }, Field::Seed) => seed.to_string(),
         _ => String::new(),
     }
 }
@@ -291,6 +297,9 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
                 Ok(n @ 1..=8) => n,
                 _ => return Err(format!("bad number of poles {text:?}: give 1 to 8")),
             };
+        }
+        (PartKind::Random { seed, .. }, Field::Seed) => {
+            *seed = text.parse().map_err(|_| format!("bad seed {text:?}: give a whole number, 0 or more"))?;
         }
         (PartKind::Subcircuit { path, .. }, Field::Path) => {
             if text.is_empty() {

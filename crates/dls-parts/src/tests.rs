@@ -802,6 +802,8 @@ fn two_state_code_matches_the_simulation() {
         make(|| Counter::new(8, Some(Value::from_u64(8, 0xfd)))),
         make(|| ShiftRegister::new(1, 8, Some(Value::from_u64(8, 0x5a))).unwrap()),
         make(|| ShiftRegister::new(4, 3, None).unwrap()),
+        make(|| Random::new(8, 1).unwrap()),
+        make(|| Random::new(64, 2).unwrap()),
         make(|| ShiftRegister::new(64, 1, None).unwrap()),
         make(|| ShiftRegister::new(1, 64, None).unwrap()),
         make(|| Mux::new(8, 2).unwrap()),
@@ -1001,11 +1003,12 @@ fn held_parts_miss_nothing() {
 fn settled_parts_miss_nothing() {
     use dls_core::{Component, SimConfig};
     type Make = fn() -> Box<dyn Component>;
-    let parts: [Make; 10] = [
+    let parts: [Make; 11] = [
         || Box::new(Register::new(2, Some(Value::zero(2)))),
         || Box::new(Register::new(2, None)),
         || Box::new(Counter::new(2, None)),
         || Box::new(ShiftRegister::new(1, 3, None).unwrap()),
+        || Box::new(Random::new(4, 0).unwrap()),
         || Box::new(ShiftRegister::new(2, 1, Some(Value::zero(2))).unwrap()),
         || Box::new(FlipFlop::new(FlipFlopKind::D, None)),
         || Box::new(FlipFlop::new(FlipFlopKind::T, Some(true))),
@@ -1080,10 +1083,11 @@ fn settled_parts_miss_nothing() {
 fn clocked_parts_are_right_after_an_unknown_clock() {
     use dls_core::Component;
     type Make = fn() -> Box<dyn Component>;
-    let parts: [Make; 7] = [
+    let parts: [Make; 8] = [
         || Box::new(Register::new(2, Some(Value::zero(2)))),
         || Box::new(Counter::new(2, Some(Value::zero(2)))),
         || Box::new(ShiftRegister::new(1, 3, Some(Value::zero(3))).unwrap()),
+        || Box::new(Random::new(4, 0).unwrap()),
         || Box::new(FlipFlop::new(FlipFlopKind::D, Some(false))),
         || Box::new(FlipFlop::new(FlipFlopKind::T, Some(false))),
         || Box::new(FlipFlop::new(FlipFlopKind::Jk, Some(false))),

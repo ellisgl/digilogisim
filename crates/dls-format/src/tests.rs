@@ -504,6 +504,7 @@ fn combinational_parts_load() {
             "shift": (kind: Shifter(width: 8)),
             "rotate": (kind: Shifter(width: 8, shift: RotateRight)),
             "alu": (kind: Alu(width: 8)),
+            "noise": (kind: Random(width: 8, seed: 5)),
             "sr": (kind: ShiftRegister(length: 8, initial: "0x5a")),
             "pc": (kind: Counter(width: 4, initial: "0")),
         },

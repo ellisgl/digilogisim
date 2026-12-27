@@ -151,6 +151,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "Shifts in towards out on the rising clock edge, with load, enable and clear",
             },
             PaletteItem {
+                label: "Random source",
+                kind: || PartKind::Random { width: 8, seed: 0 },
+                help: "A new random number on each rising clock edge, the same ones in every run",
+            },
+            PaletteItem {
                 label: "ROM",
                 kind: || PartKind::Rom {
                     addr_width: 4,
