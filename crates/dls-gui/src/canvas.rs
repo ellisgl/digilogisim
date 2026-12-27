@@ -1733,6 +1733,8 @@ fn face_text(kind: &PartKind) -> Option<&'static str> {
         PartKind::Decoder { .. } => "DEC",
         PartKind::Encoder { .. } => "ENC",
         PartKind::Comparator { .. } => "CMP",
+        PartKind::Multiplier { .. } => "MUL",
+        PartKind::Divider { .. } => "DIV",
         PartKind::Shifter { shift, .. } => match shift {
             Shift::Left => "SHL",
             Shift::Right => "SHR",

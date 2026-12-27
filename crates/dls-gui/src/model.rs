@@ -74,6 +74,8 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Decoder { .. } => "decoder",
         PartKind::Encoder { .. } => "encoder",
         PartKind::Comparator { .. } => "cmp",
+        PartKind::Multiplier { .. } => "mul",
+        PartKind::Divider { .. } => "div",
         PartKind::Shifter { .. } => "shift",
         PartKind::Alu { .. } => "alu",
         PartKind::Split { .. } => "split",

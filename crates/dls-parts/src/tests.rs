@@ -820,6 +820,16 @@ fn two_state_code_matches_the_simulation() {
         make(|| Shifter::new(64, ShiftKind::RotateLeft)),
         make(|| Shifter::new(64, ShiftKind::RotateRight)),
         make(|| Shifter::new(1, ShiftKind::Arithmetic)),
+        make(|| Multiplier::new(1, false).unwrap()),
+        make(|| Multiplier::new(8, false).unwrap()),
+        make(|| Multiplier::new(8, true).unwrap()),
+        make(|| Multiplier::new(64, false).unwrap()),
+        make(|| Multiplier::new(64, true).unwrap()),
+        make(|| Divider::new(1, false).unwrap()),
+        make(|| Divider::new(8, false).unwrap()),
+        make(|| Divider::new(8, true).unwrap()),
+        make(|| Divider::new(64, false).unwrap()),
+        make(|| Divider::new(64, true).unwrap()),
         make(|| Alu::new(1)),
         make(|| Alu::new(8)),
         make(|| Alu::new(64)),
@@ -833,7 +843,7 @@ fn two_state_code_matches_the_simulation() {
         make(|| held(Wiring::Matrix)),
         make(|| held(Wiring::Encoded)),
     ];
-    let optional = ["en", "clr", "load", "cin", "set", "reset", "row"];
+    let optional = ["en", "clr", "load", "cin", "set", "reset", "row", "add", "high"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = move || {
         seed ^= seed << 13;

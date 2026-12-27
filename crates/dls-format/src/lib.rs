@@ -754,6 +754,23 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "is_default")]
         signed: bool,
     },
+    /// `a * b + add`, in halves `low` and `high`.
+    Multiplier {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
+    },
+    /// Divides `a`, below `high` if that is connected, by `b`: `q`, and
+    /// what is left, `r`.
+    Divider {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
+    },
     /// Shifts `in` by `by` bits.
     Shifter {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -1323,6 +1340,8 @@ impl PartKind {
             | Counter { width, .. }
             | Mux { width, .. }
             | Comparator { width, .. }
+            | Multiplier { width, .. }
+            | Divider { width, .. }
             | Shifter { width, .. }
             | Alu { width }
             | Rom { data_width: width, .. }
@@ -1352,7 +1371,9 @@ impl PartKind {
     /// either.
     pub fn signed_mut(&mut self) -> Option<&mut bool> {
         match self {
-            PartKind::Comparator { signed, .. } => Some(signed),
+            PartKind::Comparator { signed, .. }
+            | PartKind::Multiplier { signed, .. }
+            | PartKind::Divider { signed, .. } => Some(signed),
             _ => None,
         }
     }
@@ -1584,6 +1605,8 @@ fn instantiate(
         PartKind::Comparator { width, signed } => {
             Box::new(parts::Comparator::new(check_width(width)?, signed))
         }
+        PartKind::Multiplier { width, signed } => Box::new(parts::Multiplier::new(width, signed)?),
+        PartKind::Divider { width, signed } => Box::new(parts::Divider::new(width, signed)?),
         PartKind::Shifter { width, shift } => {
             let kind = match shift {
                 Shift::Left => parts::ShiftKind::Left,

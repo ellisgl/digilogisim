@@ -86,7 +86,7 @@ pub mod storage;
 pub mod timer555;
 pub mod z80;
 
-pub use arithmetic::{ShiftKind, Shifter};
+pub use arithmetic::{Divider, Multiplier, ShiftKind, Shifter};
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
 pub use cdp1861::Cdp1861;

@@ -110,6 +110,17 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
             },
             PaletteItem {
+                label: "Multiplier",
+                kind: || PartKind::Multiplier { width: 8, signed: false },
+                help: "a * b + add, unsigned or signed, in two halves",
+            },
+            PaletteItem {
+                label: "Divider",
+                kind: || PartKind::Divider { width: 8, signed: false },
+                help: "a / b, unsigned or signed: quotient q and remainder r. high: the upper half of a \
+                       dividend twice as wide",
+            },
+            PaletteItem {
                 label: "Shifter",
                 kind: || PartKind::Shifter { width: 8, shift: Shift::Left },
                 help: "Shifts or rotates by any number of bits, either way",

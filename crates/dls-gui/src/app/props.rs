@@ -135,6 +135,8 @@ fn type_label(kind: &PartKind) -> &'static str {
         Decoder { .. } => "Decoder",
         Encoder { .. } => "Priority encoder",
         Comparator { .. } => "Comparator",
+        Multiplier { .. } => "Multiplier",
+        Divider { .. } => "Divider",
         Shifter { .. } => "Shifter",
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",

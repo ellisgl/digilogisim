@@ -180,6 +180,24 @@ op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
 * Inputs: `a` (8), `b` (8), `op` (3)
 * Outputs: `out` (8), `carry` (1), `zero` (1)
 
+### Multiplier
+
+a * b + add, unsigned or signed, in two halves.
+
+`Multiplier(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `add` (8)
+* Outputs: `low` (8), `high` (8)
+
+### Divider
+
+a / b, unsigned or signed: quotient q and remainder r. high: the upper half of a dividend twice as wide.
+
+`Divider(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `high` (8)
+* Outputs: `q` (8), `r` (8)
+
 ### Shifter
 
 Shifts or rotates by any number of bits, either way.
