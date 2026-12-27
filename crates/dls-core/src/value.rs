@@ -713,13 +713,13 @@ impl Value {
         }
     }
 
-    /// The bits that are 0 in this value and 1 or `Z` in `next`, for values
-    /// of up to 64 bits; none for wider ones.
+    /// The bits that are 0 in this value and not in `next`, for values of
+    /// up to 64 bits; none for wider ones.
     #[inline]
     pub fn risen_bits(&self, next: &Value) -> u64 {
         match (&self.storage, &next.storage) {
             (Storage::Inline { val, mask }, Storage::Inline { val: nv, mask: nm }) => {
-                !(val | mask) & (nv ^ nm)
+                !(val | mask) & (nv | nm)
             }
             _ => 0,
         }

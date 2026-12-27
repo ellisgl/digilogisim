@@ -1983,7 +1983,7 @@ impl Simulator {
             i += 1;
             self.nets[n].dirty = false;
             // The bits that changed, once the net has its new value, and
-            // those that went from 0 to 1 or `Z`, for `WORDS`; `None` if it
+            // those that are not 0 any more, for `WORDS`; `None` if it
             // is as it was.
             let changed = if let Some(d) = self.only_driver(n) {
                 // The net has its only driver's value, compared and copied
@@ -2055,7 +2055,7 @@ impl Simulator {
     }
 
     /// Net `n` has a new value, which differs in the bits `changed`, those
-    /// in `rises` having gone from 0 to 1 or `Z` (told for `WORDS`): queues
+    /// in `rises` having been 0 (told for `WORDS`): queues
     /// its readers, and adds the nets derived from it to `dirty`.
     #[inline(always)]
     fn net_changed<const WORDS: bool, O: Observer + ?Sized>(
