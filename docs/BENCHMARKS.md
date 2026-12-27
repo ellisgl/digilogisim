@@ -20,7 +20,7 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.22.0. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is still 0.18.0's. TTL-8, the BE-6502-SER, the BE-6502-SD and the two Altairs were measured and verified again for 0.22.0; the figures of the COSMAC ELF and the EGL80 are 0.21.0's, and the others 0.18.0's.
+Version 0.22.0; 0.23.0 runs as fast ([below](#0230)). Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is still 0.18.0's. TTL-8, the BE-6502-SER, the BE-6502-SD and the two Altairs were measured and verified again for 0.22.0; the figures of the COSMAC ELF and the EGL80 are 0.21.0's, and the others 0.18.0's.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
@@ -104,6 +104,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.20.0 | 5.8x | 1.1x | 0.69x | 1.9x | 0.39x | 0.76x | 1.0x | 1.1x | 1.1x | 0.25x | 0.20x |
 | 0.21.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.36x | 0.72x | 0.99x | 1.1x | 0.99x | 0.24x | 0.18x |
 | 0.22.0 | 5.8x | 1.1x | 0.65x | 1.9x | 0.38x | 0.75x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x |
+| 0.23.0 | 5.4x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.1x | 1.0x | 0.24x | 0.18x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -122,9 +123,32 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.21.2** has no row: it only changes how the cassette deck is shown and worked, and was not measured.
 * **0.21.3** has no row: it changes the BASIC of the 6502 computers and how the 6551 and 6850 time their bits in compiled programs, and was not measured.
 * **0.22.0** takes a clock of unknown level as an edge that may have been, which costs machines with many clocked chips up to about 2% ([below](#0220)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.21.3. That one ran up to 8% above 0.21.0's row that day, so compare the two in [0.22.0](#0220).
+* **0.23.0** imports circuits and adds parts, and simulates as fast as 0.22.0 ([below](#0230)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.22.0. That one ran up to 9% below its own row that day, so compare the two in [0.23.0](#0230).
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.23.0
+
+As fast as 0.22.0, with `dls run` and in the editor. This version imports circuits and adds parts, and leaves the simulator's core as it was. Both versions built guided by a profile, on the same day, run alternately on the circuits of 0.22.0, five runs each, the highest and lowest dropped and the middle three averaged. The editor is `digilogisim --measure 500ms`.
+
+| Machine | 0.22.0 | 0.23.0 | Ratio | Instructions | Editor, 0.22.0 | Editor, 0.23.0 | Ratio |
+|---|---|---|---|---|---|---|---|
+| SAP-1 | 5.31x | 5.42x | 1.02 | 0 | 4.58x | 4.57x | 1.00 |
+| micro6502 | 1.072x | 1.064x | 0.99 | 0 | 0.955x | 0.952x | 1.00 |
+| TTL-8 | 0.619x | 0.633x | 1.02 | 0 | 0.451x | 0.457x | 1.01 |
+| EPROMMINT | 0.351x | 0.346x | 0.98 | 0 | 0.258x | 0.261x | 1.01 |
+| BE-6502-SER | 1.039x | 1.028x | 0.99 | 0 | 1.004x | 1.012x | 1.01 |
+| BE-6502-SD | 1.035x | 1.036x | 1.00 | 0 | 1.033x | 1.062x | 1.03 |
+| BE-6502-LCD | 1.804x | 1.832x | 1.02 | -0.1% | 1.746x | 1.736x | 0.99 |
+| MCS-4 | 0.686x | 0.692x | 1.01 | 0 | 0.675x | 0.689x | 1.02 |
+| i8008 | 0.968x | 0.975x | 1.01 | 0 | 0.919x | 0.916x | 1.00 |
+| COSMAC ELF | 1.057x | 1.064x | 1.01 | -1.2% | 1.014x | 1.047x | 1.03 |
+| Altair 8800 | 0.233x | 0.237x | 1.02 | -0.2% | 0.201x | 0.204x | 1.01 |
+| EGL80 | 0.180x | 0.180x | 1.00 | 0 | 0.156x | 0.156x | 1.00 |
+
+* **The differences in speed are noise.** An earlier round the same day gave other ones, from 0.98 to 1.04, with the same instructions.
+* **Compiled** programs were not measured again: for every example machine, `dls compile` writes the same code as 0.22.0, but for two comments and the circuit's fingerprint in the two Altairs'.
 
 ### 0.22.0
 
