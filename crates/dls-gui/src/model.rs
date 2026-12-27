@@ -674,6 +674,7 @@ impl Document {
                 panel.parts.remove(n);
             }
         }
+        self.file.port_order.retain(|p| !names.contains(p));
         if self.file.panel.as_ref().is_some_and(|p| p.parts.is_empty() && p.drawings.is_empty()) {
             self.file.panel = None;
         }
@@ -801,6 +802,9 @@ impl Document {
             && let Some(at) = panel.parts.remove(old)
         {
             panel.parts.insert(new.to_string(), at);
+        }
+        for port in self.file.port_order.iter_mut().filter(|p| *p == old) {
+            *port = new.to_string();
         }
         self.file.wires = std::mem::take(&mut self.file.wires)
             .into_iter()
@@ -1106,6 +1110,19 @@ fn flow_levels<'a>(file: &CircuitFile, parts: &'a [String]) -> BTreeMap<&'a str,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_order_of_ports_follows_their_names() {
+        let mut d = Document::new("t");
+        let port = PartKind::Port { dir: dls_format::PortDir::In, width: 1 };
+        let a = d.add_part(port.clone(), GridPos::new(0, 0));
+        let b = d.add_part(port, GridPos::new(0, 5));
+        d.file.port_order = vec![b.clone(), a.clone()];
+        d.rename_part(&b, "clk").unwrap();
+        assert_eq!(d.file.port_order, ["clk", &a]);
+        d.delete_parts(&BTreeSet::from([a]));
+        assert_eq!(d.file.port_order, ["clk"]);
+    }
 
     fn and2() -> PartKind {
         PartKind::And { inputs: 2, width: 1 }

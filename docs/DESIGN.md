@@ -329,7 +329,7 @@ In the editor, the palette's Drawing group places them. One is picked on its lin
 
 ### Subcircuits and parameters
 
-A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:
+A `Subcircuit(path: "file.ron")` part uses another circuit file; its pins are that file's `Port` parts, by name, or in the order that the file's `port_order: ["d", "clk", "q"]` gives. Parts inside get the instance name as a prefix (`fa0/x1`), and so do their nets. A file can declare parameters by the settings each one changes, as `part.field` (`width`, `addr_width`, `select`, `inputs`, `delay`) or `nets.name` (a net's width). The file's own values are the defaults, so a parameterized circuit still opens, runs and tests on its own:
 
 ```ron
 params: { "width": ["d.width", "q.width", "reg.width", "nets.d", "nets.q"] },

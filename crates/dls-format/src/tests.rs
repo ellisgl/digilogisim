@@ -1459,3 +1459,22 @@ fn a_memory_can_be_kept_and_write_protected() {
     sim.run_until(US, &mut NullObserver).unwrap();
     assert_eq!(sim.value(sim.net("q").unwrap()).to_u64(), Some(0x42));
 }
+
+#[test]
+fn ports_in_a_stated_order() {
+    let text = r#"(
+        format_version: 5, name: "order", nets: {}, port_order: ["z", "b"],
+        parts: {
+            "a": (kind: Port(dir: In, width: 1)),
+            "b": (kind: Port(dir: In, width: 1)),
+            "c": (kind: Port(dir: Out, width: 1)),
+            "z": (kind: Port(dir: In, width: 1)),
+        })"#;
+    let mut file = CircuitFile::from_ron(text).unwrap();
+    let names = |f: &CircuitFile| crate::ports_of(f).into_iter().map(|p| p.name).collect::<Vec<_>>();
+    assert_eq!(names(&file), ["z", "b", "a", "c"], "those not listed come last, by name");
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap().port_order, ["z", "b"]);
+    file.port_order.clear();
+    assert_eq!(names(&file), ["a", "b", "c", "z"]);
+    assert!(!file.to_ron().contains("port_order"), "only written where it is set");
+}
