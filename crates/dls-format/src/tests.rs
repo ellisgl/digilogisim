@@ -498,6 +498,7 @@ fn combinational_parts_load() {
             "mux": (kind: Mux(width: 4, select: 2)),
             "dec": (kind: Decoder(select: 3)),
             "cmp": (kind: Comparator(width: 8)),
+            "signed": (kind: Comparator(width: 8, signed: true)),
             "alu": (kind: Alu(width: 8)),
             "pc": (kind: Counter(width: 4, initial: "0")),
         },

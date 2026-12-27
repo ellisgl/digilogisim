@@ -289,7 +289,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
             }
             let (gt, eq, lt) = (r.output("gt", 1), r.output("eq", 1), r.output("lt", 1));
             let pins = [("a", &*a), ("b", &b), ("lt", &lt), ("eq", &eq), ("gt", &gt)];
-            r.add("comparator", PartKind::Comparator { width }, &pins);
+            r.add("comparator", PartKind::Comparator { width, signed: false }, &pins);
         }
 
         "D Flip-Flop" | "T Flip-Flop" | "J-K Flip-Flop" | "S-R Flip-Flop" => {
@@ -736,7 +736,11 @@ fn counter(s: &Settings, around: &Around<'_>, original: bool, width: u32, r: &mu
         }
         None => (top, zero),
     };
-    r.add("compare", PartKind::Comparator { width }, &[("a", "Q"), ("b", &end), ("eq", "at_end")]);
+    r.add(
+        "compare",
+        PartKind::Comparator { width, signed: false },
+        &[("a", "Q"), ("b", &end), ("eq", "at_end")],
+    );
     if has_carry {
         r.add("carry", PartKind::Buffer { width: 1 }, &[("in", "at_end"), ("out", "carry")]);
     }

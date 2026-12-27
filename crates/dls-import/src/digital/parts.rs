@@ -217,7 +217,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
             }
             let (gt, eq, lt) = (r.output(">", 1), r.output("=", 1), r.output("<", 1));
             let pins = [("a", &*a), ("b", &b), ("lt", &lt), ("eq", &eq), ("gt", &gt)];
-            r.add("comparator", PartKind::Comparator { width }, &pins);
+            r.add("comparator", PartKind::Comparator { width, signed: false }, &pins);
         }
         "BitExtender" => {
             let (from, to) = (s.width("inputBits", 8), s.width("outputBits", 16));
@@ -390,7 +390,11 @@ fn preset(r: &mut Recipe, width: u32, max: u64) {
     let (zero, top) = (r.constant(0, width), r.constant(max, width));
     r.add("ends", mux.clone(), &[("in0", &top), ("in1", &zero), ("sel", &dir), ("out", "end")]);
     r.add("starts", mux.clone(), &[("in0", &zero), ("in1", &top), ("sel", &dir), ("out", "start")]);
-    r.add("compare", PartKind::Comparator { width }, &[("a", "out"), ("b", "end"), ("eq", "at_end")]);
+    r.add(
+        "compare",
+        PartKind::Comparator { width, signed: false },
+        &[("a", "out"), ("b", "end"), ("eq", "at_end")],
+    );
     r.add("turn", mux.clone(), &[("in0", "stepped"), ("in1", "start"), ("sel", "at_end"), ("out", "next")]);
     r.add("loads", mux.clone(), &[("in0", "next"), ("in1", &input), ("sel", &load), ("out", "loaded")]);
     r.add("clears", mux, &[("in0", "loaded"), ("in1", &zero), ("sel", &clear), ("out", "d")]);

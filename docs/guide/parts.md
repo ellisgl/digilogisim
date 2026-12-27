@@ -182,7 +182,7 @@ op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
 
 ### Comparator
 
-Unsigned compare: lt, eq, gt.
+Compares two numbers, unsigned or signed: lt, eq, gt.
 
 `Comparator(width: 4)`
 

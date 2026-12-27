@@ -662,6 +662,28 @@ fn wiring_text() -> String {
     .to_string()
 }
 
+/// Parts that work with numbers, on the two halves of a count.
+fn numbers_text() -> String {
+    r#"Circuit(format_version: 2, name: "numbers", nets: {
+        "clk": 1, "count": 8, "a": 4, "b": 4,
+        "lt": 1, "eq": 1, "gt": 1, "slt": 1, "seq": 1, "sgt": 1,
+    }, parts: {
+        "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+        "counter": (kind: Counter(width: 8, initial: "0"), pins: { "clk": "clk", "q": "count" }),
+        "halves": (kind: Split(fields: [4, 4]), pins: { "in": "count", "out0": "a", "out1": "b" }),
+        "compare": (kind: Comparator(width: 4), pins: { "a": "a", "b": "b", "lt": "lt", "eq": "eq", "gt": "gt" }),
+        "signed": (kind: Comparator(width: 4, signed: true),
+            pins: { "a": "a", "b": "b", "lt": "slt", "eq": "seq", "gt": "sgt" }),
+    })"#
+    .to_string()
+}
+
+#[test]
+fn the_kernel_works_with_numbers_as_the_simulator() {
+    let file = CircuitFile::from_ron(&numbers_text()).unwrap();
+    compare_kernel("numbers", file, 450 * NS, 500 * NS, 600);
+}
+
 /// A splitter or a merger with no delay is left out of the kernel: its
 /// outputs are the bits of its inputs, in the same word, even one that
 /// puts them in another order. One with a delay stays a part.
@@ -842,10 +864,11 @@ fn generated_kernel_code_runs_as_the_kernel() {
     std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
     std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
     std::fs::write(dir.join("crossed.ron"), crossed_taps_text()).unwrap();
-    // And buses with one wire in common, splitters and mergers, and parts
-    // on crossed wires.
+    // And buses with one wire in common, splitters and mergers, parts that
+    // work with numbers, and parts on crossed wires.
     std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
     std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
+    std::fs::write(dir.join("numbers.ron"), numbers_text()).unwrap();
     std::fs::write(dir.join("crossed_parts.ron"), crossed_parts_text()).unwrap();
     std::fs::write(dir.join("large.ron"), large_text()).unwrap();
     // And one that tries how a circuit starts, and one with nothing to
@@ -870,6 +893,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
                 "crossed.ron",
                 "shared.ron",
                 "wiring.ron",
+                "numbers.ron",
                 "crossed_parts.ron",
                 "large.ron",
                 "starting.ron",

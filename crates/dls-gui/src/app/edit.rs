@@ -111,8 +111,8 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
             },
             PaletteItem {
                 label: "Comparator",
-                kind: || PartKind::Comparator { width: 4 },
-                help: "Unsigned compare: lt, eq, gt",
+                kind: || PartKind::Comparator { width: 4, signed: false },
+                help: "Compares two numbers, unsigned or signed: lt, eq, gt",
             },
         ],
     ),

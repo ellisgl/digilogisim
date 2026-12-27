@@ -575,6 +575,23 @@ impl EditorApp {
                 }
             }
 
+            let mut kind = entry.kind.clone();
+            if let Some(signed) = kind.signed_mut() {
+                let label = ui.label("Numbers");
+                let before = *signed;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(signed, false, "Unsigned");
+                    ui.selectable_value(signed, true, "Signed");
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text("Signed: two's complement, the highest bit is the sign");
+                ui.end_row();
+                if *signed != before {
+                    self.apply_kind(&name, kind);
+                }
+            }
+
             if let PartKind::Button { active_low } = entry.kind {
                 let label = ui.label("Default value");
                 let mut low = active_low;

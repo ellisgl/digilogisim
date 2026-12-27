@@ -730,10 +730,13 @@ pub enum PartKind {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         select: u32,
     },
-    /// Unsigned compare: `lt`, `eq`, `gt`.
+    /// Compares `a` with `b`: `lt`, `eq`, `gt`.
     Comparator {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
     },
     /// Arithmetic / logic unit with carry and zero flags.
     Alu {
@@ -1296,7 +1299,7 @@ impl PartKind {
             | Register { width, .. }
             | Counter { width, .. }
             | Mux { width, .. }
-            | Comparator { width }
+            | Comparator { width, .. }
             | Alu { width }
             | Rom { data_width: width, .. }
             | Port { width, .. }
@@ -1318,6 +1321,15 @@ impl PartKind {
             | Tap { .. }
             | Subcircuit { .. }
             | Chip { .. } => None,
+        }
+    }
+
+    /// Whether its numbers are two's complement, for kinds that can work on
+    /// either.
+    pub fn signed_mut(&mut self) -> Option<&mut bool> {
+        match self {
+            PartKind::Comparator { signed, .. } => Some(signed),
+            _ => None,
         }
     }
 
@@ -1545,7 +1557,9 @@ fn instantiate(
         PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
         PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),
         PartKind::Encoder { select } => Box::new(parts::Encoder::new(select)?),
-        PartKind::Comparator { width } => Box::new(parts::Comparator::new(check_width(width)?)),
+        PartKind::Comparator { width, signed } => {
+            Box::new(parts::Comparator::new(check_width(width)?, signed))
+        }
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
