@@ -26,7 +26,7 @@ use web_time::{Duration, Instant};
 
 use dls_compile::kernel::{Code, Kernel, KernelError};
 use dls_core::{SEC, Time, Value};
-use dls_format::{CircuitFile, Netlist, PartKind, PortDir, storage};
+use dls_format::{CircuitFile, ImageFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::deck::{self, DeckStatus};
@@ -37,6 +37,7 @@ use dls_gui::panel::{
     switch_bit_at,
 };
 use dls_gui::saves::{Place, Saves, SlotAction};
+use dls_gui::sockets::{self, Socket};
 use dls_gui::terminal::{Controls, PortAction, PortStatus};
 use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Deck, Keypad, MidiOut, SerialPort, Speaker};
@@ -281,6 +282,8 @@ struct Panel {
     faces: BTreeMap<String, Face>,
     /// What was asked of a cassette deck, by its name, for the window to do.
     deck: Option<(String, deck::Asked)>,
+    /// The ROM or card slot that was clicked, for the window to open its own.
+    socket: Option<String>,
 }
 
 impl Panel {
@@ -294,11 +297,12 @@ impl Panel {
             values: BTreeMap::new(),
             faces: BTreeMap::new(),
             deck: None,
+            socket: None,
         }
     }
 
     /// Reads what the panel's parts show from the kernel.
-    fn read<C: Code>(&mut self, kernel: &Kernel<C>, saves: &Saves) {
+    fn read<C: Code>(&mut self, kernel: &Kernel<C>, saves: &Saves, images: &BTreeMap<String, ImageFile>) {
         // The eye blends about 1/25 s of light.
         let window = (SEC / 25).min(dls_parts::io::lamps::PERSISTENCE);
         self.values.clear();
@@ -311,6 +315,11 @@ impl Panel {
             ) && let Some(n) = entry.pins.get("in").and_then(|net| kernel.net(net))
             {
                 self.values.insert(name.clone(), Value::from_u64(kernel.net_width(n), kernel.value(n)));
+            }
+            if Socket::of(&entry.kind).is_some() {
+                let holds = sockets::holds(&entry.kind, &name, saves, images);
+                self.faces.insert(name, Face::Socket { holds });
+                continue;
             }
             let part = kernel.component(&name).and_then(|c| c.as_any());
             if let Some(face) = part.and_then(|p| face(p, kernel.now(), window)) {
@@ -371,6 +380,10 @@ impl Panel {
                 hold_key(s, &name, Some(key));
                 self.held = Some(name);
             }
+            return;
+        }
+        if Socket::of(&kind).is_some() {
+            self.socket = Some(name);
             return;
         }
         if let Some(Face::Deck { status, .. }) = self.faces.get(&name) {
@@ -1009,7 +1022,7 @@ impl<C: Code + Send + 'static> Window<C> {
             self.update_terminals(&mut s);
             self.play(&mut s);
             if let Some(panel) = &mut self.panel {
-                panel.read(&s.kernel, &self.saves);
+                panel.read(&s.kernel, &self.saves, &self.file.images);
             }
             (s.kernel.now(), s.error.clone())
         };
@@ -1086,6 +1099,12 @@ impl<C: Code + Send + 'static> Window<C> {
         });
         if let Some((name, asked)) = self.panel.as_mut().and_then(|panel| panel.deck.take()) {
             self.operate_deck(&ctx, name, asked);
+        }
+        if let Some(name) = self.panel.as_mut().and_then(|panel| panel.socket.take()) {
+            self.memories.open(name);
+        }
+        if let Some(asked) = self.memories.windows(&ctx, &self.file, &self.saves) {
+            self.machine(asked);
         }
         if error.is_none() {
             ctx.request_repaint_after(REPAINT);
@@ -1439,6 +1458,49 @@ mod tests {
         assert!(status.length > Some(0), "something is recorded");
         let (_, status) = press(deck::Key::Eject);
         assert_eq!(status.length, None);
+    }
+
+    /// A click on a ROM on the front panel opens its window; another image
+    /// starts the machine with it, and shows on the panel.
+    #[test]
+    fn a_rom_on_the_front_panel_is_changed_in_its_window() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "rom", nets: { "a": 1, "d": 8 }, parts: {
+                "key": (kind: Input(), pins: { "out": "a" }),
+                "rom": (kind: Rom(addr_width: 1, data_width: 8), pins: { "addr": "a", "data": "d" }),
+            }, panel: (parts: { "rom": (pos: (0, 0)) }))"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        harness.state_mut().runner.stop();
+        harness.run_steps(3);
+        let holds = |window: &Window<_>| match &window.panel.as_ref().unwrap().faces["rom"] {
+            Face::Socket { holds } => holds.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(holds(harness.state()), None, "it is blank");
+        assert!(harness.query_by_label("Load image…").is_none());
+        // The panel fills the window, and the ROM the panel.
+        let at = egui::pos2(410.0, 290.0);
+        harness.hover_at(at);
+        harness.drag_at(at);
+        harness.drop_at(at);
+        harness.run_steps(3);
+        harness.get_by_label("Load image…");
+        let image = ImageFile::new("new.bin", [0x5a, 0xa5]);
+        harness.state_mut().machine(Asked::Load("rom".into(), Some(image)));
+        harness.state_mut().runner.stop();
+        harness.run_steps(2);
+        assert_eq!(holds(harness.state()).as_deref(), Some("new.bin"));
+        harness.get_by_label("Back to nothing").click();
+        harness.run_steps(3);
+        harness.state_mut().runner.stop();
+        assert_eq!(holds(harness.state()), None);
     }
 
     #[test]

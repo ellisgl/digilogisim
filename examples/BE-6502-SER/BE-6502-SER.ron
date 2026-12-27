@@ -1589,6 +1589,10 @@ Circuit(
     },
     panel: (
         parts: {
+            "chip5": (
+                pos: (8, 16),
+                label: "ROM",
+            ),
             "chip6": (
                 pos: (10, 4),
                 label: "",

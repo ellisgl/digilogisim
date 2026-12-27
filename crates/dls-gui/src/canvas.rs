@@ -11,6 +11,7 @@ use crate::deck::{self, DeckStatus};
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
 use crate::saves::Saves;
+use crate::sockets::{self, Socket};
 use crate::symbol::{GridPos, PanelLook, Placed, Side, has_pin_labels};
 use crate::theme::Palette;
 use dls_parts::io::cassette::Button;
@@ -198,6 +199,8 @@ pub enum Face {
     Keys { held: Option<usize> },
     /// A cassette deck, and what the tape in it is called.
     Deck { status: DeckStatus, tape: String },
+    /// The socket of a ROM or a card, and what is in it, if anything.
+    Socket { holds: Option<String> },
 }
 
 impl Face {
@@ -211,6 +214,15 @@ impl Face {
         }
         self
     }
+}
+
+/// `name`, cut to what fits a label on a tape, a card or a chip.
+fn shortened(name: &str) -> String {
+    let mut short: String = name.chars().take(24).collect();
+    if name.chars().count() > 24 {
+        short.push('…');
+    }
+    short
 }
 
 /// One segment of a 7-segment digit: a bar `t` thick running from `a`
@@ -640,6 +652,17 @@ impl Scene<'_> {
             return;
         }
         let lit = |v: &Option<Value>| v.as_ref().map(|v| v.get(0));
+        if self.panel
+            && let Some(socket) = Socket::of(kind)
+        {
+            let holds = match (self.part_face)(name) {
+                Some(Face::Socket { holds }) => holds,
+                // As the circuit starts it.
+                _ => sockets::holds(kind, name, &Saves::default(), &Default::default()),
+            };
+            self.draw_socket(painter, local, socket, holds.as_deref());
+            return;
+        }
         match kind {
             PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, ink),
             PartKind::Clock { .. } => {
@@ -1016,11 +1039,14 @@ impl Scene<'_> {
             let shell = (middle - 5.0, y0 + 0.3, middle + 5.0, y1 - 0.3);
             fill(shell, 0.0, 0.4, Color32::from_rgb(0x4a, 0x4e, 0x55));
             fill((shell.0 + 0.5, shell.1 + 0.3, shell.2 - 0.5, shell.1 + 1.5), 0.0, 0.15, pale);
-            let mut name: String = tape.chars().take(24).collect();
-            if tape.chars().count() > 24 {
-                name.push('…');
-            }
-            text(middle, shell.1 + 0.9, &name, Align2::CENTER_CENTER, 0.7, Color32::from_gray(0x22));
+            text(
+                middle,
+                shell.1 + 0.9,
+                &shortened(tape),
+                Align2::CENTER_CENTER,
+                0.7,
+                Color32::from_gray(0x22),
+            );
             let window = (shell.0 + 1.4, shell.1 + 1.8, shell.2 - 1.4, shell.3 - 0.3);
             fill(window, 0.0, 0.3, Color32::from_rgb(0x1d, 0x1f, 0x22));
             let y = (window.1 + window.3) / 2.0;
@@ -1069,6 +1095,57 @@ impl Scene<'_> {
             let at = ((x0 + x1) / 2.0, (y0 + y1) / 2.0 + sink);
             text(at.0, at.1, key.label(&status), Align2::CENTER_CENTER, 0.75, color);
         }
+    }
+
+    /// The socket of a ROM or an SD card on a front panel, with the name of
+    /// what is in it, and the key to change that.
+    fn draw_socket(&self, painter: &egui::Painter, local: &LocalFrame, socket: Socket, holds: Option<&str>) {
+        let area = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
+            Rect::from_two_pos(local.to_screen(x0, y0), local.to_screen(x1, y1))
+        };
+        let fill = |box_, round: f32, color| painter.rect_filled(area(box_), self.px(round), color);
+        let text = |x, y, t: &str, size, color| {
+            self.label(painter, local.to_screen(x, y), t, Align2::CENTER_CENTER, size, color);
+        };
+        let (pale, dim) = (Color32::from_gray(0xe8), Color32::from_gray(0x9a));
+        let dark = Color32::from_rgb(0x12, 0x13, 0x15);
+        fill((0.1, 0.1, local.w - 0.1, local.h - 0.1), 0.4, Color32::from_rgb(0x2a, 0x2c, 0x30));
+        let (x0, y0, x1, y1) = sockets::HOLDER;
+        fill(sockets::HOLDER, 0.3, dark);
+        let middle = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+        match (socket, holds) {
+            (Socket::Rom, None) => text(middle.0, middle.1, "BLANK", 1.0, dim),
+            (Socket::Card, None) => text(middle.0, middle.1, "NO CARD", 1.0, dim),
+            (Socket::Rom, Some(name)) => {
+                // A chip, its pins above and below, with a paper label.
+                for i in 0..12 {
+                    let x = x0 + 0.85 + i as f32 * 0.8;
+                    fill((x, y0 + 0.25, x + 0.3, y1 - 0.25), 0.0, Color32::from_gray(0xa0));
+                }
+                fill((x0 + 0.4, y0 + 0.65, x1 - 0.4, y1 - 0.65), 0.15, Color32::from_rgb(0x3c, 0x3f, 0x45));
+                painter.circle_filled(local.to_screen(x0 + 0.4, middle.1), self.px(0.3), dark);
+                fill((x0 + 1.0, middle.1 - 0.7, x1 - 0.6, middle.1 + 0.7), 0.1, pale);
+                text(middle.0 + 0.2, middle.1, &shortened(name), 0.7, Color32::from_gray(0x22));
+            }
+            (Socket::Card, Some(name)) => {
+                // A card, one corner cut off, partly in its slot.
+                let (l, t, r, b) = (x0 + 0.5, y0 + 0.3, x1 - 0.5, y1);
+                let points = [(l, t), (r - 0.8, t), (r, t + 0.8), (r, b), (l, b)];
+                let card = points.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
+                painter.add(Shape::convex_polygon(card, Color32::from_rgb(0x2f, 0x55, 0x8c), Stroke::NONE));
+                fill((l + 0.3, t + 1.0, r - 0.3, t + 2.4), 0.1, pale);
+                text(middle.0, t + 1.7, &shortened(name), 0.7, Color32::from_gray(0x22));
+                fill((x0, y1 - 0.6, x1, y1), 0.0, dark);
+            }
+        }
+        let (x0, y0, x1, y1) = sockets::KEY;
+        fill(sockets::KEY, 0.2, Color32::from_gray(0x3e));
+        let key = match (socket, holds) {
+            (Socket::Rom, None) => "LOAD…",
+            (Socket::Card, None) => "INSERT…",
+            _ => "CHANGE…",
+        };
+        text((x0 + x1) / 2.0, (y0 + y1) / 2.0, key, 0.75, pale);
     }
 
     /// LEDs `pitch` grid units apart, `cols` across and `rows` down,

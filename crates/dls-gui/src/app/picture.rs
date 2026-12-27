@@ -72,7 +72,7 @@ impl EditorApp {
             hovered_pin: None,
             net_look: &|net| if values { session.look(net) } else { WireLook::Plain },
             part_value: &|name| if values { session.part_value(file, name) } else { None },
-            part_face: &|name| if values { session.part_face(name) } else { None },
+            part_face: &|name| if values { session.part_face(file, name) } else { None },
             panel: self.panel,
             grid: false,
             weight: self.weight,

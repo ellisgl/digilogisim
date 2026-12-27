@@ -45,47 +45,13 @@ impl SlotMenus {
                 None => format!("{}: no {noun}", slot.name),
             };
             ui.menu_button(title, |ui| {
-                let mut ask = |action| asked = Some((slot.name.to_string(), action));
-                if ui
-                    .button(format!("Insert {noun}…"))
-                    .on_hover_text(match noun {
-                        "tape" => "A WAV file",
-                        _ => "Any file is a card that holds its bytes",
-                    })
-                    .clicked()
-                {
-                    self.pick(&slot, ui.ctx());
+                let Some(this) = show_slot(ui, &slot) else { return };
+                if !matches!(this, Asked::Slot(SlotAction::Protect(_))) {
                     ui.close();
                 }
-                let own = egui::Button::new(format!("Insert {}", slot.own));
-                if !slot.is_own && slot.own != BLANK_TAPE && ui.add(own).clicked() {
-                    ask(SlotAction::InsertOwn);
-                    ui.close();
-                }
-                if noun == "tape" && slot.holds.as_deref() != Some(BLANK_TAPE) {
-                    let blank = ui.button("Insert blank tape").on_hover_text(BLANK_HINT);
-                    if blank.clicked() {
-                        ask(SlotAction::InsertBlank);
-                        ui.close();
-                    }
-                }
-                let is_in = slot.holds.is_some();
-                if ui.add_enabled(is_in, egui::Button::new("Eject")).clicked() {
-                    ask(SlotAction::Eject);
-                    ui.close();
-                }
-                let mut protected = slot.write_protected;
-                let checkbox = egui::Checkbox::new(&mut protected, "Write-protected");
-                if ui.add_enabled(is_in, checkbox).changed() {
-                    ask(SlotAction::Protect(protected));
-                }
-                let forget = ui
-                    .add_enabled(slot.kept_in.is_some(), egui::Button::new("Forget what was written"))
-                    .on_hover_text(format!("Goes back to the {noun} as it was, and sets its save file aside"))
-                    .on_disabled_hover_text("Nothing is kept of it yet");
-                if forget.clicked() {
-                    ask(SlotAction::Forget);
-                    ui.close();
+                match this {
+                    Asked::Pick => self.pick(&slot, ui.ctx()),
+                    Asked::Slot(action) => asked = Some((slot.name.to_string(), action)),
                 }
             });
         }
@@ -94,7 +60,12 @@ impl SlotMenus {
 
     /// Asks the user for an image for `slot`, which [`SlotMenus::take`] gives.
     pub fn pick(&self, slot: &SlotStatus, ctx: &egui::Context) {
-        pick(slot.noun, slot.name.to_string(), self.to_arrivals.clone(), ctx.clone());
+        self.pick_image(slot.noun, slot.name, ctx);
+    }
+
+    /// The same for the memory or slot `name`, to hold a `noun`.
+    pub fn pick_image(&self, noun: &str, name: &str, ctx: &egui::Context) {
+        pick(noun, name.to_string(), self.to_arrivals.clone(), ctx.clone());
     }
 
     /// Asks the user for a name for the tape in `slot`, writes `wav`, all
@@ -126,6 +97,78 @@ impl SlotMenus {
         let (slot, image) = self.arrivals.try_recv().ok()?;
         Some((slot, image.map(SlotAction::Insert)))
     }
+}
+
+/// What the user asked of a slot.
+#[derive(Debug, PartialEq)]
+pub enum Asked {
+    /// To pick another card or tape for it.
+    Pick,
+    Slot(SlotAction),
+}
+
+/// The buttons to change what is in `slot`.
+pub fn show_slot(ui: &mut egui::Ui, slot: &SlotStatus) -> Option<Asked> {
+    let noun = slot.noun;
+    let mut asked = None;
+    let mut ask = |action| asked = Some(Asked::Slot(action));
+    let own = egui::Button::new(format!("Insert {}", slot.own));
+    let insert = ui.button(format!("Insert {noun}…")).on_hover_text(match noun {
+        "tape" => "A WAV file",
+        _ => "Any file is a card that holds its bytes",
+    });
+    if !slot.is_own && slot.own != BLANK_TAPE && ui.add(own).clicked() {
+        ask(SlotAction::InsertOwn);
+    }
+    if noun == "tape" && slot.holds.as_deref() != Some(BLANK_TAPE) {
+        let blank = ui.button("Insert blank tape").on_hover_text(BLANK_HINT);
+        if blank.clicked() {
+            ask(SlotAction::InsertBlank);
+        }
+    }
+    let is_in = slot.holds.is_some();
+    if ui.add_enabled(is_in, egui::Button::new("Eject")).clicked() {
+        ask(SlotAction::Eject);
+    }
+    let mut protected = slot.write_protected;
+    let checkbox = egui::Checkbox::new(&mut protected, "Write-protected");
+    if ui.add_enabled(is_in, checkbox).changed() {
+        ask(SlotAction::Protect(protected));
+    }
+    let forget = ui
+        .add_enabled(slot.kept_in.is_some(), egui::Button::new("Forget what was written"))
+        .on_hover_text(format!("Goes back to the {noun} as it was, and sets its save file aside"))
+        .on_disabled_hover_text("Nothing is kept of it yet");
+    if forget.clicked() {
+        ask(SlotAction::Forget);
+    }
+    if insert.clicked() {
+        asked = Some(Asked::Pick);
+    }
+    asked
+}
+
+/// The same in a window of its own, which says what is in the slot and
+/// where what is written to it goes.
+pub fn show_slot_window(ui: &mut egui::Ui, slot: &SlotStatus) -> Option<Asked> {
+    ui.horizontal(|ui| match &slot.holds {
+        Some(holds) => {
+            ui.label("In the slot:");
+            ui.strong(&**holds);
+        }
+        None => {
+            ui.weak(format!("No {} in the slot", slot.noun));
+        }
+    });
+    let asked = show_slot(ui, slot);
+    if let Some(file) = &slot.kept_in {
+        ui.weak(if cfg!(target_arch = "wasm32") {
+            "What is written to it is kept in this browser".to_string()
+        } else {
+            format!("What is written to it is kept in {file}, beside the circuit")
+        });
+    }
+    asked
 }
 
 /// Asks the user for the image of a `noun` for `slot`, and sends it to `to`.

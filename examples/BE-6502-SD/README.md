@@ -21,7 +21,7 @@ The [BE-6502-SER](../BE-6502-SER) computer with an SD card on port A of its 6522
 ## The card
 
 * `card.img` is never changed. What you save goes to a file of its own beside the circuit, and is there the next time.
-* **Simulation > card** in the editor, or **Machine > card** in the compiled program, puts in another card, takes it out, write-protects it, or goes back to the card as it was.
+* Click the card on the front panel (in the editor, press P and pick the Interact tool) to put in another card, take it out, write-protect it, or go back to the card as it was. **Simulation > card** in the editor and **Machine > card** in the compiled program do the same.
 * A card is a FAT16 image, which a PC reads too. [SD cards](../../docs/guide/4-front-panel.md#sd-cards) has more.
 
 `build.py` makes the card from the programs in `card/`, and the ROM from BE-6502-SER's with `card.s` added. It needs ca65 and ld65, from [cc65](https://cc65.github.io/).
