@@ -8,3 +8,5 @@
 *.save.old.img
 *.save.wav
 *.save.old.wav
+*.save.dsk
+*.save.old.dsk
