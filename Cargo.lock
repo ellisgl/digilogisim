@@ -1253,6 +1253,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dls-import"
+version = "0.22.0"
+dependencies = [
+ "dls-format",
+ "roxmltree 0.21.3",
+ "thiserror 2.0.24",
+]
+
+[[package]]
 name = "dls-parts"
 version = "0.22.0"
 dependencies = [
