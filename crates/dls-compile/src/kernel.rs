@@ -191,7 +191,7 @@ enum Inline {
     Mux { select: u32 },
     Decoder,
     Encoder { select: u32 },
-    Comparator,
+    Comparator { signed: bool },
     Alu,
     Adder,
     Register { initial: u64 },
@@ -222,7 +222,7 @@ impl Inline {
             // More outputs than a word has bits are left to the part.
             PartKind::Decoder { select } if select <= 6 => Inline::Decoder,
             PartKind::Encoder { select } if select <= 6 => Inline::Encoder { select },
-            PartKind::Comparator { .. } => Inline::Comparator,
+            PartKind::Comparator { signed, .. } => Inline::Comparator { signed },
             PartKind::Alu { .. } => Inline::Alu,
             PartKind::Adder { .. } => Inline::Adder,
             PartKind::Register { .. } => Inline::Register { initial: initial(component, 2) },

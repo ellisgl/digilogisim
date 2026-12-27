@@ -716,7 +716,7 @@ fn wiring_in_a_loop_still_runs_and_is_reported() {
 /// levels on the pins, some of them floating.
 #[test]
 fn two_state_lamps_light_as_the_simulation_does() {
-    use crate::io::{LedMatrix, RgbLed, SevenSegment};
+    use crate::io::{LedMatrix, MatrixWiring, RgbLed, SevenSegment};
     use dls_core::sim::host::PartHost;
     use dls_core::{BitIo, Component, MS};
     fn compare<T: Component>(make: impl Fn() -> T, lit: impl Fn(&T, Time, Time) -> Vec<bool>) {
@@ -753,10 +753,22 @@ fn two_state_lamps_light_as_the_simulation_does() {
         }
         assert!(seen > 0);
     }
-    for (cols, rows, scanned) in [(8, 8, false), (16, 1, false), (3, 2, false), (5, 7, true), (64, 64, true)]
-    {
+    use MatrixWiring::*;
+    for (cols, rows, wiring) in [
+        (8, 8, Direct),
+        (16, 1, Direct),
+        (3, 2, Direct),
+        (5, 7, Scanned),
+        (64, 64, Scanned),
+        (5, 7, Crossed),
+        (64, 64, Crossed),
+        (5, 7, Rows),
+        (64, 3, Rows),
+        (5, 7, Columns),
+        (3, 64, Columns),
+    ] {
         for msb_first in [false, true] {
-            let make = || LedMatrix::new(cols, rows, scanned, 0).unwrap().msb_first(msb_first);
+            let make = || LedMatrix::new(cols, rows, wiring, 0).unwrap().msb_first(msb_first);
             compare(make, |m, now, window| m.lit(now, window));
         }
     }
@@ -773,7 +785,7 @@ fn two_state_lamps_light_as_the_simulation_does() {
             );
         }
     }
-    assert!(!LedMatrix::new(16, 16, false, 0).unwrap().has_bits(), "more bits than a word");
+    assert!(!LedMatrix::new(16, 16, Direct, 0).unwrap().has_bits(), "more bits than a word");
 }
 
 /// The plain parts' two-state code drives what their simulation code
@@ -800,12 +812,42 @@ fn two_state_code_matches_the_simulation() {
         make(|| Register::new(64, None)),
         make(|| Counter::new(3, None)),
         make(|| Counter::new(8, Some(Value::from_u64(8, 0xfd)))),
+        make(|| ShiftRegister::new(1, 8, Some(Value::from_u64(8, 0x5a))).unwrap()),
+        make(|| ShiftRegister::new(4, 3, None).unwrap()),
+        make(|| Random::new(8, 1).unwrap()),
+        make(|| Random::new(64, 2).unwrap()),
+        make(|| ShiftRegister::new(64, 1, None).unwrap()),
+        make(|| ShiftRegister::new(1, 64, None).unwrap()),
         make(|| Mux::new(8, 2).unwrap()),
         make(|| Mux::new(1, 1).unwrap()),
         make(|| Decoder::new(3).unwrap()),
         make(|| Encoder::new(3).unwrap()),
-        make(|| Comparator::new(2)),
-        make(|| Comparator::new(64)),
+        make(|| Comparator::new(2, false)),
+        make(|| Comparator::new(64, false)),
+        make(|| Comparator::new(1, true)),
+        make(|| Comparator::new(3, true)),
+        make(|| Comparator::new(64, true)),
+        make(|| Shifter::new(8, ShiftKind::Left)),
+        make(|| Shifter::new(8, ShiftKind::Right)),
+        make(|| Shifter::new(64, ShiftKind::Arithmetic)),
+        make(|| Shifter::new(5, ShiftKind::Left)),
+        make(|| Shifter::new(5, ShiftKind::Right)),
+        make(|| Shifter::new(5, ShiftKind::Arithmetic)),
+        make(|| Shifter::new(5, ShiftKind::RotateLeft)),
+        make(|| Shifter::new(5, ShiftKind::RotateRight)),
+        make(|| Shifter::new(64, ShiftKind::RotateLeft)),
+        make(|| Shifter::new(64, ShiftKind::RotateRight)),
+        make(|| Shifter::new(1, ShiftKind::Arithmetic)),
+        make(|| Multiplier::new(1, false).unwrap()),
+        make(|| Multiplier::new(8, false).unwrap()),
+        make(|| Multiplier::new(8, true).unwrap()),
+        make(|| Multiplier::new(64, false).unwrap()),
+        make(|| Multiplier::new(64, true).unwrap()),
+        make(|| Divider::new(1, false).unwrap()),
+        make(|| Divider::new(8, false).unwrap()),
+        make(|| Divider::new(8, true).unwrap()),
+        make(|| Divider::new(64, false).unwrap()),
+        make(|| Divider::new(64, true).unwrap()),
         make(|| Alu::new(1)),
         make(|| Alu::new(8)),
         make(|| Alu::new(64)),
@@ -819,7 +861,7 @@ fn two_state_code_matches_the_simulation() {
         make(|| held(Wiring::Matrix)),
         make(|| held(Wiring::Encoded)),
     ];
-    let optional = ["en", "clr", "load", "cin", "set", "reset", "row"];
+    let optional = ["en", "clr", "load", "cin", "set", "reset", "row", "add", "high", "shift"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;
     let mut random = move || {
         seed ^= seed << 13;
@@ -973,10 +1015,13 @@ fn held_parts_miss_nothing() {
 fn settled_parts_miss_nothing() {
     use dls_core::{Component, SimConfig};
     type Make = fn() -> Box<dyn Component>;
-    let parts: [Make; 8] = [
+    let parts: [Make; 11] = [
         || Box::new(Register::new(2, Some(Value::zero(2)))),
         || Box::new(Register::new(2, None)),
         || Box::new(Counter::new(2, None)),
+        || Box::new(ShiftRegister::new(1, 3, None).unwrap()),
+        || Box::new(Random::new(4, 0).unwrap()),
+        || Box::new(ShiftRegister::new(2, 1, Some(Value::zero(2))).unwrap()),
         || Box::new(FlipFlop::new(FlipFlopKind::D, None)),
         || Box::new(FlipFlop::new(FlipFlopKind::T, Some(true))),
         || Box::new(FlipFlop::new(FlipFlopKind::Jk, Some(false))),
@@ -1050,9 +1095,11 @@ fn settled_parts_miss_nothing() {
 fn clocked_parts_are_right_after_an_unknown_clock() {
     use dls_core::Component;
     type Make = fn() -> Box<dyn Component>;
-    let parts: [Make; 6] = [
+    let parts: [Make; 8] = [
         || Box::new(Register::new(2, Some(Value::zero(2)))),
         || Box::new(Counter::new(2, Some(Value::zero(2)))),
+        || Box::new(ShiftRegister::new(1, 3, Some(Value::zero(3))).unwrap()),
+        || Box::new(Random::new(4, 0).unwrap()),
         || Box::new(FlipFlop::new(FlipFlopKind::D, Some(false))),
         || Box::new(FlipFlop::new(FlipFlopKind::T, Some(false))),
         || Box::new(FlipFlop::new(FlipFlopKind::Jk, Some(false))),

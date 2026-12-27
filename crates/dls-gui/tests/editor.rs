@@ -1,6 +1,6 @@
 //! Drives the editor through simulated mouse and keyboard input.
 
-use dls_format::PartKind;
+use dls_format::{PartKind, Shift};
 use dls_gui::app::EditorApp;
 use dls_gui::model::PinRef;
 use dls_gui::symbol::GridPos;
@@ -731,6 +731,32 @@ fn wire(h: &mut Harness<'_, EditorApp>, a: (&str, &str), b: (&str, &str)) {
     let doc = h.state().document();
     let net = doc.net_of(&PinRef::new(a.0, a.1));
     assert!(net.is_some() && net == doc.net_of(&PinRef::new(b.0, b.1)), "{a:?} not wired to {b:?}");
+}
+
+/// The settings of the parts that work with numbers are in the panel.
+#[test]
+fn number_parts_have_their_settings() {
+    let mut h = harness();
+    let part = |h: &Harness<'_, EditorApp>, name: &str| h.state().document().part(name).unwrap().kind.clone();
+    place(&mut h, "Divider", 4, 4);
+    h.get_by_label("Signed").click();
+    h.run();
+    assert_eq!(part(&h, "div1"), PartKind::Divider { width: 8, signed: true });
+    place(&mut h, "Shifter", 20, 4);
+    h.get_by_role_and_label(eframe::egui::accesskit::Role::ComboBox, "Shift").click();
+    h.run();
+    h.get_by_label("Rotate right").click();
+    h.run();
+    assert_eq!(part(&h, "shift1"), PartKind::Shifter { width: 8, shift: Shift::RotateRight });
+    place(&mut h, "Shift register", 36, 4);
+    h.get_by_label("Stages").set_value_accesskit(12.0);
+    h.run();
+    let stages = PartKind::ShiftRegister { width: 1, length: 12, initial: Some("0".into()) };
+    assert_eq!(part(&h, "sr1"), stages);
+    place(&mut h, "Random source", 4, 20);
+    set_field(&mut h, "Seed", "77");
+    set_field(&mut h, "Seed", "many");
+    assert_eq!(part(&h, "random1"), PartKind::Random { width: 8, seed: 77 }, "a bad seed changes nothing");
 }
 
 /// The milestone 1 check: build a 4-bit counter with the mouse and

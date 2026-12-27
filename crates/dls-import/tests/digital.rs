@@ -216,6 +216,56 @@ fn arithmetic() {
     let rows = ["1 0xF | 1 0 0", "0xF 1 | 0 0 1", "0xE 0xF | 0 0 1", "8 8 | 0 1 0"];
     table(&clean("signed", &signed), "a b", "gt eq lt", &rows);
 
+    let at_two = |kind: &str, by: &str, settings: &[(&str, &str)]| {
+        Dig::new().part(kind, (0, 0), &[&[("Bits", "4")], settings].concat()).input("a", "4", (0, 0)).input(
+            "b",
+            by,
+            (0, 2),
+        )
+    };
+    let mul = at_two("Mul", "4", &[]).output("y", "8", (3, 1));
+    table(&clean("mul", &mul), "a b", "y", &["15 15 | 225", "3 0 | 0"]);
+    let mul = at_two("Mul", "4", &[("Signed", "true")]).output("y", "8", (3, 1));
+    table(&clean("mul_signed", &mul), "a b", "y", &["15 15 | 1", "0xE 3 | 0xFA"]);
+    for (name, settings, rows) in [
+        ("div", vec![], ["13 4 | 3 1", "9 0 | 9 0", "15 15 | 1 0", "0 3 | 0 0"]),
+        // -7 = -4 * 2 + 1 = 4 * -2 + 1, and 7 = -3 * -2 + 1.
+        (
+            "div_signed",
+            vec![("Signed", "true")],
+            ["9 2 | 0xC 1", "9 0xE | 4 1", "7 0xE | 0xD 1", "0xA 3 | 0xE 0"],
+        ),
+        (
+            "div_plain",
+            vec![("Signed", "true"), ("remainderPositive", "false")],
+            ["9 2 | 0xD 0xF", "9 0xE | 3 0xF", "7 0xE | 0xD 1", "0xA 3 | 0xE 0"],
+        ),
+    ] {
+        let div = two("Div", &[&[("Bits", "4")], &settings[..]].concat());
+        let div = div.output("q", "4", (3, 0)).output("r", "4", (3, 1));
+        table(&clean(name, &div), "a b", "q r", &rows);
+    }
+    let right = ("direction", "right");
+    for (name, settings, rows) in [
+        ("shl", vec![], ["9 0 | 9", "9 1 | 2", "9 4 | 0", "9 7 | 0"]),
+        ("shr", vec![right], ["9 0 | 9", "9 1 | 4", "9 4 | 0", "9 7 | 0"]),
+        (
+            "sar",
+            vec![right, ("barrelShifterMode", "arithmetic")],
+            ["9 1 | 12", "5 1 | 2", "9 4 | 15", "9 7 | 15"],
+        ),
+        ("rol", vec![("barrelShifterMode", "rotate")], ["9 0 | 9", "9 1 | 3", "9 4 | 9", "9 7 | 12"]),
+        ("ror", vec![right, ("barrelShifterMode", "rotate")], ["9 0 | 9", "9 1 | 12", "9 4 | 9", "9 7 | 3"]),
+    ] {
+        let shift = at_two("BarrelShifter", "3", &settings).output("y", "4", (3, 1));
+        table(&clean(name, &shift), "a b", "y", &rows);
+    }
+    let odd = [("Bits", "5"), right];
+    let odd = Dig::new().part("BarrelShifter", (0, 0), &odd).input("a", "5", (0, 0)).input("b", "3", (0, 2));
+    let odd = clean("shift_5", &odd.output("y", "5", (3, 1)));
+    table(&odd, "a b", "y", &["0x1F 3 | 3", "0x1F 5 | 0"]);
+    assert!(matches!(kinds(&odd)[..], [PartKind::Shifter { width: 5, .. }]));
+
     let one = |kind: &str, settings: &[(&str, &str)], out: &str| {
         Dig::new().part(kind, (0, 0), settings).input("in", "4", (0, 0)).output("out", out, (3, 0))
     };
@@ -320,23 +370,24 @@ fn circuits_in_circuits() {
 #[test]
 fn what_we_lack_keeps_its_pins() {
     let dig = Dig::new()
-        .part("Mul", (0, 0), &[("Bits", "4")])
+        .part("BarrelShifter", (0, 0), &[("Bits", "4"), ("barrelSigned", "true")])
         .input("a", "4", (0, 0))
         .input("b", "4", (0, 2))
-        .output("out", "8", (3, 1))
+        .output("out", "4", (3, 1))
         .part("gone.dig", (0, 40), &[])
         .part("Testcase", (0, 60), &[("Label", "t"), ("Testdata", "a b other\n1 1 1")]);
     let (imported, circuit) = bring("lacking", &[("main.dig", dig.xml())]);
     let notes: Vec<(bool, &str)> = imported.notes.iter().map(|n| (n.broken, &n.text[..])).collect();
     assert_eq!(notes.len(), 3, "{notes:?}");
-    assert!(notes.iter().any(|(broken, t)| *broken && t.starts_with("a Mul has no part here")));
+    assert!(notes.iter().any(|(broken, t)| *broken
+        && t.starts_with("a BarrelShifter (one that shifts either way) has no part here")));
     assert!(notes.iter().any(|(broken, t)| *broken && t.contains("gone") && t.contains("not found")));
     let left_out = "its test \"t\" was not imported: \"other\" in it is no port, probe or LED here";
     assert!(notes.contains(&(false, left_out)), "{notes:?}");
     let [PartKind::Subcircuit { ports, .. }] = &kinds(&circuit)[..] else { panic!("{:?}", kinds(&circuit)) };
     let ports: Vec<_> = ports.iter().map(|p| (&p.name[..], p.width, p.dir)).collect();
     use dls_format::PortDir::{In, Out};
-    assert_eq!(ports, [("a", 4, In), ("b", 4, In), ("mul", 8, Out)]);
+    assert_eq!(ports, [("in", 4, In), ("shift", 4, In), ("out", 4, Out)]);
 }
 
 /// Only a program in it could keep such a circuit from going on for ever.

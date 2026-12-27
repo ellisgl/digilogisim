@@ -154,6 +154,7 @@ pub fn pins(e: &Element) -> Option<Vec<At>> {
         "Add" | "Sub" => boxed(&["a", "b", "c_i"], &["s", "c_o"]),
         "Neg" | "BitExtender" | "BitCount" => boxed(&["in"], &["out"]),
         "Mul" => boxed(&["a", "b"], &["mul"]),
+        "Div" => boxed(&["a", "b"], &["q", "r"]),
         "Comparator" => boxed(&["a", "b"], &[">", "=", "<"]),
         "BarrelShifter" => boxed(&["in", "shift"], &["out"]),
         "D_FF" => boxed(&["D", "C"], &["Q", "~Q"]),

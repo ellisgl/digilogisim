@@ -180,9 +180,36 @@ op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right.
 * Inputs: `a` (8), `b` (8), `op` (3)
 * Outputs: `out` (8), `carry` (1), `zero` (1)
 
+### Multiplier
+
+a * b + add, unsigned or signed, in two halves.
+
+`Multiplier(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `add` (8)
+* Outputs: `low` (8), `high` (8)
+
+### Divider
+
+a / b, unsigned or signed: quotient q and remainder r. high: the upper half of a dividend twice as wide.
+
+`Divider(width: 8)`
+
+* Inputs: `a` (8), `b` (8), `high` (8)
+* Outputs: `q` (8), `r` (8)
+
+### Shifter
+
+Shifts or rotates by any number of bits, either way.
+
+`Shifter(width: 8)`
+
+* Inputs: `in` (8), `by` (3)
+* Outputs: `out` (8)
+
 ### Comparator
 
-Unsigned compare: lt, eq, gt.
+Compares two numbers, unsigned or signed: lt, eq, gt.
 
 `Comparator(width: 4)`
 
@@ -208,6 +235,24 @@ Binary counter with load, enable, clear and carry out.
 
 * Inputs: `d` (4), `clk` (1), `load` (1), `en` (1), `clr` (1)
 * Outputs: `q` (4), `carry` (1)
+
+### Shift register
+
+Shifts in towards out on the rising clock edge, with load, enable and clear.
+
+`ShiftRegister(length: 8, initial: "0")`
+
+* Inputs: `in` (1), `clk` (1), `shift` (1), `d` (8), `load` (1), `clr` (1)
+* Outputs: `q` (8), `out` (1)
+
+### Random source
+
+A new random number on each rising clock edge, the same ones in every run.
+
+`Random(width: 8)`
+
+* Inputs: `clk` (1), `en` (1), `clr` (1)
+* Outputs: `q` (8)
 
 ### ROM
 
@@ -612,8 +657,8 @@ Grid of LEDs: a bar graph or dot matrix, wired one bit per LED or scanned by row
 |---|---|---|
 | `cols` | `8` | LEDs across. |
 | `rows` | `1` | LEDs down. |
-| `wiring` | `direct` | direct (pin in: one bit per LED) or scanned (row high and col low light an LED). |
-| `order` | `lsb` | lsb (bit 0 at the top left) or msb (the top bit at the top left). |
+| `wiring` | `direct` | direct (pin in: one bit per LED), scanned (row high and col low light an LED), crossed (both high), or rows or columns (a pin for each, one bit per LED). |
+| `order` | `lsb` | lsb (bit 0 of each pin at the top or left) or msb (its top bit there). |
 | `color` | `red` | red, green, yellow, amber, blue or white. |
 | `size` | `medium` | how far apart the LEDs are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 

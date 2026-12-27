@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir};
+use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
 use eframe::egui;
 
 use super::EditorApp;
@@ -27,6 +27,7 @@ pub(super) enum Field {
     Label,
     PanelLabel,
     Poles,
+    Seed,
 }
 
 impl Field {
@@ -48,6 +49,7 @@ impl Field {
             Field::Label => "Label",
             Field::PanelLabel => "Panel label",
             Field::Poles => "Poles",
+            Field::Seed => "Seed",
         }
     }
 
@@ -67,6 +69,7 @@ impl Field {
             Field::Path => "path, relative to this circuit",
             Field::Label => "tunnels with one label connect",
             Field::Poles => "1 for SPDT, 2 for DPDT",
+            Field::Seed => "a number: others for each",
             Field::Name | Field::PanelLabel => "",
         }
     }
@@ -124,6 +127,8 @@ fn type_label(kind: &PartKind) -> &'static str {
         DLatch => "D latch",
         SrLatch => "SR latch",
         Counter { .. } => "Counter",
+        ShiftRegister { .. } => "Shift register",
+        Random { .. } => "Random source",
         Rom { .. } => "ROM",
         Port { dir: dls_format::PortDir::In, .. } => "Input port",
         Port { dir: dls_format::PortDir::Out, .. } => "Output port",
@@ -135,6 +140,9 @@ fn type_label(kind: &PartKind) -> &'static str {
         Decoder { .. } => "Decoder",
         Encoder { .. } => "Priority encoder",
         Comparator { .. } => "Comparator",
+        Multiplier { .. } => "Multiplier",
+        Divider { .. } => "Divider",
+        Shifter { .. } => "Shifter",
         Alu { .. } => "ALU",
         Split { .. } => "Bus splitter",
         Merge { .. } => "Bus splitter",
@@ -148,6 +156,16 @@ fn interface_label(interface: MemoryInterface) -> &'static str {
     match interface {
         MemoryInterface::Basic => "Basic",
         MemoryInterface::Bus => "Bus (as chips)",
+    }
+}
+
+fn shift_label(shift: Shift) -> &'static str {
+    match shift {
+        Shift::Left => "Left",
+        Shift::Right => "Right",
+        Shift::Arithmetic => "Right, signed",
+        Shift::RotateLeft => "Rotate left",
+        Shift::RotateRight => "Rotate right",
     }
 }
 
@@ -165,6 +183,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Input { .. }
         | PartKind::Register { .. }
         | PartKind::Counter { .. }
+        | PartKind::ShiftRegister { .. }
         | PartKind::DFlipFlop { .. }
         | PartKind::TFlipFlop { .. }
         | PartKind::JkFlipFlop { .. } => &[Field::Initial],
@@ -176,6 +195,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
         PartKind::Throw { .. } => &[Field::Poles],
+        PartKind::Random { .. } => &[Field::Seed],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
     }
@@ -190,6 +210,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
             | PartKind::Counter { initial, .. }
+            | PartKind::ShiftRegister { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -209,6 +230,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
         (PartKind::Throw { poles, .. }, Field::Poles) => poles.to_string(),
+        (PartKind::Random { seed, .. }, Field::Seed) => seed.to_string(),
         _ => String::new(),
     }
 }
@@ -230,6 +252,7 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             PartKind::Input { initial, .. }
             | PartKind::Register { initial, .. }
             | PartKind::Counter { initial, .. }
+            | PartKind::ShiftRegister { initial, .. }
             | PartKind::DFlipFlop { initial }
             | PartKind::TFlipFlop { initial }
             | PartKind::JkFlipFlop { initial },
@@ -274,6 +297,9 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
                 Ok(n @ 1..=8) => n,
                 _ => return Err(format!("bad number of poles {text:?}: give 1 to 8")),
             };
+        }
+        (PartKind::Random { seed, .. }, Field::Seed) => {
+            *seed = text.parse().map_err(|_| format!("bad seed {text:?}: give a whole number, 0 or more"))?;
         }
         (PartKind::Subcircuit { path, .. }, Field::Path) => {
             if text.is_empty() {
@@ -566,11 +592,37 @@ impl EditorApp {
                 }
             }
             let mut kind = entry.kind.clone();
+            if let Some(length) = kind.length_mut() {
+                let label = ui.label("Stages");
+                let r = ui.add(egui::DragValue::new(length).range(1..=4096).speed(0.1)).labelled_by(label.id);
+                ui.end_row();
+                if r.changed() {
+                    self.apply_kind(&name, kind);
+                }
+            }
+            let mut kind = entry.kind.clone();
             if let Some(inputs) = kind.inputs_mut() {
                 let label = ui.label("Inputs");
                 let r = ui.add(egui::DragValue::new(inputs).range(2..=32).speed(0.1)).labelled_by(label.id);
                 ui.end_row();
                 if r.changed() {
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            let mut kind = entry.kind.clone();
+            if let Some(signed) = kind.signed_mut() {
+                let label = ui.label("Numbers");
+                let before = *signed;
+                ui.horizontal(|ui| {
+                    ui.selectable_value(signed, false, "Unsigned");
+                    ui.selectable_value(signed, true, "Signed");
+                })
+                .response
+                .labelled_by(label.id)
+                .on_hover_text("Signed: two's complement, the highest bit is the sign");
+                ui.end_row();
+                if *signed != before {
                     self.apply_kind(&name, kind);
                 }
             }
@@ -634,6 +686,30 @@ impl EditorApp {
                     if let PartKind::Subcircuit { form, .. } = &mut kind {
                         *form = chosen;
                     }
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            let mut kind = entry.kind.clone();
+            if let PartKind::Shifter { shift, .. } = &mut kind {
+                let label = ui.label("Shift");
+                let before = *shift;
+                egui::ComboBox::from_id_salt("shift")
+                    .selected_text(shift_label(before))
+                    .show_ui(ui, |ui| {
+                        use Shift::*;
+                        for s in [Left, Right, Arithmetic, RotateLeft, RotateRight] {
+                            ui.selectable_value(shift, s, shift_label(s));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "Left and right: zeros come in. Right, signed: copies of the highest bit, the \
+                         sign, come in. Rotate: the bits that go out come in at the other end",
+                    );
+                ui.end_row();
+                if *shift != before {
                     self.apply_kind(&name, kind);
                 }
             }

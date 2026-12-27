@@ -64,6 +64,7 @@ macro_rules! bit_code {
     };
 }
 
+mod arithmetic;
 pub mod bits;
 mod bus_memory;
 pub mod cdp1802;
@@ -80,11 +81,13 @@ pub mod library;
 pub mod mcs4;
 mod memory;
 pub mod mos6502;
+mod random;
 mod sequential;
 pub mod storage;
 pub mod timer555;
 pub mod z80;
 
+pub use arithmetic::{Divider, Multiplier, ShiftKind, Shifter};
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
 pub use cdp1861::Cdp1861;
@@ -96,7 +99,8 @@ pub use i8080::I8080;
 pub use mcs4::{I4001, I4002, I4003, I4004};
 pub use memory::{MAX_ADDR_WIDTH, Ram, Rom};
 pub use mos6502::Mos6502;
-pub use sequential::{Counter, Register};
+pub use random::Random;
+pub use sequential::{Counter, Register, ShiftRegister};
 pub use z80::Z80;
 
 /// Default propagation delay for logic, roughly a 74LS gate.

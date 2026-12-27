@@ -1964,9 +1964,16 @@ impl PinBits for P{i}<'_> {{
                 writeln!(o, "        let v = (63 - (x | 1).leading_zeros()) as u64;")?;
                 drive_all(o, &|pin| if pin == n { "v".into() } else { "((x != 0) as u64)".into() })
             }
-            Inline::Comparator => {
+            Inline::Comparator { signed } => {
                 open(o, 'p', &kind)?;
-                writeln!(o, "        let (a, b) = ({}, {});", val(0), val(1))?;
+                if signed {
+                    // With their signs turned round, they compare as
+                    // unsigned numbers do.
+                    let sign = 1u64 << (p.widths[0] - 1);
+                    writeln!(o, "        let (a, b) = ({} ^ {sign:#x}, {} ^ {sign:#x});", val(0), val(1))?;
+                } else {
+                    writeln!(o, "        let (a, b) = ({}, {});", val(0), val(1))?;
+                }
                 drive_all(o, &|pin| format!("((a {} b) as u64)", ["<", "==", ">"][pin - 2]))
             }
             Inline::Alu => {

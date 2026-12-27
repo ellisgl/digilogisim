@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use dls_format::{CircuitFile, PartKind};
+use dls_format::{CircuitFile, PartKind, Shift};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
 
 use super::EditorApp;
@@ -110,9 +110,25 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 help: "op: 0 add, 1 subtract, 2 and, 3 or, 4 xor, 5 not, 6 shift left, 7 shift right",
             },
             PaletteItem {
+                label: "Multiplier",
+                kind: || PartKind::Multiplier { width: 8, signed: false },
+                help: "a * b + add, unsigned or signed, in two halves",
+            },
+            PaletteItem {
+                label: "Divider",
+                kind: || PartKind::Divider { width: 8, signed: false },
+                help: "a / b, unsigned or signed: quotient q and remainder r. high: the upper half of a \
+                       dividend twice as wide",
+            },
+            PaletteItem {
+                label: "Shifter",
+                kind: || PartKind::Shifter { width: 8, shift: Shift::Left },
+                help: "Shifts or rotates by any number of bits, either way",
+            },
+            PaletteItem {
                 label: "Comparator",
-                kind: || PartKind::Comparator { width: 4 },
-                help: "Unsigned compare: lt, eq, gt",
+                kind: || PartKind::Comparator { width: 4, signed: false },
+                help: "Compares two numbers, unsigned or signed: lt, eq, gt",
             },
         ],
     ),
@@ -128,6 +144,16 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 label: "Counter",
                 kind: || PartKind::Counter { width: 4, initial: Some("0".into()) },
                 help: "Binary counter with load, enable, clear and carry out",
+            },
+            PaletteItem {
+                label: "Shift register",
+                kind: || PartKind::ShiftRegister { width: 1, length: 8, initial: Some("0".into()) },
+                help: "Shifts in towards out on the rising clock edge, with load, enable and clear",
+            },
+            PaletteItem {
+                label: "Random source",
+                kind: || PartKind::Random { width: 8, seed: 0 },
+                help: "A new random number on each rising clock edge, the same ones in every run",
             },
             PaletteItem {
                 label: "ROM",

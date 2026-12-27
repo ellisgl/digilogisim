@@ -1117,6 +1117,8 @@ mod tests {
             chip("led_matrix", &[("cols", "8"), ("rows", "8")]),
             chip("led_matrix", &[("cols", "8"), ("rows", "8"), ("size", "small")]),
             chip("led_matrix", &[("cols", "5"), ("rows", "7"), ("size", "large")]),
+            chip("led_matrix", &[("cols", "5"), ("rows", "7"), ("wiring", "rows")]),
+            chip("led_matrix", &[("cols", "32"), ("rows", "32"), ("wiring", "columns"), ("size", "2")]),
             chip("led_matrix", &[("cols", "10"), ("size", "large")]),
             chip("led_matrix", &[("cols", "16"), ("rows", "3"), ("size", "0.45")]),
             chip("char_lcd", &[]),

@@ -236,18 +236,19 @@ impl Component for Encoder {
     }
 }
 
-/// Compares two unsigned numbers.
+/// Compares two numbers, unsigned or two's complement.
 ///
 /// Pins: `a`, `b`, `lt`, `eq`, `gt` (1 bit each). Unknown inputs give `X`
 /// outputs.
 #[derive(Clone)]
 pub struct Comparator {
     width: u32,
+    signed: bool,
 }
 
 impl Comparator {
-    pub fn new(width: u32) -> Comparator {
-        Comparator { width }
+    pub fn new(width: u32, signed: bool) -> Comparator {
+        Comparator { width, signed }
     }
 }
 
@@ -279,7 +280,13 @@ impl Component for Comparator {
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         use std::cmp::Ordering::*;
-        let order = ctx.input(0).cmp_unsigned(ctx.input(1));
+        let (a, b) = (ctx.input(0), ctx.input(1));
+        let sign = |v: &Value| v.get(self.width - 1);
+        let order = a.cmp_unsigned(b).map(|order| match (sign(a), sign(b)) {
+            (Logic::One, Logic::Zero) if self.signed => Less,
+            (Logic::Zero, Logic::One) if self.signed => Greater,
+            _ => order,
+        });
         for (pin, want) in [(2, Less), (3, Equal), (4, Greater)] {
             let bit = order.map_or(Logic::X, |o| Logic::from(o == want));
             ctx.drive(pin, Value::bit(bit));
@@ -292,7 +299,10 @@ impl Component for Comparator {
 
     #[inline]
     fn eval_bits(&mut self, io: &mut BitIo<'_>) {
-        let (a, b) = (io.input(0), io.input(1));
+        // With their signs turned round, signed numbers compare as unsigned
+        // ones do.
+        let sign = (self.signed as u64) << (self.width - 1);
+        let (a, b) = (io.input(0) ^ sign, io.input(1) ^ sign);
         io.drive(2, (a < b) as u64);
         io.drive(3, (a == b) as u64);
         io.drive(4, (a > b) as u64);
@@ -590,8 +600,20 @@ mod tests {
     }
 
     #[test]
+    fn comparator_of_signed_numbers() {
+        let mut b = Bench::new(Comparator::new(4, true), &[]);
+        for (x, y, want) in [("0xf", "1", "100"), ("1", "0xf", "001"), ("8", "0xf", "100"), ("9", "9", "010")]
+        {
+            b.set(&[("a", x), ("b", y)]);
+            assert_eq!(b.get("lt") + &b.get("eq") + &b.get("gt"), want, "{x} {y}");
+        }
+        b.set(&[("a", "0bx000")]);
+        assert_eq!(b.get("lt"), "x");
+    }
+
+    #[test]
     fn comparator() {
-        let mut b = Bench::new(Comparator::new(8), &[]);
+        let mut b = Bench::new(Comparator::new(8, false), &[]);
         let res = |b: &Bench| [b.get("lt"), b.get("eq"), b.get("gt")].concat();
         b.set(&[("a", "3"), ("b", "200")]);
         assert_eq!(res(&b), "100");

@@ -312,6 +312,22 @@ fn is_gates(form: &Form) -> bool {
     *form == Form::Gates
 }
 
+/// Which way a shifter moves bits, and what comes in at the other end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Shift {
+    /// Towards the highest bit; zeros come in.
+    #[default]
+    Left,
+    /// Towards bit 0; zeros come in.
+    Right,
+    /// Towards bit 0; copies of the highest bit, the sign, come in.
+    Arithmetic,
+    /// Towards the highest bit; the bits that go out come in.
+    RotateLeft,
+    /// Towards bit 0; the bits that go out come in.
+    RotateRight,
+}
+
 /// The pins a ROM or RAM has.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MemoryInterface {
@@ -713,6 +729,25 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         initial: Option<String>,
     },
+    /// Shift register of `length` stages with parallel load, shift enable
+    /// and clear.
+    ShiftRegister {
+        /// Bits of each stage.
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        length: u32,
+        /// Power-on value of all the stages, the first lowest; default `X`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        initial: Option<String>,
+    },
+    /// A new random number on each rising clock edge: the same ones in
+    /// every run, and others for another `seed`.
+    Random {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        seed: u64,
+    },
     /// Selects one of `2^select` inputs.
     Mux {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -730,10 +765,37 @@ pub enum PartKind {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         select: u32,
     },
-    /// Unsigned compare: `lt`, `eq`, `gt`.
+    /// Compares `a` with `b`: `lt`, `eq`, `gt`.
     Comparator {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
+    },
+    /// `a * b + add`, in halves `low` and `high`.
+    Multiplier {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
+    },
+    /// Divides `a`, below `high` if that is connected, by `b`: `q`, and
+    /// what is left, `r`.
+    Divider {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        /// They are two's complement numbers.
+        #[serde(default, skip_serializing_if = "is_default")]
+        signed: bool,
+    },
+    /// Shifts `in` by `by` bits.
+    Shifter {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+        #[serde(default, skip_serializing_if = "is_default")]
+        shift: Shift,
     },
     /// Arithmetic / logic unit with carry and zero flags.
     Alu {
@@ -1295,8 +1357,13 @@ impl PartKind {
             | Adder { width }
             | Register { width, .. }
             | Counter { width, .. }
+            | ShiftRegister { width, .. }
+            | Random { width, .. }
             | Mux { width, .. }
-            | Comparator { width }
+            | Comparator { width, .. }
+            | Multiplier { width, .. }
+            | Divider { width, .. }
+            | Shifter { width, .. }
             | Alu { width }
             | Rom { data_width: width, .. }
             | Port { width, .. }
@@ -1321,6 +1388,17 @@ impl PartKind {
         }
     }
 
+    /// Whether its numbers are two's complement, for kinds that can work on
+    /// either.
+    pub fn signed_mut(&mut self) -> Option<&mut bool> {
+        match self {
+            PartKind::Comparator { signed, .. }
+            | PartKind::Multiplier { signed, .. }
+            | PartKind::Divider { signed, .. } => Some(signed),
+            _ => None,
+        }
+    }
+
     /// The number of address bits, for memories.
     pub fn addr_width_mut(&mut self) -> Option<&mut u32> {
         match self {
@@ -1335,6 +1413,14 @@ impl PartKind {
             PartKind::Mux { select, .. } | PartKind::Decoder { select } | PartKind::Encoder { select } => {
                 Some(select)
             }
+            _ => None,
+        }
+    }
+
+    /// The number of stages, for a shift register.
+    pub fn length_mut(&mut self) -> Option<&mut u32> {
+        match self {
+            PartKind::ShiftRegister { length, .. } => Some(length),
             _ => None,
         }
     }
@@ -1542,10 +1628,31 @@ fn instantiate(
             let init = initial.as_deref().map(|t| parse_value(t, width)).transpose()?;
             Box::new(parts::Counter::new(width, init))
         }
+        PartKind::ShiftRegister { width, length, ref initial } => {
+            let new = |initial| parts::ShiftRegister::new(width, length, initial);
+            new(None)?; // Before its bits are counted.
+            let init = initial.as_deref().map(|t| parse_value(t, width * length)).transpose()?;
+            Box::new(new(init)?)
+        }
+        PartKind::Random { width, seed } => Box::new(parts::Random::new(width, seed)?),
         PartKind::Mux { width, select } => Box::new(parts::Mux::new(check_width(width)?, select)?),
         PartKind::Decoder { select } => Box::new(parts::Decoder::new(select)?),
         PartKind::Encoder { select } => Box::new(parts::Encoder::new(select)?),
-        PartKind::Comparator { width } => Box::new(parts::Comparator::new(check_width(width)?)),
+        PartKind::Comparator { width, signed } => {
+            Box::new(parts::Comparator::new(check_width(width)?, signed))
+        }
+        PartKind::Multiplier { width, signed } => Box::new(parts::Multiplier::new(width, signed)?),
+        PartKind::Divider { width, signed } => Box::new(parts::Divider::new(width, signed)?),
+        PartKind::Shifter { width, shift } => {
+            let kind = match shift {
+                Shift::Left => parts::ShiftKind::Left,
+                Shift::Right => parts::ShiftKind::Right,
+                Shift::Arithmetic => parts::ShiftKind::Arithmetic,
+                Shift::RotateLeft => parts::ShiftKind::RotateLeft,
+                Shift::RotateRight => parts::ShiftKind::RotateRight,
+            };
+            Box::new(parts::Shifter::new(check_width(width)?, kind))
+        }
         PartKind::Alu { width } => Box::new(parts::Alu::new(check_width(width)?)),
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),

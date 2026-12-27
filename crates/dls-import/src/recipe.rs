@@ -217,7 +217,13 @@ impl Recipe {
 
 /// A part that keeps a value, whose output does not follow its inputs.
 fn is_stored(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Register { .. } | PartKind::Counter { .. })
+    matches!(
+        kind,
+        PartKind::Register { .. }
+            | PartKind::Counter { .. }
+            | PartKind::ShiftRegister { .. }
+            | PartKind::Random { .. }
+    )
 }
 
 pub fn constant(value: u64, width: u32) -> PartKind {
@@ -281,16 +287,4 @@ pub fn contents(data: &str, addr_width: u32, width: u32, low: u32) -> String {
         text.push_str(&format!("{many}{word:0digits$x}"));
     }
     text
-}
-
-/// `net` with its highest bit inverted: signed values so changed compare
-/// as unsigned ones.
-pub fn shifted(r: &mut Recipe, net: &str, width: u32) -> String {
-    if width == 1 {
-        return r.invert(net, 1);
-    }
-    let (low, sign) = (format!("low_{net}"), format!("sign_{net}"));
-    r.tap(net, &[(&low, width - 1), (&sign, 1)], false);
-    let sign = r.invert(&sign, 1);
-    r.join(&[(&low, width - 1), (&sign, 1)])
 }
