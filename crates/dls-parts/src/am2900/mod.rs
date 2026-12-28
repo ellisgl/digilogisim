@@ -11,6 +11,7 @@
 
 mod am2901;
 mod am2903;
+mod am2904;
 mod am2909;
 mod am2910;
 
@@ -19,6 +20,7 @@ mod tests;
 
 pub use am2901::Am2901;
 pub use am2903::Am2903;
+pub use am2904::Am2904;
 pub use am2909::Am2909;
 pub use am2910::Am2910;
 

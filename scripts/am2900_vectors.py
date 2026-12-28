@@ -236,6 +236,33 @@ def am2903(repo, scale=1):
     write("am2903_cascade", about, lines)
 
 
+def am2904(repo, scale=1):
+    m = model(repo, "Am2904")
+    s = m.Am2904()
+    pins = ("SIO0", "SIOn", "QIO0", "QIOn")
+    lines = []
+    for given in printed(m.gen, 3000 * scale, 2904):
+        p = dict(zip(m.FIELDS, given))
+        o = dict(zip(m.TRACE, s.step(p)))
+        flags = bits(*(p[k] for k in ("IZ", "IC", "IN", "IOVR")))
+        names = ("CEu_n", "CEM_n", "EZ_n", "EC_n", "EN_n", "EOVR_n", "CX", "OEY_n", "OECT_n", "SE_n")
+        controls = bits(*(p[k] for k in names))
+        ends = bits(*(p[k + "_in"] for k in pins))
+        drives = bits(*(o[k + "_oe"] for k in pins))
+        out = bits(*(o[k + "_out"] or 0 for k in pins))
+        y = f"{o['Y_out']:x}" if o["Y_oe"] else "10"
+        inputs = f"{p['I']:04x} {flags:x} {controls:03x} {p['Y_in']:x} {ends:x}"
+        lines.append(f"{inputs} {y} {bits(o['CT'], o['C0'])} {drives:x} {out:x}")
+    about = [
+        "Am2904, a line for each clock pulse. Given: I; IZ, IC, IN, IOVR from bit 0 up;",
+        "controls (~CEu, ~CEM, ~EZ, ~EC, ~EN, ~EOVR, CX, ~OEY, ~OECT, ~SE from bit 0 up); Y",
+        "for when the chip does not drive it; the levels of SIO0, SIOn, QIO0, QIOn for those",
+        "it does not drive. Expected before the rise: Y, 10 if it is let go; CT, which holds",
+        "only while enabled, and C0; which of those four pins it drives, and their levels.",
+    ]
+    write("am2904", about, lines)
+
+
 def small(name, about, given, step):
     """The vectors of a chip in a package: for each line's inputs, one bit
     each, `step` gives groups of outputs, None if they are let go."""
@@ -301,5 +328,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902, am2903, am2909, am2910, am2918, am2920, am2921, am2922):
+    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2918, am2920, am2921, am2922):
         chip(folder)

@@ -319,7 +319,8 @@ fn check_unknown<T: Component>(
             }
         }
     }
-    assert!(found[0] > 30_000 && found[1] > 5_000, "{found:?} known and unknown");
+    let all = found[0] + found[1];
+    assert!(found[0] > all / 4 && found[1] > all / 24, "{found:?} known and unknown");
 }
 
 #[test]
@@ -756,5 +757,98 @@ fn what_an_am2903_knows_is_right() {
             _ => place(step, pin, random),
         };
         check_unknown(Am2903::new, &[&pins[..], &words].concat(), &outputs, 64, given);
+    }
+}
+
+const LINKS: [&str; 4] = ["sio0", "sion", "qio0", "qion"];
+
+#[test]
+fn an_am2904_agrees_with_the_model() {
+    let mut b = Board::new();
+    let flags = ["iz", "ic", "in", "iovr"];
+    let controls = ["ceu_n", "cem_n", "ez_n", "ec_n", "en_n", "eovr_n", "cx", "oey_n", "oect_n", "se_n"];
+    let mut pins = vec![("i", b.input("i", 13)), ("y", b.input("y", 4)), ("cp", b.input("cp", 1))];
+    let singles = flags.iter().chain(&controls).chain(&LINKS);
+    pins.extend(singles.map(|&name| (name, b.input(name, 1))));
+    pins.extend(["ct", "c0"].map(|name| (name, b.net(name, 1))));
+    b.part("chip", Am2904::new(), &pins);
+    let mut b = b.run();
+    let mut lines = 0;
+    for (n, v) in vectors(include_str!("vectors/am2904.txt")).enumerate() {
+        let [i, status, given, y_in, ends, y, out, driven, levels] = v[..] else { panic!("line {n}") };
+        let at = format!("line {n}: {v:x?}");
+        b.set("cp", 0);
+        b.set("i", i);
+        for (names, bits) in [(&flags[..], status), (&controls[..], given)] {
+            for (bit, name) in names.iter().enumerate() {
+                b.set(name, bits >> bit & 1);
+            }
+        }
+        b.set_value("y", unless(y < 0x10, 4, y_in));
+        for (n, pin) in LINKS.iter().enumerate() {
+            b.set_value(pin, unless(driven >> n & 1 == 1, 1, ends >> n & 1));
+        }
+        b.settle();
+        // If the chip drove what the test does, the two would often clash.
+        assert_eq!(b.number("y"), if y < 0x10 { y } else { y_in }, "Y, {at}");
+        assert_eq!(b.number("c0"), out >> 1, "C0, {at}");
+        let ct = if given >> 8 & 1 == 1 { "z".into() } else { (out & 1).to_string() };
+        assert_eq!(b.get("ct"), ct, "CT, {at}");
+        for (n, pin) in LINKS.iter().enumerate() {
+            let expected = if driven >> n & 1 == 1 { levels } else { ends };
+            assert_eq!(b.number(pin), expected >> n & 1, "{pin}, {at}");
+        }
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 3000, "{lines}");
+}
+
+/// The code for compiled circuits against the simulator's, with anything
+/// on the pins that go both ways.
+#[test]
+fn an_am2904_does_the_same_compiled() {
+    check_compiled(Am2904::new);
+}
+
+#[test]
+fn what_an_am2904_knows_is_right() {
+    let common = [
+        ("i", 13),
+        ("iz", 1),
+        ("ic", 1),
+        ("in", 1),
+        ("iovr", 1),
+        ("ceu_n", 1),
+        ("cem_n", 1),
+        ("ez_n", 1),
+        ("ec_n", 1),
+        ("en_n", 1),
+        ("eovr_n", 1),
+        ("cx", 1),
+        ("oey_n", 1),
+        ("oect_n", 1),
+        ("se_n", 1),
+        ("cp", 1),
+    ];
+    let outputs = [("ct", 1), ("c0", 1)];
+    // Both registers are cleared first; then shifts one way, whose other
+    // ends are inputs, and the other way.
+    for (way, ends) in [(0, ["sio0", "qio0"]), (1 << 10, ["sion", "qion"])] {
+        let input = |step: u64, name: &str, random| match name {
+            "i" if step % 300 < 4 => 3 | way,
+            "i" => random & !(1 << 10) | way,
+            "ceu_n" | "cem_n" | "ez_n" | "ec_n" | "en_n" | "eovr_n" if step % 300 < 4 => 0,
+            "se_n" if step % 300 < 4 => 1,
+            _ => random,
+        };
+        let ends = ends.map(|name| (name, 1));
+        let others = LINKS.map(|name| (name, 1)).into_iter().filter(|pin| !ends.contains(pin));
+        let outputs: Vec<_> = outputs.into_iter().chain([("y", 4)]).chain(others).collect();
+        check_unknown(Am2904::new, &[&common[..], &ends].concat(), &outputs, 4, input);
+        // Y as an input, for the machine status register.
+        let given = |step, name: &str, random| if name == "oey_n" { 1 } else { input(step, name, random) };
+        check_unknown(Am2904::new, &[&common[..], &[("y", 4)]].concat(), &outputs[..2], 4, given);
     }
 }

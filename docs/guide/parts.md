@@ -1050,6 +1050,16 @@ Am2903 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of sixteen 
 * Outputs: `cn4` (1), `g_n` (1), `p_n` (1)
 * Both ways: `db` (4), `y` (4), `z` (1), `write_n` (1), `sio0` (1), `sio3` (1), `qio0` (1), `qio3` (1)
 
+### am2904
+
+Am2904 status and shift control unit: two registers for the flags of microprocessor slices, the test of a condition, the carry in, and what their shifters take in.
+
+`Chip(name: "am2904")`
+
+* Inputs: `i` (13), `iz` (1), `ic` (1), `in` (1), `iovr` (1), `ceu_n` (1), `cem_n` (1), `ez_n` (1), `ec_n` (1), `en_n` (1), `eovr_n` (1), `cx` (1), `oey_n` (1), `oect_n` (1), `se_n` (1), `cp` (1)
+* Outputs: `ct` (1), `c0` (1)
+* Both ways: `y` (4), `sio0` (1), `sion` (1), `qio0` (1), `qion` (1)
+
 ### am2909
 
 Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a register, a stack of four words or outside.
