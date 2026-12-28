@@ -804,8 +804,8 @@ fn two_state_code_matches_the_simulation() {
     fn make<T: Component + 'static>(f: impl Fn() -> T + 'static) -> Make {
         Box::new(move || Box::new(f()))
     }
-    use crate::io::Ppi8255;
     use crate::io::keypad::{Keypad, Wiring};
+    use crate::io::{Pit8254, Ppi8255};
     use crate::sound::{Ay, AyKind, Sn76489, Sn76489Kind};
     // A keypad with a key held.
     fn held(wiring: Wiring) -> Keypad {
@@ -871,6 +871,8 @@ fn two_state_code_matches_the_simulation() {
         make(|| Ay::new(AyKind::Ay8910)),
         make(|| Ay::new(AyKind::Ym2149).separate(true)),
         make(Ppi8255::new),
+        make(|| Pit8254::new(false)),
+        make(|| Pit8254::new(true)),
     ];
     let optional = ["en", "clr", "load", "cin", "set", "reset", "row", "add", "high", "shift"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;

@@ -656,6 +656,22 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Ppi8255::new())),
     },
     ChipInfo {
+        name: "8253",
+        category: "Interfaces",
+        description: "8253 PIT: three 16-bit counters with six modes, for timing, dividing and tones",
+        params: &[],
+        dip: Some(&dip::bus::PIT8253),
+        build: |_| Ok(Box::new(crate::io::Pit8254::new(false))),
+    },
+    ChipInfo {
+        name: "8254",
+        category: "Interfaces",
+        description: "8254 PIT: the 8253 with a command to read back counts and states",
+        params: &[],
+        dip: Some(&dip::bus::PIT8253),
+        build: |_| Ok(Box::new(crate::io::Pit8254::new(true))),
+    },
+    ChipInfo {
         name: "1861",
         category: "Interfaces",
         description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \

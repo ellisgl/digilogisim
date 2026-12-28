@@ -875,6 +875,26 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Inputs: `a` (2), `cs_n` (1), `rd_n` (1), `wr_n` (1), `reset` (1)
 * Both ways: `d` (8), `pa` (8), `pb` (8), `pc` (8)
 
+### 8253
+
+8253 PIT: three 16-bit counters with six modes, for timing, dividing and tones.
+
+`Chip(name: "8253")`
+
+* Inputs: `a` (2), `cs_n` (1), `rd_n` (1), `wr_n` (1), `clk0` (1), `clk1` (1), `clk2` (1), `gate0` (1), `gate1` (1), `gate2` (1)
+* Outputs: `out0` (1), `out1` (1), `out2` (1)
+* Both ways: `d` (8)
+
+### 8254
+
+8254 PIT: the 8253 with a command to read back counts and states.
+
+`Chip(name: "8254")`
+
+* Inputs: `a` (2), `cs_n` (1), `rd_n` (1), `wr_n` (1), `clk0` (1), `clk1` (1), `clk2` (1), `gate0` (1), `gate1` (1), `gate2` (1)
+* Outputs: `out0` (1), `out1` (1), `out2` (1)
+* Both ways: `d` (8)
+
 ### 1861
 
 RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.

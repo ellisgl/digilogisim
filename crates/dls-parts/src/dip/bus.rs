@@ -201,6 +201,14 @@ pub static PPI8255: DipDef = DipDef {
     eval: none,
 };
 
+pub static PIT8253: DipDef = DipDef {
+    name: "8253",
+    description: "8253 / 8254 programmable interval timer",
+    pinout: "=d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 clk0 >out0 gate0 GND >out1 gate1 clk1 gate2 >out2 clk2 a0 a1 cs_n rd_n wr_n VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static ACIA6551: DipDef = DipDef {
     name: "6551",
     description: "6551 ACIA",
