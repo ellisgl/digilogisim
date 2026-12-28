@@ -895,6 +895,16 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Outputs: `out0` (1), `out1` (1), `out2` (1)
 * Both ways: `d` (8)
 
+### Z80PIO
+
+Zilog Z80 PIO: two 8-bit ports with handshakes and vectored interrupts.
+
+`Chip(name: "Z80PIO")`
+
+* Inputs: `ba` (1), `cd` (1), `ce_n` (1), `m1_n` (1), `iorq_n` (1), `rd_n` (1), `clk` (1), `iei` (1), `astb_n` (1), `bstb_n` (1)
+* Outputs: `ieo` (1), `int_n` (1), `ardy` (1), `brdy` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8)
+
 ### 1861
 
 RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.

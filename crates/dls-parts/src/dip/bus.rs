@@ -209,6 +209,14 @@ pub static PIT8253: DipDef = DipDef {
     eval: none,
 };
 
+pub static Z80PIO: DipDef = DipDef {
+    name: "Z80PIO",
+    description: "Z80 PIO",
+    pinout: "=d2 =d7 =d6 ce_n cd ba =pa7 =pa6 =pa5 =pa4 GND =pa3 =pa2 =pa1 =pa0 astb_n bstb_n >ardy =d0 =d1 >brdy >ieo %int_n iei clk VCC =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 rd_n iorq_n m1_n =d5 =d4 =d3",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static ACIA6551: DipDef = DipDef {
     name: "6551",
     description: "6551 ACIA",

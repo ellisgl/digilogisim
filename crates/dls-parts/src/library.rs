@@ -672,6 +672,14 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Pit8254::new(true))),
     },
     ChipInfo {
+        name: "Z80PIO",
+        category: "Interfaces",
+        description: "Zilog Z80 PIO: two 8-bit ports with handshakes and vectored interrupts",
+        params: &[],
+        dip: Some(&dip::bus::Z80PIO),
+        build: |_| Ok(Box::new(crate::io::Z80Pio::new())),
+    },
+    ChipInfo {
         name: "1861",
         category: "Interfaces",
         description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \
