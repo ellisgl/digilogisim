@@ -81,6 +81,7 @@ pub mod io;
 pub mod library;
 pub mod mcs4;
 mod memory;
+pub mod monostable;
 pub mod mos6502;
 mod random;
 mod sequential;

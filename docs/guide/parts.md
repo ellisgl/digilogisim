@@ -1120,6 +1120,22 @@ Dual timer: two 555s in one package.
 | `tolerance` | `0%` | random spread of each interval, e.g. 5%. |
 | `seed` | `1` | seed for the tolerance, so runs repeat. |
 
+### 74123
+
+Dual retriggerable one-shot with clear: pulses of 0.45 r c.
+
+`Chip(name: "74123")`
+
+* Inputs: `1A` (1), `1B` (1), `~1CLR` (1), `2A` (1), `2B` (1), `~2CLR` (1)
+* Outputs: `1Q` (1), `~1Q` (1), `2Q` (1), `~2Q` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `r` | `10k` | resistor of the first, in ohms. |
+| `c` | `100n` | capacitor of the first, in farads. |
+| `r_2` | `10k` | resistor of the second. |
+| `c_2` | `100n` | capacitor of the second. |
+
 ## Am2900 family
 
 ### am2901

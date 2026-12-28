@@ -1285,6 +1285,27 @@ static TIMER_556: DipDef = DipDef {
     eval: |_| {},
 };
 
+static MONOSTABLE: DipDef = DipDef {
+    name: "74123",
+    description: "Dual retriggerable one-shot with clear: pulses of 0.45 r c",
+    pinout: "1A 1B ~1CLR >~1Q >2Q -2Cext -2Rext GND 2A 2B ~2CLR >~2Q >1Q -1Cext -1Rext VCC",
+    delay_ns: 25,
+    eval: |_| {},
+};
+
+const MONOSTABLE_PARAMS: &[ParamInfo] = &[
+    ParamInfo { name: "r", default: "10k", description: "resistor of the first, in ohms", choices: &[] },
+    ParamInfo { name: "c", default: "100n", description: "capacitor of the first, in farads", choices: &[] },
+    ParamInfo { name: "r_2", default: "10k", description: "resistor of the second", choices: &[] },
+    ParamInfo { name: "c_2", default: "100n", description: "capacitor of the second", choices: &[] },
+];
+
+fn monostable(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let value = |n: &str| crate::timer555::parse_component(p.get(n)).map_err(|e| format!("{n}: {e}"));
+    let timing = [(value("r")?, value("c")?), (value("r_2")?, value("c_2")?)];
+    Ok(Box::new(crate::monostable::Monostable::new(timing)?))
+}
+
 /// A share such as `50%` or `0.5`.
 fn share(p: &ChipParams, name: &str) -> Result<f64, String> {
     let text = p.get(name);
@@ -1489,6 +1510,14 @@ fn built_in() -> &'static [ChipInfo] {
             params: TIMER2_PARAMS,
             dip: Some(&TIMER_556),
             build: |p| timer(p, 2),
+        });
+        all.push(ChipInfo {
+            name: "74123",
+            category: "Timers",
+            description: MONOSTABLE.description,
+            params: MONOSTABLE_PARAMS,
+            dip: Some(&MONOSTABLE),
+            build: monostable,
         });
         all.push(ChipInfo {
             name: "am2901",
