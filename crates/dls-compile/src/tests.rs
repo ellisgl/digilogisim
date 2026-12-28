@@ -1751,6 +1751,49 @@ fn the_z80_stopwatch_runs_in_the_kernel() {
     assert_eq!((shown("hunds"), shown("beep_on")), (6, 0));
 }
 
+/// The Sprite-80 runs in the kernel as in the simulator, with interrupts
+/// from the TMS9918A, which has the title of its game on the screen.
+#[test]
+fn the_sprite80_runs_in_the_kernel() {
+    let file = example("sprite80/sprite80.ron");
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let verified = verify(&file, &mut k, 60 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 100_000, "{verified:?}");
+    let vdp = k.component("vdp").and_then(|c| c.as_any()).unwrap();
+    let vdp = vdp.downcast_ref::<dls_parts::io::Tms9918>().unwrap();
+    assert_eq!(sprite80_row(vdp, 5), "R O C K F A L L");
+}
+
+/// The Sprite-80's game: a shot hits a rock, which the program learns from
+/// the TMS9918A's collision flag, and the buttons come in through the AY.
+#[test]
+fn the_sprite80_plays_its_game() {
+    let file = example("sprite80/sprite80.ron");
+    let mut sim = Simulator::new(file.build().unwrap());
+    let vdp = sim.part("vdp").unwrap();
+    let top = |sim: &Simulator| sprite80_row(sim.component(vdp).unwrap().downcast_ref().unwrap(), 0);
+    sim.run_until(100 * dls_core::MS, &mut NullObserver).unwrap();
+    assert_eq!(top(&sim), "");
+    // To the right, always shooting.
+    for key in ["fire_key", "right_key"] {
+        sim.set_input(sim.part(key).unwrap(), dls_core::Value::from_u64(1, 1)).unwrap();
+    }
+    sim.run_until(200 * dls_core::MS, &mut NullObserver).unwrap();
+    assert_eq!(top(&sim), "SCORE 0000  BEST 0000  SHIPS 3");
+    while top(&sim).starts_with("SCORE 0000") && sim.now() < 2 * dls_core::SEC {
+        sim.run_for(20 * dls_core::MS, &mut NullObserver).unwrap();
+    }
+    assert_eq!(top(&sim), "SCORE 0001  BEST 0000  SHIPS 3");
+}
+
+/// A row of characters on the Sprite-80's screen, without its stars.
+fn sprite80_row(vdp: &dls_parts::io::Tms9918, row: usize) -> String {
+    let names = &vdp.memory()[0x1800 + row * 32..][..32];
+    let text: String = names.iter().map(|&c| if c < 128 { c as char } else { ' ' }).collect();
+    text.trim().to_string()
+}
+
 /// The Altair 8800 runs in the kernel as in the simulator, alike at every
 /// clock edge, with its RUN key held; and its front panel stops it, looks
 /// at memory and changes it there too.
