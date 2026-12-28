@@ -3,7 +3,7 @@
 
 use dls_core::Logic;
 
-use super::{DipDef, FF_UNKNOWN, Pins, and, ff_settle, jk_next, not, or, xor};
+use super::{DipDef, FF_UNKNOWN, Pins, agreed, and, ff_settle, jk_next, not, or, xor};
 
 /// Gates of the common quad 2-input pinout: (A, B, Y) pin numbers.
 const QUAD2: [(u8, u8, u8); 4] = [(1, 2, 3), (4, 5, 6), (9, 10, 8), (12, 13, 11)];
@@ -348,6 +348,156 @@ fn comparator_7485(p: &mut Pins) {
     }
 }
 
+/// Both pins high.
+fn both_high(p: &Pins, a: u8, b: u8) -> Option<bool> {
+    match and(&[p.get(a), p.get(b)]) {
+        Logic::Zero => Some(false),
+        Logic::One => Some(true),
+        _ => None,
+    }
+}
+
+/// A ripple counter of `states` states in `state[slot]`, unknown while
+/// `state[slot + 1]` is not 0, that counts on the falling edge of `clk`.
+/// Each of `sets` makes it that number while it is asserted, the first
+/// before the others.
+fn ripple(p: &mut Pins, slot: usize, clk: u8, states: u64, sets: &[(Option<bool>, u64)]) {
+    p.on(p.fell(clk), [slot, slot + 1], |p| p.state[slot] = (p.state[slot] + 1) % states);
+    let counted = register(p, slot);
+    let count = sets.iter().rev().fold(counted, |count, &(set, to)| match set {
+        Some(true) => Some(to),
+        None if count != Some(to) => None,
+        _ => count,
+    });
+    p.state[slot] = count.unwrap_or(0);
+    p.state[slot + 1] = count.is_none() as u64;
+}
+
+/// 74190 / 74191: up / down counters with one clock and asynchronous load.
+fn up_down_mode_counter(p: &mut Pins, decade: bool) {
+    // B QB QA ~CTEN D/~U QC QD GND D C ~LOAD MAX/MIN ~RCO CLK A VCC
+    const D: [u8; 4] = [15, 1, 10, 9];
+    let max = if decade { 9 } else { 15 };
+    match p.level(11) {
+        Some(false) => set_register(p, 0, &D),
+        load => {
+            p.on(p.rose(14).when(active_low(p, 4)), [0, 1], |p| {
+                p.state[0] = match p.level(5) {
+                    Some(false) if p.state[0] >= max => 0,
+                    Some(false) => p.state[0] + 1,
+                    Some(true) if p.state[0] == 0 => max,
+                    Some(true) => p.state[0] - 1,
+                    None => {
+                        p.state[1] = 1;
+                        0
+                    }
+                };
+            });
+            if load.is_none() && register(p, 0) != p.bus(&D) {
+                p.state[1] = 1;
+            }
+        }
+    }
+    let count = register(p, 0);
+    p.set_bus(&[3, 2, 6, 7], count);
+    let at_end = match (count, p.level(5)) {
+        (Some(count), Some(down)) => Logic::from(count == if down { 0 } else { max }),
+        (Some(count), None) if count != 0 && count != max => Logic::Zero,
+        _ => Logic::X,
+    };
+    p.set(12, at_end);
+    // Low with the clock at the end of the count, while it is enabled.
+    let carry = and(&[at_end, not(p.get(4)), not(p.get(14))]);
+    p.set(13, not(carry));
+}
+
+/// 74148: the number of the highest input that is low, all active low.
+fn priority_encoder(x: u64) -> u64 {
+    // ~0 to ~7 and ~EI; ~A0 to ~A2, ~GS, ~EO.
+    let low = !x & 0xff;
+    match (x >> 8, low) {
+        (1, _) => 0b11111,
+        (_, 0) => 0b01111,
+        _ => 0b10000 | (!low.ilog2() as u64 & 7),
+    }
+}
+
+/// 74259: eight latches, one of them addressed.
+fn addressable_latch(p: &mut Pins) {
+    // S0 to S2, D, ~G, ~CLR. state[1] has the latches that are unknown.
+    let held = (p.state[0], p.state[1]);
+    let next = |x: u64| {
+        let (bit, d) = (1 << (x & 7), (x >> 3 & 1) << (x & 7));
+        // Those that keep what they hold.
+        let kept = match x >> 4 {
+            0b00 | 0b01 => 0,
+            0b10 => !bit,
+            _ => !0,
+        };
+        let d = if x >> 4 & 1 == 0 { d } else { 0 };
+        (held.0 & kept | d, held.1 & kept)
+    };
+    (p.state[0], p.state[1]) = agreed(p.possible(&[1, 2, 3, 13, 14, 15]).map(next));
+    p.set_bits(&[4, 5, 6, 7, 9, 10, 11, 12], p.state[0], p.state[1]);
+}
+
+/// 74299: 8-bit universal shift register, whose inputs are its outputs.
+fn universal_register(p: &mut Pins) {
+    // Bit 0 is QA. state[1] has the bits that are unknown.
+    const IO: [u8; 8] = [7, 13, 6, 14, 5, 15, 4, 16];
+    p.on_bits(p.rose(12), [0, 1], |p| {
+        let (held, unknown) = (p.state[0], p.state[1]);
+        // SR goes in at QA, and SL at QH.
+        let ((sr, sr_x), (sl, sl_x)) = (p.bits(&[11]), p.bits(&[18]));
+        let loaded = p.bits(&IO);
+        let next = |mode| match mode {
+            0 => (held, unknown),
+            1 => ((held << 1 | sr) & 0xff, (unknown << 1 | sr_x) & 0xff),
+            2 => (held >> 1 | sl << 7, unknown >> 1 | sl_x << 7),
+            _ => loaded,
+        };
+        (p.state[0], p.state[1]) = agreed(p.possible(&[1, 19]).map(next));
+    });
+    match p.level(9) {
+        Some(false) => p.state[..2].fill(0),
+        None => p.state[1] |= p.state[0],
+        _ => {}
+    }
+    // The outputs are off while it is set to load.
+    match or(&[p.get(2), p.get(3), and(&[p.get(1), p.get(19)])]) {
+        Logic::Zero => p.set_bits(&IO, p.state[0], p.state[1]),
+        Logic::One => p.set_all(&IO, Logic::Z),
+        _ => p.set_all(&IO, Logic::X),
+    }
+    p.set_bits(&[8], p.state[0], p.state[1]);
+    p.set_bits(&[17], p.state[0] >> 7, p.state[1] >> 7);
+}
+
+/// 74670: four words of 4 bits, written and read at addresses of their own.
+fn register_file(p: &mut Pins) {
+    // The words are in state[0], and which of their bits are unknown in
+    // state[1]. Written while ~GW is low: ~GW, WA WB, D1 to D4.
+    let held = (p.state[0], p.state[1]);
+    let next = |x: u64| {
+        let at = (x >> 1 & 3) * 4;
+        match x & 1 {
+            0 => (held.0 & !(0xf << at) | (x >> 3) << at, held.1 & !(0xf << at)),
+            _ => held,
+        }
+    };
+    (p.state[0], p.state[1]) = agreed(p.possible(&[12, 14, 13, 15, 1, 2, 3]).map(next));
+    const Q: [u8; 4] = [10, 9, 7, 6];
+    match active_low(p, 11) {
+        Some(true) => {
+            let words = (p.state[0], p.state[1]);
+            let word = |at: u64| (words.0 >> (4 * at) & 0xf, words.1 >> (4 * at) & 0xf);
+            let (value, unknown) = agreed(p.possible(&[5, 4]).map(word));
+            p.set_bits(&Q, value, unknown);
+        }
+        enabled => drive_tristate(p, &Q, None, enabled),
+    }
+}
+
 pub static TTL: &[DipDef] = &[
     DipDef {
         name: "7400",
@@ -506,6 +656,17 @@ pub static TTL: &[DipDef] = &[
         },
     },
     DipDef {
+        name: "7483",
+        description: "4-bit binary full adder with fast carry",
+        pinout: "A4 >S3 A3 B3 VCC >S2 B2 A2 >S1 A1 B1 GND C0 >C4 >S4 B4",
+        delay_ns: 20,
+        eval: |p| {
+            // A1 to A4, B1 to B4, C0; S1 to S4, C4.
+            let inputs = [10, 8, 3, 1, 11, 7, 4, 16, 13];
+            p.work_out(&inputs, &[9, 6, 2, 15, 14], |x| (x & 0xf) + (x >> 4 & 0xf) + (x >> 8));
+        },
+    },
+    DipDef {
         name: "7485",
         description: "4-bit magnitude comparator",
         pinout: "B3 A<Bi A=Bi A>Bi >A>Bo >A=Bo >A<Bo GND B0 A0 B1 A1 A2 B2 A3 VCC",
@@ -518,6 +679,22 @@ pub static TTL: &[DipDef] = &[
         pinout: QUAD2_PINOUT,
         delay_ns: 12,
         eval: |p| quad2(p, &QUAD2, xor),
+    },
+    DipDef {
+        name: "7490",
+        description: "Decade ripple counter (divide by 2 and divide by 5)",
+        pinout: "CKB R0(1) R0(2) NC VCC R9(1) R9(2) >QC >QB GND >QD >QA NC CKA",
+        delay_ns: 16,
+        eval: |p| {
+            // The two counters are in state[0] and state[2]. Set to 9 goes
+            // before reset.
+            let (nine, zero) = (both_high(p, 6, 7), both_high(p, 2, 3));
+            ripple(p, 0, 14, 2, &[(nine, 1), (zero, 0)]);
+            ripple(p, 2, 1, 5, &[(nine, 4), (zero, 0)]);
+            let (a, bcd) = (register(p, 0), register(p, 2));
+            p.set_bus(&[12], a);
+            p.set_bus(&[9, 8, 11], bcd);
+        },
     },
     DipDef {
         name: "7493",
@@ -582,6 +759,13 @@ pub static TTL: &[DipDef] = &[
         },
     },
     DipDef {
+        name: "74132",
+        description: "Quad 2-input NAND Schmitt trigger",
+        pinout: QUAD2_PINOUT,
+        delay_ns: 15,
+        eval: |p| quad2(p, &QUAD2, nand2),
+    },
+    DipDef {
         name: "74138",
         description: "3-to-8 line decoder / demultiplexer, active-low outputs",
         pinout: "A B C ~G2A ~G2B G1 >~Y7 GND >~Y6 >~Y5 >~Y4 >~Y3 >~Y2 >~Y1 >~Y0 VCC",
@@ -607,6 +791,13 @@ pub static TTL: &[DipDef] = &[
             let (s2, e2) = (p.bus(&[14, 13]), active_low(p, 15));
             decode(p, s2, e2, &[12, 11, 10, 9]);
         },
+    },
+    DipDef {
+        name: "74148",
+        description: "8-to-3 line priority encoder, active low",
+        pinout: "~4 ~5 ~6 ~7 ~EI >~A2 >~A1 GND >~A0 ~0 ~1 ~2 ~3 >~GS >~EO VCC",
+        delay_ns: 15,
+        eval: |p| p.work_out(&[10, 11, 12, 13, 1, 2, 3, 4, 5], &[9, 7, 6, 14, 15], priority_encoder),
     },
     DipDef {
         name: "74151",
@@ -834,6 +1025,20 @@ pub static TTL: &[DipDef] = &[
         },
     },
     DipDef {
+        name: "74190",
+        description: "Synchronous decade up / down counter, one clock and a direction",
+        pinout: "B >QB >QA ~CTEN D/~U >QC >QD GND D C ~LOAD >MAX/MIN >~RCO CLK A VCC",
+        delay_ns: 20,
+        eval: |p| up_down_mode_counter(p, true),
+    },
+    DipDef {
+        name: "74191",
+        description: "Synchronous 4-bit binary up / down counter, one clock and a direction",
+        pinout: "B >QB >QA ~CTEN D/~U >QC >QD GND D C ~LOAD >MAX/MIN >~RCO CLK A VCC",
+        delay_ns: 20,
+        eval: |p| up_down_mode_counter(p, false),
+    },
+    DipDef {
         name: "74193",
         description: "Synchronous 4-bit up / down binary counter, dual clock",
         pinout: "B >QB >QA DOWN UP >QC >QD GND D C ~LOAD >~CO >~BO CLR A VCC",
@@ -931,6 +1136,27 @@ pub static TTL: &[DipDef] = &[
         },
     },
     DipDef {
+        name: "74257",
+        description: "Quad 2-to-1 data selector / multiplexer, tri-state outputs",
+        pinout: "~A/B 1A 1B }1Y 2A 2B }2Y GND }3Y 3B 3A }4Y 4B 4A ~G VCC",
+        delay_ns: 12,
+        eval: |p| {
+            for (a, b, y) in [(2, 3, 4), (5, 6, 7), (11, 10, 9), (14, 13, 12)] {
+                match active_low(p, 15) {
+                    Some(true) => p.work_out(&[a, b, 1], &[y], |x| x >> (x >> 2) & 1),
+                    enabled => drive_tristate(p, &[y], None, enabled),
+                }
+            }
+        },
+    },
+    DipDef {
+        name: "74259",
+        description: "8-bit addressable latch, or 3-to-8 line decoder",
+        pinout: "S0 S1 S2 >Q0 >Q1 >Q2 >Q3 GND >Q4 >Q5 >Q6 >Q7 D ~G ~CLR VCC",
+        delay_ns: 20,
+        eval: addressable_latch,
+    },
+    DipDef {
         name: "74266",
         description: "Quad 2-input XNOR gate, open-collector outputs",
         pinout: "1A 1B %1Y %2Y 2A 2B GND 3A 3B %3Y %4Y 4A 4B VCC",
@@ -969,6 +1195,28 @@ pub static TTL: &[DipDef] = &[
         },
     },
     DipDef {
+        name: "74299",
+        description: "8-bit universal shift / storage register, tri-state inputs / outputs",
+        pinout: "S0 ~G1 ~G2 =G/QG =E/QE =C/QC =A/QA >QA' ~CLR GND SR CLK =B/QB =D/QD =F/QF =H/QH >QH' SL S1 VCC",
+        delay_ns: 20,
+        eval: universal_register,
+    },
+    DipDef {
+        name: "74367",
+        description: "Hex buffer / line driver, 4 and 2, tri-state outputs",
+        pinout: "~1G 1A1 }1Y1 1A2 }1Y2 1A3 }1Y3 GND }1Y4 1A4 }2Y1 2A1 }2Y2 2A2 ~2G VCC",
+        delay_ns: 10,
+        eval: |p| {
+            let four: &[(u8, u8)] = &[(2, 3), (4, 5), (6, 7), (10, 9)];
+            for (g, buffers) in [(1, four), (15, &[(12, 11), (14, 13)])] {
+                for &(a, y) in buffers {
+                    let (v, enabled) = (p.bus(&[a]), active_low(p, g));
+                    drive_tristate(p, &[y], v, enabled);
+                }
+            }
+        },
+    },
+    DipDef {
         name: "74373",
         description: "Octal transparent D latch with tri-state outputs",
         pinout: "~OE }1Q 1D 2D }2Q }3Q 3D 4D }4Q GND LE }5Q 5D 6D }6Q }7Q 7D 8D }8Q VCC",
@@ -1004,6 +1252,37 @@ pub static TTL: &[DipDef] = &[
             load_register(p, 0, &OCTAL_D, 11, load);
             let v = register(p, 0);
             p.set_bus(&OCTAL_Q, v);
+        },
+    },
+    DipDef {
+        name: "74390",
+        description: "Dual decade ripple counter (divide by 2 and divide by 5)",
+        pinout: "1CKA 1CLR >1QA 1CKB >1QB >1QC >1QD GND >2QD >2QC >2QB 2CKB >2QA 2CLR 2CKA VCC",
+        delay_ns: 16,
+        eval: |p| {
+            for (slot, cka, clr, ckb, qa, q) in [(0, 1, 2, 4, 3, [5, 6, 7]), (4, 15, 14, 12, 13, [11, 10, 9])]
+            {
+                let clear = [(p.level(clr), 0)];
+                ripple(p, slot, cka, 2, &clear);
+                ripple(p, slot + 2, ckb, 5, &clear);
+                let (a, bcd) = (register(p, slot), register(p, slot + 2));
+                p.set_bus(&[qa], a);
+                p.set_bus(&q, bcd);
+            }
+        },
+    },
+    DipDef {
+        name: "74393",
+        description: "Dual 4-bit binary ripple counter",
+        pinout: "1A 1CLR >1QA >1QB >1QC >1QD GND >2QD >2QC >2QB >2QA 2CLR 2A VCC",
+        delay_ns: 16,
+        eval: |p| {
+            for (slot, a, clr, q) in [(0, 1, 2, [3, 4, 5, 6]), (2, 13, 12, [11, 10, 9, 8])] {
+                let clear = p.level(clr);
+                ripple(p, slot, a, 16, &[(clear, 0)]);
+                let count = register(p, slot);
+                p.set_bus(&q, count);
+            }
         },
     },
     DipDef {
@@ -1069,6 +1348,13 @@ pub static TTL: &[DipDef] = &[
             }
             p.set_bits(&[9], p.state[0] >> 7, p.state[1] >> 7);
         },
+    },
+    DipDef {
+        name: "74670",
+        description: "4 x 4 register file, separate read and write addresses, tri-state outputs",
+        pinout: "D2 D3 D4 RB RA }Q4 }Q3 GND }Q2 }Q1 ~GR ~GW WB WA D1 VCC",
+        delay_ns: 24,
+        eval: register_file,
     },
     DipDef {
         name: "74688",

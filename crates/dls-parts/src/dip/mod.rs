@@ -156,6 +156,31 @@ impl Pins {
         Some(v)
     }
 
+    /// The levels on pins as a number, first pin least significant, and
+    /// which of its bits are not known.
+    pub(crate) fn bits(&self, pins: &[u8]) -> (u64, u64) {
+        pins.iter().enumerate().fold((0, 0), |(value, unknown), (i, &n)| match self.level(n) {
+            Some(high) => (value | (high as u64) << i, unknown),
+            None => (value, unknown | 1 << i),
+        })
+    }
+
+    /// Every number that the pins may be, as the unknown ones may be high
+    /// or low: one if all are known.
+    pub(crate) fn possible(&self, pins: &[u8]) -> impl Iterator<Item = u64> + use<> {
+        let (value, unknown) = self.bits(pins);
+        std::iter::successors(Some(unknown), move |&some| (some != 0).then(|| (some - 1) & unknown))
+            .map(move |some| value | some)
+    }
+
+    /// Drives `outputs` with `f` of the pins `inputs`, as numbers with the
+    /// first pin least significant: unknown where it depends on inputs
+    /// that are not known.
+    pub(crate) fn work_out(&mut self, inputs: &[u8], outputs: &[u8], f: impl Fn(u64) -> u64) {
+        let (value, unknown) = agreed(self.possible(inputs).map(|x| (f(x), 0)));
+        self.set_bits(outputs, value, unknown);
+    }
+
     /// Drives pin `n`.
     pub fn set(&mut self, n: u8, level: Logic) {
         self.out[n as usize] = level;
@@ -179,6 +204,13 @@ impl Pins {
             self.set(n, level);
         }
     }
+}
+
+/// What numbers with their unknown bits, of which there is at least one,
+/// have in common: a bit in which any two differ is unknown.
+fn agreed(mut all: impl Iterator<Item = (u64, u64)>) -> (u64, u64) {
+    let (value, unknown) = all.next().expect("at least one");
+    (value, all.fold(unknown, |unknown, (v, u)| unknown | u | (v ^ value)))
 }
 
 /// The `n` low bits.
