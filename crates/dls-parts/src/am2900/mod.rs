@@ -10,6 +10,7 @@
 //! the tests are checked against (`scripts/am2900_vectors.py`).
 
 mod am2901;
+mod am2903;
 mod am2909;
 mod am2910;
 
@@ -17,6 +18,7 @@ mod am2910;
 mod tests;
 
 pub use am2901::Am2901;
+pub use am2903::Am2903;
 pub use am2909::Am2909;
 pub use am2910::Am2910;
 
@@ -82,6 +84,21 @@ impl Bits {
     fn or(self, other: Bits) -> Bits {
         let ones = self.v & !self.x | other.v & !other.x;
         Bits { v: ones, x: (self.x | other.x) & !ones }
+    }
+
+    fn and(self, other: Bits) -> Bits {
+        let zeros = !(self.v | self.x) | !(other.v | other.x);
+        Bits { v: self.v & other.v & !zeros, x: (self.x | other.x) & !zeros }
+    }
+
+    fn xor(self, other: Bits) -> Bits {
+        Bits { v: self.v ^ other.v, x: self.x | other.x }
+    }
+
+    /// One bit: 1 if they are all 0.
+    fn is_zero(self) -> Bits {
+        let ones = self.v & !self.x != 0;
+        Bits { v: (self.v | self.x == 0) as u16, x: (self.x != 0 && !ones) as u16 }
     }
 
     /// These `width` bits and a carry in; the bit above them is the carry

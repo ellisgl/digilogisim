@@ -1372,6 +1372,59 @@ fn bit_slices_run_in_the_kernel() {
     assert_eq!((k.value(k.net("step").unwrap()), k.value(k.net("y").unwrap())), (12, 89));
 }
 
+/// Two Am2903s multiply in the kernel as in the simulator, alike at every
+/// clock edge: 5a by 93, both two's complement, over and over.
+#[test]
+fn a_bit_slice_multiplication_runs_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "multiply",
+            nets: { "clk": 1, "step": 4, "word": 27, "i": 9, "a": 4, "b": 4, "da0": 4, "da1": 4, "ea_n": 1,
+                "last": 1, "cn": 1, "low": 1, "high": 1, "y0": 4, "y1": 4, "y": 8, "z": 1, "write_n": 1,
+                "ahead": 1, "carry": 1, "sign": 1, "ovr": 1, "sum": 1, "q": 1, "product": 1 },
+            parts: {
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "count": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "clk", "q": "step" }),
+                // R1 = 5a, R2 = 0, Q = 93; seven steps of the
+                // multiplication and the last one, whose carry is Z;
+                // Y = R2, Y = Q.
+                "rom": (kind: Rom(addr_width: 4, data_width: 27, contents:
+                    "2b421ed 20041ed 32600cd 4240 4240 4240 4240 4240 4240 4240 40042c0 4188 189 2188 2188 2188"),
+                    pins: { "addr": "step", "data": "word" }),
+                "fields": (kind: Tap(fields: [9, 4, 4, 4, 4, 1, 1]), pins: { "bus": "word", "f0": "i",
+                    "f1": "a", "f2": "b", "f3": "da0", "f4": "da1", "f5": "ea_n", "f6": "last" }),
+                "carry_in": (kind: And(), pins: { "in0": "last", "in1": "z", "out": "cn" }),
+                "low": (kind: Constant(value: "0"), pins: { "out": "low" }),
+                "high": (kind: Constant(value: "1"), pins: { "out": "high" }),
+                "pull": (kind: PullUp(), pins: { "out": "z" }),
+                "slice0": (kind: Chip(name: "am2903"), pins: {
+                    "a": "a", "b": "b", "i": "i", "da": "da0", "ea_n": "ea_n", "cn": "cn", "cp": "clk",
+                    "ien_n": "low", "we_n": "write_n", "oeb_n": "low", "oey_n": "low", "y": "y0", "z": "z",
+                    "lss_n": "low", "write_n": "write_n", "cn4": "ahead",
+                    "sio0": "product", "sio3": "sum", "qio3": "q" }),
+                "slice1": (kind: Chip(name: "am2903"), pins: {
+                    "a": "a", "b": "b", "i": "i", "da": "da1", "ea_n": "ea_n", "cn": "ahead", "cp": "clk",
+                    "ien_n": "low", "we_n": "write_n", "oeb_n": "low", "oey_n": "low", "y": "y1", "z": "z",
+                    "lss_n": "high", "write_n": "low", "cn4": "carry", "g_n": "sign", "p_n": "ovr",
+                    "sio0": "sum", "qio0": "q", "qio3": "product" }),
+                "y": (kind: Merge(fields: [4, 4]), pins: { "in0": "y0", "in1": "y1", "out": "y" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("am2903"), ["slice0", "slice1"]);
+    let verified = verify(&file, &mut k, 400 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared >= 400, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let product = [11, 12].map(|step| {
+        k.run_until((step * 1000 + 400) * dls_core::NS).unwrap();
+        assert_eq!(k.value(k.net("step").unwrap()), step);
+        k.value(k.net("y").unwrap()) as u8
+    });
+    assert_eq!(i16::from_be_bytes(product), 0x5a * (0x93 - 0x100));
+}
+
 /// Microprogram sequencers run in the kernel as in the simulator, alike at
 /// every clock edge: an Am2910 with its microprogram, which calls a
 /// subroutine in a loop and waits for a condition, and an Am2909 and an

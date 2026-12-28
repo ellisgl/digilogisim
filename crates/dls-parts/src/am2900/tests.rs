@@ -543,3 +543,218 @@ fn what_an_am2910_knows_is_right() {
         },
     );
 }
+
+const SHIFTS: [&str; 4] = ["sio0", "sio3", "qio0", "qio3"];
+
+/// The level for a pin that goes both ways: let go while the chip drives it.
+fn unless(driven: bool, width: u32, value: u64) -> Value {
+    if driven { Value::z(width) } else { Value::from_u64(width, value) }
+}
+
+#[test]
+fn an_am2903_agrees_with_the_model() {
+    let mut b = Board::new();
+    let widths = [("i", 9), ("a", 4), ("b", 4), ("da", 4), ("db", 4), ("y", 4), ("cn", 1), ("cp", 1)];
+    let controls = ["ien_n", "we_n", "ea_n", "oeb_n", "oey_n", "cn", "lss_n", "write_n", "z"];
+    let mut pins: Vec<_> = widths.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+    let others = controls.iter().filter(|&&name| name != "cn").chain(&SHIFTS);
+    pins.extend(others.map(|&name| (name, b.input(name, 1))));
+    let z = pins.iter().find(|p| p.0 == "z").unwrap().1;
+    b.part("pull", Pull::up(1), &[("out", z)]);
+    pins.extend(["cn4", "g_n", "p_n"].map(|name| (name, b.net(name, 1))));
+    b.part("chip", Am2903::new(), &pins);
+    let mut b = b.run();
+    let mut lines = 0;
+    for (n, v) in vectors(include_str!("vectors/am2903.txt")).enumerate() {
+        let [i, given, words, ends, y, db, flags, driven, levels] = v[..] else { panic!("line {n}") };
+        let control = |name| given >> controls.iter().position(|c| *c == name).unwrap() & 1;
+        let word = |n: u32| words >> (16 - 4 * n) & 0xf;
+        b.set("cp", 0);
+        b.set("i", i);
+        for (n, name) in ["a", "b", "da"].iter().enumerate() {
+            b.set(name, word(n as u32));
+        }
+        for name in ["ien_n", "we_n", "ea_n", "oeb_n", "oey_n", "cn", "lss_n"] {
+            b.set(name, control(name));
+        }
+        b.set_value("db", unless(control("oeb_n") == 0, 4, word(3)));
+        b.set_value("y", unless(control("oey_n") == 0, 4, word(4)));
+        b.set_value("write_n", unless(control("lss_n") == 0, 1, control("write_n")));
+        b.set_value("z", unless(control("z") == 1, 1, 0));
+        for (n, pin) in SHIFTS.iter().enumerate() {
+            b.set_value(pin, unless(driven >> n & 1 == 1, 1, ends >> n & 1));
+        }
+        b.settle();
+        let at = format!("line {n}: {v:x?}");
+        assert_eq!((b.number("y"), b.number("db")), (y, db), "Y and DB, {at}");
+        let found = ["cn4", "g_n", "p_n", "z", "write_n"].map(|flag| b.number(flag));
+        assert_eq!(found, [0, 1, 2, 3, 4].map(|bit| flags >> bit & 1), "flags, {at}");
+        for (n, pin) in SHIFTS.iter().enumerate().filter(|(n, _)| driven >> n & 1 == 1) {
+            assert_eq!(b.number(pin), levels >> n & 1, "{pin}, {at}");
+        }
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 2036, "{lines}");
+}
+
+/// Four slices, on random instructions and on whole multiplications,
+/// divisions, normalizations and sign changes.
+#[test]
+fn four_am2903s_agree_with_the_model() {
+    let mut b = Board::new();
+    let widths = [("i", 9), ("a", 4), ("b", 4), ("ien_n", 1), ("ea_n", 1), ("oeb_n", 1), ("oey_n", 1)];
+    let mut shared: Vec<_> = widths.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+    let (z, write_n) = (b.input("z", 1), b.net("write_n", 1));
+    b.part("pull", Pull::up(1), &[("out", z)]);
+    shared.extend([("cp", b.input("cp", 1)), ("z", z), ("we_n", write_n)]);
+    let (low, high) = (b.input("low", 1), b.input("high", 1));
+    let ends = SHIFTS.map(|name| b.input(name, 1));
+    let links = [0, 1].map(|n| (0..3).map(|k| b.net(&format!("link {n} {k}"), 1)).collect::<Vec<_>>());
+    let mut carry = b.input("cn", 1);
+    for n in 0..4 {
+        let mut pins = shared.clone();
+        pins.push(("cn", carry));
+        carry = b.net(&format!("cn4 {n}"), 1);
+        pins.push(("cn4", carry));
+        for name in ["da", "db", "y"] {
+            pins.push((name, b.input(&format!("{name} {n}"), 4)));
+        }
+        for name in ["g_n", "p_n"] {
+            pins.push((name, b.net(&format!("{name} {n}"), 1)));
+        }
+        for (k, links) in links.iter().enumerate() {
+            pins.push((SHIFTS[2 * k], if n == 0 { ends[2 * k] } else { links[n - 1] }));
+            pins.push((SHIFTS[2 * k + 1], if n == 3 { ends[2 * k + 1] } else { links[n] }));
+        }
+        pins.push(("lss_n", if n == 0 { low } else { high }));
+        pins.push(("write_n", [write_n, high, high, low][n]));
+        b.part(&format!("slice {n}"), Am2903::new(), &pins);
+    }
+    let mut b = b.run();
+    b.set("low", 0);
+    b.set("high", 1);
+    let mut lines = 0;
+    for (n, v) in vectors(include_str!("vectors/am2903_cascade.txt")).enumerate() {
+        let [i, given, ab, da, db, y_in, _, y, flags, levels] = v[..] else { panic!("line {n}") };
+        let at = format!("line {n}: {v:x?}");
+        let control = |bit: u32| given >> bit & 1;
+        b.set("cp", 0);
+        b.set("i", i);
+        b.set("a", ab >> 4);
+        b.set("b", ab & 0xf);
+        for (bit, name) in ["ien_n", "ea_n", "oeb_n", "oey_n"].iter().enumerate() {
+            b.set(name, control(bit as u32));
+        }
+        for slice in 0..4 {
+            let digit = |word: u64| word >> (4 * slice);
+            b.set(&format!("da {slice}"), digit(da));
+            b.set_value(&format!("db {slice}"), unless(control(2) == 0, 4, digit(db)));
+            b.set_value(&format!("y {slice}"), unless(control(3) == 0, 4, digit(y_in)));
+        }
+        b.set_value("z", unless(control(5) == 1, 1, 0));
+        // What the model has on the ends that the chips leave to others,
+        // and the carry in that it takes from Z.
+        b.set("cn", if control(6) == 1 { flags >> 3 & 1 } else { control(4) });
+        for pin in SHIFTS {
+            b.set_value(pin, Value::z(1));
+        }
+        b.settle();
+        for (bit, pin) in SHIFTS.iter().enumerate() {
+            if b.get(pin) == "z" {
+                b.set(pin, levels >> bit & 1);
+            }
+        }
+        b.settle();
+        let found = (0..4).fold(0, |all, slice| all | b.number(&format!("y {slice}")) << (4 * slice));
+        assert_eq!(found, y, "Y, {at}");
+        let found = ["cn4 3", "g_n 3", "p_n 3", "z", "write_n"].map(|flag| b.number(flag));
+        assert_eq!(found, [0, 1, 2, 3, 4].map(|bit| flags >> bit & 1), "Cn+16 N OVR Z ~WRITE, {at}");
+        assert_eq!(SHIFTS.map(|pin| b.number(pin)), [0, 1, 2, 3].map(|bit| levels >> bit & 1), "{at}");
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 1216, "{lines}");
+}
+
+/// The code for compiled circuits does as the simulator's, whatever is on
+/// the pins that go both ways.
+#[test]
+fn the_am2903_does_the_same_compiled() {
+    let pins = Am2903::new().pins();
+    let mut r = random(2903);
+    let compared = crate::bench::check_two_state(
+        &mut Am2903::new(),
+        &mut Am2903::new(),
+        40_000,
+        100 * NS,
+        |step, values, floating, _| {
+            let special = r(3) == 0;
+            for (n, pin) in pins.iter().enumerate().filter(|(_, pin)| pin.is_input()) {
+                if pin.name == "cp" {
+                    values[n] = step as u64 & 1;
+                } else if step & 1 == 0 {
+                    values[n] = r(1 << pin.width);
+                    floating[n] = if r(8) == 0 { r(1 << pin.width) } else { 0 };
+                    if pin.name == "i" && special {
+                        (values[n], floating[n]) = (values[n] & 0x1e0, 0);
+                    }
+                }
+            }
+        },
+    );
+    assert!(compared > 400_000, "{compared}");
+}
+
+#[test]
+fn what_an_am2903_knows_is_right() {
+    let common = [
+        ("i", 9),
+        ("a", 4),
+        ("b", 4),
+        ("da", 4),
+        ("cn", 1),
+        ("ien_n", 1),
+        ("we_n", 1),
+        ("ea_n", 1),
+        ("oeb_n", 1),
+        ("oey_n", 1),
+        ("lss_n", 1),
+        ("cp", 1),
+    ];
+    let outputs = [("cn4", 1), ("g_n", 1), ("p_n", 1), ("z", 1)];
+    let input = |step: u64, name: &str, random| match name {
+        // F, which is DA, into every register; then what may be special.
+        "i" if step % 300 < 64 => 0x1ed,
+        "i" if random & 0x200 == 0 && random & 3 == 0 => random & 0x1e0,
+        "b" if step % 300 < 64 => step >> 1 & 0xf,
+        "ea_n" if step % 300 < 64 => 1,
+        "ien_n" | "we_n" | "cn" if step % 300 < 64 => 0,
+        _ => random,
+    };
+    // With the shift pins and DB and Y outputs, and then with them inputs.
+    let shifts = SHIFTS.map(|name| (name, 1));
+    let words = [("db", 4), ("y", 4)];
+    for (name, place) in [("lss_n", 0), ("lss_n", 1), ("write_n", 0)] {
+        let place = |step, pin: &str, random| match pin {
+            "lss_n" if name == "write_n" => 1,
+            "write_n" => 0,
+            _ if pin == name => place,
+            // Y is what goes into the registers.
+            "oeb_n" | "oey_n" => (step % 300 >= 64) as u64 & random,
+            _ => input(step, pin, random),
+        };
+        let mut pins = common.to_vec();
+        if name == "write_n" {
+            pins.push(("write_n", 1));
+        }
+        check_unknown(Am2903::new, &pins, &[&outputs[..], &shifts, &words].concat(), 64, place);
+        let given = |step, pin: &str, random| match pin {
+            "oeb_n" | "oey_n" => 1,
+            _ => place(step, pin, random),
+        };
+        check_unknown(Am2903::new, &[&pins[..], &words].concat(), &outputs, 64, given);
+    }
+}

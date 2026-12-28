@@ -96,6 +96,14 @@ pub static AM2901: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM2903: DipDef = DipDef {
+    name: "am2903",
+    description: "Am2903 4-bit microprocessor slice",
+    pinout: "=qio0 ea_n da0 da1 da2 da3 i2 i3 i4 cn >cn4 >p_n GND >g_n oey_n =y0 =y1 =y2 =y3 =sio0 =sio3 =z =db0 =db1 =db2 =db3 a3 a2 a1 a0 oeb_n i8 i7 i6 i5 VCC we_n ien_n lss_n =write_n i1 i0 cp b0 b1 b2 b3 =qio3",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static AM2909: DipDef = DipDef {
     name: "am2909",
     description: "Am2909 4-bit microprogram sequencer",

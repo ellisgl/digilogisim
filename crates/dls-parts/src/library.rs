@@ -1399,6 +1399,15 @@ fn built_in() -> &'static [ChipInfo] {
             build: |_| Ok(Box::new(crate::Am2901::new())),
         });
         all.push(ChipInfo {
+            name: "am2903",
+            category: "Am2900 family",
+            description: "Am2903 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of sixteen \
+                          functions, and special ones that multiply, divide and normalize",
+            params: &[],
+            dip: Some(&dip::bus::AM2903),
+            build: |_| Ok(Box::new(crate::Am2903::new())),
+        });
+        all.push(ChipInfo {
             name: "am2909",
             category: "Am2900 family",
             description: "Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a \

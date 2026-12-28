@@ -1040,6 +1040,16 @@ Am2901 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of eight fu
 * Outputs: `y` (4), `f3` (1), `f_zero` (1), `cn4` (1), `ovr` (1), `p_n` (1), `g_n` (1)
 * Both ways: `ram0` (1), `ram3` (1), `q0` (1), `q3` (1)
 
+### am2903
+
+Am2903 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of sixteen functions, and special ones that multiply, divide and normalize.
+
+`Chip(name: "am2903")`
+
+* Inputs: `a` (4), `b` (4), `i` (9), `da` (4), `cn` (1), `ien_n` (1), `we_n` (1), `ea_n` (1), `oeb_n` (1), `oey_n` (1), `lss_n` (1), `cp` (1)
+* Outputs: `cn4` (1), `g_n` (1), `p_n` (1)
+* Both ways: `db` (4), `y` (4), `z` (1), `write_n` (1), `sio0` (1), `sio3` (1), `qio0` (1), `qio3` (1)
+
 ### am2909
 
 Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a register, a stack of four words or outside.
