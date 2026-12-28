@@ -265,48 +265,44 @@ fn the_am2901_does_the_same_compiled() {
     assert!(compared > 100_000, "{compared}");
 }
 
-/// What the chip says it knows while some of its inputs are unknown, its
-/// clock among them, is so whatever they really are; and it does know
-/// some of it.
-#[test]
-fn what_an_am2901_knows_is_right() {
-    let inputs = [("a", 4), ("b", 4), ("i", 9), ("d", 4), ("cn", 1), ("oe_n", 1), ("cp", 1)];
-    let outputs = [("y", 4), ("f3", 1), ("cn4", 1), ("ovr", 1), ("p_n", 1), ("g_n", 1), ("f_zero", 1)];
+/// Checks that what a chip says it knows while some of its inputs are
+/// unknown, its clock among them, is so whatever they really are, and that
+/// it does know a good part of it. `input` gives the inputs their numbers,
+/// from the step and one at random; the pins are (name, width). For the
+/// first `load` of every 300 steps they are all known, so that there is
+/// something for the chip to know.
+fn check_unknown<T: dls_core::Component>(
+    make: fn() -> T,
+    inputs: &[(&'static str, u32)],
+    outputs: &[(&'static str, u32)],
+    load: u64,
+    input: impl Fn(u64, &str, u64) -> u64,
+) {
     let mut boards = [0, 1, 2].map(|_| {
         let mut b = Board::new();
         let mut pins: Vec<_> = inputs.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
         pins.extend(outputs.iter().map(|&(name, width)| (name, b.net(name, width))));
-        // The shift pins are open, and read 1.
-        b.part("chip", Am2901::new(), &pins);
+        // Other pins are open.
+        b.part("chip", make(), &pins);
         b.run()
     });
     let mut r = random(7);
     let mut found = [0, 0];
     for step in 0..12_000 {
-        // Now and then all is loaded anew, for there to be something known.
-        let load = step % 300 < 64;
-        for (name, width) in inputs {
-            let value = match name {
-                "cp" => step & 1,
-                "i" if load => 0o337,
-                "b" if load => step >> 1,
-                _ => r(1 << width),
-            };
+        for &(name, width) in inputs {
             if name != "cp" && step & 1 == 1 {
                 continue;
             }
-            let unknown = if load || r(12) != 0 { 0 } else { 1 << r(width as u64) };
-            for (n, b) in boards.iter_mut().enumerate() {
-                let value = Value::from_planes_u64(width, value | unknown, unknown);
-                let real = |bits: u64| Value::from_u64(width, value.val_words()[0] & !unknown | bits);
-                b.set_value(
-                    name,
-                    match n {
-                        0 => value,
-                        1 => real(0),
-                        _ => real(unknown),
-                    },
-                );
+            let value = if name == "cp" { step & 1 } else { input(step, name, r(1 << width)) };
+            let unknown = if step % 300 < load || r(12) != 0 { 0 } else { 1 << r(width as u64) };
+            // As it is, and with the unknown bit low, and high.
+            let values = [
+                Value::from_planes_u64(width, value | unknown, unknown),
+                Value::from_u64(width, value & !unknown),
+                Value::from_u64(width, value | unknown),
+            ];
+            for (b, value) in boards.iter_mut().zip(values) {
+                b.set_value(name, value);
             }
         }
         for b in &mut boards {
@@ -324,6 +320,22 @@ fn what_an_am2901_knows_is_right() {
         }
     }
     assert!(found[0] > 30_000 && found[1] > 5_000, "{found:?} known and unknown");
+}
+
+#[test]
+fn what_an_am2901_knows_is_right() {
+    // Every register is loaded, and then the instructions are random.
+    check_unknown(
+        Am2901::new,
+        &[("a", 4), ("b", 4), ("i", 9), ("d", 4), ("cn", 1), ("oe_n", 1), ("cp", 1)],
+        &[("y", 4), ("f3", 1), ("cn4", 1), ("ovr", 1), ("p_n", 1), ("g_n", 1), ("f_zero", 1)],
+        64,
+        |step, name, random| match name {
+            "i" if step % 300 < 64 => 0o337,
+            "b" if step % 300 < 64 => step >> 1 & 0xf,
+            _ => random,
+        },
+    );
 }
 
 /// A register less itself is 0 even if nobody knows what it holds, and so

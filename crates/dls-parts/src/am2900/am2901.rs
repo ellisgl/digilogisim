@@ -1,8 +1,8 @@
 //! The Am2901 four-bit microprocessor slice.
 
-use super::{Bits, levels};
+use super::{Bits, Shown, levels};
 use crate::edge::{Clock, Edge};
-use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec, Value};
+use dls_core::{BitCode, Component, Delay, EvalContext, Logic, NS, PinBits, PinSpec};
 
 const A: usize = 0;
 const B: usize = 1;
@@ -52,8 +52,7 @@ pub struct Am2901 {
     ram: [Bits; 16],
     q: Bits,
     clock: Clock,
-    /// What it last drove on each pin.
-    shown: [Option<(u16, u16)>; 18],
+    shown: Shown<18>,
 }
 
 /// The ALU, functions 0 to 7 (ADD, SUBR, SUBS, OR, AND, NOTRS, EXOR,
@@ -116,7 +115,7 @@ fn shift(destination: u16) -> (bool, bool) {
 
 impl Default for Am2901 {
     fn default() -> Am2901 {
-        Am2901 { ram: [Bits::default(); 16], q: Bits::default(), clock: Clock::new(), shown: [None; 18] }
+        Am2901 { ram: [Bits::default(); 16], q: Bits::default(), clock: Clock::new(), shown: Shown::new() }
     }
 }
 
@@ -198,15 +197,6 @@ impl Am2901 {
             0 => self.q = held(self.q, f),
             4 | 6 => self.q = held(self.q, shifted(self.q, Q0, Q3)),
             _ => {}
-        }
-    }
-
-    /// Drives `bits` on a pin, if that is new.
-    fn show(&mut self, ctx: &mut EvalContext<'_>, pin: usize, width: u32, bits: Option<Bits>) {
-        let value = bits.map_or(Value::z(width), |bits| bits.value(width));
-        let planes = (value.val_words()[0] as u16, value.mask_words()[0] as u16);
-        if self.shown[pin].replace(planes) != Some(planes) {
-            ctx.drive(pin, value);
         }
     }
 
@@ -349,12 +339,12 @@ impl Component for Am2901 {
             Some(_) => None,
             None => Some(Bits::unknown(0xf)),
         };
-        self.show(ctx, Y, 4, y);
+        self.shown.show(ctx, Y, 4, y);
         for (pin, bit) in FLAGS {
-            self.show(ctx, pin, 1, Some(result.bit(bit)));
+            self.shown.show(ctx, pin, 1, Some(result.bit(bit)));
         }
         let zero = result.bit(ZERO);
-        self.show(ctx, F_ZERO, 1, (zero != Bits::known(1)).then_some(zero));
+        self.shown.show(ctx, F_ZERO, 1, (zero != Bits::known(1)).then_some(zero));
         let q = self.q;
         for (pin, bit, on) in
             [(RAM0, result.bit(0), down), (Q0, q.bit(0), down), (RAM3, result.bit(3), up), (Q3, q.bit(3), up)]
@@ -363,7 +353,7 @@ impl Component for Am2901 {
                 Some(on) => on.then_some(bit),
                 None => Some(Bits::unknown(1)),
             };
-            self.show(ctx, pin, 1, bit);
+            self.shown.show(ctx, pin, 1, bit);
         }
     }
 }

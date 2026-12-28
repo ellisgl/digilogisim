@@ -98,6 +98,25 @@ impl Bits {
     }
 }
 
+/// What a chip last drove on each of its `N` pins, in planes.
+#[derive(Clone, Copy, Debug)]
+struct Shown<const N: usize>([Option<(u16, u16)>; N]);
+
+impl<const N: usize> Shown<N> {
+    const fn new() -> Shown<N> {
+        Shown([None; N])
+    }
+
+    /// Drives `bits` on a pin, or lets go of it, if that is new.
+    fn show(&mut self, ctx: &mut EvalContext<'_>, pin: usize, width: u32, bits: Option<Bits>) {
+        let value = bits.map_or(Value::z(width), |bits| bits.value(width));
+        let planes = (value.val_words()[0] as u16, value.mask_words()[0] as u16);
+        if self.0[pin].replace(planes) != Some(planes) {
+            ctx.drive(pin, value);
+        }
+    }
+}
+
 /// What pin `pin` reads in a compiled circuit: open bits are 1.
 #[inline(always)]
 fn levels(io: &impl PinBits, pin: usize) -> u16 {
