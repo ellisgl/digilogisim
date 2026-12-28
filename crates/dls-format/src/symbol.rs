@@ -155,6 +155,13 @@ fn display_size(kind: &PartKind) -> Option<(i32, i32)> {
             let w = DIGITS_LEFT + digit_span(n, colon, dh) + 0.5;
             Some((w.ceil() as i32, (dh + 2.0).ceil() as i32))
         }
+        "til311" => {
+            let pitch = hex_pitch(params);
+            Some((
+                (HEX_LEFT + HEX_SPAN * pitch + 0.5).ceil() as i32,
+                ((7.0 * pitch) / 2.0 + 0.5).ceil() as i32 * 2,
+            ))
+        }
         "rgb_led" => Some((6, 8)),
         "keypad" => {
             let (_, _, x1, y1) = keypad_keys(params, 0.0, 0.0);
@@ -211,6 +218,18 @@ pub const DIGIT_ASPECT: f32 = 0.55;
 /// `size` parameter: a name, or a number of grid units.
 pub fn digit_height(params: &std::collections::BTreeMap<String, String>) -> f32 {
     sized(params.get("size").map(String::as_str), [6.0, 10.0, 14.0], (3.0, 40.0))
+}
+
+/// Where a TIL311's face starts, right of its pin names, in grid units,
+/// and how many dots' room it takes across: the left decimal point, four
+/// columns, their slant and the right decimal point.
+pub const HEX_LEFT: f32 = 3.5;
+pub const HEX_SPAN: f32 = 6.7;
+
+/// The distance between a TIL311's dots, in grid units: its seven rows are
+/// as tall as a 7-segment digit of the same `size`.
+pub fn hex_pitch(params: &std::collections::BTreeMap<String, String>) -> f32 {
+    digit_height(params) / 7.0
 }
 
 /// A `size` setting read as grid units: small, medium or large give the
@@ -758,7 +777,9 @@ pub fn panel_look(entry: &PartEntry) -> PanelLook {
         }
         PartKind::Chip { name, .. } => match name.as_str() {
             "rgb_led" => PanelLook::Bare,
-            "7seg" | "led_matrix" | "keypad" | "char_lcd" | "oled" | "nokia_lcd" => PanelLook::Bezel,
+            "7seg" | "til311" | "led_matrix" | "keypad" | "char_lcd" | "oled" | "nokia_lcd" => {
+                PanelLook::Bezel
+            }
             _ => PanelLook::Body,
         },
         _ => PanelLook::Body,
@@ -781,6 +802,11 @@ pub fn face_box(kind: &PartKind, w: f32, h: f32) -> Option<(f32, f32, f32, f32)>
             let half = digit_stroke(dh) / 2.0;
             let y = (h - dh) / 2.0;
             (DIGITS_LEFT - half, y - half, DIGITS_LEFT + digit_span(n, colon, dh), y + dh + half)
+        }
+        "til311" => {
+            let pitch = hex_pitch(params);
+            let half = 3.5 * pitch;
+            (HEX_LEFT, h / 2.0 - half, HEX_LEFT + HEX_SPAN * pitch, h / 2.0 + half)
         }
         "rgb_led" => (w - 3.2, h / 2.0 - 1.2, w - 0.8, h / 2.0 + 1.2),
         "keypad" => keypad_keys(params, w, h),
@@ -1113,6 +1139,8 @@ mod tests {
             chip("7seg", &[("digits", "1")]),
             chip("7seg", &[("digits", "4")]),
             chip("7seg", &[("digits", "clock")]),
+            chip("til311", &[]),
+            chip("til311", &[("size", "large")]),
             chip("rgb_led", &[]),
             chip("led_matrix", &[("cols", "8"), ("rows", "8")]),
             chip("led_matrix", &[("cols", "8"), ("rows", "8"), ("size", "small")]),

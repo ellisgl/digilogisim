@@ -498,3 +498,25 @@ fn slices_screenshot() {
     let dir = std::env::var_os("DLS_SCREENSHOT_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
     h.render().expect("render").save(dir.join("slices.png")).expect("save png");
 }
+
+/// The circuit `DLS_SCREENSHOT_CIRCUIT`, a path below `examples`, after
+/// `DLS_SCREENSHOT_MS` milliseconds, to look at while drawing one; its
+/// front panel if `DLS_SCREENSHOT_PANEL` is set.
+#[test]
+#[ignore = "needs a GPU; run explicitly for visual review"]
+fn one_circuit() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+    let Ok(circuit) = std::env::var("DLS_SCREENSHOT_CIRCUIT") else { return };
+    let ms = std::env::var("DLS_SCREENSHOT_MS").map_or(0, |ms| ms.parse().expect("a number"));
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example(&circuit));
+    app.run_for(ms * dls_core::MS).unwrap();
+    shoot(&shot_name(&circuit), app, |h| {
+        use egui_kittest::kittest::Queryable;
+        if std::env::var_os("DLS_SCREENSHOT_PANEL").is_some() {
+            h.get_by_label("Front panel").click();
+            h.run();
+            h.state_mut().fit_on_next_frame();
+        }
+    });
+}

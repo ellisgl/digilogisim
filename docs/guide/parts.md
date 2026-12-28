@@ -634,6 +634,18 @@ Memory-mapped text display: write characters over a bus; draws 60 frames a secon
 | `color` | `red` | red, green, yellow, amber, blue or white. |
 | `size` | `medium` | how tall the digits are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 
+### til311
+
+TIL311 hexadecimal display: a digit of LED dots with a latch and a decoder; strobe low lets d in, blank low shows it.
+
+`Chip(name: "til311")`
+
+* Inputs: `d` (4), `strobe` (1), `blank` (1), `dpl_n` (1), `dpr_n` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `size` | `medium` | how tall the digit is drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
+
 ### rgb_led
 
 RGB LED: pins r, g and b light red, green and blue, which mix.
@@ -705,6 +717,16 @@ SSD1306 graphic OLED, like the 128x64 modules: I2C or 4-wire SPI.
 `Chip(name: "nokia_lcd")`
 
 * Inputs: `sce` (1), `dc` (1), `sclk` (1), `sdin` (1), `res` (1)
+
+### 9368
+
+Hexadecimal to 7-segment latch / decoder / driver, 0 to F, for common cathode digits.
+
+`Chip(name: "9368")`
+
+* Inputs: `A1` (1), `A2` (1), `~LE` (1), `~RBI` (1), `A3` (1), `A0` (1)
+* Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~RBO` (1)
 
 ## Input devices
 

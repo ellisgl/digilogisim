@@ -82,6 +82,7 @@ New to programming? Start with the [EGL80](egl80): its manual begins from nothin
 | Circuit | What to try |
 |---|---|
 | [ttl/counter_7448.ron](ttl/counter_7448.ron) | A 74LS161 counts on a 7-segment digit. |
+| [ttl/hex_displays.ron](ttl/hex_displays.ron) | A counter in hex, on two TIL311s and on 7-segment digits with a 9368 each. Run it in real time. |
 | [ttl/blinker_555.ron](ttl/blinker_555.ron) | A 555 blinks an LED once a second. Run it in real time. |
 | [ttl/lcd_hello.ron](ttl/lcd_hello.ron) | A counter and a ROM write on an LCD, with no processor. |
 

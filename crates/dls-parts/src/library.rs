@@ -350,6 +350,21 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "til311",
+        category: "Displays",
+        description: "TIL311 hexadecimal display: a digit of LED dots with a latch and a decoder; strobe low \
+                      lets d in, blank low shows it",
+        params: &[ParamInfo {
+            name: "size",
+            default: "medium",
+            description: "how tall the digit is drawn: small, medium, large, or a number of grid squares. \
+                          Only the editor reads it",
+            choices: &["small", "medium", "large"],
+        }],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::HexDisplay::new())),
+    },
+    ChipInfo {
         name: "rgb_led",
         category: "Displays",
         description: "RGB LED: pins r, g and b light red, green and blue, which mix",
@@ -1473,6 +1488,7 @@ fn built_in() -> &'static [ChipInfo] {
         for def in dip::all() {
             let (category, params) = match def.name {
                 name if name.starts_with("74") => ("7400 series", TTL_PARAMS),
+                "9368" => ("Displays", &[] as &[ParamInfo]),
                 name if name.starts_with("am") => ("Am2900 family", &[] as &[ParamInfo]),
                 _ => ("4000 series", CMOS_PARAMS),
             };
