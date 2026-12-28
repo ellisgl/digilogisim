@@ -21,6 +21,9 @@ pub const LEFT: usize = 13;
 const RIGHT: usize = 15;
 pub const TOP: usize = 27;
 const BOTTOM: usize = 24;
+/// Text begins this far into it: 240 dots, with a border of 19 before them
+/// and of 25 after them.
+const TEXT_LEFT: usize = 6;
 const FULL_WIDTH: usize = LEFT + WIDTH + RIGHT;
 const FULL_HEIGHT: usize = TOP + HEIGHT + BOTTOM;
 
@@ -38,7 +41,8 @@ const ON_A_LINE: usize = 4;
 /// How far a sprite can reach out on either side.
 const MARGIN: usize = 32;
 
-/// The colors as a television shows them: the first is transparent.
+/// The colors as a television shows them, worked out from the brightness and
+/// the color differences in TI's manual: the first is transparent.
 pub const PALETTE: [u32; 16] = [
     0x000000, 0x000000, 0x21c842, 0x5edc78, 0x5455ed, 0x7d76fc, 0xd4524d, 0x42ebf5, 0xfc5554, 0xff7978,
     0xd4c154, 0xe6ce80, 0x21b03b, 0xc95bba, 0xcccccc, 0xffffff,
@@ -113,11 +117,12 @@ impl Video {
             self.first = Some(byte);
             return;
         };
+        // The bytes for a register end up in the address too.
+        self.address = ((byte & 0x3f) as u16) << 8 | first as u16;
         if byte & 0x80 != 0 {
             self.registers[(byte & 7) as usize] = first;
             return;
         }
-        self.address = ((byte & 0x3f) as u16) << 8 | first as u16;
         if byte & 0x40 == 0 {
             let address = self.next_address();
             self.ahead = self.memory[address];
@@ -166,7 +171,7 @@ impl Video {
                 let name = self.at(names + y / 8 * 40 + column) as usize;
                 let pattern = self.at(patterns + name * 8 + y % 8);
                 for x in 0..6 {
-                    line[8 + column * 6 + x] = if pattern >> (7 - x) & 1 == 1 { ink } else { paper };
+                    line[TEXT_LEFT + column * 6 + x] = if pattern >> (7 - x) & 1 == 1 { ink } else { paper };
                 }
             }
             return;
@@ -261,14 +266,24 @@ impl Video {
 /// there: [`Component::device`] shows the picture.
 ///
 /// It makes the picture line by line, from what its registers and memory
-/// hold as a line begins. It takes bytes as fast as they come, where the
-/// real chip needs up to 8 us for each while it shows a picture.
+/// hold as a line begins. It is made after TI's data manual of November
+/// 1982, but for these:
+///
+/// * It takes bytes as fast as they come, where the real chip needs 2 us for
+///   each, and up to 8 us while it shows a picture.
+/// * There are always 16K of memory, whatever the bit for that in register 1.
+/// * Sprites that touch count also where the borders hide them at the sides,
+///   but not below the picture; the manual says both that they do and that
+///   only those on the display do.
+/// * There is no picture from another chip behind its own, for which
+///   register 0 has a bit.
 #[derive(Clone)]
 pub struct Tms9918 {
     /// Lines in a picture, with those that are not seen.
     lines: usize,
     strobes: Strobes,
     control: bool,
+    reset: bool,
     video: Video,
     /// The line that is next, and when.
     line: usize,
@@ -286,6 +301,7 @@ impl Tms9918 {
             lines: if pal { 313 } else { 262 },
             strobes: Strobes::default(),
             control: false,
+            reset: false,
             video: Video {
                 memory: vec![0; 0x4000],
                 registers: [0; 8],
@@ -344,14 +360,22 @@ impl Tms9918 {
     #[inline(always)]
     fn run(&mut self, ctx: &mut impl Pins, start: bool) {
         let now = ctx.now();
+        let reset = !high(ctx, RESET, true);
+        // As it goes low, the picture begins again.
+        if reset && !std::mem::replace(&mut self.reset, reset) {
+            self.line = 0;
+            self.due = now;
+        }
+        self.reset = reset;
         if start || self.due <= now {
             while self.due <= now {
                 self.step();
             }
             ctx.wake_after(self.due - now);
         }
-        if !high(ctx, RESET, true) {
-            self.video.registers = [0; 8];
+        if reset {
+            // The other registers keep what they have.
+            self.video.registers[..2].fill(0);
             self.video.status = 0;
             self.video.first = None;
         }
@@ -508,7 +532,7 @@ mod tests {
         let mut v = video(&[(1, 0x50), (2, 2), (4, 0), (7, 0xf4)]);
         put(&mut v, 0x800 + 40 + 39, &[0x42]);
         put(&mut v, 0x42 * 8 + 7, &[0b1010_0111]);
-        assert_eq!(dots(&mut v, 15, 8 + 39 * 6 - 2, 10), "44f4f44f44");
+        assert_eq!(dots(&mut v, 15, 6 + 39 * 6 - 2, 10), "44f4f44f44");
     }
 
     /// Sprites 8 dots wide, whose patterns are all ones, with nothing
@@ -625,6 +649,48 @@ mod tests {
     }
 
     #[test]
+    fn writing_a_register_changes_the_address() {
+        let mut v = video(&[]);
+        put(&mut v, 0x0134, &[0x99]);
+        for byte in [0x00, 0x60] {
+            v.write(true, byte);
+        }
+        for byte in [0x34, 0x81] {
+            v.write(true, byte);
+        }
+        assert_eq!((v.registers[1], v.address), (0x34, 0x0134));
+        v.write(false, 0x55);
+        assert_eq!((v.memory[0x0134], v.memory[0x2000]), (0x55, 0));
+    }
+
+    #[test]
+    fn a_reset_clears_two_registers_and_begins_the_picture() {
+        let mut chip = Tms9918::new(false);
+        chip.video.registers = [2, 0x60, 3, 4, 5, 6, 7, 8];
+        chip.video.status = FRAME | FIFTH | TOUCH | 3;
+        let mut rig = Rig::new(move || Box::new(chip.clone()));
+        rig.wait(100 * LINE);
+        rig.set("reset_n", 0).wait(LINE / 2);
+        rig.set("reset_n", 1);
+        assert_eq!(read(&mut rig, true) & (FRAME | FIFTH | TOUCH), 0);
+        // Its picture and its interrupt on again: 192 lines after the reset.
+        for byte in [0x60, 0x81] {
+            write(&mut rig, true, byte);
+        }
+        rig.wait(191 * LINE);
+        assert_eq!(rig.get("int_n"), None);
+        rig.wait(LINE);
+        assert_eq!(rig.get("int_n"), Some(0));
+
+        let mut rig = Rig::new(|| Box::new(Tms9918::new(false)));
+        for byte in [0x02, 0x80, 0x60, 0x81, 0x07, 0x82, 0xf4, 0x87] {
+            write(&mut rig, true, byte);
+        }
+        rig.set("reset_n", 0).set("reset_n", 1);
+        assert_eq!(rig.part::<Tms9918>().video.registers, [0, 0, 7, 0, 0, 0, 0, 0xf4]);
+    }
+
+    #[test]
     fn it_interrupts_at_the_end_of_each_picture() {
         for (pal, lines) in [(false, 262), (true, 313)] {
             let mut rig = rig(pal);
@@ -653,5 +719,6 @@ mod tests {
     #[test]
     fn two_state_code_does_the_same() {
         rig(false).random(0x9918, 200_000, &[("reset_n", 0), ("csw_n", 1)]);
+        rig(false).random(0x9929, 50_000, &[("csw_n", 1)]);
     }
 }

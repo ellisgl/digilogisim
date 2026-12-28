@@ -160,6 +160,11 @@ impl Rig {
         self
     }
 
+    /// The part, as the simulation's code left it.
+    pub(crate) fn part<T: 'static>(&self) -> &T {
+        self.four.as_any().and_then(|p| p.downcast_ref()).expect("a part of that type")
+    }
+
     /// What a pin drives, if it drives all its bits.
     pub(crate) fn get(&self, name: &str) -> Option<u64> {
         let i = self.pin(name);
