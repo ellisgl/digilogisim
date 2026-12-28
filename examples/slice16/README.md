@@ -105,4 +105,6 @@ Put it at the end of `microcode.txt`. The assembler learns the instructions from
 
 One microword is fetched while the one before is carried out, as it waits in the pipeline register. An instruction takes three cycles to fetch, and most take one or two more, at 1 MHz.
 
+[Building a processor from Am2900 chips](../../docs/guide/am2900.md) explains all this step by step, and adds another instruction.
+
 `build.py` generates the circuit and assembles the rest; its first lines describe the design. `microcode.hex` lists each microword with its address, and `memory.hex` each word of the programs.
