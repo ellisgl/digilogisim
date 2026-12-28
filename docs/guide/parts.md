@@ -895,6 +895,16 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Outputs: `out0` (1), `out1` (1), `out2` (1)
 * Both ways: `d` (8)
 
+### Z80CTC
+
+Zilog Z80 CTC: four 8-bit counters and timers with vectored interrupts.
+
+`Chip(name: "Z80CTC")`
+
+* Inputs: `cs` (2), `ce_n` (1), `m1_n` (1), `iorq_n` (1), `rd_n` (1), `clk` (1), `reset_n` (1), `iei` (1), `trg0` (1), `trg1` (1), `trg2` (1), `trg3` (1)
+* Outputs: `ieo` (1), `int_n` (1), `zc0` (1), `zc1` (1), `zc2` (1)
+* Both ways: `d` (8)
+
 ### Z80PIO
 
 Zilog Z80 PIO: two 8-bit ports with handshakes and vectored interrupts.

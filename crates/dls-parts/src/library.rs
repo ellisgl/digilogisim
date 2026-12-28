@@ -672,6 +672,14 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Pit8254::new(true))),
     },
     ChipInfo {
+        name: "Z80CTC",
+        category: "Interfaces",
+        description: "Zilog Z80 CTC: four 8-bit counters and timers with vectored interrupts",
+        params: &[],
+        dip: Some(&dip::bus::Z80CTC),
+        build: |_| Ok(Box::new(crate::io::Z80Ctc::new())),
+    },
+    ChipInfo {
         name: "Z80PIO",
         category: "Interfaces",
         description: "Zilog Z80 PIO: two 8-bit ports with handshakes and vectored interrupts",

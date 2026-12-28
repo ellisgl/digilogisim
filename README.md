@@ -161,7 +161,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Gates, flip-flops, latches, registers, shift registers, counters, muxes / decoders, adders / ALUs, multipliers / dividers, shifters, random numbers, clocks, constants
   * RAM, ROM, and EEPROM, with hex / binary image loading; RAM and EEPROM can keep their contents between runs
   * 7400 series and 4000 series
-  * Processors: 6502 / 65C02, Z80, Intel 4004, 8008 and 8080, RCA CDP1802, with supporting chips (6520, 6522, 6532, 6545, 6551, 6821, 6845, 6850, 8253, 8254, 8255, Z80 PIO, CDP1861, 4001, 4002, 4003)
+  * Processors: 6502 / 65C02, Z80, Intel 4004, 8008 and 8080, RCA CDP1802, with supporting chips (6520, 6522, 6532, 6545, 6551, 6821, 6845, 6850, 8253, 8254, 8255, Z80 CTC, Z80 PIO, CDP1861, 4001, 4002, 4003)
   * AMD's Am2900 bit-slice family, to build a processor of your own ([guide](docs/guide/am2900.md)): Am2901 to Am2904, Am2909 to Am2911, Am2914, Am2918, Am2920 to Am2922, Am29705
   * 555 / 556 timers, and the 74123 one-shot
   * Displays: LEDs, LED matrices, 7-segment and hexadecimal digits, character and graphic LCDs, OLED, text screen, CRT / VGA monitor
