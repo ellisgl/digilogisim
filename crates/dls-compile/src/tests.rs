@@ -876,6 +876,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         // Parts that ignore a clock's rise, and its fall.
         "mcs4/mcs4.ron",
         "altair8800/altair8800.ron",
+        "slice16/slice16.ron",
     ];
     let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
     std::fs::create_dir_all(dir.join("src")).unwrap();
@@ -1590,6 +1591,62 @@ fn the_altair_runs_in_the_kernel() {
     k.set_input("switches", 0x005a).unwrap();
     press(&mut k, "deposit_next_key");
     assert_eq!(lamps(&k), (0x0101, 0x5a));
+}
+
+/// The computer of Am2900 slices runs in the kernel as in the simulator,
+/// alike at every clock edge through the test of its processor, and prints
+/// its prime numbers.
+#[test]
+fn the_bit_slice_computer_runs_in_the_kernel() {
+    let mut file = example("slice16/slice16.ron");
+    let netlist = |file: &CircuitFile| file.netlist().unwrap();
+    for (part, param, value) in [("serial_chip", "clock", "614.4kHz"), ("terminal", "baud", "38400")] {
+        let Some(dls_format::PartKind::Chip { params, .. }) = file.parts.get_mut(part).map(|p| &mut p.kind)
+        else {
+            panic!("no chip {part}")
+        };
+        params.insert(param.into(), value.into());
+    }
+    let mut k = kernel::Kernel::new(netlist(&file)).unwrap();
+    assert_eq!(k.parts_of_type("am2901").len(), 4);
+    for (key, at) in [(1, 20), (0, 40)] {
+        k.set_input("run_key", key).unwrap();
+        k.run_until(at * dls_core::US).unwrap();
+    }
+    let mut heard = String::new();
+    let shown = k.net("shown").unwrap();
+    for ms in 1.. {
+        k.run_until(ms * dls_core::MS).unwrap();
+        let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
+        let port = port.downcast_mut::<dls_parts::io::SerialPort>().unwrap();
+        heard += &String::from_utf8(port.take_received()).unwrap();
+        if k.value(shown) == 15 {
+            break;
+        }
+        assert!(ms < 60, "{heard}");
+    }
+    assert_eq!(k.value(k.net("run").unwrap()), 1);
+    let primes: Vec<u32> = heard.split_whitespace().filter_map(|w| w.parse().ok()).collect();
+    assert!(heard.starts_with("SLICE-16\r\n"), "{heard}");
+    assert_eq!(primes[..10], [2, 3, 5, 7, 11, 13, 17, 19, 23, 29], "{heard}");
+
+    // EXAMINE goes to the test, at 0200, and RUN starts it: clocks press
+    // them, EXAMINE first.
+    let mut set = |part: &str, kind| file.parts.get_mut(part).unwrap().kind = kind;
+    let clock = |f: &str| dls_format::PartKind::Clock {
+        frequency: Some(f.into()),
+        period: None,
+        duty: None,
+        phase: None,
+    };
+    set("examine_key", clock("10kHz"));
+    set("run_key", clock("4kHz"));
+    set("switches", dls_format::PartKind::Input { width: 16, initial: Some("0x200".into()) });
+    let mut k = kernel::Kernel::new(netlist(&file)).unwrap();
+    let verified = verify(&file, &mut k, 3 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 2_500, "{verified:?}");
+    assert_eq!(k.value(k.net("shown").unwrap()), 0x600d);
 }
 
 /// Verification finds the kernel and the simulator alike at every rising

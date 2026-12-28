@@ -28,6 +28,7 @@ The bigger computers run slower than the real ones in the editor. [Compiled](../
 | [MCS-4](mcs4) | Intel 4004 trainer with a hex keypad | Press its keys |
 | [micro6502](micro6502) | 6502 with a text screen, keyboard and speaker | Type on its screen |
 | [TTL-8](ttl8) | 8-bit computer made of 7400-series chips | Type on its screen |
+| [SLICE-16](slice16) | 16-bit computer made of Am2900 bit slices | Watch it list prime numbers, or give it an instruction of your own |
 | [EPROMMINT](eprommint) | 8-bit CPU made of EPROM lookup tables | Watch it write its name |
 
 New to programming? Start with the [EGL80](egl80): its manual begins from nothing.

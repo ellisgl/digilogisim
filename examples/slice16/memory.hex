@@ -1,0 +1,426 @@
+20e0 // 0000: MOV  SP, #stack
+8000 // 0001
+3003 // 0002: MOVQ R0, #3             ; reset the serial chip,
+4a00 // 0003: ST   R0, [serial]
+8000 // 0004
+2000 // 0005: MOV  R0, #0x15          ; then 8 bits, no parity, a 16th of its clock
+0015 // 0006
+4a00 // 0007: ST   R0, [serial]
+8000 // 0008
+2010 // 0009: MOV  R1, #heading
+0030 // 000a
+6000 // 000b: CALL print
+0059 // 000c
+3042 // 000d: MOVQ R4, #2
+2050 // 000e: MOV  R5, #primes
+0404 // 000f
+3060 // 0010: CLR  R6
+2070 // 0011: number: MOV  R7, #primes
+0404 // 0012
+1575 // 0013: try:    CMP  R7, R5             ; tried them all?
+7109 // 0014: BEQ  prime
+4087 // 0015: LD   R8, [R7]
+3171 // 0016: INC  R7
+1004 // 0017: MOV  R0, R4
+30d0 // 0018: CLR  HI
+5908 // 0019: DIV  R0, R8             ; R0 = R4 / R8, HI = what is left
+17dd // 001a: TST  HI
+7109 // 001b: BEQ  next
+1508 // 001c: CMP  R0, R8             ; R8 is past the root?
+7df5 // 001d: BHI  try
+4845 // 001e: prime:  ST   R4, [R5]
+3151 // 001f: INC  R5
+3161 // 0020: INC  R6
+0306 // 0021: OUT  R6
+1004 // 0022: MOV  R0, R4
+6000 // 0023: CALL decimal
+0069 // 0024
+3141 // 0025: next:   INC  R4
+2540 // 0026: CMP  R4, #1000
+03e8 // 0027
+72e8 // 0028: BNE  number
+2010 // 0029: MOV  R1, #ending
+004f // 002a
+6000 // 002b: CALL print
+0059 // 002c
+0000 // 002d: HLT
+20f0 // 002e: JMP  0                  ; RUN once more starts again
+0000 // 002f
+0053 // 0030: heading: .text "SLICE-16\r\nPrimes below 1000:\r\n"
+004c // 0031
+0049 // 0032
+0043 // 0033
+0045 // 0034
+002d // 0035
+0031 // 0036
+0036 // 0037
+000d // 0038
+000a // 0039
+0050 // 003a
+0072 // 003b
+0069 // 003c
+006d // 003d
+0065 // 003e
+0073 // 003f
+0020 // 0040
+0062 // 0041
+0065 // 0042
+006c // 0043
+006f // 0044
+0077 // 0045
+0020 // 0046
+0031 // 0047
+0030 // 0048
+0030 // 0049
+0030 // 004a
+003a // 004b
+000d // 004c
+000a // 004d
+0000 // 004e
+000d // 004f: ending: .text "\r\nDone.\r\n"
+000a // 0050
+0044 // 0051
+006f // 0052
+006e // 0053
+0065 // 0054
+002e // 0055
+000d // 0056
+000a // 0057
+0000 // 0058
+4001 // 0059: print:  LD   R0, [R1]
+1700 // 005a: TST  R0
+7104 // 005b: BEQ  printed
+3111 // 005c: INC  R1
+6000 // 005d: CALL send
+0061 // 005e
+70f9 // 005f: BR   print
+63f0 // 0060: printed: RET
+4220 // 0061: send:   LD   R2, [serial]
+8000 // 0062
+2622 // 0063: AND  R2, #2             ; ready for one?
+0002 // 0064
+71fb // 0065: BEQ  send
+4a00 // 0066: ST   R0, [data]
+8001 // 0067
+63f0 // 0068: RET
+3036 // 0069: decimal: MOVQ R3, #6
+2010 // 006a: MOV  R1, #10
+000a // 006b
+30d0 // 006c: digit:  CLR  HI
+5901 // 006d: DIV  R0, R1
+21dd // 006e: ADD  HI, #'0'           ; the last digit first, on the stack
+0030 // 006f
+62d0 // 0070: PUSH HI
+3231 // 0071: DEC  R3
+1700 // 0072: TST  R0
+72f8 // 0073: BNE  digit
+3016 // 0074: MOVQ R1, #6
+1313 // 0075: SUB  R1, R3             ; how many digits
+2000 // 0076: MOV  R0, #' '
+0020 // 0077
+6000 // 0078: pad:    CALL send
+0061 // 0079
+3231 // 007a: DEC  R3
+72fc // 007b: BNE  pad
+6300 // 007c: digits: POP  R0
+6000 // 007d: CALL send
+0061 // 007e
+3211 // 007f: DEC  R1
+72fb // 0080: BNE  digits
+63f0 // 0081: RET
+126*0
+0200 // 0100: multiply: RSW R0
+1010 // 0101: MOV  R1, R0
+2600 // 0102: AND  R0, #0xff          ; the low half
+00ff // 0103
+3028 // 0104: MOVQ R2, #8
+5010 // 0105: high:   SHR  R1                 ; and the high one
+3221 // 0106: DEC  R2
+72fd // 0107: BNE  high
+5801 // 0108: MUL  R0, R1
+0300 // 0109: OUT  R0
+70f5 // 010a: BR   multiply
+245*0
+20e0 // 0200: test:   MOV  SP, #stack
+8000 // 0201
+30c0 // 0202: CLR  R12
+31c1 // 0203: INC  R12
+2010 // 0204: MOV  R1, #0x1234
+1234 // 0205
+2020 // 0206: MOV  R2, #scratch
+0400 // 0207
+4812 // 0208: ST   R1, [R2]
+4230 // 0209: LD   R3, [scratch]
+0400 // 020a
+1531 // 020b: CMP  R3, R1
+7231 // 020c: BNE  bad1
+4922 // 020d: ST   R2, [R2+3]
+0003 // 020e
+4230 // 020f: LD   R3, [scratch+3]
+0403 // 0210
+2530 // 0211: CMP  R3, #scratch
+0400 // 0212
+722a // 0213: BNE  bad1
+2030 // 0214: MOV  R3, #2
+0002 // 0215
+4a30 // 0216: ST   R3, [scratch+1]
+0401 // 0217
+4143 // 0218: LD   R4, [R3+scratch-1]
+03ff // 0219
+3342 // 021a: CMPQ R4, #2
+7222 // 021b: BNE  bad1
+31c1 // 021c: INC  R12
+2010 // 021d: MOV  R1, #0xffff
+ffff // 021e
+2020 // 021f: MOV  R2, #0x0001
+0001 // 0220
+2111 // 0221: ADD  R1, #2             ; 0001ffff + 2 = 00020001
+0002 // 0222
+741a // 0223: BCC  bad1
+2222 // 0224: ADC  R2, #0
+0000 // 0225
+7317 // 0226: BCS  bad1
+3311 // 0227: CMPQ R1, #1
+7215 // 0228: BNE  bad1
+3322 // 0229: CMPQ R2, #2
+7213 // 022a: BNE  bad1
+3212 // 022b: SUBQ R1, #2             ; and - 2
+7311 // 022c: BCS  bad1
+2422 // 022d: SBC  R2, #0
+0000 // 022e
+740e // 022f: BCC  bad1
+2510 // 0230: CMP  R1, #0xffff
+ffff // 0231
+720b // 0232: BNE  bad1
+3321 // 0233: CMPQ R2, #1
+7209 // 0234: BNE  bad1
+3035 // 0235: MOVQ R3, #5
+1b33 // 0236: NEG  R3, R3
+2530 // 0237: CMP  R3, #-5
+fffb // 0238
+7204 // 0239: BNE  bad1
+2131 // 023a: ADD  R3, R1, #6         ; ffff + 6
+0006 // 023b
+3335 // 023c: CMPQ R3, #5
+7102 // 023d: BEQ  logic
+20f0 // 023e: bad1:   JMP  bad
+030f // 023f
+31c1 // 0240: logic:  INC  R12
+2010 // 0241: MOV  R1, #0x0ff0
+0ff0 // 0242
+2020 // 0243: MOV  R2, #0x3c3c
+3c3c // 0244
+1031 // 0245: MOV  R3, R1
+1632 // 0246: AND  R3, R2
+2530 // 0247: CMP  R3, #0x0c30
+0c30 // 0248
+72f4 // 0249: BNE  bad1
+1031 // 024a: MOV  R3, R1
+1732 // 024b: OR   R3, R2
+2530 // 024c: CMP  R3, #0x3ffc
+3ffc // 024d
+72ef // 024e: BNE  bad1
+1031 // 024f: MOV  R3, R1
+1832 // 0250: XOR  R3, R2
+2530 // 0251: CMP  R3, #0x33cc
+33cc // 0252
+72ea // 0253: BNE  bad1
+1031 // 0254: MOV  R3, R1
+1932 // 0255: BIC  R3, R2
+2530 // 0256: CMP  R3, #0x03c0
+03c0 // 0257
+72e5 // 0258: BNE  bad1
+1a31 // 0259: NOT  R3, R1
+76e3 // 025a: BPL  bad1
+2530 // 025b: CMP  R3, #0xf00f
+f00f // 025c
+72e0 // 025d: BNE  bad1
+2833 // 025e: XOR  R3, #0xffff
+ffff // 025f
+1531 // 0260: CMP  R3, R1
+72dc // 0261: BNE  bad1
+2933 // 0262: BIC  R3, #0x00ff
+00ff // 0263
+2733 // 0264: OR   R3, #0x0001
+0001 // 0265
+2530 // 0266: CMP  R3, #0x0f01
+0f01 // 0267
+72d5 // 0268: BNE  bad1
+31c1 // 0269: INC  R12
+2010 // 026a: MOV  R1, #0x8005
+8005 // 026b
+5010 // 026c: SHR  R1                 ; 4002 and C
+7420 // 026d: BCC  bad2
+2510 // 026e: CMP  R1, #0x4002
+4002 // 026f
+721d // 0270: BNE  bad2
+2010 // 0271: MOV  R1, #0x8004
+8004 // 0272
+5110 // 0273: ASR  R1                 ; c002
+7319 // 0274: BCS  bad2
+7618 // 0275: BPL  bad2
+2510 // 0276: CMP  R1, #0xc002
+c002 // 0277
+7215 // 0278: BNE  bad2
+1111 // 0279: SHL  R1                 ; 8004 and C
+7413 // 027a: BCC  bad2
+5210 // 027b: RCR  R1                 ; c002
+7311 // 027c: BCS  bad2
+2510 // 027d: CMP  R1, #0xc002
+c002 // 027e
+720e // 027f: BNE  bad2
+1111 // 0280: SHL  R1
+1211 // 0281: RCL  R1                 ; 0009
+2510 // 0282: CMP  R1, #0x0009
+0009 // 0283
+7209 // 0284: BNE  bad2
+31c1 // 0285: INC  R12
+2010 // 0286: MOV  R1, #0x8000
+8000 // 0287
+3311 // 0288: CMPQ R1, #1             ; -32768 and 1, or 32768 and 1
+7a04 // 0289: BGE  bad2
+7c03 // 028a: BGT  bad2
+7802 // 028b: BVC  bad2
+7e01 // 028c: BLS  bad2
+7902 // 028d: BLT  less
+20f0 // 028e: bad2:   JMP  bad
+030f // 028f
+7b01 // 0290: less:   BLE  notmore
+70fc // 0291: BR   bad2
+7d01 // 0292: notmore: BHI above
+70fa // 0293: BR   bad2
+1511 // 0294: above:  CMP  R1, R1
+79f8 // 0295: BLT  bad2
+7cf7 // 0296: BGT  bad2
+7df6 // 0297: BHI  bad2
+75f5 // 0298: BMI  bad2
+77f4 // 0299: BVS  bad2
+7b01 // 029a: BLE  same
+70f2 // 029b: BR   bad2
+7a01 // 029c: same:   BGE  same2
+70f0 // 029d: BR   bad2
+7e01 // 029e: same2:  BLS  times
+70ee // 029f: BR   bad2
+31c1 // 02a0: times:  INC  R12
+2010 // 02a1: MOV  R1, #0xfedc
+fedc // 02a2
+2020 // 02a3: MOV  R2, #0xba98
+ba98 // 02a4
+5812 // 02a5: MUL  R1, R2             ; b9c32aa0, and back
+25d0 // 02a6: CMP  HI, #0xb9c3
+b9c3 // 02a7
+72e5 // 02a8: BNE  bad2
+2510 // 02a9: CMP  R1, #0x2aa0
+2aa0 // 02aa
+72e2 // 02ab: BNE  bad2
+3117 // 02ac: ADDQ R1, #7
+5912 // 02ad: DIV  R1, R2
+2510 // 02ae: CMP  R1, #0xfedc
+fedc // 02af
+72dd // 02b0: BNE  bad2
+33d7 // 02b1: CMPQ HI, #7
+72db // 02b2: BNE  bad2
+2010 // 02b3: MOV  R1, #1000
+03e8 // 02b4
+30d0 // 02b5: CLR  HI
+3027 // 02b6: MOVQ R2, #7
+5912 // 02b7: DIV  R1, R2             ; 142 and 6
+2510 // 02b8: CMP  R1, #142
+008e // 02b9
+72d3 // 02ba: BNE  bad2
+33d6 // 02bb: CMPQ HI, #6
+72d1 // 02bc: BNE  bad2
+31c1 // 02bd: INC  R12
+3011 // 02be: MOVQ R1, #1
+6000 // 02bf: CALL twice
+0313 // 02c0
+2030 // 02c1: MOV  R3, #twice
+0313 // 02c2
+6103 // 02c3: CALL R3
+3314 // 02c4: CMPQ R1, #4
+7249 // 02c5: BNE  bad
+25e0 // 02c6: CMP  SP, #stack
+8000 // 02c7
+7246 // 02c8: BNE  bad
+6210 // 02c9: PUSH R1
+62c0 // 02ca: PUSH R12
+6340 // 02cb: POP  R4
+6350 // 02cc: POP  R5
+154c // 02cd: CMP  R4, R12
+7240 // 02ce: BNE  bad
+1551 // 02cf: CMP  R5, R1
+723e // 02d0: BNE  bad
+31c1 // 02d1: INC  R12
+2010 // 02d2: MOV  R1, #0x8000
+8000 // 02d3
+3021 // 02d4: MOVQ R2, #1
+2030 // 02d5: MOV  R3, #0xffff
+ffff // 02d6
+3043 // 02d7: MOVQ R4, #3
+1113 // 02d8: ADD  R1, R3             ; 00018000 + 0003ffff = 00057fff
+1224 // 02d9: ADC  R2, R4
+2510 // 02da: CMP  R1, #0x7fff
+7fff // 02db
+7232 // 02dc: BNE  bad
+3325 // 02dd: CMPQ R2, #5
+7230 // 02de: BNE  bad
+1313 // 02df: SUB  R1, R3             ; and back
+1424 // 02e0: SBC  R2, R4
+2510 // 02e1: CMP  R1, #0x8000
+8000 // 02e2
+722b // 02e3: BNE  bad
+3321 // 02e4: CMPQ R2, #1
+7229 // 02e5: BNE  bad
+1524 // 02e6: CMP  R2, R4             ; 1 and 3
+7327 // 02e7: BCS  bad
+7d26 // 02e8: BHI  bad
+1542 // 02e9: CMP  R4, R2
+7301 // 02ea: BCS  more
+7023 // 02eb: BR   bad
+2334 // 02ec: more:   SUB  R3, R4, #5         ; -2
+0005 // 02ed
+7620 // 02ee: BPL  bad
+2333 // 02ef: SUB  R3, #0xfffe
+fffe // 02f0
+721d // 02f1: BNE  bad
+7601 // 02f2: BPL  shifted
+701b // 02f3: BR   bad
+3011 // 02f4: shifted: MOVQ R1, #1
+5010 // 02f5: SHR  R1                 ; 0 and C
+7218 // 02f6: BNE  bad
+7417 // 02f7: BCC  bad
+3011 // 02f8: MOVQ R1, #1
+2811 // 02f9: XOR  R1, #1
+0001 // 02fa
+7213 // 02fb: BNE  bad
+1814 // 02fc: XOR  R1, R4
+7111 // 02fd: BEQ  bad
+3010 // 02fe: MOVQ R1, #0
+5814 // 02ff: MUL  R1, R4
+720e // 0300: BNE  bad
+2010 // 0301: MOV  R1, #0x7fff
+7fff // 0302
+3111 // 0303: INC  R1                 ; too much for a sign
+7701 // 0304: BVS  signs
+7009 // 0305: BR   bad
+1611 // 0306: signs:  AND  R1, R1
+7501 // 0307: BMI  minus
+7006 // 0308: BR   bad
+1511 // 0309: minus:  CMP  R1, R1
+7801 // 030a: BVC  fine
+7003 // 030b: BR   bad
+0100 // 030c: fine:   NOP
+20c0 // 030d: MOV  R12, #0x600d
+600d // 030e
+030c // 030f: bad:    OUT  R12
+0000 // 0310: HLT
+20f0 // 0311: JMP  test
+0200 // 0312
+1111 // 0313: twice:  ADD  R1, R1
+63f0 // 0314: RET
+235*0
+0000 // 0400: scratch: .word 0, 0, 0, 0
+0000 // 0401
+0000 // 0402
+0000 // 0403
+31740*0
