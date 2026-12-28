@@ -171,6 +171,20 @@ fn build_ay(p: &ChipParams, kind: crate::sound::AyKind) -> Result<Box<dyn Compon
     Ok(Box::new(crate::sound::Ay::new(kind).separate(separate)))
 }
 
+/// An EEPROM of the 24C series with 2 to the power of `$bits` bytes.
+macro_rules! eeprom_24c {
+    ($name:literal, $bits:literal, $size:literal) => {
+        ChipInfo {
+            name: $name,
+            category: "Memory",
+            description: concat!($name, " EEPROM: ", $size, " on an I2C bus, with pull-ups on scl and sda"),
+            params: SERIAL_EEPROM_PARAMS,
+            dip: Some(&dip::bus::EEPROM24C),
+            build: |p| Ok(Box::new(crate::io::Eeprom24::new($bits, &p.image(8)?, p.time("write_time")?)?)),
+        }
+    };
+}
+
 static CHIPS: &[ChipInfo] = &[
     ChipInfo {
         name: "6502",
@@ -770,6 +784,15 @@ static CHIPS: &[ChipInfo] = &[
             Ok(Box::new(rom.with_access(150 * dls_core::NS)))
         },
     },
+    eeprom_24c!("24C02", 8, "256 bytes"),
+    eeprom_24c!("24C04", 9, "512 bytes"),
+    eeprom_24c!("24C08", 10, "1K"),
+    eeprom_24c!("24C16", 11, "2K"),
+    eeprom_24c!("24C32", 12, "4K"),
+    eeprom_24c!("24C64", 13, "8K"),
+    eeprom_24c!("24C128", 14, "16K"),
+    eeprom_24c!("24C256", 15, "32K"),
+    eeprom_24c!("24C512", 16, "64K"),
     ChipInfo {
         name: "sd_card",
         category: "Memory",
@@ -1479,6 +1502,17 @@ const EEPROM_PARAMS: &[ParamInfo] = &[
         name: "write_time",
         default: "10ms",
         description: "how long writing a page takes (0: at once)",
+        choices: &[],
+    },
+];
+
+const SERIAL_EEPROM_PARAMS: &[ParamInfo] = &[
+    CONTENTS,
+    IMAGE,
+    ParamInfo {
+        name: "write_time",
+        default: "5ms",
+        description: "how long writing a page takes, while it does not answer (0: at once)",
         choices: &[],
     },
 ];

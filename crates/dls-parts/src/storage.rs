@@ -2,7 +2,7 @@
 //! the next one with; and write protection.
 //!
 //! A memory here is a part that can be written: a RAM, or an EEPROM (a
-//! [`BusRom`] with a write time). Parts are given as
+//! [`BusRom`] with a write time, or an [`Eeprom24`]). Parts are given as
 //! [`dls_core::Component::as_any`] gives them.
 
 use std::any::Any;
@@ -11,7 +11,7 @@ use std::sync::Arc;
 use crate::io::cassette::Tape;
 use crate::io::floppy::Disk;
 use crate::io::sd_card::Card;
-use crate::io::{Deck, FloppyDrive, SdCard};
+use crate::io::{Deck, Eeprom24, FloppyDrive, SdCard};
 use crate::memory::Cells;
 use crate::{BusRam, BusRom, Ram};
 
@@ -22,6 +22,9 @@ fn cells(part: &dyn Any) -> Option<&Cells> {
     }
     if let Some(ram) = part.downcast_ref::<BusRam>() {
         return Some(ram.cells());
+    }
+    if let Some(rom) = part.downcast_ref::<Eeprom24>() {
+        return Some(rom.cells());
     }
     part.downcast_ref::<BusRom>().filter(|rom| rom.is_writable()).map(BusRom::cells)
 }
@@ -53,6 +56,9 @@ pub fn set_contents(part: &mut dyn Any, words: &[u64]) -> Result<(), String> {
     }
     if let Some(ram) = part.downcast_mut::<BusRam>() {
         return ram.cells_mut().load(words);
+    }
+    if let Some(rom) = part.downcast_mut::<Eeprom24>() {
+        return rom.cells_mut().load(words);
     }
     part.downcast_mut::<BusRom>().map_or(Ok(()), |rom| rom.cells_mut().load(words))
 }

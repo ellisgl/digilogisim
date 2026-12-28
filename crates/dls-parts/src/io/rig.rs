@@ -1,6 +1,8 @@
 //! A bench for chips on a processor's bus: every input pin set at will, and
 //! the simulation's code and the two-state code run side by side.
 
+use std::collections::BTreeSet;
+
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Component, Logic, NS, PinSpec, Time, Value};
 
@@ -17,7 +19,10 @@ pub(crate) struct Rig {
     /// What each pin drives: its bits, and which are driven.
     out: Vec<(u64, u64)>,
     seen: u64,
-    pub(crate) steps: u64,
+    now: Time,
+    /// When the part wants to be woken.
+    wakes: BTreeSet<Time>,
+    steps: u64,
 }
 
 fn all(width: u32) -> u64 {
@@ -39,9 +44,11 @@ impl Rig {
             four,
             pins,
             seen: 0,
+            now: 0,
+            wakes: BTreeSet::new(),
             steps: 0,
         };
-        rig.step();
+        rig.step(false);
         rig
     }
 
@@ -50,7 +57,7 @@ impl Rig {
     }
 
     /// Runs both codes on the pins as they are, and compares them.
-    fn step(&mut self) {
+    fn step(&mut self, woken: bool) {
         for (i, p) in self.pins.iter().enumerate().filter(|(_, p)| p.is_input()) {
             // What the part itself drives, it reads, where nothing else does.
             let (own, on) = if p.is_output() { self.out[i] } else { (0, 0) };
@@ -58,12 +65,15 @@ impl Rig {
             let (value, floating) = (self.values[i] & !self.floating[i] | own, self.floating[i] & !on);
             self.host.set_input(i, Value::from_planes_u64(p.width, value, floating));
         }
-        let now = self.steps * STEP;
+        let now = self.now;
+        if woken {
+            self.host.set_wakeup();
+        }
         let mut driven: Vec<(usize, Value)> = Vec::new();
         for (pin, v) in self.host.evaluate(self.four.as_mut(), now, self.steps == 0) {
             driven.push((*pin as usize, v.clone()));
         }
-        assert!(self.host.wakes().is_empty(), "nothing here asks to be woken");
+        let wake = self.host.wakes().first().copied();
         let (mut values, mut floating) = (self.values.clone(), self.floating.clone());
         for i in (0..self.pins.len()).filter(|&i| self.pins[i].is_input() && self.pins[i].is_output()) {
             let on = self.out[i].1 & floating[i];
@@ -74,12 +84,14 @@ impl Rig {
         let level = (0..self.pins.len()).fold(0, |m, i| m | (values[i] & !floating[i] & 1) << i) & clocks;
         let rose = level & !std::mem::replace(&mut self.seen, level);
         let mut out = self.out.clone();
-        let mut io = BitIo::new(now, false, &values, &floating, &mut out).with_rose(rose);
+        let mut io = BitIo::new(now, woken, &values, &floating, &mut out).with_rose(rose);
         if self.steps == 0 {
             self.two.init_bits(&mut io);
         } else {
             self.two.eval_bits(&mut io);
         }
+        assert_eq!(io.wake_at(), wake, "wake-ups at step {}", self.steps);
+        self.wakes.extend(wake);
         for (pin, v) in driven {
             let mut now = (0, 0);
             for bit in 0..v.width() {
@@ -96,6 +108,17 @@ impl Rig {
             assert_eq!(shown(out[i]), shown(self.out[i]), "{} at step {}", p.name, self.steps);
         }
         self.steps += 1;
+    }
+
+    /// Lets time go by, and wakes the part when it wants that.
+    pub(crate) fn wait(&mut self, time: Time) {
+        let end = self.now + time;
+        while let Some(&at) = self.wakes.first().filter(|&&at| at <= end) {
+            self.wakes.remove(&at);
+            self.now = at;
+            self.step(true);
+        }
+        self.now = end;
     }
 
     /// Sets a pin, and runs until its own outputs change nothing more.
@@ -115,7 +138,8 @@ impl Rig {
     fn settle(&mut self) -> &mut Rig {
         for _ in 0..4 {
             let before = self.out.clone();
-            self.step();
+            self.wait(STEP);
+            self.step(false);
             if before == self.out {
                 break;
             }
@@ -156,7 +180,8 @@ impl Rig {
                 };
                 self.floating[i] = if random() % 4 == 0 { random() & all(self.pins[i].width) } else { 0 };
             }
-            self.step();
+            self.wait(STEP);
+            self.step(false);
         }
     }
 }

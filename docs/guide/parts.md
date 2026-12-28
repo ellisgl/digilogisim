@@ -302,6 +302,141 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | `image` | none | image file, relative to the circuit (.bin for raw bytes). |
 | `write_time` | `10ms` | how long writing a page takes (0: at once). |
 
+### 24C02
+
+24C02 EEPROM: 256 bytes on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C02")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C04
+
+24C04 EEPROM: 512 bytes on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C04")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C08
+
+24C08 EEPROM: 1K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C08")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C16
+
+24C16 EEPROM: 2K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C16")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C32
+
+24C32 EEPROM: 4K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C32")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C64
+
+24C64 EEPROM: 8K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C64")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C128
+
+24C128 EEPROM: 16K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C128")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C256
+
+24C256 EEPROM: 32K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C256")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
+### 24C512
+
+24C512 EEPROM: 64K on an I2C bus, with pull-ups on scl and sda.
+
+`Chip(name: "24C512")`
+
+* Inputs: `scl` (1), `a0` (1), `a1` (1), `a2` (1), `wp` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `contents` | none | hex bytes: 1e 2f 3*0. |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
+
 ### sd_card
 
 SD card in its slot, on an SPI bus; what is written to it is kept beside its image.

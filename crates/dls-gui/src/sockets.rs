@@ -27,6 +27,7 @@ impl Socket {
             PartKind::Rom { .. } => Some(Socket::Rom),
             PartKind::Chip { name, .. } => match name.as_str() {
                 "28C256" | "i4001" => Some(Socket::Rom),
+                name if name.starts_with("24C") => Some(Socket::Rom),
                 "sd_card" => Some(Socket::Card),
                 "FD-400" => Some(Socket::Disk),
                 _ => None,

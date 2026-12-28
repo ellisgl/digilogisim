@@ -805,7 +805,7 @@ fn two_state_code_matches_the_simulation() {
         Box::new(move || Box::new(f()))
     }
     use crate::io::keypad::{Keypad, Wiring};
-    use crate::io::{Pit8254, Ppi8255, Z80Ctc, Z80Pio};
+    use crate::io::{Eeprom24, Pit8254, Ppi8255, Z80Ctc, Z80Pio};
     use crate::sound::{Ay, AyKind, Sn76489, Sn76489Kind};
     // A keypad with a key held.
     fn held(wiring: Wiring) -> Keypad {
@@ -875,6 +875,7 @@ fn two_state_code_matches_the_simulation() {
         make(|| Pit8254::new(true)),
         make(Z80Ctc::new),
         make(Z80Pio::new),
+        make(|| Eeprom24::new(8, &[1, 2, 3], 0).unwrap()),
     ];
     let optional = ["en", "clr", "load", "cin", "set", "reset", "row", "add", "high", "shift"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;

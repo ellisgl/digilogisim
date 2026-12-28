@@ -1441,8 +1441,9 @@ fn joining_taps_changes_no_example() {
 /// replaced before the circuit is built.
 #[test]
 fn a_memory_can_be_kept_and_write_protected() {
-    let text = r#"Circuit(format_version: 5, name: "kept", nets: { "a": 1, "q": 8, "d": 8, "e": 8 }, parts: {
+    let text = r#"Circuit(format_version: 5, name: "kept", nets: { "a": 1, "q": 8, "d": 8, "e": 8, "scl": 1 }, parts: {
         "a": (kind: Input(), pins: { "out": "a" }),
+        "eeprom": (kind: Chip(name: "24C02", params: { "contents": "1 2" }), pins: { "scl": "scl" }, saved: true),
         "ram": (kind: Ram(addr_width: 1, data_width: 8), pins: { "addr": "a", "q": "q" }, saved: true),
         "chip": (kind: Chip(name: "28C256", params: { "contents": "7" }), pins: { "d": "d" },
             saved: true, write_protected: true),
@@ -1452,14 +1453,20 @@ fn a_memory_can_be_kept_and_write_protected() {
     let again = CircuitFile::from_ron(&file.to_ron()).unwrap();
     assert!(again.parts["ram"].saved && !again.parts["ram"].write_protected);
     assert!(again.parts["chip"].write_protected);
-    assert_eq!(file.to_ron().matches("saved").count(), 3, "only written where it is set");
+    assert_eq!(file.to_ron().matches("saved").count(), 4, "only written where it is set");
 
     let mut netlist = file.netlist().unwrap();
     let saved: Vec<&str> = netlist.parts.iter().filter(|p| p.saved).map(|p| p.name.as_str()).collect();
-    assert_eq!(saved, ["chip", "ram"], "a ROM that cannot be written has nothing to keep");
+    assert_eq!(saved, ["chip", "eeprom", "ram"], "a ROM that cannot be written has nothing to keep");
     for part in &mut netlist.parts {
         match part.name.as_str() {
             "ram" => storage::set_contents(part.component.as_any_mut().unwrap(), &[0x42, 0x43]).unwrap(),
+            "eeprom" => {
+                let chip = part.component.as_any_mut().unwrap();
+                assert_eq!(storage::contents(chip).unwrap()[..3], [Some(1), Some(2), Some(0xff)]);
+                storage::set_contents(chip, &[5]).unwrap();
+                assert_eq!(storage::contents(chip).unwrap()[..2], [Some(5), Some(2)]);
+            }
             "chip" => assert_eq!(storage::write_protected(part.component.as_any().unwrap()), Some(true)),
             _ => {}
         }
