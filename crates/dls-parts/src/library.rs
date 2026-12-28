@@ -350,6 +350,21 @@ static CHIPS: &[ChipInfo] = &[
         },
     },
     ChipInfo {
+        name: "til311",
+        category: "Displays",
+        description: "TIL311 hexadecimal display: a digit of LED dots with a latch and a decoder; strobe low \
+                      lets d in, blank low shows it",
+        params: &[ParamInfo {
+            name: "size",
+            default: "medium",
+            description: "how tall the digit is drawn: small, medium, large, or a number of grid squares. \
+                          Only the editor reads it",
+            choices: &["small", "medium", "large"],
+        }],
+        dip: None,
+        build: |_| Ok(Box::new(crate::io::HexDisplay::new())),
+    },
+    ChipInfo {
         name: "rgb_led",
         category: "Displays",
         description: "RGB LED: pins r, g and b light red, green and blue, which mix",

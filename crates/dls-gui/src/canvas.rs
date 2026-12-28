@@ -185,6 +185,8 @@ pub enum Face {
     /// 7-segment digits, left to right: segments a .. g, dp lit in bits
     /// 0 .. 7; and the colon, if there is one.
     Segments { lit: Vec<u8>, colon: Option<bool>, color: u32 },
+    /// A TIL311: its dots, as [`dls_parts::io::HexDisplay::lit`] gives them.
+    Hex { lit: u32, color: u32 },
     /// An RGB LED: red, green and blue lit in bits 0 .. 2.
     Rgb { lit: u8 },
     /// A grid of LEDs, row by row.
@@ -822,6 +824,13 @@ impl Scene<'_> {
                     x += cell;
                 }
             }
+            PartKind::Chip { name: chip, params } if chip == "til311" => {
+                let (lit, color) = match (self.part_face)(name) {
+                    Some(Face::Hex { lit, color }) => (lit, color),
+                    _ => (0, crate::symbol::chip_color(params)),
+                };
+                self.draw_hex(painter, local, crate::symbol::hex_pitch(params), lit, color);
+            }
             PartKind::Chip { name: chip, .. } if chip == "rgb_led" => {
                 let lit = match (self.part_face)(name) {
                     Some(Face::Rgb { lit }) => lit,
@@ -1179,6 +1188,32 @@ impl Scene<'_> {
                 painter.circle_filled(at, r, if l { on } else { off });
             }
         }
+    }
+
+    /// A TIL311's dots, `pitch` apart: around the edge of its character and
+    /// across the middle, which is all it has, leaning a little to the
+    /// right, and a decimal point on either side.
+    fn draw_hex(&self, painter: &egui::Painter, local: &LocalFrame, pitch: f32, lit: u32, color: u32) {
+        use dls_parts::io::{HEX_COLS, HEX_ROWS};
+        let on = rgb(color);
+        let off = self.unlit(on);
+        let bottom = local.h / 2.0 + 3.0 * pitch;
+        let left = crate::symbol::HEX_LEFT + 1.85 * pitch;
+        let dot = |i: usize, x: f32, y: f32| {
+            let size = Vec2::splat(self.px(pitch * 0.62));
+            let color = if lit >> i & 1 == 1 { on } else { off };
+            painter.rect_filled(Rect::from_center_size(local.to_screen(x, y), size), 0.0, color);
+        };
+        for row in 0..HEX_ROWS {
+            let up = (HEX_ROWS - 1 - row) as f32;
+            for col in 0..HEX_COLS {
+                if row % 3 == 0 || col == 0 || col == HEX_COLS - 1 {
+                    dot(row * HEX_COLS + col, left + (col as f32 + up * 0.09) * pitch, bottom - up * pitch);
+                }
+            }
+        }
+        dot(HEX_ROWS * HEX_COLS, left - 1.35 * pitch, bottom);
+        dot(HEX_ROWS * HEX_COLS + 1, left + 4.35 * pitch, bottom);
     }
 
     /// A row of styled switches, bit `on[b]` for each, most significant on

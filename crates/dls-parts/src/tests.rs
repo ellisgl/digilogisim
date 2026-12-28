@@ -716,7 +716,7 @@ fn wiring_in_a_loop_still_runs_and_is_reported() {
 /// levels on the pins, some of them floating.
 #[test]
 fn two_state_lamps_light_as_the_simulation_does() {
-    use crate::io::{LedMatrix, MatrixWiring, RgbLed, SevenSegment};
+    use crate::io::{HexDisplay, LedMatrix, MatrixWiring, RgbLed, SevenSegment};
     use dls_core::sim::host::PartHost;
     use dls_core::{BitIo, Component, MS};
     fn compare<T: Component>(make: impl Fn() -> T, lit: impl Fn(&T, Time, Time) -> Vec<bool>) {
@@ -772,6 +772,10 @@ fn two_state_lamps_light_as_the_simulation_does() {
             compare(make, |m, now, window| m.lit(now, window));
         }
     }
+    compare(HexDisplay::new, |h, now, window| {
+        let lit = h.lit(now, window);
+        (0..30).map(|i| lit >> i & 1 == 1).collect()
+    });
     let bits = |byte: u8| (0..8).map(move |i| byte >> i & 1 == 1);
     for anode in [false, true] {
         compare(|| RgbLed::new(anode), |l, now, window| bits(l.lit(now, window)).collect());

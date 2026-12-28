@@ -36,7 +36,7 @@ pub use floppy::{FloppyController, FloppyDrive};
 pub use joystick::Joystick;
 pub use keyboard::Keyboard;
 pub use keypad::Keypad;
-pub use lamps::{LedMatrix, MatrixWiring, RgbLed, SevenSegment};
+pub use lamps::{HEX_COLS, HEX_ROWS, HexDisplay, LedMatrix, MatrixWiring, RgbLed, SevenSegment};
 pub use midi::{MidiIn, MidiOut};
 pub use monitor::{Frame, Monitor, MonitorConfig};
 pub use mouse::Mouse;

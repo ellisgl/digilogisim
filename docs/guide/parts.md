@@ -634,6 +634,18 @@ Memory-mapped text display: write characters over a bus; draws 60 frames a secon
 | `color` | `red` | red, green, yellow, amber, blue or white. |
 | `size` | `medium` | how tall the digits are drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 
+### til311
+
+TIL311 hexadecimal display: a digit of LED dots with a latch and a decoder; strobe low lets d in, blank low shows it.
+
+`Chip(name: "til311")`
+
+* Inputs: `d` (4), `strobe` (1), `blank` (1), `dpl_n` (1), `dpr_n` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `size` | `medium` | how tall the digit is drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
+
 ### rgb_led
 
 RGB LED: pins r, g and b light red, green and blue, which mix.

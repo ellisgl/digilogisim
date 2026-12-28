@@ -266,6 +266,117 @@ impl BitCode for RgbLed {
     }
 }
 
+/// The dots of each of the TIL311's characters, a row of four from the top
+/// in each hex digit from the left, the leftmost dot in its top bit: 0 to F,
+/// as its datasheet shows them.
+const HEX_DOTS: [u32; 16] = [
+    0x6999996, 0x1111111, 0xe11688f, 0xe11611e, 0x899f111, 0xf88e11e, 0x688e996, 0xf111111, 0x6996996,
+    0x6997116, 0x699f999, 0xe99e99e, 0x7888887, 0xe99999e, 0xf88e88f, 0xf88e888,
+];
+
+/// A TIL311: a hexadecimal digit of LED dots, with a latch and a decoder.
+///
+/// Pins: `d` is the digit; `strobe` low lets it into the latch, high holds
+/// it; `blank` high turns the character off; `dpl_n` and `dpr_n` are the
+/// cathodes of the decimal points left and right, which light when low
+/// whatever the rest does. What is not connected reads high, as on the real
+/// chip, so `strobe` and `blank` need a level.
+#[derive(Clone)]
+pub struct HexDisplay {
+    /// The digit in the latch, unless it is not known, as at the start.
+    latch: Option<u8>,
+    /// Seven rows of four dots, then the two decimal points.
+    lamps: Lamps,
+}
+
+/// The rows and columns of a [`HexDisplay`]'s dots.
+pub const HEX_ROWS: usize = 7;
+pub const HEX_COLS: usize = 4;
+
+impl Default for HexDisplay {
+    fn default() -> HexDisplay {
+        HexDisplay::new()
+    }
+}
+
+impl HexDisplay {
+    pub fn new() -> HexDisplay {
+        HexDisplay { latch: None, lamps: Lamps::new(HEX_COLS, HEX_ROWS + 1) }
+    }
+
+    /// The color of its LEDs.
+    pub fn color(&self) -> u32 {
+        0xff3030
+    }
+
+    /// The dots that look lit at `now`, row by row from the top left in
+    /// bits 0 to 27, then the left and the right decimal point; see
+    /// [`SevenSegment::lit`].
+    pub fn lit(&self, now: Time, window: Time) -> u32 {
+        let lit = self.lamps.lit(now, window);
+        lit.iter().enumerate().fold(0, |acc, (i, &l)| acc | (l as u32) << i)
+    }
+
+    /// `d`, `strobe` and `blank` as levels, `None` when unknown; `points`
+    /// has a bit for each decimal point that is on.
+    #[inline(always)]
+    fn show(&mut self, d: Option<u8>, strobe: Option<bool>, blank: Option<bool>, points: u64, now: Time) {
+        match strobe {
+            Some(false) => self.latch = d,
+            Some(true) => {}
+            None if self.latch != d => self.latch = None,
+            None => {}
+        }
+        let dots = match (self.latch, blank) {
+            (Some(digit), Some(false)) => HEX_DOTS[digit as usize & 15],
+            _ => 0,
+        };
+        for row in 0..HEX_ROWS {
+            let from_left = dots >> (4 * (HEX_ROWS - 1 - row)) & 15;
+            self.lamps.set(row, (from_left.reverse_bits() >> 28) as u64, now);
+        }
+        self.lamps.set(HEX_ROWS, points, now);
+    }
+}
+
+impl Component for HexDisplay {
+    dls_core::snapshot_by_clone!();
+    bit_code!("io::HexDisplay");
+
+    fn type_name(&self) -> &'static str {
+        "til311"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let mut pins = vec![PinSpec::input("d", 4)];
+        pins.extend(["strobe", "blank", "dpl_n", "dpr_n"].map(|n| PinSpec::input(n, 1)));
+        pins
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        // An open TTL input reads high.
+        let level = |pin: usize, bit: u32| match ctx.input(pin).get(bit) {
+            Logic::Zero => Some(false),
+            Logic::One | Logic::Z => Some(true),
+            Logic::X => None,
+        };
+        let d = (0..4).try_fold(0, |d, bit| Some(d | (level(0, bit)? as u8) << bit));
+        let points = (0..2).fold(0, |on, i| on | ((ctx.input(3 + i).get(0) == Logic::Zero) as u64) << i);
+        let (strobe, blank, now) = (level(1, 0), level(2, 0), ctx.now());
+        self.show(d, strobe, blank, points, now);
+    }
+}
+
+impl BitCode for HexDisplay {
+    #[inline(always)]
+    fn eval_code(&mut self, io: &mut impl PinBits) {
+        let high = |pin: usize| io.input(pin) | io.floating(pin);
+        let points = (!high(3) & 1) | (!high(4) & 1) << 1;
+        let (d, strobe, blank) = (high(0) as u8 & 15, high(1) & 1 == 1, high(2) & 1 == 1);
+        self.show(Some(d), Some(strobe), Some(blank), points, io.now());
+    }
+}
+
 /// What the pins of an [`LedMatrix`] are.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MatrixWiring {
@@ -502,6 +613,69 @@ mod tests {
         b.set(&[("r", "1"), ("g", "0"), ("b", "1")]);
         let now = b.sim.now();
         assert_eq!(b.part::<RgbLed>().lit(now, 0), 0b010, "common anode: low lights");
+    }
+
+    /// The dots of a [`HexDisplay`] that are on, a line for each row.
+    fn dots(b: &mut Bench) -> String {
+        let now = b.sim.now();
+        let lit = b.part::<HexDisplay>().lit(now, 0);
+        let dot = |i: usize| if lit >> i & 1 == 1 { '#' } else { '.' };
+        (0..7).map(|r| (0..4).map(|c| dot(4 * r + c)).collect::<String>()).collect::<Vec<_>>().join(" ")
+    }
+
+    #[test]
+    fn a_til311_shows_hex_digits() {
+        let mut b = Bench::new(HexDisplay::new(), &[]);
+        b.set(&[("strobe", "0"), ("blank", "0"), ("dpl_n", "1"), ("dpr_n", "1")]);
+        for (d, shape) in [
+            ("0x0", ".##. #..# #..# #..# #..# #..# .##."),
+            ("0x1", "...# ...# ...# ...# ...# ...# ...#"),
+            ("0x2", "###. ...# ...# .##. #... #... ####"),
+            ("0x3", "###. ...# ...# .##. ...# ...# ###."),
+            ("0x4", "#... #..# #..# #### ...# ...# ...#"),
+            ("0x5", "#### #... #... ###. ...# ...# ###."),
+            ("0x6", ".##. #... #... ###. #..# #..# .##."),
+            ("0x7", "#### ...# ...# ...# ...# ...# ...#"),
+            ("0x8", ".##. #..# #..# .##. #..# #..# .##."),
+            ("0x9", ".##. #..# #..# .### ...# ...# .##."),
+            ("0xa", ".##. #..# #..# #### #..# #..# #..#"),
+            ("0xb", "###. #..# #..# ###. #..# #..# ###."),
+            ("0xc", ".### #... #... #... #... #... .###"),
+            ("0xd", "###. #..# #..# #..# #..# #..# ###."),
+            ("0xe", "#### #... #... ###. #... #... ####"),
+            ("0xf", "#### #... #... ###. #... #... #..."),
+        ] {
+            b.set(&[("d", d)]);
+            assert_eq!(dots(&mut b), shape, "{d}");
+        }
+    }
+
+    #[test]
+    fn a_til311_holds_and_blanks() {
+        let off = [".... "; 7].concat().trim_end().to_string();
+        let one = ["...# "; 7].concat().trim_end().to_string();
+        let mut b = Bench::new(HexDisplay::new(), &[]);
+        b.set(&[("strobe", "0"), ("blank", "0"), ("d", "1")]);
+        assert_eq!(dots(&mut b), one);
+        // The latch holds, and takes a digit while the display is blank.
+        b.set(&[("strobe", "1")]).set(&[("d", "2")]);
+        assert_eq!(dots(&mut b), one, "held");
+        b.set(&[("blank", "1")]);
+        assert_eq!(dots(&mut b), off, "blank");
+        b.set(&[("d", "1"), ("strobe", "0")]).set(&[("strobe", "1")]).set(&[("d", "3"), ("blank", "0")]);
+        assert_eq!(dots(&mut b), one, "back with what is in the latch");
+        // A digit that is not known shows as nothing, until the next.
+        b.set(&[("d", "x"), ("strobe", "0")]).set(&[("strobe", "1")]);
+        assert_eq!(dots(&mut b), off);
+        b.set(&[("d", "1"), ("strobe", "0")]);
+        assert_eq!(dots(&mut b), one);
+        // The decimal points light by themselves.
+        b.set(&[("blank", "1"), ("dpl_n", "0"), ("dpr_n", "1")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<HexDisplay>().lit(now, 0), 1 << 28);
+        b.set(&[("dpl_n", "z"), ("dpr_n", "0")]);
+        let now = b.sim.now();
+        assert_eq!(b.part::<HexDisplay>().lit(now, 0), 1 << 29);
     }
 
     #[test]

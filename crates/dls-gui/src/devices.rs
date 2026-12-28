@@ -43,6 +43,9 @@ pub fn face(part: &dyn Any, now: Time, window: Time) -> Option<Face> {
             color: d.color(),
         });
     }
+    if let Some(hex) = part.downcast_ref::<dls_parts::io::HexDisplay>() {
+        return Some(Face::Hex { lit: hex.lit(now, window), color: hex.color() });
+    }
     if let Some(led) = part.downcast_ref::<dls_parts::io::RgbLed>() {
         return Some(Face::Rgb { lit: led.lit(now, window) });
     }
