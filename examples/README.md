@@ -86,6 +86,12 @@ New to programming? Start with the [EGL80](egl80): its manual begins from nothin
 | [ttl/blinker_555.ron](ttl/blinker_555.ron) | A 555 blinks an LED once a second. Run it in real time. |
 | [ttl/lcd_hello.ron](ttl/lcd_hello.ron) | A counter and a ROM write on an LCD, with no processor. |
 
+### Sound
+
+| Circuit | What to try |
+|---|---|
+| [sound/sn76489_tune.ron](sound/sn76489_tune.ron) | An SN76489 plays a minuet from a ROM, with no processor. Turn Sound on and run it in real time. |
+
 ### Serial ports and MIDI
 
 | Circuit | What to try |
