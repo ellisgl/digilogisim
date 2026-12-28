@@ -5,6 +5,8 @@ stub at each pin it reaches, labelled with its name. Only what goes
 straight from one part to the next beside it is a wire.
 """
 
+import math
+
 # Each signal's width, if it is more than 1: a generator adds its own.
 WIDTHS = {}
 
@@ -83,6 +85,23 @@ def key(name, out, color):
     """A momentary paddle."""
     return Part(f"{name}_key", "Button", (3, 4), {"out": (3, 2, "R")}, {"out": out},
                 f', style: Paddle, color: "{color}"', ["out"])
+
+
+def chip(name, kind, left, right, conns, named=(), below=(), params=None):
+    """A library chip, drawn as the editor does: its inputs on the left,
+    and its outputs and two-way pins on the right, in the order of its
+    pins; `below` are those with names that go on the bottom edge."""
+    longest = [max((len(p) for p in side), default=0) for side in (left, right)]
+    w = max(4, 2 * len(below) + 1, math.ceil(sum(longest) * 0.45 + len(kind) * 0.55 + 2))
+    h = 2 * max(len(left), len(right), 2 if below else 1)
+    pins = {}
+    for side, at, names in (("L", 0, left), ("R", w, right)):
+        top = (h - 2 * len(names)) // 2 + 1
+        pins.update({p: (at, top + 2 * i, side) for i, p in enumerate(names)})
+    pins.update({p: (w * (i + 1) // (len(below) + 1), h, "B") for i, p in enumerate(below)})
+    text = ", ".join(f'"{k}": "{v}"' for k, v in (params or {}).items())
+    return Part(name, f'Chip(name: "{kind}"' + (f", params: {{ {text} }})" if text else ")"), (w, h), pins, conns, "",
+                named)
 
 
 def constant(name, value, out):

@@ -1735,6 +1735,22 @@ fn a_z80_circuit_runs_in_the_kernel() {
     assert_eq!(k.value(k.net("shown").unwrap()), 7);
 }
 
+/// The Z80's peripheral chips run in the kernel as in the simulator: the
+/// stopwatch with its START button held. Two of them interrupt.
+#[test]
+fn the_z80_stopwatch_runs_in_the_kernel() {
+    let mut file = example("z80_stopwatch/z80_stopwatch.ron");
+    file.parts.get_mut("start_key").unwrap().kind =
+        dls_format::PartKind::Input { width: 1, initial: Some("1".into()) };
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let verified = verify(&file, &mut k, 65 * dls_core::MS).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared > 50_000, "{verified:?}");
+    let shown = |net: &str| k.value(k.net(net).unwrap());
+    // Started, and the beep of 50 ms is over.
+    assert_eq!((shown("hunds"), shown("beep_on")), (6, 0));
+}
+
 /// The Altair 8800 runs in the kernel as in the simulator, alike at every
 /// clock edge, with its RUN key held; and its front panel stops it, looks
 /// at memory and changes it there too.
