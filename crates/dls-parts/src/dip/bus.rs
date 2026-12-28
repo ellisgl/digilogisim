@@ -88,6 +88,14 @@ pub static I4003: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM2901: DipDef = DipDef {
+    name: "am2901",
+    description: "Am2901 4-bit microprocessor slice",
+    pinout: "a3 a2 a1 a0 i6 i8 i7 =ram3 =ram0 VCC %f_zero i0 i1 i2 cp =q3 b0 b1 b2 b3 =q0 d3 d2 d1 d0 i3 i5 i4 cn GND >f3 >g_n >cn4 >ovr >p_n }y0 }y1 }y2 }y3 oe_n",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static W65C02: DipDef = DipDef {
     name: "65C02",
     description: "WDC W65C02S CPU",

@@ -1389,6 +1389,15 @@ fn built_in() -> &'static [ChipInfo] {
             dip: Some(&TIMER_556),
             build: |p| timer(p, 2),
         });
+        all.push(ChipInfo {
+            name: "am2901",
+            category: "Am2900 family",
+            description: "Am2901 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of eight \
+                          functions and shifters, to join side by side",
+            params: &[],
+            dip: Some(&dip::bus::AM2901),
+            build: |_| Ok(Box::new(crate::Am2901::new())),
+        });
         for def in dip::all() {
             let (category, params) = match def.name {
                 name if name.starts_with("74") => ("7400 series", TTL_PARAMS),

@@ -1,6 +1,7 @@
 //! The small chips of AMD's Am2900 family. Pinouts and functions follow the
 //! datasheets in AMD's Bipolar Microprocessor Logic and Interface data book
-//! of 1985. Delays are typical values.
+//! of 1985. Delays are typical values. The large chips, whose pins are
+//! grouped, are in [`crate::am2900`].
 
 use super::{DipDef, Pins, and, not, or};
 

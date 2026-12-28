@@ -1323,6 +1323,54 @@ fn the_8008_board_runs_in_the_kernel() {
     assert!([0x02, 0x04, 0x08].contains(&leds), "the light moved on: {leds:#x}");
 }
 
+/// Slices of the Am2900 family run in the kernel as in the simulator, alike
+/// at every clock edge: two Am2901s and an Am2902, with their shifters
+/// joined in a ring, go through sixteen microinstructions over and over.
+#[test]
+fn bit_slices_run_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "slices",
+            nets: { "clk": 1, "step": 4, "word": 32, "i": 9, "a": 4, "b": 4, "cn": 1, "d0": 4, "d1": 4,
+                "low": 1, "y0": 4, "y1": 4, "y": 8, "zero": 1, "ahead": 1, "g": 1, "p": 1, "carry": 1,
+                "ram_in": 1, "ram_ends": 1, "q_in": 1, "q_ends": 1, "sign": 1, "ovr": 1 },
+            parts: {
+                "clock": (kind: Clock(frequency: "2MHz"), pins: { "out": "clk" }),
+                "count": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "clk", "q": "step" }),
+                // R0 = 0, R1 = 1, Q = b5; five times R0 += R1, R1 += R0;
+                // R2 and Q shifted down, R3 and Q up; R0 = R0 - R1, Y = R1.
+                "rom": (kind: Rom(addr_width: 4, data_width: 32, contents:
+                    "df 420df 2d4001f 2c1 20c1 2c1 20c1 2c1 20c1 2c1 20c1 2c1 20c1 4319 6199 20289"),
+                    pins: { "addr": "step", "data": "word" }),
+                "fields": (kind: Tap(fields: [9, 4, 4, 1, 4, 4, 6]), pins: { "bus": "word",
+                    "f0": "i", "f1": "a", "f2": "b", "f3": "cn", "f4": "d0", "f5": "d1" }),
+                "low": (kind: Constant(value: "0"), pins: { "out": "low" }),
+                "pull": (kind: PullUp(), pins: { "out": "zero" }),
+                "slice0": (kind: Chip(name: "am2901"), pins: {
+                    "a": "a", "b": "b", "i": "i", "d": "d0", "cn": "cn", "oe_n": "low", "cp": "clk", "y": "y0",
+                    "ram0": "ram_ends", "ram3": "ram_in", "q0": "q_ends", "q3": "q_in", "f_zero": "zero",
+                    "g_n": "g", "p_n": "p" }),
+                "ahead": (kind: Chip(name: "am2902"), pins: {
+                    "Cn": "cn", "~G0": "g", "~P0": "p", "Cn+x": "ahead" }),
+                "slice1": (kind: Chip(name: "am2901"), pins: {
+                    "a": "a", "b": "b", "i": "i", "d": "d1", "cn": "ahead", "oe_n": "low", "cp": "clk", "y": "y1",
+                    "ram0": "ram_in", "ram3": "ram_ends", "q0": "q_in", "q3": "q_ends", "f_zero": "zero",
+                    "cn4": "carry", "f3": "sign", "ovr": "ovr" }),
+                "y": (kind: Merge(fields: [4, 4]), pins: { "in0": "y0", "in1": "y1", "out": "y" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("am2901"), ["slice0", "slice1"]);
+    let verified = verify(&file, &mut k, 200 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared >= 400, "{verified:?}");
+
+    // At step 12 of the first round the sum is the tenth after 0 and 1.
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    k.run_until(12 * 500 * dls_core::NS + 200 * dls_core::NS).unwrap();
+    assert_eq!((k.value(k.net("step").unwrap()), k.value(k.net("y").unwrap())), (12, 89));
+}
+
 /// A small 8080 circuit runs in the kernel as in the simulator, alike at
 /// every clock edge: a ROM, a RAM from 8000 with the stack in it, and a
 /// register at 8040 that a subroutine writes a growing number to.
