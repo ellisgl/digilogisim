@@ -1082,6 +1082,16 @@ Am2910 microprogram controller: the next address, 12 bits, by sixteen instructio
 |---|---|---|
 | `stack` | `9` | words on the stack: 9 on the Am2910A, 5 on the Am2910. |
 
+### am2914
+
+Am2914 interrupt controller: the highest of eight requests that is not masked, as a number, if it is no lower than a level that rises as interrupts are taken; chips side by side take more requests.
+
+`Chip(name: "am2914")`
+
+* Inputs: `p_n` (8), `lb` (1), `i` (4), `ie_n` (1), `id_n` (1), `gar_n` (1), `ge_n` (1), `cp` (1)
+* Outputs: `v` (3), `ir_n` (1), `rd_n` (1), `pd` (1), `gas_n` (1), `gs_n` (1), `so_n` (1)
+* Both ways: `m` (8), `s` (3)
+
 ### am2911
 
 Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with one input for its register and the address from outside.

@@ -128,6 +128,14 @@ pub static AM2910: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM2914: DipDef = DipDef {
+    name: "am2914",
+    description: "Am2914 vectored priority interrupt controller",
+    pinout: "p_n3 =m3 >gs_n gar_n ge_n id_n >rd_n >pd %ir_n VCC =s2 =s1 =s0 >so_n >gas_n }v2 }v1 }v0 =m7 p_n7 =m6 p_n6 =m5 p_n5 =m4 p_n4 lb i0 cp GND i1 i2 i3 ie_n p_n0 =m0 p_n1 =m1 p_n2 =m2",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static AM2911: DipDef = DipDef {
     name: "am2911",
     description: "Am2911 4-bit microprogram sequencer",

@@ -947,3 +947,187 @@ fn an_am29705_does_the_same_compiled() {
 fn what_an_am29705_knows_is_right() {
     check_unknown(Am29705::new, &FILE, &[("ya", 4), ("yb", 4)], 2, |_, _, random| random);
 }
+
+const CONTROLLER: [(&str, u32); 8] =
+    [("lb", 1), ("p_n", 8), ("i", 4), ("ie_n", 1), ("id_n", 1), ("gar_n", 1), ("ge_n", 1), ("cp", 1)];
+
+#[test]
+fn an_am2914_agrees_with_the_model() {
+    let mut b = Board::new();
+    let mut pins: Vec<_> = CONTROLLER.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+    pins.extend([("m", b.input("m", 8)), ("s", b.input("s", 3)), ("v", b.net("v", 3))]);
+    let outputs = ["ir_n", "rd_n", "pd", "gas_n", "gs_n", "so_n"];
+    pins.extend(outputs.map(|name| (name, b.net(name, 1))));
+    let ir_n = pins[pins.len() - outputs.len()].1;
+    b.part("pull", Pull::up(1), &[("out", ir_n)]);
+    b.part("chip", Am2914::new(), &pins);
+    let mut b = b.run();
+    let mut lines = 0;
+    for (n, line) in vectors(include_str!("vectors/am2914.txt")).enumerate() {
+        let [i, given, p_n, m_in, s_in, m, s, v, out] = line[..] else { panic!("line {n}") };
+        let at = format!("line {n}: {line:x?}");
+        b.set("cp", 0);
+        for (bit, name) in ["lb", "ie_n", "id_n", "gar_n", "ge_n"].into_iter().enumerate() {
+            b.set(name, given >> bit & 1);
+        }
+        b.set("i", i);
+        b.set("p_n", p_n);
+        b.set_value("m", unless(m < 0x100, 8, m_in));
+        b.set_value("s", unless(s < 0x10, 3, s_in));
+        b.settle();
+        // A request that is over before the clock counts too, if it is to be
+        // remembered, and unless the instruction clears it.
+        if given & 1 == 0 && (i > 4 || given & 2 != 0) && n & 1 == 0 {
+            b.set("p_n", 0xff);
+            b.settle();
+        }
+        assert_eq!(b.number("m"), if m < 0x100 { m } else { m_in }, "M, {at}");
+        assert_eq!(b.number("s"), if s < 0x10 { s } else { s_in }, "S, {at}");
+        let number = if v < 0x10 { format!("{v:03b}") } else { "zzz".into() };
+        assert_eq!(b.get("v"), number, "V, {at}");
+        for (bit, name) in outputs.into_iter().enumerate() {
+            assert_eq!(b.number(name), out >> bit & 1, "{name}, {at}");
+        }
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 3000, "{lines}");
+}
+
+/// Three chips for 24 requests, the lower ones disabled by one another or by
+/// an Am2902.
+fn requests(look_ahead: bool) -> Running {
+    let mut b = Board::new();
+    let shared = [("i", 4), ("ie_n", 1), ("cp", 1), ("lb", 1), ("s", 3)];
+    let mut shared: Vec<_> = shared.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+    shared.extend([("v", b.net("v", 3)), ("ir_n", b.net("ir_n", 1))]);
+    let ir_n = shared.last().unwrap().1;
+    b.part("pull", Pull::up(1), &[("out", ir_n)]);
+    let singles =
+        |b: &mut Board, name: &str| [0, 1, 2].map(|chip: usize| b.net(&format!("{name} {chip}"), 1));
+    let [rd_n, pd, gas_n, gs_n, so_n, id_n] =
+        ["rd_n", "pd", "gas_n", "gs_n", "so_n", "id_n"].map(|name| singles(&mut b, name));
+    let low = b.net("low", 1);
+    b.part("low", Input::new(Value::zero(1)), &[("out", low)]);
+    for chip in 0..3 {
+        let mut pins = shared.clone();
+        for (name, width) in [("p_n", 8), ("m", 8), ("ge_n", 1)] {
+            pins.push((name, b.input(&format!("{name} {chip}"), width)));
+        }
+        let disable = match chip {
+            2 => so_n[2],
+            _ if look_ahead => id_n[chip],
+            _ => rd_n[chip + 1],
+        };
+        pins.extend([("id_n", disable), ("gar_n", if chip == 0 { low } else { gas_n[chip - 1] })]);
+        pins.extend([("rd_n", rd_n[chip]), ("pd", pd[chip]), ("gas_n", gas_n[chip])]);
+        pins.extend([("gs_n", gs_n[chip]), ("so_n", so_n[chip])]);
+        b.part(&format!("chip {chip}"), Am2914::new(), &pins);
+    }
+    if look_ahead {
+        let def = crate::dip::all().find(|d| d.name == "am2902").unwrap();
+        // The other inputs are open, which is 1.
+        let pins = [("Cn", so_n[2]), ("~P0", pd[2]), ("~P1", pd[1]), ("Cn+x", id_n[1]), ("Cn+y", id_n[0])];
+        b.part("ahead", crate::dip::DipChip::new(def, &def.families()[0]), &pins);
+    }
+    b.run()
+}
+
+#[test]
+fn three_am2914s_agree_with_the_model() {
+    for look_ahead in [false, true] {
+        let mut b = requests(look_ahead);
+        let mut lines = 0;
+        for (n, line) in vectors(include_str!("vectors/am2914_cascade.txt")).enumerate() {
+            let [i, ie_n, p_n, m, group, s_in, s, v, out] = line[..] else { panic!("line {n}") };
+            let at = format!("line {n}, look-ahead {look_ahead}: {line:x?}");
+            let reads_mask = ie_n == 0 && matches!(i, 3 | 7);
+            for (name, value) in [("cp", 0), ("i", i), ("ie_n", ie_n)] {
+                b.set(name, value);
+            }
+            b.set_value("s", unless(s < 0x10, 3, s_in));
+            for chip in 0..3 {
+                b.set(&format!("p_n {chip}"), p_n >> (8 * chip) & 0xff);
+                b.set_value(&format!("m {chip}"), unless(reads_mask, 8, m >> (8 * chip) & 0xff));
+                b.set(&format!("ge_n {chip}"), (chip != group) as u64);
+            }
+            b.settle();
+            assert_eq!(b.number("s"), if s < 0x10 { s } else { s_in }, "S, {at}");
+            let number = if v < 0x10 { format!("{v:03b}") } else { "zzz".into() };
+            assert_eq!(b.get("v"), number, "V, {at}");
+            let names = ["ir_n", "rd_n 0", "rd_n 1", "rd_n 2", "gs_n 0", "gs_n 1", "gs_n 2", "so_n 2"];
+            for (bit, name) in names.into_iter().enumerate() {
+                assert_eq!(b.number(name), out >> bit & 1, "{name}, {at}");
+            }
+            b.set("cp", 1);
+            b.settle();
+            lines += 1;
+        }
+        assert!(lines >= 2000, "{lines}");
+    }
+}
+
+/// With `lb` 0 a pulse between two clocks is remembered, and with 1 it is
+/// not; and a chip that was never cleared knows its state, whatever the
+/// first moment was like.
+#[test]
+fn an_am2914_remembers_a_pulse() {
+    for lb in [0, 1] {
+        let mut b = Board::new();
+        let mut pins: Vec<_> = CONTROLLER.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+        pins.extend([("v", b.net("v", 3)), ("ir_n", b.net("ir_n", 1))]);
+        b.part("chip", Am2914::new(), &pins);
+        let mut b = b.run();
+        for (name, value) in [("p_n", 0xff), ("lb", lb), ("i", 15), ("id_n", 1)] {
+            b.set(name, value);
+        }
+        let clock = |b: &mut Running| {
+            for level in [0, 1] {
+                b.set("cp", level);
+                b.settle();
+            }
+        };
+        // The inputs were 0, requests, when it started.
+        b.set("lb", 1);
+        clock(&mut b);
+        b.set("lb", lb);
+        clock(&mut b);
+        assert_eq!(b.get("ir_n"), "z");
+        for p_n in [0xdf, 0xff] {
+            b.set("p_n", p_n);
+            b.settle();
+        }
+        clock(&mut b);
+        assert_eq!(b.get("ir_n"), if lb == 0 { "0" } else { "z" });
+        b.set("i", 5);
+        b.settle();
+        assert_eq!(b.get("v"), if lb == 0 { "101" } else { "zzz" });
+    }
+}
+
+#[test]
+fn an_am2914_does_the_same_compiled() {
+    check_compiled(Am2914::new);
+}
+
+#[test]
+fn what_an_am2914_knows_is_right() {
+    let outputs = [("v", 3), ("ir_n", 1), ("rd_n", 1), ("pd", 1), ("gas_n", 1), ("gs_n", 1), ("so_n", 1)];
+    let buses = [("m", 8), ("s", 3)];
+    // It is cleared first.
+    let input = |step: u64, name: &str, random| match name {
+        "i" | "ie_n" if step % 300 < 4 => 0,
+        // Few requests at once, and most instructions enabled.
+        "p_n" => random | (step * 37) & 0xff,
+        "ie_n" => random & step >> 1,
+        _ => random,
+    };
+    check_unknown(Am2914::new, &CONTROLLER, &[&outputs[..], &buses].concat(), 4, input);
+    // `m` and `s` as inputs, without the instructions that drive them.
+    let given = |step, name: &str, random| match (name, input(step, name, random)) {
+        ("i", 3 | 6 | 7) => 14,
+        (_, value) => value,
+    };
+    check_unknown(Am2914::new, &[&CONTROLLER[..], &buses].concat(), &outputs, 4, given);
+}
