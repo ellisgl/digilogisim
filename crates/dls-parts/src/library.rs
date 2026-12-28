@@ -323,7 +323,7 @@ static CHIPS: &[ChipInfo] = &[
         description: "TI TMS9929A video processor with its 16K of video memory: four modes and 32 sprites, 50 \
                       pictures a second in a window",
         params: &[],
-        dip: Some(&dip::bus::TMS9918A),
+        dip: Some(&dip::bus::TMS9929A),
         build: |_| Ok(Box::new(crate::io::Tms9918::new(true))),
     },
     ChipInfo {
