@@ -26,6 +26,7 @@ In a circuit file, settings left out take their defaults, so `And()` is a 2-inpu
 * [Timers](#timers)
 * [7400 series](#7400-series)
 * [4000 series](#4000-series)
+* [Am2900 family](#am2900-family)
 
 ## Inputs
 
@@ -2252,3 +2253,14 @@ Dual 4-bit binary up counter.
 | Parameter | Default | What it sets |
 |---|---|---|
 | `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+## Am2900 family
+
+### am2902
+
+Look-ahead carry generator for four ALU slices.
+
+`Chip(name: "am2902")`
+
+* Inputs: `~G1` (1), `~P1` (1), `~G0` (1), `~P0` (1), `~G3` (1), `~P3` (1), `Cn` (1), `~G2` (1), `~P2` (1)
+* Outputs: `~P` (1), `Cn+z` (1), `~G` (1), `Cn+y` (1), `Cn+x` (1)

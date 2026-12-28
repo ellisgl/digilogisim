@@ -1,10 +1,12 @@
-//! Chips in dual in-line packages: the 7400 and 4000 series.
+//! Chips in dual in-line packages: the 7400 and 4000 series, and the small
+//! chips of the Am2900 family.
 //!
 //! Each chip is a [`DipDef`]: its pinout, written as on the datasheet's
 //! connection diagram, and a function that computes the outputs from the
 //! pins, addressed by pin number. Every pin is one bit wide and named as
 //! on the datasheet, with active-low names starting with `~`.
 
+mod am2900;
 pub mod bits;
 pub mod bus;
 mod cmos;
@@ -14,6 +16,7 @@ use dls_core::{BitIo, Component, Delay, EvalContext, Logic, NS, PinSpec, Time, V
 
 use crate::edge::Edge;
 
+pub use am2900::AM2900;
 pub use cmos::CMOS;
 pub use ttl::TTL;
 
@@ -335,6 +338,17 @@ pub struct DipDef {
 }
 
 impl DipDef {
+    /// The logic families the chip comes in, the reference first.
+    pub fn families(&self) -> &'static [Family] {
+        if self.name.starts_with("74") {
+            TTL_FAMILIES
+        } else if self.name.starts_with("am") {
+            AM2900_FAMILIES
+        } else {
+            CMOS_SUPPLIES
+        }
+    }
+
     /// The package pins in pin-number order.
     pub fn pins(&self) -> Vec<DipPin> {
         self.pinout
@@ -390,6 +404,9 @@ pub const CMOS_SUPPLIES: &[Family] = &[
     Family { name: "10V", speed: 0.45, ttl_inputs: false },
     Family { name: "15V", speed: 0.32, ttl_inputs: false },
 ];
+
+/// The Am2900 family is Schottky TTL of one speed.
+pub const AM2900_FAMILIES: &[Family] = &[Family { name: "S", speed: 1.0, ttl_inputs: true }];
 
 /// Edge-triggered chips and the input pins that can change their outputs
 /// between clock edges: clocks, asynchronous clears and presets, output
@@ -778,9 +795,9 @@ impl Component for DipChip {
     }
 }
 
-/// Every DIP chip, 7400 series then 4000 series.
+/// Every DIP chip: 7400 series, 4000 series, then the Am2900 family.
 pub fn all() -> impl Iterator<Item = &'static DipDef> {
-    TTL.iter().chain(CMOS)
+    TTL.iter().chain(CMOS).chain(AM2900)
 }
 
 #[cfg(test)]

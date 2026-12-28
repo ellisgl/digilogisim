@@ -10,7 +10,7 @@ use std::sync::{Mutex, OnceLock};
 
 use dls_core::{Component, PinSpec, Time, parse_frequency, parse_time};
 
-use crate::dip::{self, CMOS_SUPPLIES, DipChip, Family, TTL_FAMILIES};
+use crate::dip::{self, DipChip};
 pub use crate::dip::{DipDef, DipPin, DipPinKind};
 
 /// One parameter a chip takes.
@@ -1352,11 +1352,14 @@ pub fn package_pin(pins: &[PinSpec], name: &str) -> Option<(usize, u32)> {
     (bit < pins[i].width).then_some((i, bit))
 }
 
-/// Builds a 7400 or 4000 series chip in its chosen family.
+/// Builds a 7400 or 4000 series chip in its chosen family, or one of the
+/// Am2900 family, which has no choice of them.
 fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     let def = p.info.dip.expect("DIP chips have a definition");
-    let (param, families): (&str, &[Family]) =
-        if def.name.starts_with("74") { ("family", TTL_FAMILIES) } else { ("supply", CMOS_SUPPLIES) };
+    let families = def.families();
+    let Some(param) = p.info.params.first().map(|param| param.name) else {
+        return Ok(Box::new(DipChip::new(def, &families[0])));
+    };
     let wanted = p.get(param);
     let family = families.iter().find(|f| f.name.eq_ignore_ascii_case(wanted)).ok_or_else(|| {
         let names: Vec<&str> = families.iter().map(|f| f.name).collect();
@@ -1387,12 +1390,16 @@ fn built_in() -> &'static [ChipInfo] {
             build: |p| timer(p, 2),
         });
         for def in dip::all() {
-            let ttl = def.name.starts_with("74");
+            let (category, params) = match def.name {
+                name if name.starts_with("74") => ("7400 series", TTL_PARAMS),
+                name if name.starts_with("am") => ("Am2900 family", &[] as &[ParamInfo]),
+                _ => ("4000 series", CMOS_PARAMS),
+            };
             all.push(ChipInfo {
                 name: def.name,
-                category: if ttl { "7400 series" } else { "4000 series" },
+                category,
                 description: def.description,
-                params: if ttl { TTL_PARAMS } else { CMOS_PARAMS },
+                params,
                 dip: Some(def),
                 build: dip_chip,
             });
