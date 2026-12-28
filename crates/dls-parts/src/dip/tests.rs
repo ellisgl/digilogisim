@@ -156,7 +156,7 @@ fn pinouts_are_well_formed() {
     for def in all() {
         let pins = def.pins();
         assert!(
-            matches!(pins.len(), 8 | 14 | 16 | 18 | 20 | 24 | 28 | 40),
+            matches!(pins.len(), 8 | 14 | 16 | 18 | 20 | 22 | 24 | 28 | 40),
             "{}: {} pins",
             def.name,
             pins.len()
@@ -761,6 +761,91 @@ fn look_ahead_am2902() {
     // What is known without the unknown inputs: a carry generated in slice
     // 1 goes on whatever comes from below, if slice 2 passes it on.
     table("am2902", &["Cn=x ~G0=x ~P0=x ~G1=0 ~P1=1 ~G2=1 ~P2=0 => Cn+x=x Cn+y=1 Cn+z=1"]);
+}
+
+/// Runs a chip through its vectors: on each line what its inputs are, from
+/// bit 0 up, and its outputs then, before the clock `CP`, if it has one,
+/// rises, with `-` for outputs that are let go.
+fn check_vectors(name: &str, inputs: &str, outputs: &str, text: &str) {
+    let mut dut = Dut::new(name, &AM2900_FAMILIES[0]);
+    let clocked = dut.inputs.contains_key("CP");
+    assert_eq!(inputs.split(' ').count() + clocked as usize, dut.inputs.len(), "{name}: every input");
+    let mut lines = 0;
+    for line in text.lines().filter(|l| !l.starts_with('#')) {
+        let (given, expected) = line.split_once(' ').unwrap();
+        let given = u32::from_str_radix(given, 16).unwrap();
+        if clocked {
+            dut.set("CP", "0");
+        }
+        for (bit, pin) in inputs.split(' ').enumerate() {
+            dut.set(pin, if given >> bit & 1 == 1 { "1" } else { "0" });
+        }
+        for (group, expected) in outputs.split('|').zip(expected.split(' ')) {
+            let value = u32::from_str_radix(expected, 16).ok();
+            assert_eq!(value.is_none(), expected == "-");
+            for (bit, pin) in group.split(' ').enumerate() {
+                let level = value.map_or('z', |v| if v >> bit & 1 == 1 { '1' } else { '0' });
+                assert_eq!(dut.get(pin), level, "{name} {pin}, line {lines}: {line}");
+            }
+        }
+        if clocked {
+            dut.set("CP", "1");
+        }
+        lines += 1;
+    }
+    assert!(lines >= 200, "{name}: {lines} lines");
+}
+
+#[test]
+fn registers_and_decoders_of_the_am2900_family_agree_with_the_models() {
+    let y = "Y0 Y1 Y2 Y3 Y4 Y5 Y6 Y7";
+    check_vectors(
+        "am2918",
+        "D0 D1 D2 D3 ~OE",
+        "Q0 Q1 Q2 Q3|Y0 Y1 Y2 Y3",
+        include_str!("../am2900/vectors/am2918.txt"),
+    );
+    check_vectors(
+        "am2920",
+        "D0 D1 D2 D3 D4 D5 D6 D7 ~E ~CLR ~OE",
+        y,
+        include_str!("../am2900/vectors/am2920.txt"),
+    );
+    check_vectors(
+        "am2921",
+        "A B C ~E1 ~E2 E3 E4 POL ~OE1 ~OE2",
+        y,
+        include_str!("../am2900/vectors/am2921.txt"),
+    );
+    check_vectors(
+        "am2922",
+        "D0 D1 D2 D3 D4 D5 D6 D7 A B C POL ~RE ~CLR ~ME ~OE",
+        "Y",
+        include_str!("../am2900/vectors/am2922.txt"),
+    );
+}
+
+/// Unknown inputs of the Am2900 family's registers and decoders.
+#[test]
+fn the_am2900_family_with_unknown_inputs() {
+    table(
+        "am2920",
+        &[
+            "~CLR=1 D0=1 D1=0 ^CP => Y0=1 Y1=0",
+            // A clear that may be: a bit of 0 is one of eight here, so all
+            // are unknown.
+            "~CLR=x => Y0=x",
+            "~CLR=0 => Y0=0",
+            "~CLR=x => Y0=0",
+            "~CLR=1 ~OE=x => Y0=x",
+            "~OE=1 => Y0=z",
+        ],
+    );
+    table(
+        "am2921",
+        &["E3=1 E4=1 A=x => Y0=x Y1=x Y2=0 Y7=0", "~E1=1 => Y0=0 Y1=0", "POL=1 => Y0=1", "POL=x => Y0=x"],
+    );
+    table("am2922", &["~CLR=1 POL=1 ^CP => Y=0", "D0=x => Y=x", "~ME=1 => Y=0", "~ME=0 D0=0 D1=x => Y=0"]);
 }
 
 // ---- 4000 series ----------------------------------------------------------
@@ -1443,6 +1528,7 @@ fn an_unknown_clock_may_be_an_edge() {
 fn what_is_known_after_an_unknown_clock_is_right() {
     let is_clock = |chip: &str, pin: &str| {
         pin.contains("CLK")
+            || pin == "CP"
             || pin.starts_with("CK")
             || matches!((chip, pin), ("74192" | "74193", "UP" | "DOWN") | ("4518" | "4520", "AEN" | "BEN"))
     };

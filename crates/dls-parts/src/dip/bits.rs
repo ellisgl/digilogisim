@@ -144,6 +144,22 @@ chips! {
     // G0 to G3, P0 to P3, Cn; Cn+x Cn+y Cn+z, G, P.
     "am2902": look_ahead [3, 1, 14, 5, 4, 2, 15, 6, 13] => [12, 11, 9, 10, 7], clocks 0, WHOLE,
         care |_, _| !0, idle [];
+    // D0 to D3, OE, CP; Q0 to Q3, Y0 to Y3.
+    "am2918": quad_register_twice [1, 4, 12, 15, 7, 9] => [2, 5, 11, 14, 3, 6, 10, 13],
+        clocks 0x20, WHOLE,
+        care |_, _| 0x10, idle [];
+    // D0 to D7, E, CLR, OE, CP; Y0 to Y7.
+    "am2920": octal_register_all [3, 4, 7, 8, 13, 14, 17, 18, 21, 1, 20, 10] => [2, 5, 6, 9, 12, 15, 16, 19],
+        clocks 0x800, WHOLE,
+        care |_, _| 0x600, idle [(0x100, 0x100), (0x200, 0)];
+    // A B C, E1 E2 E3 E4, POL, OE1 OE2; Y0 to Y7.
+    "am2921": decoder_either_way [6, 7, 17, 16, 15, 14, 13, 12, 4, 5] => [3, 2, 1, 19, 18, 8, 9, 11],
+        clocks 0, WHOLE,
+        care |x, _| 0x300 | driven(x & 0x300 == 0, 0xff), idle [];
+    // D0 to D7, A B C POL, RE, CLR, ME, OE, CP; Y.
+    "am2922": mux_with_register [1, 19, 18, 17, 14, 13, 12, 11, 4, 6, 5, 9, 3, 8, 2, 16, 7] => [15],
+        clocks 0x1_0000, WHOLE,
+        care |_, q| 0xe000 | 1 << (q & 7), idle [(0x1000, 0x1000), (0x2000, 0)];
     // 1A1 to 1A4, 2A1 to 2A4, 1G 2G; 1Y1 to 1Y4, 2Y1 to 2Y4.
     "74244": dual_quad_buffer [2, 4, 6, 8, 11, 13, 15, 17, 1, 19] => [18, 16, 14, 12, 9, 7, 5, 3],
         clocks 0, &[(0x10f, 0x0f), (0x2f0, 0xf0)],
@@ -375,6 +391,42 @@ pub fn look_ahead(x: u64, _: u64, _: &mut u64) -> (u64, u64) {
         carries |= carry << i;
     }
     (carries & 7 | (group ^ 1) << 3 | ((p != 0xf) as u64) << 4, 0x1f)
+}
+
+#[inline]
+pub fn quad_register_twice(x: u64, rose: u64, q: &mut u64) -> (u64, u64) {
+    if rose != 0 {
+        *q = x & 0xf;
+    }
+    (*q | *q << 4, 0xf | driven(x & 0x10 == 0, 0xf0))
+}
+
+#[inline]
+pub fn octal_register_all(x: u64, rose: u64, q: &mut u64) -> (u64, u64) {
+    if x & 0x200 == 0 {
+        *q = 0;
+    } else if rose != 0 && x & 0x100 == 0 {
+        *q = x & 0xff;
+    }
+    (*q, driven(x & 0x400 == 0, 0xff))
+}
+
+#[inline]
+pub fn decoder_either_way(x: u64, _: u64, _: &mut u64) -> (u64, u64) {
+    let picked = driven(x >> 3 & 0xf == 0b1100, 1 << (x & 7));
+    let level = if x >> 7 & 1 == 1 { !picked & 0xff } else { picked };
+    (level, driven(x & 0x300 == 0, 0xff))
+}
+
+#[inline]
+pub fn mux_with_register(x: u64, rose: u64, q: &mut u64) -> (u64, u64) {
+    if x & 0x2000 == 0 {
+        *q = 0;
+    } else if rose != 0 && x & 0x1000 == 0 {
+        *q = x >> 8 & 0xf;
+    }
+    let picked = x >> (*q & 7) & !x >> 14 & 1;
+    (picked ^ *q >> 3 ^ 1, driven(x & 0x8000 == 0, 1))
 }
 
 #[inline]

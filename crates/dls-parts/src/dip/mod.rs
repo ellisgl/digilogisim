@@ -428,6 +428,9 @@ const WAKES: &[(&str, &str)] = &[
     ("74377", "CLK"),
     ("74574", "CLK ~OE"),
     ("74595", "SRCLK RCLK ~SRCLR ~OE"),
+    ("am2918", "CP ~OE"),
+    ("am2920", "CP ~CLR ~OE"),
+    ("am2922", "CP ~CLR ~ME ~OE D0 D1 D2 D3 D4 D5 D6 D7"),
 ];
 
 /// A chip in a circuit.
