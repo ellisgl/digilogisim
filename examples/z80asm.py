@@ -1,5 +1,5 @@
-"""A small Z80 assembler, enough for rom.asm: the documented instructions
-in Zilog's notation, labels, EQU, ORG, DB, DW and DS."""
+"""A small Z80 assembler, enough for the examples' ROMs: the documented
+instructions in Zilog's notation, labels, EQU, ORG, DB, DW and DS."""
 
 import re
 

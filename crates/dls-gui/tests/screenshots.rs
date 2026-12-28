@@ -501,7 +501,8 @@ fn slices_screenshot() {
 
 /// The circuit `DLS_SCREENSHOT_CIRCUIT`, a path below `examples`, after
 /// `DLS_SCREENSHOT_MS` milliseconds, to look at while drawing one; its
-/// front panel if `DLS_SCREENSHOT_PANEL` is set.
+/// front panel if `DLS_SCREENSHOT_PANEL` is set. `DLS_SCREENSHOT_SCALE`
+/// makes the window that many times as large, to read a big schematic.
 #[test]
 #[ignore = "needs a GPU; run explicitly for visual review"]
 fn one_circuit() {
@@ -511,8 +512,12 @@ fn one_circuit() {
     let mut app = EditorApp::for_tests();
     app.open_path(&example(&circuit));
     app.run_for(ms * dls_core::MS).unwrap();
+    let scale = std::env::var("DLS_SCREENSHOT_SCALE").map_or(1.0, |s| s.parse().expect("a number"));
     shoot(&shot_name(&circuit), app, |h| {
         use egui_kittest::kittest::Queryable;
+        h.set_size(vec2(1100.0, 700.0) * scale);
+        h.run();
+        h.state_mut().fit_on_next_frame();
         if std::env::var_os("DLS_SCREENSHOT_PANEL").is_some() {
             h.get_by_label("Front panel").click();
             h.run();

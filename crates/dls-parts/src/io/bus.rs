@@ -178,3 +178,48 @@ pub(crate) fn drive_bit<P: Pins>(pins: &mut P, pin: usize, shown: &mut Option<bo
         pins.put(pin, 1, level as u64, 1);
     }
 }
+
+/// What a bus with strobes for reading and writing, as the 8080's and the
+/// Z80's, asks of a chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Access {
+    None,
+    /// A read begins: drive what is read.
+    ReadStart,
+    /// It is over: let go of the bus, and do what reading does.
+    ReadEnd,
+    /// A write is over: take the byte.
+    Write,
+}
+
+/// Follows the strobes of such a bus.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Strobes {
+    reading: bool,
+    writing: bool,
+    /// A read is over, and the chip has been selected ever since: on a bus
+    /// without a strobe for writing, that is not yet a write.
+    was_read: bool,
+}
+
+impl Strobes {
+    /// Whether a read or a write goes on.
+    pub(crate) fn active(&self) -> bool {
+        self.reading || self.writing
+    }
+
+    /// `read` and `write`: the chip is selected, and that strobe is on.
+    #[inline(always)]
+    pub(crate) fn step(&mut self, read: bool, write: bool) -> Access {
+        let was = *self;
+        self.reading = read;
+        self.was_read = (was.reading || was.was_read) && write && !read;
+        self.writing = write && !read && !self.was_read;
+        match (was.reading, read) {
+            (false, true) => Access::ReadStart,
+            (true, false) => Access::ReadEnd,
+            _ if was.writing && !write => Access::Write,
+            _ => Access::None,
+        }
+    }
+}

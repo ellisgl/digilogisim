@@ -193,6 +193,38 @@ pub static RIOT: DipDef = DipDef {
     eval: none,
 };
 
+pub static PPI8255: DipDef = DipDef {
+    name: "8255",
+    description: "8255 programmable peripheral interface",
+    pinout: "=pa3 =pa2 =pa1 =pa0 rd_n cs_n GND a1 a0 =pc7 =pc6 =pc5 =pc4 =pc0 =pc1 =pc2 =pc3 =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 VCC =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 reset wr_n =pa7 =pa6 =pa5 =pa4",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static PIT8253: DipDef = DipDef {
+    name: "8253",
+    description: "8253 / 8254 programmable interval timer",
+    pinout: "=d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 clk0 >out0 gate0 GND >out1 gate1 clk1 gate2 >out2 clk2 a0 a1 cs_n rd_n wr_n VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static Z80CTC: DipDef = DipDef {
+    name: "Z80CTC",
+    description: "Z80 CTC",
+    pinout: "=d4 =d5 =d6 =d7 GND rd_n >zc0 >zc1 >zc2 iorq_n >ieo %int_n iei m1_n clk ce_n reset_n cs0 cs1 trg3 trg2 trg1 trg0 VCC =d0 =d1 =d2 =d3",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static Z80PIO: DipDef = DipDef {
+    name: "Z80PIO",
+    description: "Z80 PIO",
+    pinout: "=d2 =d7 =d6 ce_n cd ba =pa7 =pa6 =pa5 =pa4 GND =pa3 =pa2 =pa1 =pa0 astb_n bstb_n >ardy =d0 =d1 >brdy >ieo %int_n iei clk VCC =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 rd_n iorq_n m1_n =d5 =d4 =d3",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static ACIA6551: DipDef = DipDef {
     name: "6551",
     description: "6551 ACIA",
