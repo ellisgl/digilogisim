@@ -84,6 +84,7 @@ mod memory;
 pub mod mos6502;
 mod random;
 mod sequential;
+pub mod sound;
 pub mod storage;
 pub mod timer555;
 pub mod z80;

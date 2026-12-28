@@ -1000,6 +1000,36 @@ static CHIPS: &[ChipInfo] = &[
         build: |p| Ok(Box::new(crate::io::Keyboard::new(p.flag("upper")?, p.flag("bit7")?))),
     },
     ChipInfo {
+        name: "sn76489",
+        category: "Sound",
+        description: "SN76489 sound generator: three tones and noise, each with an attenuator; aout goes to a \
+                      speaker with 10 bits, and ready needs a pull-up",
+        params: &[
+            ParamInfo {
+                name: "noise",
+                default: "ti",
+                description: "ti (the SN76489) or sega (the one inside Sega's consoles, whose noise differs)",
+                choices: &["ti", "sega"],
+            },
+            ParamInfo {
+                name: "divider",
+                default: "16",
+                description: "clock pulses to a step of its counters: 16 (up to 4 MHz), or 2 for an SN76494, \
+                              the same chip for an eighth of the clock, which is quicker to simulate",
+                choices: &["16", "2"],
+            },
+        ],
+        dip: None,
+        build: |p| {
+            let kind = match p.get("noise") {
+                "ti" => crate::sound::Sn76489Kind::Ti,
+                "sega" => crate::sound::Sn76489Kind::Sega,
+                other => return Err(format!("noise: {other:?} is not ti or sega")),
+            };
+            Ok(Box::new(crate::sound::Sn76489::new(kind).with_divider(p.number("divider")?)?))
+        },
+    },
+    ChipInfo {
         name: "speaker",
         category: "Sound",
         description: "Speaker: plays its input's changes as sound, timed by the simulation",

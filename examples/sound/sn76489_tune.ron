@@ -1,0 +1,40 @@
+// An SN76489 plays the start of the Minuet in G from Anna Magdalena Bach's
+// notebook, out of a ROM and without a processor. 240 times a second a
+// counter goes on to the next byte, and while its clock is low the chip
+// takes it in. tune.py writes the ROM. Turn on Sound and run in real time.
+// The chip is set to be an SN76494, the same for an eighth of the usual
+// 3.58 MHz, as that is much quicker to simulate.
+Circuit(
+    format_version: 4,
+    name: "sn76489_tune",
+    nets: { "step": 1, "address": 12, "byte": 8, "clk": 1, "low": 1, "ready": 1, "sound": 10 },
+    parts: {
+        "step_clock": (kind: Clock(frequency: "240Hz"), pins: { "out": "step" }, pos: (0, 4)),
+        "counter": (kind: Counter(width: 12, initial: "0"), pins: { "clk": "step", "q": "address" }, pos: (8, 2)),
+        "tune": (kind: Rom(addr_width: 12, data_width: 8, image: "sn76489.hex"), pins: { "addr": "address", "data": "byte" }, pos: (20, 1)),
+        "chip_clock": (kind: Clock(frequency: "447.443kHz"), pins: { "out": "clk" }, pos: (24, 9)),
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }, pos: (24, 13)),
+        "chip": (
+            kind: Chip(name: "sn76489", params: { "divider": "2" }),
+            pins: { "d": "byte", "clk": "clk", "we_n": "step", "ce_n": "low", "ready": "ready", "aout": "sound" },
+            pos: (36, 1),
+        ),
+        "pull": (kind: PullUp(), pins: { "out": "ready" }, pos: (52, 9), mirror: true),
+        "ready_light": (kind: Led, pins: { "in": "ready" }, pos: (58, 1)),
+        "speaker": (kind: Chip(name: "speaker", params: { "bits": "10" }), pins: { "in": "sound" }, pos: (58, 5)),
+    },
+    tests: [
+        Script(
+            name: "the first note sounds",
+            steps: [
+                // The first tone and its attenuation are bytes 0 to 2.
+                Run("1ms"),
+                Expect({ "address": "0", "byte": "0x8e" }),
+                Run("15ms"),
+                Expect({ "ready": "1" }),
+                Until(name: "sound", value: "203", within: "5ms"),
+                Until(name: "sound", value: "0", within: "5ms"),
+            ],
+        ),
+    ],
+)
