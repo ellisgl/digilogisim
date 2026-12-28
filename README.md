@@ -165,14 +165,14 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * AMD's Am2900 bit-slice family, to build a processor of your own ([guide](docs/guide/am2900.md)): Am2901 to Am2904, Am2909 to Am2911, Am2914, Am2918, Am2920 to Am2922, Am29705
   * 555 / 556 timers
   * Displays: LEDs, LED matrices, 7-segment and hexadecimal digits, character and graphic LCDs, OLED, text screen, CRT / VGA monitor
-  * Speakers / buzzers, and the SN76489 sound generator
+  * Speakers / buzzers, and the sound generators SN76489, AY-3-8910, AY-3-8912, AY-3-8913 and YM2149
   * Buttons and switches (stylable), with SPDT / DPDT contacts, keypads and joysticks
 * **Plugins**: custom components written in Rust, built in as crates ([`examples/plugins`](examples/plugins)) or loaded at runtime as sandboxed WASM modules.
 * **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
 
 ### Future versions
 
-* More parts, such as another sound chip and a video processor
+* More parts, such as a video processor
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first (Gowin, ECP5)
 * A breadboard layout helper, for planning physical builds
