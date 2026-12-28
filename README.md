@@ -175,7 +175,6 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * More parts, such as hex-decoding display chips
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first (Gowin, ECP5)
-* Ternary logic
 * A breadboard layout helper, for planning physical builds
 
 ### Why?
