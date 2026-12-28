@@ -130,7 +130,7 @@ impl Dut {
 
 /// Runs a function table on chip `name` in its reference family.
 fn table(name: &str, rows: &[&str]) {
-    let family = if name.starts_with("74") { &TTL_FAMILIES[0] } else { &CMOS_SUPPLIES[0] };
+    let family = &all().find(|d| d.name == name).unwrap().families()[0];
     let mut dut = Dut::new(name, family);
     for row in rows {
         dut.row(row);
@@ -199,7 +199,7 @@ fn every_chip_survives_random_inputs() {
         seed
     };
     for def in all() {
-        let family = if def.name.starts_with("74") { &TTL_FAMILIES[0] } else { &CMOS_SUPPLIES[0] };
+        let family = &def.families()[0];
         let mut dut = Dut::new(def.name, family);
         let inputs: Vec<String> = dut.inputs.keys().cloned().collect();
         for _ in 0..40 {
@@ -729,6 +729,38 @@ fn ram_74189() {
             "A3=1 ~CS=1 => ~Q1=z",
         ],
     );
+}
+
+// ---- Am2900 family --------------------------------------------------------
+
+/// Every input of the Am2902 against the datasheet's truth table, as the
+/// reference model has it (see `scripts/am2900_vectors.py`).
+#[test]
+fn look_ahead_am2902() {
+    let mut dut = Dut::new("am2902", &AM2900_FAMILIES[0]);
+    let lines: Vec<&str> =
+        include_str!("../am2900/vectors/am2902.txt").lines().filter(|l| !l.starts_with('#')).collect();
+    assert_eq!(lines.len(), 32);
+    for (i, line) in lines.iter().enumerate() {
+        dut.set("Cn", if i >> 4 == 1 { "1" } else { "0" });
+        for n in 0..4 {
+            dut.set(&format!("~G{n}"), if i >> n & 1 == 1 { "1" } else { "0" });
+        }
+        assert_eq!(line.split(' ').count(), 16);
+        for (p, expected) in line.split(' ').enumerate() {
+            for n in 0..4 {
+                dut.set(&format!("~P{n}"), if p >> n & 1 == 1 { "1" } else { "0" });
+            }
+            let expected = u8::from_str_radix(expected, 16).unwrap();
+            for (bit, pin) in ["Cn+x", "Cn+y", "Cn+z", "~G", "~P"].iter().enumerate() {
+                let level = if expected >> bit & 1 == 1 { '1' } else { '0' };
+                assert_eq!(dut.get(pin), level, "{pin}, line {i}, ~P = {p:x}");
+            }
+        }
+    }
+    // What is known without the unknown inputs: a carry generated in slice
+    // 1 goes on whatever comes from below, if slice 2 passes it on.
+    table("am2902", &["Cn=x ~G0=x ~P0=x ~G1=0 ~P1=1 ~G2=1 ~P2=0 => Cn+x=x Cn+y=1 Cn+z=1"]);
 }
 
 // ---- 4000 series ----------------------------------------------------------
@@ -1416,7 +1448,7 @@ fn what_is_known_after_an_unknown_clock_is_right() {
     };
     let mut chips = 0;
     for def in all() {
-        let family = if def.name.starts_with("74") { &TTL_FAMILIES[0] } else { &CMOS_SUPPLIES[0] };
+        let family = &def.families()[0];
         // With the clock unknown at times, and with it low, or high, then.
         let mut duts = ["x", "0", "1"].map(|unknown| (Dut::new(def.name, family), unknown));
         let mut pins: Vec<String> = duts[0].0.inputs.keys().cloned().collect();

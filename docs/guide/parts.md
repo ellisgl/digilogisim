@@ -24,6 +24,7 @@ In a circuit file, settings left out take their defaults, so `And()` is a 2-inpu
 * [Interfaces](#interfaces)
 * [Sound](#sound)
 * [Timers](#timers)
+* [Am2900 family](#am2900-family)
 * [7400 series](#7400-series)
 * [4000 series](#4000-series)
 
@@ -1026,6 +1027,27 @@ Dual timer: two 555s in one package.
 | `cv_2` | none | timer 2: control voltage (open: 2/3). |
 | `tolerance` | `0%` | random spread of each interval, e.g. 5%. |
 | `seed` | `1` | seed for the tolerance, so runs repeat. |
+
+## Am2900 family
+
+### am2901
+
+Am2901 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of eight functions and shifters, to join side by side.
+
+`Chip(name: "am2901")`
+
+* Inputs: `a` (4), `b` (4), `i` (9), `d` (4), `cn` (1), `oe_n` (1), `cp` (1)
+* Outputs: `y` (4), `f3` (1), `f_zero` (1), `cn4` (1), `ovr` (1), `p_n` (1), `g_n` (1)
+* Both ways: `ram0` (1), `ram3` (1), `q0` (1), `q3` (1)
+
+### am2902
+
+Look-ahead carry generator for four ALU slices.
+
+`Chip(name: "am2902")`
+
+* Inputs: `~G1` (1), `~P1` (1), `~G0` (1), `~P0` (1), `~G3` (1), `~P3` (1), `Cn` (1), `~G2` (1), `~P2` (1)
+* Outputs: `~P` (1), `Cn+z` (1), `~G` (1), `Cn+y` (1), `Cn+x` (1)
 
 ## 7400 series
 

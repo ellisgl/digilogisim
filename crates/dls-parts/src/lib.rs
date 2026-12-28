@@ -64,6 +64,7 @@ macro_rules! bit_code {
     };
 }
 
+pub mod am2900;
 mod arithmetic;
 pub mod bits;
 mod bus_memory;
@@ -87,6 +88,7 @@ pub mod storage;
 pub mod timer555;
 pub mod z80;
 
+pub use am2900::Am2901;
 pub use arithmetic::{Divider, Multiplier, ShiftKind, Shifter};
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;

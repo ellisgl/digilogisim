@@ -141,6 +141,9 @@ chips! {
     "74181": alu [2, 23, 21, 19, 1, 22, 20, 18, 6, 5, 4, 3, 8, 7] => [9, 10, 11, 13, 14, 15, 16, 17],
         clocks 0, WHOLE,
         care |x, _| 0x3fff & !(x << 1 & 0x2000), idle [];
+    // G0 to G3, P0 to P3, Cn; Cn+x Cn+y Cn+z, G, P.
+    "am2902": look_ahead [3, 1, 14, 5, 4, 2, 15, 6, 13] => [12, 11, 9, 10, 7], clocks 0, WHOLE,
+        care |_, _| !0, idle [];
     // 1A1 to 1A4, 2A1 to 2A4, 1G 2G; 1Y1 to 1Y4, 2Y1 to 2Y4.
     "74244": dual_quad_buffer [2, 4, 6, 8, 11, 13, 15, 17, 1, 19] => [18, 16, 14, 12, 9, 7, 5, 3],
         clocks 0, &[(0x10f, 0x0f), (0x2f0, 0xf0)],
@@ -357,6 +360,21 @@ pub fn alu(x: u64, _: u64, _: &mut u64) -> (u64, u64) {
     };
     let ones = (f == 0xf) as u64;
     (f | ones << 4 | ((p != 0xf) as u64) << 5 | (carry ^ 1) << 6 | (sum >> 4 ^ 1) << 7, 0xff)
+}
+
+#[inline]
+pub fn look_ahead(x: u64, _: u64, _: &mut u64) -> (u64, u64) {
+    let (g, p) = (!x & 0xf, !x >> 4 & 0xf);
+    // The carry into each slice, and out of the last without a carry in.
+    let mut carry = x >> 8 & 1;
+    let mut carries = 0;
+    let mut group = 0;
+    for i in 0..4 {
+        carry = (g | p & carry.wrapping_neg()) >> i & 1;
+        group = (g | p & u64::wrapping_neg(group)) >> i & 1;
+        carries |= carry << i;
+    }
+    (carries & 7 | (group ^ 1) << 3 | ((p != 0xf) as u64) << 4, 0x1f)
 }
 
 #[inline]
