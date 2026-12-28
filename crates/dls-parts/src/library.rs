@@ -1408,6 +1408,23 @@ fn built_in() -> &'static [ChipInfo] {
             build: |_| Ok(Box::new(crate::Am2909::new())),
         });
         all.push(ChipInfo {
+            name: "am2910",
+            category: "Am2900 family",
+            description: "Am2910 microprogram controller: the next address, 12 bits, by sixteen instructions \
+                          for jumps, subroutines and loops",
+            params: &[ParamInfo {
+                name: "stack",
+                default: "9",
+                description: "words on the stack: 9 on the Am2910A, 5 on the Am2910",
+                choices: &["9", "5"],
+            }],
+            dip: Some(&dip::bus::AM2910),
+            build: |p| {
+                let depth = u8::try_from(p.number("stack")?).unwrap_or(0);
+                Ok(Box::new(crate::Am2910::new(depth)?))
+            },
+        });
+        all.push(ChipInfo {
             name: "am2911",
             category: "Am2900 family",
             description: "Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with one \

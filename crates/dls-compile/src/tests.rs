@@ -1371,6 +1371,64 @@ fn bit_slices_run_in_the_kernel() {
     assert_eq!((k.value(k.net("step").unwrap()), k.value(k.net("y").unwrap())), (12, 89));
 }
 
+/// Microprogram sequencers run in the kernel as in the simulator, alike at
+/// every clock edge: an Am2910 with its microprogram, which calls a
+/// subroutine in a loop and waits for a condition, and an Am2909 and an
+/// Am2911 that count, joined by their carry.
+#[test]
+fn microprogram_sequencers_run_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "sequencers",
+            nets: { "clk": 1, "y": 12, "word": 17, "micro": 17, "d": 12, "i": 4, "force": 1, "count": 5,
+                "low4": 4, "wait": 1, "low": 1, "high": 1, "full_n": 1, "map_n": 1, "address": 4, "rest": 8,
+                "zero4": 4, "s": 2, "y0": 4, "y1": 4, "carry": 1, "out": 1 },
+            parts: {
+                "clock": (kind: Clock(frequency: "2MHz"), pins: { "out": "clk" }),
+                "low": (kind: Constant(value: "0"), pins: { "out": "low" }),
+                "high": (kind: Constant(value: "1"), pins: { "out": "high" }),
+                "zero4": (kind: Constant(value: "0", width: 4), pins: { "out": "zero4" }),
+                "s": (kind: Constant(value: "0", width: 2), pins: { "out": "s" }),
+                "timer": (kind: Counter(width: 5, initial: "0"), pins: { "clk": "clk", "q": "count" }),
+                "timer_bits": (kind: Tap(fields: [4, 1]), pins: { "bus": "count", "f0": "low4", "f1": "wait" }),
+                "fields": (kind: Tap(fields: [12, 4, 1]), pins: {
+                    "bus": "micro", "f0": "d", "f1": "i", "f2": "force" }),
+                "next": (kind: Tap(fields: [4, 8]), pins: { "bus": "y", "f0": "address", "f1": "rest" }),
+                // 0: LDCT 3; 1: CJS 8; 2: RPCT 1; 3: CJP 3 while the timer
+                // is low; 4: JMAP 0; 8: CONT; 9: CRTN.
+                "rom": (kind: Rom(addr_width: 4, data_width: 17, contents: "c003 11008 9001 3003 2000 0 0 0 e000 1a000"),
+                    pins: { "addr": "address", "data": "word" }),
+                "pipeline": (kind: Register(width: 17, initial: "0"), pins: {
+                    "d": "word", "clk": "clk", "q": "micro" }),
+                "controller": (kind: Chip(name: "am2910"), pins: {
+                    "i": "i", "d": "d", "cc_n": "wait", "ccen_n": "force", "rld_n": "high", "ci": "high",
+                    "oe_n": "low", "cp": "clk", "y": "y", "full_n": "full_n", "map_n": "map_n" }),
+                "slice0": (kind: Chip(name: "am2909"), pins: {
+                    "s": "s", "or": "zero4", "zero_n": "map_n", "cn": "high", "oe_n": "low", "cp": "clk",
+                    "y": "y0", "cn4": "carry" }),
+                "slice1": (kind: Chip(name: "am2911"), pins: {
+                    "s": "s", "zero_n": "map_n", "cn": "carry", "oe_n": "low", "cp": "clk",
+                    "y": "y1", "cn4": "out" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    for (chip, part) in [("am2909", "slice0"), ("am2910", "controller"), ("am2911", "slice1")] {
+        assert_eq!(k.parts_of_type(chip), [part]);
+    }
+    let verified = verify(&file, &mut k, 200 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared >= 400, "{verified:?}");
+    // The addresses of a round, from the first jump to 0: the subroutine
+    // four times, and then the wait.
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let mut addresses = Vec::new();
+    for n in 0..20 {
+        k.run_until((n * 500 + 200) * dls_core::NS).unwrap();
+        addresses.push(k.value(k.net("y").unwrap()));
+    }
+    assert_eq!(addresses[..19], [0, 1, 8, 9, 2, 1, 8, 9, 2, 1, 8, 9, 2, 1, 8, 9, 2, 3, 4], "{addresses:?}");
+}
+
 /// A small 8080 circuit runs in the kernel as in the simulator, alike at
 /// every clock edge: a ROM, a RAM from 8000 with the stack in it, and a
 /// register at 8040 that a subroutine writes a growing number to.

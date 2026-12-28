@@ -476,3 +476,70 @@ fn what_a_sequencer_slice_knows_is_right() {
     check_unknown(Am2909::am2911, &common, &outputs, 64, input);
     check_unknown(Am2909::new, &[&common[..], &[("r", 4), ("or", 4)]].concat(), &outputs, 64, input);
 }
+
+/// Every instruction, with the stack from empty to full and the count of a
+/// loop at 0 and not.
+#[test]
+fn an_am2910_agrees_with_the_model() {
+    let texts = [(9, include_str!("vectors/am2910_9.txt")), (5, include_str!("vectors/am2910_5.txt"))];
+    for (depth, text) in texts {
+        let mut b = Board::new();
+        let controls = ["cc_n", "ccen_n", "rld_n", "ci"];
+        let flags = ["full_n", "pl_n", "map_n", "vect_n"];
+        let mut pins = vec![("i", b.input("i", 4)), ("d", b.input("d", 12)), ("y", b.net("y", 12))];
+        pins.extend(controls.iter().chain(&["cp", "oe_n"]).map(|&name| (name, b.input(name, 1))));
+        pins.extend(flags.map(|name| (name, b.net(name, 1))));
+        b.part("chip", Am2910::new(depth).unwrap(), &pins);
+        let mut b = b.run();
+        let (mut lines, mut full) = (0, 0);
+        for (line, v) in vectors(text).enumerate() {
+            let [i, given, d, y, expected] = v[..] else { panic!("line {line}") };
+            for (name, value) in [("cp", 0), ("oe_n", 0), ("i", i), ("d", d)] {
+                b.set(name, value);
+            }
+            for (bit, name) in controls.iter().enumerate() {
+                b.set(name, given >> bit & 1);
+            }
+            b.settle();
+            assert_eq!(b.number("y"), y, "Y, {depth} words, line {line}: {v:x?}");
+            let found = flags.map(|name| b.number(name));
+            assert_eq!(found, [0, 1, 2, 3].map(|bit| expected >> bit & 1), "{flags:?}, line {line}: {v:x?}");
+            b.set("oe_n", 1);
+            b.settle();
+            assert_eq!(b.get("y"), "z".repeat(12));
+            b.set("cp", 1);
+            b.settle();
+            lines += 1;
+            full += (expected & 1 == 0) as usize;
+        }
+        assert_eq!(lines, 3000);
+        assert!(full > 100, "the stack was full {full} times");
+    }
+    assert!(Am2910::new(6).is_err());
+}
+
+#[test]
+fn an_am2910_does_the_same_compiled() {
+    check_compiled(|| Am2910::new(9).unwrap());
+    check_compiled(|| Am2910::new(5).unwrap());
+}
+
+#[test]
+fn what_an_am2910_knows_is_right() {
+    let pins =
+        [("i", 4), ("cc_n", 1), ("ccen_n", 1), ("rld_n", 1), ("ci", 1), ("oe_n", 1), ("cp", 1), ("d", 12)];
+    let outputs = [("y", 12), ("full_n", 1), ("pl_n", 1), ("map_n", 1), ("vect_n", 1)];
+    check_unknown(
+        || Am2910::new(5).unwrap(),
+        &pins,
+        &outputs,
+        40,
+        |step, name, random| match name {
+            // Start each time from an empty stack.
+            "i" if step % 300 < 4 => 0,
+            // Loops of a few rounds, half of the time.
+            "d" if random & 0x800 == 0 => random & 3,
+            _ => random,
+        },
+    );
+}

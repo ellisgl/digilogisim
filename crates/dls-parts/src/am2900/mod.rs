@@ -11,12 +11,14 @@
 
 mod am2901;
 mod am2909;
+mod am2910;
 
 #[cfg(test)]
 mod tests;
 
 pub use am2901::Am2901;
 pub use am2909::Am2909;
+pub use am2910::Am2910;
 
 use dls_core::{EvalContext, PinBits, Value};
 
@@ -100,6 +102,17 @@ impl Bits {
             };
         }
         sum.with(carry.shl(width))
+    }
+
+    fn not(self, all: u16) -> Bits {
+        Bits { v: !self.v & all, x: self.x }
+    }
+
+    /// These `width` bits less one, 0 going round to all ones.
+    fn less_one(self, width: u32) -> Bits {
+        let all = !0 >> (16 - width);
+        // -(-n + 1) of the ones' complement.
+        self.not(all).plus(Bits::known(1), width).mask(all).not(all)
     }
 
     /// What a three-state output shows of them, of its `all` bits, enabled

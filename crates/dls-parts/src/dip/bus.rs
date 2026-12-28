@@ -104,6 +104,14 @@ pub static AM2909: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM2910: DipDef = DipDef {
+    name: "am2910",
+    description: "Am2910 12-bit microprogram controller",
+    pinout: "}y4 d4 }y5 d5 >vect_n >pl_n >map_n i3 i2 VCC i1 i0 ccen_n cc_n rld_n >full_n d6 }y6 d7 }y7 d8 }y8 d9 }y9 d10 }y10 d11 }y11 oe_n GND cp ci }y0 d0 }y1 d1 }y2 d2 }y3 d3",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static AM2911: DipDef = DipDef {
     name: "am2911",
     description: "Am2911 4-bit microprogram sequencer",

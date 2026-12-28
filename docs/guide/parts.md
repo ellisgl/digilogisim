@@ -1049,6 +1049,19 @@ Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter,
 * Inputs: `s` (2), `fe_n` (1), `pup` (1), `re_n` (1), `d` (4), `zero_n` (1), `oe_n` (1), `cn` (1), `cp` (1), `r` (4), `or` (4)
 * Outputs: `y` (4), `cn4` (1)
 
+### am2910
+
+Am2910 microprogram controller: the next address, 12 bits, by sixteen instructions for jumps, subroutines and loops.
+
+`Chip(name: "am2910")`
+
+* Inputs: `i` (4), `cc_n` (1), `ccen_n` (1), `rld_n` (1), `ci` (1), `oe_n` (1), `cp` (1), `d` (12)
+* Outputs: `y` (12), `full_n` (1), `pl_n` (1), `map_n` (1), `vect_n` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `stack` | `9` | words on the stack: 9 on the Am2910A, 5 on the Am2910. |
+
 ### am2911
 
 Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with one input for its register and the address from outside.
