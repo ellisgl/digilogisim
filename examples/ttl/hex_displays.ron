@@ -1,0 +1,64 @@
+// A counter counts to FF four times a second, twice over: on two TIL311s,
+// which have the latch and the decoder inside, and on 7-segment digits with a
+// 9368 each. The first 9368 leaves its digit dark while it is zero (~RBI low).
+Circuit(
+    format_version: 4,
+    name: "hex_displays",
+    nets: {
+        "clk": 1, "low": 1, "high": 1, "count": 8, "hi": 4, "lo": 4,
+        "h0": 1, "h1": 1, "h2": 1, "h3": 1, "ha": 1, "hb": 1, "hc": 1, "hd": 1, "he": 1, "hf": 1, "hg": 1,
+        "l0": 1, "l1": 1, "l2": 1, "l3": 1, "la": 1, "lb": 1, "lc": 1, "ld": 1, "le": 1, "lf": 1, "lg": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "4Hz"), pins: { "out": "clk" }, pos: (0, 4)),
+        "counter": (kind: Counter(width: 8, initial: "0"), pins: { "clk": "clk", "q": "count" }, pos: (8, 2)),
+        "halves": (kind: Tap(fields: [4, 4]), pins: { "bus": "count", "f0": "lo", "f1": "hi" }, pos: (18, 2)),
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }, pos: (0, 20)),
+        "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }, pos: (0, 26)),
+        "high_dots": (kind: Chip(name: "til311"), pins: { "d": "hi", "strobe": "low", "blank": "low" }, pos: (66, 2)),
+        "low_dots": (kind: Chip(name: "til311"), pins: { "d": "lo", "strobe": "low", "blank": "low" }, pos: (84, 2)),
+        "high_bits": (kind: Tap(fields: [1, 1, 1, 1]), pins: { "bus": "hi", "f0": "h0", "f1": "h1", "f2": "h2", "f3": "h3" }, pos: (28, 4)),
+        "high_decoder": (
+            kind: Chip(name: "9368"),
+            pins: {
+                "A0": "h0", "A1": "h1", "A2": "h2", "A3": "h3", "~LE": "low", "~RBI": "low",
+                "a": "ha", "b": "hb", "c": "hc", "d": "hd", "e": "he", "f": "hf", "g": "hg",
+            },
+            pos: (38, 2),
+        ),
+        "high_digit": (
+            kind: Chip(name: "7seg", params: { "size": "small" }),
+            pins: { "a": "ha", "b": "hb", "c": "hc", "d": "hd", "e": "he", "f": "hf", "g": "hg" },
+            pos: (54, 2),
+        ),
+        "low_bits": (kind: Tap(fields: [1, 1, 1, 1]), pins: { "bus": "lo", "f0": "l0", "f1": "l1", "f2": "l2", "f3": "l3" }, pos: (28, 24)),
+        "low_decoder": (
+            kind: Chip(name: "9368"),
+            pins: {
+                "A0": "l0", "A1": "l1", "A2": "l2", "A3": "l3", "~LE": "low", "~RBI": "high",
+                "a": "la", "b": "lb", "c": "lc", "d": "ld", "e": "le", "f": "lf", "g": "lg",
+            },
+            pos: (38, 22),
+        ),
+        "low_digit": (
+            kind: Chip(name: "7seg", params: { "size": "small" }),
+            pins: { "a": "la", "b": "lb", "c": "lc", "d": "ld", "e": "le", "f": "lf", "g": "lg" },
+            pos: (54, 22),
+        ),
+    },
+    tests: [
+        Script(
+            name: "a leading zero is dark",
+            steps: [
+                Run("1ms"),
+                Expect({ "count": "0", "ha": "0", "hb": "0", "la": "1", "lg": "0" }),
+                Run("2500ms"),
+                // 0A: an A on the second digit.
+                Expect({ "count": "10", "hb": "0", "la": "1", "ld": "0", "lg": "1" }),
+                Run("1500ms"),
+                // 10: a 1 and a 0.
+                Expect({ "count": "16", "ha": "0", "hb": "1", "hc": "1", "la": "1", "lg": "0" }),
+            ],
+        ),
+    ],
+)
