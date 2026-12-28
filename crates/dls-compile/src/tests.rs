@@ -1497,6 +1497,60 @@ fn slices_with_a_register_file_and_a_status_unit_run_in_the_kernel() {
     assert_eq!(k.value(k.net("negative").unwrap()), 1);
 }
 
+/// Two Am2914s take sixteen requests in the kernel as in the simulator:
+/// 11 and 5 come together and are read in turn, and then 15, after which no
+/// more are let through.
+#[test]
+fn interrupt_controllers_in_cascade_run_in_the_kernel() {
+    let file = CircuitFile::from_ron(
+        r#"Circuit(format_version: 2, name: "requests",
+            nets: { "clk": 1, "step": 4, "word": 20, "i": 4, "p0": 8, "p1": 8, "low": 1, "high": 1, "s": 3,
+                "v": 3, "ir_n": 1, "ripple": 1, "advance": 1, "full": 1, "gs0": 1, "gs1": 1 },
+            parts: {
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "count": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "clk", "q": "step" }),
+                "rom": (kind: Rom(addr_width: 4, data_width: 20, contents:
+                    "ffff0 f7dff fffff ffff5 ffff4 fffff ffff9 ffff5 ffff4 ffff6 7ffff fffff ffff5 fffef fffff ffff1"),
+                    pins: { "addr": "step", "data": "word" }),
+                "fields": (kind: Tap(fields: [4, 8, 8]), pins: { "bus": "word", "f0": "i", "f1": "p0", "f2": "p1" }),
+                "low": (kind: Constant(value: "0"), pins: { "out": "low" }),
+                "high": (kind: Constant(value: "1"), pins: { "out": "high" }),
+                "pull": (kind: PullUp(), pins: { "out": "ir_n" }),
+                // The status loaded is 0.
+                "status": (kind: PullDown(width: 3), pins: { "out": "s" }),
+                "lower": (kind: Chip(name: "am2914"), pins: {
+                    "p_n": "p0", "lb": "low", "i": "i", "ie_n": "low", "id_n": "ripple", "gar_n": "low",
+                    "ge_n": "low", "cp": "clk", "s": "s", "v": "v", "ir_n": "ir_n", "gas_n": "advance",
+                    "gs_n": "gs0" }),
+                "higher": (kind: Chip(name: "am2914"), pins: {
+                    "p_n": "p1", "lb": "low", "i": "i", "ie_n": "low", "id_n": "full", "gar_n": "advance",
+                    "ge_n": "high", "cp": "clk", "s": "s", "v": "v", "ir_n": "ir_n", "rd_n": "ripple",
+                    "gs_n": "gs1", "so_n": "full" }),
+            })"#,
+    )
+    .unwrap();
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    assert_eq!(k.parts_of_type("am2914"), ["higher", "lower"]);
+    let verified = verify(&file, &mut k, 400 * dls_core::US).unwrap();
+    assert_eq!(verified.mismatches, []);
+    assert!(verified.compared >= 400, "{verified:?}");
+
+    let mut k = kernel::Kernel::new(file.netlist().unwrap()).unwrap();
+    let mut at = |step: u64, nets: &[&str]| {
+        k.run_until((step * 1000 + 400) * dls_core::NS).unwrap();
+        assert_eq!(k.value(k.net("step").unwrap()), step);
+        nets.iter().map(|net| k.value(k.net(net).unwrap())).collect::<Vec<_>>()
+    };
+    // The number, and ~RD of the higher chip, which has it.
+    assert_eq!(at(3, &["ir_n", "v", "ripple"]), [0, 3, 0]);
+    // 5 waits: the status is 12.
+    assert_eq!(at(5, &["ir_n", "gs0", "gs1"]), [1, 1, 0]);
+    assert_eq!(at(7, &["ir_n", "v", "ripple"]), [0, 5, 1]);
+    assert_eq!(at(9, &["ir_n", "s", "gs0", "gs1"]), [1, 6, 0, 1]);
+    assert_eq!(at(12, &["ir_n", "v", "ripple"]), [0, 7, 0]);
+    assert_eq!(at(14, &["ir_n", "full"]), [1, 0]);
+}
+
 /// Microprogram sequencers run in the kernel as in the simulator, alike at
 /// every clock edge: an Am2910 with its microprogram, which calls a
 /// subroutine in a loop and waits for a condition, and an Am2909 and an

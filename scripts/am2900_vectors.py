@@ -281,6 +281,89 @@ def am29705(repo, scale=1):
     write("am29705", about, lines)
 
 
+def am2914(repo, scale=1):
+    m = model(repo, "Am2914")
+
+    def buses(o):
+        """M, S and V, with a digit more if they are let go."""
+        return " ".join(
+            f"{o[k]:x}" if o[k] is not None else free
+            for k, free in (("M_out", "100"), ("S_out", "10"), ("V", "10"))
+        )
+
+    chip = m.Am2914()
+    lines = []
+    for given in printed(m.gen, 3000 * scale, 2914):
+        p = dict(zip(m.FIELDS, given))
+        o = chip.outputs(p)
+        chip.clock(p)
+        controls = bits(*(p[k] for k in ("LB", "IE_n", "ID_n", "GAR_n", "GE_n")))
+        out = bits(*(o[k] for k in ("IR_n", "RD_n", "PD", "GAS_n", "GS_n", "SO_n")))
+        inputs = f"{p['I']:x} {controls:02x} {p['P_n']:02x} {p['M_in']:02x} {p['S_in']:x}"
+        lines.append(f"{inputs} {buses(o)} {out:02x}")
+    about = [
+        "One Am2914, a line for each clock pulse. Given: I; controls (LB, ~IE, ~ID, ~GAR,",
+        "~GE from bit 0 up); ~P; M and S for when they are inputs. Expected before the rise:",
+        "M, 100 if it is let go; S and V, 10 if they are; ~IR, ~RD, PD, ~GAS, ~GS, ~SO from",
+        "bit 0 up.",
+    ]
+    write("am2914", about, lines)
+
+    # Three chips, joined as in the application note. ~ID of the highest is
+    # its own ~SO.
+    rng = random.Random(2914)
+    chips = [m.Am2914() for _ in range(3)]
+    lines = []
+    reads = False
+    for n in range(2000 * scale):
+        # Mostly what software does: requests come, and are read and cleared.
+        i = m.CLRVC if reads else rng.choice([m.RDVC] * 6 + [m.ENIN] * 4 + list(range(16)))
+        reads = i == m.RDVC
+        i = m.MCLR if n % 100 == 0 else i
+        p_n = [0xFF ^ (rng.getrandbits(8) & rng.getrandbits(8) & rng.getrandbits(8)) for _ in chips]
+        p_n = p_n if rng.random() < 0.3 else [0xFF] * 3
+        masks = [rng.getrandbits(8) & rng.getrandbits(8) for _ in chips]
+        group = rng.randrange(3)
+        s = rng.randrange(8)
+        ie_n = int(rng.random() < 0.05)
+        pins = [
+            dict(P_n=p_n[k], LB=0, I=i, IE_n=ie_n, M_in=masks[k], S_in=s, GE_n=int(k != group), GAR_n=0)
+            for k in range(3)
+        ]
+        disable = chips[2].so_n
+        for k in (2, 1, 0):
+            pins[k]["ID_n"] = disable
+            disable = chips[k].comb(pins[k])["RD_n"]
+        for k in (1, 2):
+            pins[k]["GAR_n"] = chips[k - 1].comb(pins[k - 1])["GAS_n"]
+        outs = [chip.outputs(p) for chip, p in zip(chips, pins)]
+        for chip, p in zip(chips, pins):
+            chip.clock(p)
+
+        def joined(pin, free):
+            """What the chips' joined pins show: only one may drive them."""
+            given = [o[pin] for o in outs if o[pin] is not None]
+            assert len(given) <= 1, (n, pin, given)
+            return f"{given[0]:x}" if given else free
+
+        out = bits(
+            min(o["IR_n"] for o in outs),
+            *(o["RD_n"] for o in outs),
+            *(o["GS_n"] for o in outs),
+            outs[2]["SO_n"],
+        )
+        wide = [sum(byte << (8 * k) for k, byte in enumerate(each)) for each in (p_n, masks)]
+        inputs = f"{i:x} {ie_n} {wide[0]:06x} {wide[1]:06x} {group} {s}"
+        lines.append(f"{inputs} {joined('S_out', '10')} {joined('V', '10')} {out:02x}")
+    about = [
+        "Three Am2914s, a line for each clock pulse, the lowest first. Given: I; ~IE; ~P; M;",
+        "the chip whose ~GE is 0; S for when it is an input. Expected before the rise: S and",
+        "V, 10 if they are let go; the joined ~IR, the three ~RDs, the three ~GSs, and the",
+        "highest chip's ~SO from bit 0 up.",
+    ]
+    write("am2914_cascade", about, lines)
+
+
 def small(name, about, given, step):
     """The vectors of a chip in a package: for each line's inputs, one bit
     each, `step` gives groups of outputs, None if they are let go."""
@@ -346,5 +429,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2918, am2920, am2921, am2922, am29705):
+    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2914, am2918, am2920, am2921, am2922, am29705):
         chip(folder)

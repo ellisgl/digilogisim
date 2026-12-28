@@ -1443,6 +1443,16 @@ fn built_in() -> &'static [ChipInfo] {
             },
         });
         all.push(ChipInfo {
+            name: "am2914",
+            category: "Am2900 family",
+            description: "Am2914 interrupt controller: the highest of eight requests that is not masked, as a \
+                          number, if it is no lower than a level that rises as interrupts are taken; chips \
+                          side by side take more requests",
+            params: &[],
+            dip: Some(&dip::bus::AM2914),
+            build: |_| Ok(Box::new(crate::Am2914::new())),
+        });
+        all.push(ChipInfo {
             name: "am2911",
             category: "Am2900 family",
             description: "Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with one \
