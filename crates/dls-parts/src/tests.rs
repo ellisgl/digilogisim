@@ -805,6 +805,7 @@ fn two_state_code_matches_the_simulation() {
         Box::new(move || Box::new(f()))
     }
     use crate::io::keypad::{Keypad, Wiring};
+    use crate::sound::{Sn76489, Sn76489Kind};
     // A keypad with a key held.
     fn held(wiring: Wiring) -> Keypad {
         let mut pad = Keypad::new(4, 4, None, wiring, false).unwrap();
@@ -864,6 +865,8 @@ fn two_state_code_matches_the_simulation() {
         make(|| Latch::new(LatchKind::Sr)),
         make(|| held(Wiring::Matrix)),
         make(|| held(Wiring::Encoded)),
+        make(|| Sn76489::new(Sn76489Kind::Ti)),
+        make(|| Sn76489::new(Sn76489Kind::Sega)),
     ];
     let optional = ["en", "clr", "load", "cin", "set", "reset", "row", "add", "high", "shift"];
     let mut seed = 0x9e37_79b9_7f4a_7c15u64;

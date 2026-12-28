@@ -970,6 +970,20 @@ MIDI instrument: plays what the circuit sends on its MIDI out (31250 baud) with 
 |---|---|---|
 | `volume` | `0.5` | 0 to 1. |
 
+### sn76489
+
+SN76489 sound generator: three tones and noise, each with an attenuator; aout goes to a speaker with 10 bits, and ready needs a pull-up.
+
+`Chip(name: "sn76489")`
+
+* Inputs: `d` (8), `clk` (1), `we_n` (1), `ce_n` (1)
+* Outputs: `ready` (1), `aout` (10)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `noise` | `ti` | ti (the SN76489) or sega (the one inside Sega's consoles, whose noise differs). |
+| `divider` | `16` | clock pulses to a step of its counters: 16 (up to 4 MHz), or 2 for an SN76494, the same chip for an eighth of the clock, which is quicker to simulate. |
+
 ### speaker
 
 Speaker: plays its input's changes as sound, timed by the simulation.
