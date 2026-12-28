@@ -172,6 +172,52 @@ fn seven_segment(p: &mut Pins, active_low: bool) {
     }
 }
 
+/// 7-segment patterns (a..g in bits 0..6) for the 9368, 0 to F.
+const HEX_SEGMENTS: [u8; 16] = [
+    0b0111111, 0b0000110, 0b1011011, 0b1001111, 0b1100110, 0b1101101, 0b1111101, 0b0000111, 0b1111111,
+    0b1100111, 0b1110111, 0b1111100, 0b0111001, 0b1011110, 0b1111001, 0b1110001,
+];
+
+/// 9368: hexadecimal to 7-segment, with a latch.
+///
+/// Its ripple blanking output also blanks it when it is pulled low from
+/// outside. The chip holds it high only weakly; here it lets go of it, and
+/// the next chip's input reads that as high.
+fn hex_segment(p: &mut Pins) {
+    // A1 A2 ~LE ~RBO ~RBI A3 A0 GND e d c b a g f VCC
+    const A: [u8; 4] = [7, 1, 2, 6];
+    const SEG_PINS: [u8; 7] = [13, 12, 11, 10, 9, 15, 14];
+    match p.level(3) {
+        Some(false) => set_register(p, 0, &A),
+        None if p.bus(&A) != register(p, 0) => p.state[1] = 1,
+        _ => {}
+    }
+    let code = register(p, 0);
+    // A zero goes dark while ~RBI is low.
+    let zero = code.map(|c| c == 0);
+    let ripple = match (p.level(5), zero) {
+        (Some(true), _) | (_, Some(false)) => Some(false),
+        (Some(false), Some(true)) => Some(true),
+        _ => None,
+    };
+    p.set(
+        4,
+        match ripple {
+            Some(true) => Logic::Zero,
+            Some(false) => Logic::Z,
+            None => Logic::X,
+        },
+    );
+    let pattern = if p.low(4) || ripple == Some(true) {
+        Some(0)
+    } else if p.high(4) && ripple == Some(false) {
+        code.map(|c| HEX_SEGMENTS[c as usize] as u64)
+    } else {
+        None
+    };
+    p.set_bus(&SEG_PINS, pattern);
+}
+
 /// 74160-74163: synchronous 4-bit counters. `decade`: count 0-9.
 /// `sync_clear`: clear on the clock edge (74162/74163) rather than at once.
 fn sync_counter(p: &mut Pins, decade: bool, sync_clear: bool) {
@@ -1039,6 +1085,13 @@ pub static TTL: &[DipDef] = &[
             };
             p.set(19, out);
         },
+    },
+    DipDef {
+        name: "9368",
+        description: "Hexadecimal to 7-segment latch / decoder / driver, 0 to F, for common cathode digits",
+        pinout: "A1 A2 ~LE =~RBO ~RBI A3 A0 GND >e >d >c >b >a >g >f VCC",
+        delay_ns: 50,
+        eval: hex_segment,
     },
 ];
 

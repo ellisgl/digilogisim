@@ -706,6 +706,16 @@ SSD1306 graphic OLED, like the 128x64 modules: I2C or 4-wire SPI.
 
 * Inputs: `sce` (1), `dc` (1), `sclk` (1), `sdin` (1), `res` (1)
 
+### 9368
+
+Hexadecimal to 7-segment latch / decoder / driver, 0 to F, for common cathode digits.
+
+`Chip(name: "9368")`
+
+* Inputs: `A1` (1), `A2` (1), `~LE` (1), `~RBI` (1), `A3` (1), `A0` (1)
+* Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~RBO` (1)
+
 ## Input devices
 
 ### serial

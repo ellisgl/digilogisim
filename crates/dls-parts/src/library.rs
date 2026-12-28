@@ -1473,6 +1473,7 @@ fn built_in() -> &'static [ChipInfo] {
         for def in dip::all() {
             let (category, params) = match def.name {
                 name if name.starts_with("74") => ("7400 series", TTL_PARAMS),
+                "9368" => ("Displays", &[] as &[ParamInfo]),
                 name if name.starts_with("am") => ("Am2900 family", &[] as &[ParamInfo]),
                 _ => ("4000 series", CMOS_PARAMS),
             };

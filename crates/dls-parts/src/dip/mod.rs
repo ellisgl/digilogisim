@@ -342,6 +342,8 @@ impl DipDef {
     pub fn families(&self) -> &'static [Family] {
         if self.name.starts_with("74") {
             TTL_FAMILIES
+        } else if self.name.starts_with("93") {
+            FAIRCHILD_FAMILIES
         } else if self.name.starts_with("am") {
             AM2900_FAMILIES
         } else {
@@ -404,6 +406,9 @@ pub const CMOS_SUPPLIES: &[Family] = &[
     Family { name: "10V", speed: 0.45, ttl_inputs: false },
     Family { name: "15V", speed: 0.32, ttl_inputs: false },
 ];
+
+/// Fairchild's 9300 series is TTL of one speed.
+pub const FAIRCHILD_FAMILIES: &[Family] = &[Family { name: "std", speed: 1.0, ttl_inputs: true }];
 
 /// The Am2900 family is Schottky TTL of one speed.
 pub const AM2900_FAMILIES: &[Family] = &[Family { name: "S", speed: 1.0, ttl_inputs: true }];

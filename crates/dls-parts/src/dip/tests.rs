@@ -644,6 +644,41 @@ fn seven_segment_decoders() {
     table("7447", &["~LT=1 ~BI=1 ~RBI=1 A=1 => b=0 c=0 a=z"]);
 }
 
+#[test]
+fn hex_decoder_9368() {
+    // a to g for 0 to F, from the datasheet's truth table.
+    let shapes = [
+        "1111110", "0110000", "1101101", "1111001", "0110011", "1011011", "1011111", "1110000", "1111111",
+        "1110011", "1110111", "0011111", "1001110", "0111101", "1001111", "1000111",
+    ];
+    let digit = |n: usize| format!("A0={} A1={} A2={} A3={}", n & 1, n >> 1 & 1, n >> 2 & 1, n >> 3 & 1);
+    let show = |segments: &str| {
+        "abcdefg".chars().zip(segments.chars()).map(|(s, v)| format!("{s}={v} ")).collect::<String>()
+    };
+    let mut rows = vec![];
+    for (n, shape) in shapes.iter().enumerate() {
+        rows.push(format!("~LE=0 ~RBI=1 {} => {} ~RBO=z", digit(n), show(shape)));
+    }
+    let (dark, one, zero) = (show("0000000"), show(shapes[1]), show(shapes[0]));
+    rows.extend([
+        // The latch holds.
+        format!("{} => {one}", digit(1)),
+        format!("~LE=1 {} => {one}", digit(8)),
+        // Only a zero goes dark by ripple blanking, also one that is held.
+        format!("~RBI=0 => {one} ~RBO=z"),
+        format!("~LE=0 {} => {dark} ~RBO=0", digit(0)),
+        format!("~LE=1 {} => {dark} ~RBO=0", digit(8)),
+        format!("~RBI=1 => {zero} ~RBO=z"),
+        // Pulled low from outside, ~RBO turns off whatever it is.
+        format!("~RBO=0 ~LE=0 => {dark}"),
+        format!("~RBO=z => {}", show(shapes[8])),
+        // What is not known.
+        format!("A0=x => {}", show("xxxxxxx")),
+        format!("~RBO=0 => {dark}"),
+    ]);
+    table("9368", &rows.iter().map(String::as_str).collect::<Vec<_>>());
+}
+
 // ---- Arithmetic ----------------------------------------------------------
 
 #[test]
