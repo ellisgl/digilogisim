@@ -20,7 +20,7 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.22.0; 0.23.0 runs as fast ([below](#0230)). Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is still 0.18.0's. TTL-8, the BE-6502-SER, the BE-6502-SD and the two Altairs were measured and verified again for 0.22.0; the figures of the COSMAC ELF and the EGL80 are 0.21.0's, and the others 0.18.0's.
+Version 0.22.0; 0.23.0 and 0.24.0 run as fast ([below](#0240)). Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms. The compiled engine is still 0.18.0's. TTL-8, the BE-6502-SER, the BE-6502-SD and the two Altairs were measured and verified again for 0.22.0; the figures of the COSMAC ELF and the EGL80 are 0.21.0's, those of SLICE-16, which is new, 0.24.0's, and the others 0.18.0's.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
@@ -37,12 +37,15 @@ Version 0.22.0; 0.23.0 runs as fast ([below](#0230)). Interactive: `dls run --un
 | [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.250x | 4.95x | yes |
 | [Altair 8800 with floppy disks](../examples/altair_cpm): the same with 64K and two drives, starting CP/M | 2 MHz | 0.235x | 4.13x | yes |
 | [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.189x | 2.34x | yes |
+| [SLICE-16](../examples/slice16): 16-bit computer made of Am2900 bit slices, with its microcode in ROM | 1 MHz | 0.174x | 1.66x | for 2.21 ms (below) |
 
 TTL-8, EPROMMINT and the SAP-1 build their CPUs from parts: 7400-series chips and EPROMs, or the editor's registers, counters and ROMs. The others have a CPU written in Rust, with chips around it.
 
-The Altairs are measured with the RUN switch held, as they otherwise wait for someone at the front panel; the one with floppy disks also has a jump to its boot ROM at address 0, and reads CP/M from its disk meanwhile. They and the EGL80 are the slowest machines when compiled. The EGL80's shift register runs from an 8 MHz dot clock, and its processor draws the picture, so that hardly any of the circuit is ever at rest.
+The Altairs are measured with the RUN switch held, as they otherwise wait for someone at the front panel; the one with floppy disks also has a jump to its boot ROM at address 0, and reads CP/M from its disk meanwhile. They, the EGL80 and SLICE-16 are the slowest machines when compiled. The EGL80's shift register runs from an 8 MHz dot clock, and its processor draws the picture, so that hardly any of the circuit is ever at rest.
 
 EPROMMINT's compiled program goes its own way from 22.5 µs of its run. Its circuit has timing races that the compiled engine, whose gates all take the same time, settles differently from the simulator. The first is at the 21.5 µs clock edge, where the address register latches the data bus while the splash ROM's address changes: the simulator gives the ROM its 100 ns access time, so the register catches the old byte, while compiled the new byte comes first. Up to 0.12.0 the compiled engine delayed the ROM's address by a step through a bus tap it ran as a part, and the first race was the one at 24.5 µs, between an address decoder's enable and its select lines ([#9](https://github.com/ellisgl/digilogisim/issues/9#issuecomment-7971456352)). Its compiled speed is for that run.
+
+SLICE-16 waits for its RUN key, so a 4 kHz clock presses it. Its compiled program is alike at 2223 clock edges, until a bit of its serial line changes within 50 ns of one: the compiled engine counts in gate delays and not in nanoseconds, so the bit comes just after the edge in one and just before it in the other. The machine's test of its own processor runs alike from start to end, in the project's tests.
 
 The computer was faster on the day of these figures than when 0.21.0's were taken: compare the versions in [0.22.0](#0220), not with older figures.
 
@@ -76,35 +79,36 @@ Run alternately with 0.19.0's benchmark on the same day, the interactive simulat
 
 Every release's Linux download from GitHub, run on the computer above with the examples it shipped with: `dls run --until 100ms`, the median of three runs, taken in rounds over all the releases. These are interactive-simulator speeds only. A download has no source to build a compiled program from. A dash means the machine was not in that release yet.
 
-| Release | SAP-1 | micro6502 | TTL-8 | BE-6502-LCD | EPROMMINT | MCS-4 | i8008 | COSMAC ELF | BE-6502-SER | Altair 8800 | EGL80 |
-|---|---|---|---|---|---|---|---|---|---|---|---|
-| 0.2.0 | 0.26x | – | – | – | – | – | – | – | – | – | – |
-| 0.3.0 | 0.44x | 0.71x | – | – | – | – | – | – | – | – | – |
-| 0.4.0 | 0.43x | 0.64x | – | – | – | – | – | – | – | – | – |
-| 0.5.0 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – | – | – |
-| 0.6.0 | 0.43x | 0.66x | 0.19x | – | – | – | – | – | – | – | – |
-| 0.6.1 | 0.43x | 0.64x | 0.20x | – | – | – | – | – | – | – | – |
-| 0.6.2 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – | – | – |
-| 0.7.0 | 0.43x | 0.64x | 0.20x | 1.2x | – | – | – | – | – | – | – |
-| 0.7.1 | 0.45x | 0.67x | 0.19x | 1.2x | – | – | – | – | – | – | – |
-| 0.8.0 | 0.43x | 0.66x | 0.21x | 1.2x | 0.090x | – | – | – | – | – | – |
-| 0.8.1 | 0.41x | 0.63x | 0.20x | 1.2x | 0.089x | – | – | – | – | – | – |
-| 0.9.0 | 0.42x | 0.66x | 0.19x | 1.1x | 0.088x | – | – | – | – | – | – |
-| 0.10.0 | 0.42x | 0.64x | 0.20x | 1.1x | 0.088x | 0.52x | 0.66x | 0.88x | – | – | – |
-| 0.11.0 | 3.7x (new design) | 0.67x | 0.21x | 1.2x | 0.091x | 0.55x | 0.69x | 0.83x | 0.70x | – | – |
-| 0.11.1 | 3.5x | 0.68x | 0.20x | 1.2x | 0.092x | 0.55x | 0.68x | 0.90x | 0.76x | – | – |
-| 0.12.0 | 3.8x | 0.66x | 0.22x | 1.2x | 0.093x | 0.56x | 0.70x | 0.87x | 0.74x | – | – |
-| 0.13.0 | 3.5x | 0.66x | 0.23x | 1.2x | 0.14x | 0.57x | 0.71x | 0.90x | 0.74x | – | – |
-| 0.14.0 | 3.7x | 0.66x | 0.22x | 1.1x | 0.15x | 0.52x | 0.65x | 0.83x | 0.69x | – | – |
-| 0.15.0 | 3.8x | 0.67x | 0.23x | 1.2x | 0.15x | 0.53x | 0.67x | 0.83x | 0.70x | – | – |
-| 0.16.0 | 4.5x | 0.77x | 0.26x | 1.3x | 0.16x | 0.67x | 0.85x | 0.91x | 0.77x | – | – |
-| 0.17.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.66x | 0.86x | 0.91x | 0.77x | 0.19x | 0.13x |
-| 0.18.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.65x | 0.84x | 0.92x | 0.78x | 0.19x | 0.14x |
-| 0.19.0 | 4.7x | 0.80x | 0.62x | 1.5x | 0.34x | 0.69x | 0.86x | 0.96x | 0.86x | 0.19x | 0.14x |
-| 0.20.0 | 5.8x | 1.1x | 0.69x | 1.9x | 0.39x | 0.76x | 1.0x | 1.1x | 1.1x | 0.25x | 0.20x |
-| 0.21.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.36x | 0.72x | 0.99x | 1.1x | 0.99x | 0.24x | 0.18x |
-| 0.22.0 | 5.8x | 1.1x | 0.65x | 1.9x | 0.38x | 0.75x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x |
-| 0.23.0 | 5.4x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.1x | 1.0x | 0.24x | 0.18x |
+| Release | SAP-1 | micro6502 | TTL-8 | BE-6502-LCD | EPROMMINT | MCS-4 | i8008 | COSMAC ELF | BE-6502-SER | Altair 8800 | EGL80 | SLICE-16 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0.2.0 | 0.26x | – | – | – | – | – | – | – | – | – | – | – |
+| 0.3.0 | 0.44x | 0.71x | – | – | – | – | – | – | – | – | – | – |
+| 0.4.0 | 0.43x | 0.64x | – | – | – | – | – | – | – | – | – | – |
+| 0.5.0 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – | – | – | – |
+| 0.6.0 | 0.43x | 0.66x | 0.19x | – | – | – | – | – | – | – | – | – |
+| 0.6.1 | 0.43x | 0.64x | 0.20x | – | – | – | – | – | – | – | – | – |
+| 0.6.2 | 0.44x | 0.66x | 0.20x | – | – | – | – | – | – | – | – | – |
+| 0.7.0 | 0.43x | 0.64x | 0.20x | 1.2x | – | – | – | – | – | – | – | – |
+| 0.7.1 | 0.45x | 0.67x | 0.19x | 1.2x | – | – | – | – | – | – | – | – |
+| 0.8.0 | 0.43x | 0.66x | 0.21x | 1.2x | 0.090x | – | – | – | – | – | – | – |
+| 0.8.1 | 0.41x | 0.63x | 0.20x | 1.2x | 0.089x | – | – | – | – | – | – | – |
+| 0.9.0 | 0.42x | 0.66x | 0.19x | 1.1x | 0.088x | – | – | – | – | – | – | – |
+| 0.10.0 | 0.42x | 0.64x | 0.20x | 1.1x | 0.088x | 0.52x | 0.66x | 0.88x | – | – | – | – |
+| 0.11.0 | 3.7x (new design) | 0.67x | 0.21x | 1.2x | 0.091x | 0.55x | 0.69x | 0.83x | 0.70x | – | – | – |
+| 0.11.1 | 3.5x | 0.68x | 0.20x | 1.2x | 0.092x | 0.55x | 0.68x | 0.90x | 0.76x | – | – | – |
+| 0.12.0 | 3.8x | 0.66x | 0.22x | 1.2x | 0.093x | 0.56x | 0.70x | 0.87x | 0.74x | – | – | – |
+| 0.13.0 | 3.5x | 0.66x | 0.23x | 1.2x | 0.14x | 0.57x | 0.71x | 0.90x | 0.74x | – | – | – |
+| 0.14.0 | 3.7x | 0.66x | 0.22x | 1.1x | 0.15x | 0.52x | 0.65x | 0.83x | 0.69x | – | – | – |
+| 0.15.0 | 3.8x | 0.67x | 0.23x | 1.2x | 0.15x | 0.53x | 0.67x | 0.83x | 0.70x | – | – | – |
+| 0.16.0 | 4.5x | 0.77x | 0.26x | 1.3x | 0.16x | 0.67x | 0.85x | 0.91x | 0.77x | – | – | – |
+| 0.17.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.66x | 0.86x | 0.91x | 0.77x | 0.19x | 0.13x | – |
+| 0.18.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.65x | 0.84x | 0.92x | 0.78x | 0.19x | 0.14x | – |
+| 0.19.0 | 4.7x | 0.80x | 0.62x | 1.5x | 0.34x | 0.69x | 0.86x | 0.96x | 0.86x | 0.19x | 0.14x | – |
+| 0.20.0 | 5.8x | 1.1x | 0.69x | 1.9x | 0.39x | 0.76x | 1.0x | 1.1x | 1.1x | 0.25x | 0.20x | – |
+| 0.21.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.36x | 0.72x | 0.99x | 1.1x | 0.99x | 0.24x | 0.18x | – |
+| 0.22.0 | 5.8x | 1.1x | 0.65x | 1.9x | 0.38x | 0.75x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | – |
+| 0.23.0 | 5.4x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.1x | 1.0x | 0.24x | 0.18x | – |
+| 0.24.0 | 5.9x | 1.1x | 0.67x | 1.9x | 0.38x | 0.74x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | 0.17x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -124,9 +128,33 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.21.3** has no row: it changes the BASIC of the 6502 computers and how the 6551 and 6850 time their bits in compiled programs, and was not measured.
 * **0.22.0** takes a clock of unknown level as an edge that may have been, which costs machines with many clocked chips up to about 2% ([below](#0220)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.21.3. That one ran up to 8% above 0.21.0's row that day, so compare the two in [0.22.0](#0220).
 * **0.23.0** imports circuits and adds parts, and simulates as fast as 0.22.0 ([below](#0230)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.22.0. That one ran up to 9% below its own row that day, so compare the two in [0.23.0](#0230).
+* **0.24.0** adds the Am2900 chips and SLICE-16, and simulates as fast as 0.23.0 ([below](#0240)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.23.0. That one ran up to 10% above its own row that day, so compare the two in [0.24.0](#0240).
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.24.0
+
+As fast as 0.23.0, with `dls run` and in the editor. This version adds the Am2900 chips and a computer made of them, and leaves the simulator's core as it was. Both versions built guided by a profile, run alternately on the same circuits, five runs each, the highest and lowest dropped and the middle three averaged. The editor is `digilogisim --measure 500ms`.
+
+| Machine | 0.23.0 | 0.24.0 | Ratio | Instructions | Editor, 0.23.0 | Editor, 0.24.0 | Ratio |
+|---|---|---|---|---|---|---|---|
+| SAP-1 | 5.80x | 5.91x | 1.02 | 0 | 5.01x | 5.02x | 1.00 |
+| micro6502 | 1.145x | 1.131x | 0.99 | 0 | 1.047x | 1.023x | 0.98 |
+| TTL-8 | 0.663x | 0.671x | 1.01 | 0 | 0.497x | 0.502x | 1.01 |
+| EPROMMINT | 0.379x | 0.382x | 1.01 | 0 | 0.261x | 0.260x | 0.99 |
+| BE-6502-SER | 1.104x | 1.105x | 1.00 | 0 | 1.027x | 1.004x | 0.98 |
+| BE-6502-SD | 1.095x | 1.105x | 1.01 | 0 | 1.060x | 1.040x | 0.98 |
+| BE-6502-LCD | 1.941x | 1.926x | 0.99 | +0.1% | 1.747x | 1.729x | 0.99 |
+| MCS-4 | 0.735x | 0.742x | 1.01 | 0 | 0.692x | 0.689x | 1.00 |
+| i8008 | 1.037x | 1.027x | 0.99 | 0 | 0.932x | 0.932x | 1.00 |
+| COSMAC ELF | 1.153x | 1.148x | 1.00 | 0 | 1.041x | 1.013x | 0.97 |
+| Altair 8800 | 0.245x | 0.247x | 1.01 | 0 | 0.203x | 0.200x | 0.98 |
+| EGL80 | 0.193x | 0.189x | 0.98 | 0 | 0.158x | 0.156x | 0.99 |
+
+* **The differences in speed are noise**: with `dls run` they average 0.1%, with the same instructions. In the editor 0.24.0 averages 1% slower, no more than the layout of a program can do by luck.
+* **SLICE-16** is new. It runs at 0.174x with `dls run`, 0.140x in the editor and 1.66x compiled. It is the slowest machine of all: for the same stretch of time the simulator carries out as many instructions as for the EGL80, 7.0 thousand million for 100 ms.
+* **Compiled** programs of the other machines were not measured again: for every one of them, `dls compile` writes the same code as 0.23.0.
 
 ### 0.23.0
 
