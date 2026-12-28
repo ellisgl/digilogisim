@@ -781,6 +781,15 @@ TIL311 hexadecimal display: a digit of LED dots with a latch and a decoder; stro
 |---|---|---|
 | `size` | `medium` | how tall the digit is drawn: small, medium, large, or a number of grid squares. Only the editor reads it. |
 
+### MAX7219
+
+MAX7219 LED driver: eight 7-segment digits (common cathode) or 8 x 8 LEDs from three wires; dout goes on to the next one's din.
+
+`Chip(name: "MAX7219")`
+
+* Inputs: `din` (1), `clk` (1), `load` (1)
+* Outputs: `dout` (1), `a` (1), `b` (1), `c` (1), `d` (1), `e` (1), `f` (1), `g` (1), `dp` (1), `dig0` (1), `dig1` (1), `dig2` (1), `dig3` (1), `dig4` (1), `dig5` (1), `dig6` (1), `dig7` (1)
+
 ### rgb_led
 
 RGB LED: pins r, g and b light red, green and blue, which mix.

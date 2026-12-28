@@ -185,6 +185,14 @@ pub static DS1307: DipDef = DipDef {
     eval: none,
 };
 
+pub static MAX7219: DipDef = DipDef {
+    name: "MAX7219",
+    description: "MAX7219 LED display driver",
+    pinout: "din >dig0 >dig4 GND >dig6 >dig2 >dig3 >dig7 GND >dig5 >dig1 load clk >a >f >b >g -iset VCC >c >e >dp >d >dout",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static PIA: DipDef = DipDef {
     name: "6821",
     description: "6520 / 6821 PIA",

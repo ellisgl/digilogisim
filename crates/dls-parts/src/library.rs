@@ -396,6 +396,15 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::HexDisplay::new())),
     },
     ChipInfo {
+        name: "MAX7219",
+        category: "Displays",
+        description: "MAX7219 LED driver: eight 7-segment digits (common cathode) or 8 x 8 LEDs from three \
+                      wires; dout goes on to the next one's din",
+        params: &[],
+        dip: Some(&dip::bus::MAX7219),
+        build: |_| Ok(Box::new(crate::io::Max7219::new())),
+    },
+    ChipInfo {
         name: "rgb_led",
         category: "Displays",
         description: "RGB LED: pins r, g and b light red, green and blue, which mix",
