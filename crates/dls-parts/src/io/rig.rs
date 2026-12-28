@@ -121,6 +121,19 @@ impl Rig {
         self.now = end;
     }
 
+    /// How often an output changes in that time.
+    pub(crate) fn changes(&mut self, name: &str, time: Time) -> usize {
+        let end = self.now + time;
+        let mut changes = 0;
+        let mut was = self.get(name);
+        while let Some(&at) = self.wakes.first().filter(|&&at| at <= end) {
+            self.wait(at - self.now);
+            changes += (std::mem::replace(&mut was, self.get(name)) != self.get(name)) as usize;
+        }
+        self.wait(end - self.now);
+        changes
+    }
+
     /// Sets a pin, and runs until its own outputs change nothing more.
     pub(crate) fn set(&mut self, name: &str, value: u64) -> &mut Rig {
         let i = self.pin(name);

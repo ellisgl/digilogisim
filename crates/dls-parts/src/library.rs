@@ -702,6 +702,20 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Z80Pio::new())),
     },
     ChipInfo {
+        name: "DS1307",
+        category: "Interfaces",
+        description: "DS1307 clock and calendar with 56 bytes of RAM, on an I2C bus; pull-ups on scl, sda and sqw",
+        params: &[ParamInfo {
+            name: "time",
+            default: "",
+            description: "the time as the simulation starts, like 2026-12-31 23:59:00; left out, it stands still \
+                          until it is set",
+            choices: &[],
+        }],
+        dip: Some(&dip::bus::DS1307),
+        build: |p| Ok(Box::new(crate::io::Ds1307::new(Some(p.get("time")).filter(|t| !t.is_empty()))?)),
+    },
+    ChipInfo {
         name: "1861",
         category: "Interfaces",
         description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \

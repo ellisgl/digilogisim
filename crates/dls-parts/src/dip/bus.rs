@@ -177,6 +177,14 @@ pub static EEPROM24C: DipDef = DipDef {
     eval: none,
 };
 
+pub static DS1307: DipDef = DipDef {
+    name: "DS1307",
+    description: "DS1307 clock and calendar",
+    pinout: "-x1 -x2 -vbat GND =sda scl %sqw VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static PIA: DipDef = DipDef {
     name: "6821",
     description: "6520 / 6821 PIA",

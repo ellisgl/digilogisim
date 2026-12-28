@@ -1050,6 +1050,20 @@ Zilog Z80 PIO: two 8-bit ports with handshakes and vectored interrupts.
 * Outputs: `ieo` (1), `int_n` (1), `ardy` (1), `brdy` (1)
 * Both ways: `d` (8), `pa` (8), `pb` (8)
 
+### DS1307
+
+DS1307 clock and calendar with 56 bytes of RAM, on an I2C bus; pull-ups on scl, sda and sqw.
+
+`Chip(name: "DS1307")`
+
+* Inputs: `scl` (1)
+* Outputs: `sqw` (1)
+* Both ways: `sda` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `time` | none | the time as the simulation starts, like 2026-12-31 23:59:00; left out, it stands still until it is set. |
+
 ### 1861
 
 RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.
