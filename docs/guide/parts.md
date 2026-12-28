@@ -1080,6 +1080,42 @@ Look-ahead carry generator for four ALU slices.
 * Inputs: `~G1` (1), `~P1` (1), `~G0` (1), `~P0` (1), `~G3` (1), `~P3` (1), `Cn` (1), `~G2` (1), `~P2` (1)
 * Outputs: `~P` (1), `Cn+z` (1), `~G` (1), `Cn+y` (1), `Cn+x` (1)
 
+### am2918
+
+Quad D register with standard and three-state outputs.
+
+`Chip(name: "am2918")`
+
+* Inputs: `D0` (1), `D1` (1), `~OE` (1), `CP` (1), `D2` (1), `D3` (1)
+* Outputs: `Q0` (1), `Y0` (1), `Q1` (1), `Y1` (1), `Y2` (1), `Q2` (1), `Y3` (1), `Q3` (1)
+
+### am2920
+
+Octal D register with clear, clock enable and three-state outputs.
+
+`Chip(name: "am2920")`
+
+* Inputs: `~CLR` (1), `D0` (1), `D1` (1), `D2` (1), `D3` (1), `CP` (1), `D4` (1), `D5` (1), `D6` (1), `D7` (1), `~OE` (1), `~E` (1)
+* Outputs: `Y0` (1), `Y1` (1), `Y2` (1), `Y3` (1), `Y4` (1), `Y5` (1), `Y6` (1), `Y7` (1)
+
+### am2921
+
+One-of-eight decoder with three-state outputs of either polarity.
+
+`Chip(name: "am2921")`
+
+* Inputs: `~OE1` (1), `~OE2` (1), `A` (1), `B` (1), `POL` (1), `E4` (1), `E3` (1), `~E2` (1), `~E1` (1), `C` (1)
+* Outputs: `Y2` (1), `Y1` (1), `Y0` (1), `Y5` (1), `Y6` (1), `Y7` (1), `Y4` (1), `Y3` (1)
+
+### am2922
+
+Eight-input multiplexer with a register for its select and polarity.
+
+`Chip(name: "am2922")`
+
+* Inputs: `D0` (1), `~ME` (1), `~RE` (1), `A` (1), `C` (1), `B` (1), `CP` (1), `~CLR` (1), `POL` (1), `D7` (1), `D6` (1), `D5` (1), `D4` (1), `~OE` (1), `D3` (1), `D2` (1), `D1` (1)
+* Outputs: `Y` (1)
+
 ## 7400 series
 
 ### 7400

@@ -86,18 +86,18 @@ fn jk_ff(p: &mut Pins, slot: usize, [j, k, clk, pre, clr, q, nq]: [u8; 7]) {
 /// Loads `d` into `state[slot]` on a rising edge of `clk` when `load`. If
 /// the data is unknown the register then reads X, remembered in
 /// `state[slot + 1]`.
-fn load_register(p: &mut Pins, slot: usize, d: &[u8], clk: u8, load: bool) {
+pub(super) fn load_register(p: &mut Pins, slot: usize, d: &[u8], clk: u8, load: bool) {
     p.on(p.rose(clk).when(load), [slot, slot + 1], |p| set_register(p, slot, d));
 }
 
 /// The register in `state[slot]` as a bus value (`None` when unknown).
-fn register(p: &Pins, slot: usize) -> Option<u64> {
+pub(super) fn register(p: &Pins, slot: usize) -> Option<u64> {
     (p.state[slot + 1] == 0).then_some(p.state[slot])
 }
 
 /// Drives `pins` from a register, or Z when `enabled` is false, or X when
 /// the enable is unknown.
-fn drive_tristate(p: &mut Pins, pins: &[u8], value: Option<u64>, enabled: Option<bool>) {
+pub(super) fn drive_tristate(p: &mut Pins, pins: &[u8], value: Option<u64>, enabled: Option<bool>) {
     match enabled {
         Some(true) => p.set_bus(pins, value),
         Some(false) => p.set_all(pins, Logic::Z),
@@ -106,12 +106,12 @@ fn drive_tristate(p: &mut Pins, pins: &[u8], value: Option<u64>, enabled: Option
 }
 
 /// Active-low enable: `Some(true)` when the pin is low.
-fn active_low(p: &Pins, n: u8) -> Option<bool> {
+pub(super) fn active_low(p: &Pins, n: u8) -> Option<bool> {
     p.level(n).map(|v| !v)
 }
 
 /// Both active-low enables asserted.
-fn both_low(p: &Pins, a: u8, b: u8) -> Option<bool> {
+pub(super) fn both_low(p: &Pins, a: u8, b: u8) -> Option<bool> {
     match (p.level(a), p.level(b)) {
         (Some(true), _) | (_, Some(true)) => Some(false),
         (Some(false), Some(false)) => Some(true),

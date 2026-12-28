@@ -168,10 +168,70 @@ def am2901(repo):
     write("am2901_cascade", about, lines)
 
 
+def small(name, about, given, step):
+    """The vectors of a chip in a package: for each line's inputs, one bit
+    each, `step` gives groups of outputs, None if they are let go."""
+    lines = []
+    for levels in given:
+        out = " ".join("-" if v is None else f"{v:x}" for v in step(levels))
+        lines.append(f"{bits(*levels):x} {out}")
+    write(name, about + ["`-` is for outputs that are let go."], lines)
+
+
+def number(n, width):
+    return [n >> i & 1 for i in range(width)]
+
+
+def am2918(repo):
+    m = model(repo, "Am2918")
+    s = m.Am2918()
+    small(
+        "am2918",
+        ["Am2918, a line for each clock pulse: D0 to D3 and ~OE from bit 0 up; Q, Y before", "the rise."],
+        [number(d, 4) + [oe_n] for d, oe_n in printed(m.gen, 300, 2918)],
+        lambda v: s.step(dict(D=bits(*v[:4]), OE_n=v[4]))[:2],
+    )
+
+
+def am2920(repo):
+    m = model(repo, "Am2920")
+    s = m.Am2920()
+    small(
+        "am2920",
+        ["Am2920, a line for each clock pulse: D0 to D7, ~E, ~CLR, ~OE from bit 0 up; Y", "before the rise."],
+        [number(d, 8) + [e_n, clr_n, oe_n] for clr_n, e_n, oe_n, d in printed(m.gen, 800, 2920)],
+        lambda v: s.step(dict(D=bits(*v[:8]), E_n=v[8], CLR_n=v[9], OE_n=v[10]))[:1],
+    )
+
+
+def am2921(repo):
+    m = model(repo, "Am2921")
+    small(
+        "am2921",
+        ["Am2921, every input: A, B, C, ~E1, ~E2, E3, E4, POL, ~OE1, ~OE2 from bit 0 up; Y."],
+        [number(n, 10) for n in range(1024)],
+        lambda v: [m.outputs(dict(zip(m.FIELDS, v)))["Y"]],
+    )
+
+
+def am2922(repo):
+    m = model(repo, "Am2922")
+    s = m.Am2922()
+    small(
+        "am2922",
+        [
+            "Am2922, a line for each clock pulse: D0 to D7, A, B, C, POL, ~RE, ~CLR, ~ME, ~OE",
+            "from bit 0 up; Y before the rise.",
+        ],
+        [number(v[0], 8) + v[1:] for v in printed(m.gen, 1500, 2922)],
+        lambda v: s.step(dict(zip(m.FIELDS, [bits(*v[:8])] + v[8:])))[:1],
+    )
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902, am2909, am2910):
+    for chip in (am2901, am2902, am2909, am2910, am2918, am2920, am2921, am2922):
         chip(folder)
