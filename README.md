@@ -164,7 +164,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Processors: 6502 / 65C02, Z80, Intel 4004, 8008 and 8080, RCA CDP1802, with supporting chips (6520, 6522, 6532, 6545, 6551, 6821, 6845, 6850, 8253, 8254, 8255, Z80 CTC, Z80 PIO, CDP1861, 4001, 4002, 4003)
   * AMD's Am2900 bit-slice family, to build a processor of your own ([guide](docs/guide/am2900.md)): Am2901 to Am2904, Am2909 to Am2911, Am2914, Am2918, Am2920 to Am2922, Am29705
   * 555 / 556 timers, and the 74123 one-shot
-  * Displays: LEDs, LED matrices, 7-segment and hexadecimal digits, character and graphic LCDs, OLED, text screen, CRT / VGA monitor; the TIL311 and MAX7219
+  * Displays: LEDs, LED matrices, 7-segment and hexadecimal digits, character and graphic LCDs, OLED, text screen, CRT / VGA monitor, the TMS9918A video processor; the TIL311 and MAX7219
   * The DS1307 clock and calendar
   * Speakers / buzzers, and the sound generators SN76489, AY-3-8910, AY-3-8912, AY-3-8913 and YM2149
   * Buttons and switches (stylable), with SPDT / DPDT contacts, keypads and joysticks
@@ -173,7 +173,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 ### Future versions
 
-* More parts, such as a video processor
+* More parts
 * VHDL / Verilog export and import
 * FPGA support, open-source toolchains first (Gowin, ECP5)
 * A breadboard layout helper, for planning physical builds

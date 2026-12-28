@@ -36,6 +36,7 @@ pub mod sd_card;
 pub mod serial;
 pub mod speaker;
 pub mod text_screen;
+pub mod tms9918;
 pub mod via;
 
 pub use acia::{Acia6551, Acia6850};
@@ -65,4 +66,5 @@ pub use sd_card::SdCard;
 pub use serial::SerialPort;
 pub use speaker::Speaker;
 pub use text_screen::TextScreen;
+pub use tms9918::Tms9918;
 pub use via::Via6522;

@@ -173,7 +173,7 @@ impl Rig {
     }
 
     /// `steps` steps of inputs at random, one or two pins at a time. The
-    /// pins in `seldom` are 1 only once in 2 to this.
+    /// pins in `seldom` are 1 only once in 2 to this, and with 0 stay open.
     pub(crate) fn random(&mut self, seed: u64, steps: usize, seldom: &[(&str, u32)]) {
         let mut state = seed | 1;
         let mut random = move || {
@@ -182,7 +182,9 @@ impl Rig {
             state ^= state << 17;
             state
         };
-        let inputs: Vec<usize> = (0..self.pins.len()).filter(|&i| self.pins[i].is_input()).collect();
+        let inputs: Vec<usize> = (0..self.pins.len())
+            .filter(|&i| self.pins[i].is_input() && !seldom.contains(&(&self.pins[i].name, 0)))
+            .collect();
         for _ in 0..steps {
             for _ in 0..1 + random() % 2 {
                 let i = inputs[(random() >> 8) as usize % inputs.len()];

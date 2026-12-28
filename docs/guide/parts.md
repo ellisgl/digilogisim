@@ -739,6 +739,26 @@ CRT / VGA monitor that draws the sync and color signals it is given.
 | `v_start` | none | lines from vertical sync to the picture. |
 | `v_active` | none | visible lines. |
 
+### TMS9918A
+
+TI TMS9918A video processor with its 16K of video memory: four modes and 32 sprites, 60 pictures a second in a window.
+
+`Chip(name: "TMS9918A")`
+
+* Inputs: `mode` (1), `csr_n` (1), `csw_n` (1), `reset_n` (1)
+* Outputs: `int_n` (1)
+* Both ways: `d` (8)
+
+### TMS9929A
+
+TI TMS9929A video processor with its 16K of video memory: four modes and 32 sprites, 50 pictures a second in a window.
+
+`Chip(name: "TMS9929A")`
+
+* Inputs: `mode` (1), `csr_n` (1), `csw_n` (1), `reset_n` (1)
+* Outputs: `int_n` (1)
+* Both ways: `d` (8)
+
 ### text_screen
 
 Memory-mapped text display: write characters over a bus; draws 60 frames a second.

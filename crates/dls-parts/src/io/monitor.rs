@@ -19,7 +19,7 @@ pub struct Frame {
 }
 
 impl Frame {
-    fn new(width: usize, height: usize) -> Frame {
+    pub(super) fn new(width: usize, height: usize) -> Frame {
         Frame { width, height, pixels: vec![0; width * height] }
     }
 
