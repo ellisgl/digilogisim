@@ -1040,6 +1040,26 @@ Am2901 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of eight fu
 * Outputs: `y` (4), `f3` (1), `f_zero` (1), `cn4` (1), `ovr` (1), `p_n` (1), `g_n` (1)
 * Both ways: `ram0` (1), `ram3` (1), `q0` (1), `q3` (1)
 
+### am2903
+
+Am2903 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of sixteen functions, and special ones that multiply, divide and normalize.
+
+`Chip(name: "am2903")`
+
+* Inputs: `a` (4), `b` (4), `i` (9), `da` (4), `cn` (1), `ien_n` (1), `we_n` (1), `ea_n` (1), `oeb_n` (1), `oey_n` (1), `lss_n` (1), `cp` (1)
+* Outputs: `cn4` (1), `g_n` (1), `p_n` (1)
+* Both ways: `db` (4), `y` (4), `z` (1), `write_n` (1), `sio0` (1), `sio3` (1), `qio0` (1), `qio3` (1)
+
+### am2904
+
+Am2904 status and shift control unit: two registers for the flags of microprocessor slices, the test of a condition, the carry in, and what their shifters take in.
+
+`Chip(name: "am2904")`
+
+* Inputs: `i` (13), `iz` (1), `ic` (1), `in` (1), `iovr` (1), `ceu_n` (1), `cem_n` (1), `ez_n` (1), `ec_n` (1), `en_n` (1), `eovr_n` (1), `cx` (1), `oey_n` (1), `oect_n` (1), `se_n` (1), `cp` (1)
+* Outputs: `ct` (1), `c0` (1)
+* Both ways: `y` (4), `sio0` (1), `sion` (1), `qio0` (1), `qion` (1)
+
 ### am2909
 
 Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a register, a stack of four words or outside.
@@ -1070,6 +1090,15 @@ Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with 
 
 * Inputs: `s` (2), `fe_n` (1), `pup` (1), `re_n` (1), `d` (4), `zero_n` (1), `oe_n` (1), `cn` (1), `cp` (1)
 * Outputs: `y` (4), `cn4` (1)
+
+### am29705
+
+Am29705 register file: sixteen words of 4 bits, read at two addresses at once and written at one of them, for an Am2903 with more registers.
+
+`Chip(name: "am29705")`
+
+* Inputs: `a` (4), `b` (4), `d` (4), `we1_n` (1), `we2_n` (1), `le` (1), `alo_n` (1), `oea_n` (1), `oeb_n` (1)
+* Outputs: `ya` (4), `yb` (4)
 
 ### am2902
 

@@ -96,6 +96,22 @@ pub static AM2901: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM2903: DipDef = DipDef {
+    name: "am2903",
+    description: "Am2903 4-bit microprocessor slice",
+    pinout: "=qio0 ea_n da0 da1 da2 da3 i2 i3 i4 cn >cn4 >p_n GND >g_n oey_n =y0 =y1 =y2 =y3 =sio0 =sio3 =z =db0 =db1 =db2 =db3 a3 a2 a1 a0 oeb_n i8 i7 i6 i5 VCC we_n ien_n lss_n =write_n i1 i0 cp b0 b1 b2 b3 =qio3",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static AM2904: DipDef = DipDef {
+    name: "am2904",
+    description: "Am2904 status and shift control unit",
+    pinout: "i7 ceu_n i6 i5 i4 i3 cem_n ez_n iz VCC ec_n ic en_n in eovr_n iovr cp i0 i1 oey_n i2 i11 i12 cx >c0 oect_n }ct =y3 =y2 GND =y1 =y0 =qion =qio0 =sion =sio0 se_n i10 i9 i8",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static AM2909: DipDef = DipDef {
     name: "am2909",
     description: "Am2909 4-bit microprogram sequencer",
@@ -116,6 +132,14 @@ pub static AM2911: DipDef = DipDef {
     name: "am2911",
     description: "Am2911 4-bit microprogram sequencer",
     pinout: "cp VCC re_n d3 d2 d1 d0 GND zero_n s0 s1 }y0 }y1 }y2 }y3 oe_n cn >cn4 fe_n pup",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static AM29705: DipDef = DipDef {
+    name: "am29705",
+    description: "Am29705 16 x 4-bit two-port register file",
+    pinout: "d1 d0 we1_n b0 b1 b2 b3 alo_n le }yb0 }ya0 }yb1 }ya1 GND }yb2 }ya2 }yb3 }ya3 oeb_n oea_n a3 a2 a1 a0 we2_n d3 d2 VCC",
     delay_ns: 0,
     eval: none,
 };

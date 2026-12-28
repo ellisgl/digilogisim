@@ -1399,6 +1399,24 @@ fn built_in() -> &'static [ChipInfo] {
             build: |_| Ok(Box::new(crate::Am2901::new())),
         });
         all.push(ChipInfo {
+            name: "am2903",
+            category: "Am2900 family",
+            description: "Am2903 microprocessor slice: 4 bits, sixteen registers and Q, an ALU of sixteen \
+                          functions, and special ones that multiply, divide and normalize",
+            params: &[],
+            dip: Some(&dip::bus::AM2903),
+            build: |_| Ok(Box::new(crate::Am2903::new())),
+        });
+        all.push(ChipInfo {
+            name: "am2904",
+            category: "Am2900 family",
+            description: "Am2904 status and shift control unit: two registers for the flags of microprocessor \
+                          slices, the test of a condition, the carry in, and what their shifters take in",
+            params: &[],
+            dip: Some(&dip::bus::AM2904),
+            build: |_| Ok(Box::new(crate::Am2904::new())),
+        });
+        all.push(ChipInfo {
             name: "am2909",
             category: "Am2900 family",
             description: "Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a \
@@ -1432,6 +1450,15 @@ fn built_in() -> &'static [ChipInfo] {
             params: &[],
             dip: Some(&dip::bus::AM2911),
             build: |_| Ok(Box::new(crate::Am2909::am2911())),
+        });
+        all.push(ChipInfo {
+            name: "am29705",
+            category: "Am2900 family",
+            description: "Am29705 register file: sixteen words of 4 bits, read at two addresses at once and \
+                          written at one of them, for an Am2903 with more registers",
+            params: &[],
+            dip: Some(&dip::bus::AM29705),
+            build: |_| Ok(Box::new(crate::Am29705::new())),
         });
         for def in dip::all() {
             let (category, params) = match def.name {

@@ -168,6 +168,119 @@ def am2901(repo):
     write("am2901_cascade", about, lines)
 
 
+SHIFTS = ("SIO0", "SIO3", "QIO0", "QIO3")
+
+
+def am2903(repo, scale=1):
+    m = model(repo, "Am2903")
+    rng = random.Random(2903)
+    # Every instruction at every place, and random ones.
+    given = [
+        m.stim_line(rng, i, place)
+        for _ in range(scale)
+        for i in range(512)
+        for place in ("LSS", "IS", "MSS")
+    ]
+    rng.shuffle(given)
+    given += [m.stim_line(rng) for _ in range(500 * scale)]
+    lines = []
+    for text, o in zip(given, m.run_slice(given)):
+        p = dict(zip(m.STIM, (int(n, 16) for n in text.split())))
+        names = ("IEN_n", "WE_n", "EA", "OEB_n", "OEY_n", "CN", "LSS_n", "WRITE_MSS_in", "Zext")
+        controls = bits(*(p[k] for k in names))
+        ends = bits(*(p[k + "_in"] for k in SHIFTS))
+        words = "".join(f"{p[k]:x}" for k in ("A", "B", "DA", "DB_in", "Y_in"))
+        y = o["Y_out"] if o["Y_oe"] else p["Y_in"]
+        db = o["DB_out"] if o["DB_oe"] else p["DB_in"]
+        write_n = o["WRITE_MSS_out"] if o["WRITE_MSS_oe"] else p["WRITE_MSS_in"]
+        flags = bits(o["CN4"], o["G_n_N"], o["P_n_OVR"], o["Z_in"], write_n)
+        drives = bits(*(o[k + "_oe"] for k in SHIFTS))
+        out = bits(*(o[k + "_oe"] & o[k + "_out"] for k in SHIFTS))
+        lines.append(f"{p['I']:03x} {controls:03x} {words} {ends:x} {y:x} {db:x} {flags:02x} {drives:x} {out:x}")
+    about = [
+        "One Am2903, a line for each clock pulse. Given: I; controls (~IEN, ~WE, ~EA, ~OEB,",
+        "~OEY, Cn, ~LSS, ~WRITE/~MSS if an input, and Z if another chip pulls it low, from",
+        "bit 0 up); a digit each for A, B, DA, and DB and Y if they are inputs; the levels of",
+        "SIO0, SIO3, QIO0, QIO3 for those it does not drive. Expected before the rise: Y, DB,",
+        "flags (Cn+4, ~G/N, ~P/OVR, Z, ~WRITE/~MSS), which of those four pins it drives, and",
+        "their levels.",
+    ]
+    write("am2903", about, lines)
+
+    # Four slices, with whole multiplications, divisions and the like. The
+    # model's inputs that the chips do not see are left out of what is given.
+    given = [m.load_reg(b, rng.randrange(65536)) for b in range(16)]
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        m.cgen(1200 * scale, 2903)
+    given += text.getvalue().splitlines()
+    lines = []
+    for text, t in zip(given, m.run_cascade(given)):
+        p = dict(zip(m.CSTIM, (int(n, 16) for n in text.split())))
+        controls = bits(*(p[k] for k in ("IEN_n", "EA", "OEB_n", "OEY_n", "CN", "Zext", "CNZ")))
+        controls |= p["LINK"] << 7
+        ends = bits(*(p[k + "_ext"] for k in ("SIO0", "SIO15", "QIO0", "QIO15")))
+        words = " ".join(f"{p[k]:04x}" for k in ("DA", "DB_in", "Y_in"))
+        flags = bits(*(t[k] for k in ("CN16", "N", "OVR", "Z", "WRITE")))
+        out = bits(*(t[k] for k in ("SIO0", "SIO15", "QIO0", "QIO15")))
+        inputs = f"{p['I']:03x} {controls:03x} {p['A']:x}{p['B']:x} {words} {ends:x}"
+        lines.append(f"{inputs} {t['Y']:04x} {flags:02x} {out:x}")
+    about = [
+        "Four Am2903s, a line for each clock pulse, the least significant one's ~WRITE going",
+        "to all ~WEs. Given: I; controls (~IEN, ~EA, ~OEB, ~OEY, Cn, Z if another chip pulls",
+        "it low, Cn is Z instead, SIO0 is joined to QIO15, QIO0 to SIO15, from bit 0 up); A",
+        "and B; DA; DB and Y for when they are inputs; SIO0, SIO15, QIO0, QIO15 for when",
+        "nothing drives them. Expected before the rise: Y, flags (Cn+16, N, OVR, Z, ~WRITE),",
+        "the levels of those four pins.",
+    ]
+    write("am2903_cascade", about, lines)
+
+
+def am2904(repo, scale=1):
+    m = model(repo, "Am2904")
+    s = m.Am2904()
+    pins = ("SIO0", "SIOn", "QIO0", "QIOn")
+    lines = []
+    for given in printed(m.gen, 3000 * scale, 2904):
+        p = dict(zip(m.FIELDS, given))
+        o = dict(zip(m.TRACE, s.step(p)))
+        flags = bits(*(p[k] for k in ("IZ", "IC", "IN", "IOVR")))
+        names = ("CEu_n", "CEM_n", "EZ_n", "EC_n", "EN_n", "EOVR_n", "CX", "OEY_n", "OECT_n", "SE_n")
+        controls = bits(*(p[k] for k in names))
+        ends = bits(*(p[k + "_in"] for k in pins))
+        drives = bits(*(o[k + "_oe"] for k in pins))
+        out = bits(*(o[k + "_out"] or 0 for k in pins))
+        y = f"{o['Y_out']:x}" if o["Y_oe"] else "10"
+        inputs = f"{p['I']:04x} {flags:x} {controls:03x} {p['Y_in']:x} {ends:x}"
+        lines.append(f"{inputs} {y} {bits(o['CT'], o['C0'])} {drives:x} {out:x}")
+    about = [
+        "Am2904, a line for each clock pulse. Given: I; IZ, IC, IN, IOVR from bit 0 up;",
+        "controls (~CEu, ~CEM, ~EZ, ~EC, ~EN, ~EOVR, CX, ~OEY, ~OECT, ~SE from bit 0 up); Y",
+        "for when the chip does not drive it; the levels of SIO0, SIOn, QIO0, QIOn for those",
+        "it does not drive. Expected before the rise: Y, 10 if it is let go; CT, which holds",
+        "only while enabled, and C0; which of those four pins it drives, and their levels.",
+    ]
+    write("am2904", about, lines)
+
+
+def am29705(repo, scale=1):
+    m = model(repo, "Am29705")
+    s = m.Am29705()
+    lines = []
+    for given in printed(m.gen, 3000 * scale, 29705):
+        p = dict(zip(m.FIELDS, given))
+        o = s.step(p)
+        controls = bits(*(p[k] for k in ("WE1_n", "WE2_n", "LE", "ALO_n", "OEA_n", "OEB_n")))
+        out = (f"{o[k]:x}" if o[k + "_oe"] else "10" for k in ("YA", "YB"))
+        lines.append(f"{p['A']:x} {p['B']:x} {p['D']:x} {controls:02x} {' '.join(out)}")
+    about = [
+        "Am29705, a line for each state of its inputs, one after another. Given: A; B; D;",
+        "controls (~WE1, ~WE2, LE, ~A-LO, ~OEA, ~OEB from bit 0 up). Expected: YA and YB, 10",
+        "if they are let go.",
+    ]
+    write("am29705", about, lines)
+
+
 def small(name, about, given, step):
     """The vectors of a chip in a package: for each line's inputs, one bit
     each, `step` gives groups of outputs, None if they are let go."""
@@ -233,5 +346,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902, am2909, am2910, am2918, am2920, am2921, am2922):
+    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2918, am2920, am2921, am2922, am29705):
         chip(folder)
