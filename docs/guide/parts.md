@@ -866,6 +866,15 @@ WDC W65C22S VIA: the 6522 with a push-pull irq_n output.
 * Outputs: `irq_n` (1)
 * Both ways: `d` (8), `pa` (8), `pb` (8)
 
+### 8255
+
+8255 PPI: three 8-bit ports for an 8080 or Z80 bus, plain or with handshakes and interrupts.
+
+`Chip(name: "8255")`
+
+* Inputs: `a` (2), `cs_n` (1), `rd_n` (1), `wr_n` (1), `reset` (1)
+* Both ways: `d` (8), `pa` (8), `pb` (8), `pc` (8)
+
 ### 1861
 
 RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite sync and video for an ntsc monitor.

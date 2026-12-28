@@ -193,6 +193,14 @@ pub static RIOT: DipDef = DipDef {
     eval: none,
 };
 
+pub static PPI8255: DipDef = DipDef {
+    name: "8255",
+    description: "8255 programmable peripheral interface",
+    pinout: "=pa3 =pa2 =pa1 =pa0 rd_n cs_n GND a1 a0 =pc7 =pc6 =pc5 =pc4 =pc0 =pc1 =pc2 =pc3 =pb0 =pb1 =pb2 =pb3 =pb4 =pb5 =pb6 =pb7 VCC =d7 =d6 =d5 =d4 =d3 =d2 =d1 =d0 reset wr_n =pa7 =pa6 =pa5 =pa4",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static ACIA6551: DipDef = DipDef {
     name: "6551",
     description: "6551 ACIA",

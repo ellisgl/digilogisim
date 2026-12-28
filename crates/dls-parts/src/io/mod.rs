@@ -21,6 +21,9 @@ pub mod mouse;
 pub mod nokia_lcd;
 pub mod oled;
 pub mod pia;
+pub mod ppi;
+#[cfg(test)]
+mod rig;
 pub mod riot;
 pub mod sd_card;
 pub mod serial;
@@ -43,6 +46,7 @@ pub use mouse::Mouse;
 pub use nokia_lcd::NokiaLcd;
 pub use oled::Oled;
 pub use pia::Pia6821;
+pub use ppi::Ppi8255;
 pub use riot::Riot6532;
 pub use sd_card::SdCard;
 pub use serial::SerialPort;

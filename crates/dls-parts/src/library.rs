@@ -648,6 +648,14 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Riot6532::new())),
     },
     ChipInfo {
+        name: "8255",
+        category: "Interfaces",
+        description: "8255 PPI: three 8-bit ports for an 8080 or Z80 bus, plain or with handshakes and interrupts",
+        params: &[],
+        dip: Some(&dip::bus::PPI8255),
+        build: |_| Ok(Box::new(crate::io::Ppi8255::new())),
+    },
+    ChipInfo {
         name: "1861",
         category: "Interfaces",
         description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \
