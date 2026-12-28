@@ -9,12 +9,18 @@ use dls_core::Logic;
 
 /// What sits behind an I2C address.
 pub trait I2cDevice {
+    /// Whether it answers to `address`, given the one it was made with.
+    fn selects(&mut self, address: u8, own: u8) -> bool {
+        address == own
+    }
     /// A controller started a transfer to this address.
     fn start(&mut self) {}
     /// A byte the controller wrote.
     fn write(&mut self, byte: u8);
     /// The next byte the controller reads.
     fn read(&mut self) -> u8;
+    /// The controller has stopped a transfer in which it wrote.
+    fn stop(&mut self) {}
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +67,11 @@ impl I2cSlave {
             if sda == Logic::Zero {
                 self.phase = Phase::Receive { byte: 0, bits: 0, address: true };
             } else {
+                // Not in the middle of a byte: the clock's rise for the stop
+                // has been taken for a first bit.
+                if let Phase::Receive { bits: ..=1, address: false, .. } = self.phase {
+                    device.stop();
+                }
                 self.phase = Phase::Idle;
             }
             self.pulling = false;
@@ -90,7 +101,7 @@ impl I2cSlave {
         match self.phase {
             Phase::Receive { byte, bits: 8, address } => {
                 if address {
-                    if byte >> 1 != self.address {
+                    if !device.selects(byte >> 1, self.address) {
                         self.phase = Phase::Idle;
                         return;
                     }
@@ -127,6 +138,7 @@ impl I2cSlave {
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use super::super::rig::Rig;
     use super::*;
 
     /// A controller on a pulled-up bus with one device: drives `scl` and
@@ -200,8 +212,63 @@ pub(crate) mod tests {
         }
     }
 
+    /// A controller for a part with `scl` and `sda` on the bench.
+    pub(crate) struct Wires<'a>(pub &'a mut Rig);
+
+    impl Wires<'_> {
+        fn line(&mut self, name: &str, high: bool) {
+            if high {
+                self.0.float(name);
+            } else {
+                self.0.set(name, 0);
+            }
+        }
+
+        fn clock(&mut self) -> bool {
+            self.line("scl", true);
+            let high = self.0.get("sda") != Some(0);
+            self.line("scl", false);
+            high
+        }
+
+        /// A start, or a repeated one.
+        pub fn start(&mut self) {
+            self.line("sda", true);
+            self.line("scl", true);
+            self.line("sda", false);
+            self.line("scl", false);
+        }
+
+        pub fn stop(&mut self) {
+            self.line("sda", false);
+            self.line("scl", true);
+            self.line("sda", true);
+        }
+
+        /// Writes a byte; true if it was acknowledged.
+        pub fn write(&mut self, byte: u8) -> bool {
+            for bit in (0..8).rev() {
+                self.line("sda", byte >> bit & 1 == 1);
+                self.clock();
+            }
+            self.line("sda", true);
+            !self.clock()
+        }
+
+        /// Reads a byte, acknowledging it if `more` are wanted.
+        pub fn read(&mut self, more: bool) -> u8 {
+            self.line("sda", true);
+            let byte = (0..8).fold(0, |byte, _| byte << 1 | self.clock() as u8);
+            self.line("sda", !more);
+            self.clock();
+            self.line("sda", true);
+            byte
+        }
+    }
+
     #[derive(Default)]
     struct Echo {
+        stops: usize,
         written: Vec<u8>,
         starts: usize,
     }
@@ -215,6 +282,9 @@ pub(crate) mod tests {
         }
         fn read(&mut self) -> u8 {
             self.written.pop().unwrap_or(0xa5)
+        }
+        fn stop(&mut self) {
+            self.stops += 1;
         }
     }
 
@@ -233,7 +303,7 @@ pub(crate) mod tests {
         assert_eq!(c.read(true), 0xc3);
         assert_eq!(c.read(false), 0x12);
         c.stop();
-        assert_eq!(echo.starts, 2);
+        assert_eq!((echo.starts, echo.stops), (2, 1), "only of what was written");
     }
 
     #[test]

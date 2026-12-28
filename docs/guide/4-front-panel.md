@@ -100,7 +100,7 @@ Put a ROM on the front panel, and it shows as a chip in a socket with the name o
 * **Back to** returns to the circuit's own.
 * An EEPROM can also be write-protected here, and one that keeps its contents can forget what was written to it.
 
-This works for the ROM part, the 28C256 and the 4001. Those inside a subcircuit cannot be on the panel; a compiled program has them in its Machine menu.
+This works for the ROM part, the 28C256, the 24C EEPROMs and the 4001. Those inside a subcircuit cannot be on the panel; a compiled program has them in its Machine menu.
 
 ### Memory that lasts
 

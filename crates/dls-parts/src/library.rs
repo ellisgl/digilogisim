@@ -171,6 +171,20 @@ fn build_ay(p: &ChipParams, kind: crate::sound::AyKind) -> Result<Box<dyn Compon
     Ok(Box::new(crate::sound::Ay::new(kind).separate(separate)))
 }
 
+/// An EEPROM of the 24C series with 2 to the power of `$bits` bytes.
+macro_rules! eeprom_24c {
+    ($name:literal, $bits:literal, $size:literal) => {
+        ChipInfo {
+            name: $name,
+            category: "Memory",
+            description: concat!($name, " EEPROM: ", $size, " on an I2C bus, with pull-ups on scl and sda"),
+            params: SERIAL_EEPROM_PARAMS,
+            dip: Some(&dip::bus::EEPROM24C),
+            build: |p| Ok(Box::new(crate::io::Eeprom24::new($bits, &p.image(8)?, p.time("write_time")?)?)),
+        }
+    };
+}
+
 static CHIPS: &[ChipInfo] = &[
     ChipInfo {
         name: "6502",
@@ -380,6 +394,15 @@ static CHIPS: &[ChipInfo] = &[
         }],
         dip: None,
         build: |_| Ok(Box::new(crate::io::HexDisplay::new())),
+    },
+    ChipInfo {
+        name: "MAX7219",
+        category: "Displays",
+        description: "MAX7219 LED driver: eight 7-segment digits (common cathode) or 8 x 8 LEDs from three \
+                      wires; dout goes on to the next one's din",
+        params: &[],
+        dip: Some(&dip::bus::MAX7219),
+        build: |_| Ok(Box::new(crate::io::Max7219::new())),
     },
     ChipInfo {
         name: "rgb_led",
@@ -688,6 +711,20 @@ static CHIPS: &[ChipInfo] = &[
         build: |_| Ok(Box::new(crate::io::Z80Pio::new())),
     },
     ChipInfo {
+        name: "DS1307",
+        category: "Interfaces",
+        description: "DS1307 clock and calendar with 56 bytes of RAM, on an I2C bus; pull-ups on scl, sda and sqw",
+        params: &[ParamInfo {
+            name: "time",
+            default: "",
+            description: "the time as the simulation starts, like 2026-12-31 23:59:00; left out, it stands still \
+                          until it is set",
+            choices: &[],
+        }],
+        dip: Some(&dip::bus::DS1307),
+        build: |p| Ok(Box::new(crate::io::Ds1307::new(Some(p.get("time")).filter(|t| !t.is_empty()))?)),
+    },
+    ChipInfo {
         name: "1861",
         category: "Interfaces",
         description: "RCA CDP1861 Pixie video for the 1802: 64 x 128 pixels by DMA, with composite \
@@ -770,6 +807,15 @@ static CHIPS: &[ChipInfo] = &[
             Ok(Box::new(rom.with_access(150 * dls_core::NS)))
         },
     },
+    eeprom_24c!("24C02", 8, "256 bytes"),
+    eeprom_24c!("24C04", 9, "512 bytes"),
+    eeprom_24c!("24C08", 10, "1K"),
+    eeprom_24c!("24C16", 11, "2K"),
+    eeprom_24c!("24C32", 12, "4K"),
+    eeprom_24c!("24C64", 13, "8K"),
+    eeprom_24c!("24C128", 14, "16K"),
+    eeprom_24c!("24C256", 15, "32K"),
+    eeprom_24c!("24C512", 16, "64K"),
     ChipInfo {
         name: "sd_card",
         category: "Memory",
@@ -1479,6 +1525,17 @@ const EEPROM_PARAMS: &[ParamInfo] = &[
         name: "write_time",
         default: "10ms",
         description: "how long writing a page takes (0: at once)",
+        choices: &[],
+    },
+];
+
+const SERIAL_EEPROM_PARAMS: &[ParamInfo] = &[
+    CONTENTS,
+    IMAGE,
+    ParamInfo {
+        name: "write_time",
+        default: "5ms",
+        description: "how long writing a page takes, while it does not answer (0: at once)",
         choices: &[],
     },
 ];

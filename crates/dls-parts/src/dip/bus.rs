@@ -169,6 +169,30 @@ pub static SRAM62256: DipDef =
 pub static EEPROM28C256: DipDef =
     DipDef { name: "28C256", description: "28C256 EEPROM", pinout: MEMORY_32K, delay_ns: 0, eval: none };
 
+pub static EEPROM24C: DipDef = DipDef {
+    name: "24C",
+    description: "24C serial EEPROM",
+    pinout: "a0 a1 a2 GND =sda scl wp VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static DS1307: DipDef = DipDef {
+    name: "DS1307",
+    description: "DS1307 clock and calendar",
+    pinout: "-x1 -x2 -vbat GND =sda scl %sqw VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static MAX7219: DipDef = DipDef {
+    name: "MAX7219",
+    description: "MAX7219 LED display driver",
+    pinout: "din >dig0 >dig4 GND >dig6 >dig2 >dig3 >dig7 GND >dig5 >dig1 load clk >a >f >b >g -iset VCC >c >e >dp >d >dout",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static PIA: DipDef = DipDef {
     name: "6821",
     description: "6520 / 6821 PIA",

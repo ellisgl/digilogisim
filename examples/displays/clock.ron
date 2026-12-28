@@ -1,0 +1,80 @@
+// A clock with no processor: a DS1307 keeps the time, and a MAX7219 shows it
+// on eight digits. A counter goes through a ROM (clock.hex, written by
+// clock.py), whose words are the levels of the wires, one step after the
+// other. They read the seconds, minutes and hours over the I2C bus, and send
+// each half byte straight on to a digit: while DIN comes from SDA, a bit that
+// the DS1307 puts there goes into the MAX7219.
+// That is done 195 times a second. The DS1307's properties have the time that
+// it starts from. Run it in real time.
+Circuit(
+    format_version: 4,
+    name: "clock",
+    nets: {
+        "step": 1, "address": 10, "word": 6, "scl": 1, "sda_high": 1, "from_sda": 1, "rom_din": 1, "clk": 1, "load": 1,
+        "pull_low": 1, "sda": 1, "din": 1,
+        "a": 1, "b": 1, "c": 1, "d": 1, "e": 1, "f": 1, "g": 1, "dp": 1,
+        "dig0": 1, "dig1": 1, "dig2": 1, "dig3": 1, "dig4": 1, "dig5": 1, "dig6": 1, "dig7": 1,
+    },
+    parts: {
+        "step_clock": (kind: Clock(frequency: "200kHz"), pins: { "out": "step" }, pos: (0, 16)),
+        "counter": (kind: Counter(width: 10, initial: "0"), pins: { "clk": "step", "q": "address" }, pos: (8, 14)),
+        "steps": (kind: Rom(addr_width: 10, data_width: 6, image: "clock.hex"), pins: { "addr": "address", "data": "word" }, pos: (20, 13)),
+        "wires": (
+            kind: Tap(fields: [1, 1, 1, 1, 1, 1]),
+            pins: { "bus": "word", "f0": "rom_din", "f1": "from_sda", "f2": "clk", "f3": "load", "f4": "sda_high", "f5": "scl" },
+            pos: (30, 9),
+        ),
+        "low": (kind: Not(), pins: { "in": "sda_high", "out": "pull_low" }, pos: (42, 21)),
+        "sda_driver": (kind: TriState(), pins: { "in": "sda_high", "en": "pull_low", "out": "sda" }, pos: (50, 17)),
+        "sda_pull": (kind: PullUp(), pins: { "out": "sda" }, pos: (50, 24)),
+        "rtc": (
+            kind: Chip(name: "DS1307", params: { "time": "2026-12-28 12:59:50" }),
+            pins: { "scl": "scl", "sda": "sda" },
+            pos: (45, 29),
+        ),
+        "source": (kind: Mux(select: 1), pins: { "in0": "rom_din", "in1": "sda", "sel": "from_sda", "out": "din" }, pos: (66, 9)),
+        "driver": (
+            kind: Chip(name: "MAX7219"),
+            pins: {
+                "din": "din", "clk": "clk", "load": "load",
+                "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f", "g": "g", "dp": "dp",
+                "dig0": "dig0", "dig1": "dig1", "dig2": "dig2", "dig3": "dig3",
+                "dig4": "dig4", "dig5": "dig5", "dig6": "dig6", "dig7": "dig7",
+            },
+            pos: (80, 3),
+        ),
+        "digits": (
+            kind: Chip(name: "7seg", params: { "digits": "8" }),
+            pins: {
+                "a": "a", "b": "b", "c": "c", "d": "d", "e": "e", "f": "f", "g": "g", "dp": "dp",
+                "dig1": "dig0", "dig2": "dig1", "dig3": "dig2", "dig4": "dig3",
+                "dig5": "dig4", "dig6": "dig5", "dig7": "dig6", "dig8": "dig7",
+            },
+            pos: (107, 5),
+        ),
+    },
+    tests: [
+        Script(
+            name: "it shows the time",
+            steps: [
+                Run("20ms"),
+                // The seconds: 50, and a dash before them.
+                Until(name: "dig7", value: "0", within: "2ms"),
+                Expect({ "a": "1", "b": "1", "c": "1", "d": "1", "e": "1", "f": "1", "g": "0" }),
+                Until(name: "dig6", value: "0", within: "2ms"),
+                Expect({ "a": "1", "b": "0", "c": "1", "d": "1", "e": "0", "f": "1", "g": "1" }),
+                Until(name: "dig5", value: "0", within: "2ms"),
+                Expect({ "a": "0", "b": "0", "c": "0", "d": "0", "e": "0", "f": "0", "g": "1" }),
+                // And the hours: 12.
+                Until(name: "dig1", value: "0", within: "2ms"),
+                Expect({ "a": "1", "b": "1", "c": "0", "d": "1", "e": "1", "f": "0", "g": "1" }),
+                Until(name: "dig0", value: "0", within: "2ms"),
+                Expect({ "a": "0", "b": "1", "c": "1", "d": "0", "e": "0", "f": "0", "g": "0" }),
+                Run("1s"),
+                // 51.
+                Until(name: "dig7", value: "0", within: "2ms"),
+                Expect({ "a": "0", "b": "1", "c": "1", "d": "0", "e": "0", "f": "0", "g": "0" }),
+            ],
+        ),
+    ],
+)
