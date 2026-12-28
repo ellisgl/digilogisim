@@ -195,8 +195,16 @@ pub static MAX7219: DipDef = DipDef {
 
 pub static TMS9918A: DipDef = DipDef {
     name: "TMS9918A",
-    description: "TMS9918A / TMS9929A video display processor",
+    description: "TMS9918A video display processor",
     pinout: "-ras_n -cas_n -ad7 -ad6 -ad5 -ad4 -ad3 -ad2 -ad1 -ad0 -rw GND mode csw_n csr_n %int_n =d0 =d1 =d2 =d3 =d4 =d5 =d6 =d7 -rd7 -rd6 -rd5 -rd4 -rd3 -rd2 -rd1 -rd0 VCC reset_n -extvdp -comvid -gromclk -cpuclk -xtal1 -xtal2",
+    delay_ns: 0,
+    eval: none,
+};
+
+pub static TMS9929A: DipDef = DipDef {
+    name: "TMS9929A",
+    description: "TMS9929A video display processor",
+    pinout: "-ras_n -cas_n -ad7 -ad6 -ad5 -ad4 -ad3 -ad2 -ad1 -ad0 -rw GND mode csw_n csr_n %int_n =d0 =d1 =d2 =d3 =d4 =d5 =d6 =d7 -rd7 -rd6 -rd5 -rd4 -rd3 -rd2 -rd1 -rd0 VCC reset_n -b_y -y -gromclk -r_y -xtal1 -xtal2",
     delay_ns: 0,
     eval: none,
 };
