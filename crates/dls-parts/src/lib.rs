@@ -88,7 +88,7 @@ pub mod storage;
 pub mod timer555;
 pub mod z80;
 
-pub use am2900::Am2901;
+pub use am2900::{Am2901, Am2909, Am2910};
 pub use arithmetic::{Divider, Multiplier, ShiftKind, Shifter};
 pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;

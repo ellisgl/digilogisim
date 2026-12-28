@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Input, Pull};
-use dls_core::{Circuit, NS, NetId, NullObserver, PartId, Simulator};
+use dls_core::{Circuit, Component, NS, NetId, NullObserver, PartId, Simulator};
 
 /// The numbers on each line of a file of vectors.
 fn vectors(text: &str) -> impl Iterator<Item = Vec<u64>> {
@@ -33,7 +33,7 @@ impl Board {
         net
     }
 
-    fn part(&mut self, name: &str, part: impl dls_core::Component, pins: &[(&str, NetId)]) {
+    fn part(&mut self, name: &str, part: impl Component, pins: &[(&str, NetId)]) {
         self.circuit.add_part(name, Box::new(part), pins).unwrap();
     }
 
@@ -265,48 +265,44 @@ fn the_am2901_does_the_same_compiled() {
     assert!(compared > 100_000, "{compared}");
 }
 
-/// What the chip says it knows while some of its inputs are unknown, its
-/// clock among them, is so whatever they really are; and it does know
-/// some of it.
-#[test]
-fn what_an_am2901_knows_is_right() {
-    let inputs = [("a", 4), ("b", 4), ("i", 9), ("d", 4), ("cn", 1), ("oe_n", 1), ("cp", 1)];
-    let outputs = [("y", 4), ("f3", 1), ("cn4", 1), ("ovr", 1), ("p_n", 1), ("g_n", 1), ("f_zero", 1)];
+/// Checks that what a chip says it knows while some of its inputs are
+/// unknown, its clock among them, is so whatever they really are, and that
+/// it does know a good part of it. `input` gives the inputs their numbers,
+/// from the step and one at random; the pins are (name, width). For the
+/// first `load` of every 300 steps they are all known, so that there is
+/// something for the chip to know.
+fn check_unknown<T: Component>(
+    make: fn() -> T,
+    inputs: &[(&'static str, u32)],
+    outputs: &[(&'static str, u32)],
+    load: u64,
+    input: impl Fn(u64, &str, u64) -> u64,
+) {
     let mut boards = [0, 1, 2].map(|_| {
         let mut b = Board::new();
         let mut pins: Vec<_> = inputs.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
         pins.extend(outputs.iter().map(|&(name, width)| (name, b.net(name, width))));
-        // The shift pins are open, and read 1.
-        b.part("chip", Am2901::new(), &pins);
+        // Other pins are open.
+        b.part("chip", make(), &pins);
         b.run()
     });
     let mut r = random(7);
     let mut found = [0, 0];
     for step in 0..12_000 {
-        // Now and then all is loaded anew, for there to be something known.
-        let load = step % 300 < 64;
-        for (name, width) in inputs {
-            let value = match name {
-                "cp" => step & 1,
-                "i" if load => 0o337,
-                "b" if load => step >> 1,
-                _ => r(1 << width),
-            };
+        for &(name, width) in inputs {
             if name != "cp" && step & 1 == 1 {
                 continue;
             }
-            let unknown = if load || r(12) != 0 { 0 } else { 1 << r(width as u64) };
-            for (n, b) in boards.iter_mut().enumerate() {
-                let value = Value::from_planes_u64(width, value | unknown, unknown);
-                let real = |bits: u64| Value::from_u64(width, value.val_words()[0] & !unknown | bits);
-                b.set_value(
-                    name,
-                    match n {
-                        0 => value,
-                        1 => real(0),
-                        _ => real(unknown),
-                    },
-                );
+            let value = if name == "cp" { step & 1 } else { input(step, name, r(1 << width)) };
+            let unknown = if step % 300 < load || r(12) != 0 { 0 } else { 1 << r(width as u64) };
+            // As it is, and with the unknown bit low, and high.
+            let values = [
+                Value::from_planes_u64(width, value | unknown, unknown),
+                Value::from_u64(width, value & !unknown),
+                Value::from_u64(width, value | unknown),
+            ];
+            for (b, value) in boards.iter_mut().zip(values) {
+                b.set_value(name, value);
             }
         }
         for b in &mut boards {
@@ -324,6 +320,22 @@ fn what_an_am2901_knows_is_right() {
         }
     }
     assert!(found[0] > 30_000 && found[1] > 5_000, "{found:?} known and unknown");
+}
+
+#[test]
+fn what_an_am2901_knows_is_right() {
+    // Every register is loaded, and then the instructions are random.
+    check_unknown(
+        Am2901::new,
+        &[("a", 4), ("b", 4), ("i", 9), ("d", 4), ("cn", 1), ("oe_n", 1), ("cp", 1)],
+        &[("y", 4), ("f3", 1), ("cn4", 1), ("ovr", 1), ("p_n", 1), ("g_n", 1), ("f_zero", 1)],
+        64,
+        |step, name, random| match name {
+            "i" if step % 300 < 64 => 0o337,
+            "b" if step % 300 < 64 => step >> 1 & 0xf,
+            _ => random,
+        },
+    );
 }
 
 /// A register less itself is 0 even if nobody knows what it holds, and so
@@ -356,4 +368,178 @@ fn an_unknown_register_can_be_cleared() {
     b.set("i", 0o134);
     b.settle();
     assert_eq!(b.get("y"), "0000");
+}
+
+/// One or more sequencer slices side by side, against the model.
+fn check_slices(chip: fn() -> Am2909, text: &str, slices: usize) {
+    let joined = chip().type_name() == "am2911";
+    let mut b = Board::new();
+    let controls = ["fe_n", "pup", "re_n", "zero_n", "cn"];
+    let mut shared = vec![("s", b.input("s", 2)), ("cp", b.input("cp", 1)), ("oe_n", b.input("oe_n", 1))];
+    shared.extend(controls[..4].iter().map(|&name| (name, b.input(name, 1))));
+    let mut carry = b.input("cn", 1);
+    for n in 0..slices {
+        let mut pins = shared.clone();
+        pins.push(("cn", carry));
+        carry = b.net(&format!("cn4 {n}"), 1);
+        pins.push(("cn4", carry));
+        pins.push(("y", b.net(&format!("y {n}"), 4)));
+        for name in ["d", "r", "or"] {
+            let net = b.input(&format!("{name} {n}"), 4);
+            if name == "d" || !joined {
+                pins.push((name, net));
+            }
+        }
+        b.part(&format!("slice {n}"), chip(), &pins);
+    }
+    let mut b = b.run();
+    let mut lines = 0;
+    for (line, v) in vectors(text).enumerate() {
+        let [s, given, r, d, or, y, out] = v[..] else { panic!("line {line}") };
+        b.set("cp", 0);
+        b.set("s", s);
+        b.set("oe_n", 0);
+        for (bit, name) in controls.iter().enumerate() {
+            b.set(name, given >> bit & 1);
+        }
+        for n in 0..slices {
+            for (name, value) in [("r", r), ("d", d), ("or", or)] {
+                b.set(&format!("{name} {n}"), value >> (4 * n));
+            }
+        }
+        b.settle();
+        let found = (0..slices).fold(0, |all, n| all | b.number(&format!("y {n}")) << (4 * n));
+        assert_eq!((found, b.number(&format!("cn4 {}", slices - 1))), (y, out), "line {line}: {v:x?}");
+        b.set("oe_n", 1);
+        b.settle();
+        assert_eq!(b.get("y 0"), "zzzz");
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 1000, "{lines}");
+}
+
+#[test]
+fn sequencer_slices_agree_with_the_model() {
+    check_slices(Am2909::new, include_str!("vectors/am2909.txt"), 1);
+    check_slices(Am2909::am2911, include_str!("vectors/am2911.txt"), 1);
+    check_slices(Am2909::new, include_str!("vectors/am2909_cascade.txt"), 3);
+    check_slices(Am2909::am2911, include_str!("vectors/am2911_cascade.txt"), 3);
+}
+
+/// The code for compiled circuits against the simulator's, for a chip
+/// without two-way pins, with inputs at random, now and then open.
+fn check_compiled<T: Component>(make: fn() -> T) {
+    let pins = make().pins();
+    let mut r = random(2900);
+    let compared = crate::bench::check_two_state(
+        &mut make(),
+        &mut make(),
+        20_000,
+        100 * NS,
+        |step, values, floating, _| {
+            for (n, pin) in pins.iter().enumerate().filter(|(_, pin)| pin.is_input()) {
+                if pin.name == "cp" {
+                    values[n] = step as u64 & 1;
+                } else if step & 1 == 0 {
+                    values[n] = r(1 << pin.width);
+                    floating[n] = if r(8) == 0 { r(1 << pin.width) } else { 0 };
+                }
+            }
+        },
+    );
+    assert!(compared > 50_000, "{compared}");
+}
+
+#[test]
+fn sequencer_slices_do_the_same_compiled() {
+    check_compiled(Am2909::new);
+    check_compiled(Am2909::am2911);
+}
+
+#[test]
+fn what_a_sequencer_slice_knows_is_right() {
+    let common = [
+        ("s", 2),
+        ("fe_n", 1),
+        ("pup", 1),
+        ("re_n", 1),
+        ("d", 4),
+        ("zero_n", 1),
+        ("oe_n", 1),
+        ("cn", 1),
+        ("cp", 1),
+    ];
+    let input = |_, _: &str, random| random;
+    let outputs = [("y", 4), ("cn4", 1)];
+    check_unknown(Am2909::am2911, &common, &outputs, 64, input);
+    check_unknown(Am2909::new, &[&common[..], &[("r", 4), ("or", 4)]].concat(), &outputs, 64, input);
+}
+
+/// Every instruction, with the stack from empty to full and the count of a
+/// loop at 0 and not.
+#[test]
+fn an_am2910_agrees_with_the_model() {
+    let texts = [(9, include_str!("vectors/am2910_9.txt")), (5, include_str!("vectors/am2910_5.txt"))];
+    for (depth, text) in texts {
+        let mut b = Board::new();
+        let controls = ["cc_n", "ccen_n", "rld_n", "ci"];
+        let flags = ["full_n", "pl_n", "map_n", "vect_n"];
+        let mut pins = vec![("i", b.input("i", 4)), ("d", b.input("d", 12)), ("y", b.net("y", 12))];
+        pins.extend(controls.iter().chain(&["cp", "oe_n"]).map(|&name| (name, b.input(name, 1))));
+        pins.extend(flags.map(|name| (name, b.net(name, 1))));
+        b.part("chip", Am2910::new(depth).unwrap(), &pins);
+        let mut b = b.run();
+        let (mut lines, mut full) = (0, 0);
+        for (line, v) in vectors(text).enumerate() {
+            let [i, given, d, y, expected] = v[..] else { panic!("line {line}") };
+            for (name, value) in [("cp", 0), ("oe_n", 0), ("i", i), ("d", d)] {
+                b.set(name, value);
+            }
+            for (bit, name) in controls.iter().enumerate() {
+                b.set(name, given >> bit & 1);
+            }
+            b.settle();
+            assert_eq!(b.number("y"), y, "Y, {depth} words, line {line}: {v:x?}");
+            let found = flags.map(|name| b.number(name));
+            assert_eq!(found, [0, 1, 2, 3].map(|bit| expected >> bit & 1), "{flags:?}, line {line}: {v:x?}");
+            b.set("oe_n", 1);
+            b.settle();
+            assert_eq!(b.get("y"), "z".repeat(12));
+            b.set("cp", 1);
+            b.settle();
+            lines += 1;
+            full += (expected & 1 == 0) as usize;
+        }
+        assert_eq!(lines, 3000);
+        assert!(full > 100, "the stack was full {full} times");
+    }
+    assert!(Am2910::new(6).is_err());
+}
+
+#[test]
+fn an_am2910_does_the_same_compiled() {
+    check_compiled(|| Am2910::new(9).unwrap());
+    check_compiled(|| Am2910::new(5).unwrap());
+}
+
+#[test]
+fn what_an_am2910_knows_is_right() {
+    let pins =
+        [("i", 4), ("cc_n", 1), ("ccen_n", 1), ("rld_n", 1), ("ci", 1), ("oe_n", 1), ("cp", 1), ("d", 12)];
+    let outputs = [("y", 12), ("full_n", 1), ("pl_n", 1), ("map_n", 1), ("vect_n", 1)];
+    check_unknown(
+        || Am2910::new(5).unwrap(),
+        &pins,
+        &outputs,
+        40,
+        |step, name, random| match name {
+            // Start each time from an empty stack.
+            "i" if step % 300 < 4 => 0,
+            // Loops of a few rounds, half of the time.
+            "d" if random & 0x800 == 0 => random & 3,
+            _ => random,
+        },
+    );
 }

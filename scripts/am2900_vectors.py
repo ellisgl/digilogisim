@@ -10,7 +10,9 @@ The files go to crates/dls-parts/src/am2900/vectors; each starts with what
 its lines hold. All numbers are hexadecimal.
 """
 
+import contextlib
 import importlib
+import io
 import pathlib
 import random
 import sys
@@ -32,6 +34,59 @@ def write(name, about, lines):
     text = "".join(f"# {line}\n" for line in about) + "".join(line + "\n" for line in lines)
     (OUT / f"{name}.txt").write_text(text)
     print(f"{name}: {len(text)} bytes")
+
+
+def printed(generate, *args):
+    """The numbers on each line that a model's generator prints."""
+    text = io.StringIO()
+    with contextlib.redirect_stdout(text):
+        generate(*args)
+    return [[int(n, 16) for n in line.split()] for line in text.getvalue().splitlines()]
+
+
+def am2909(repo):
+    m = model(repo, "Am2909")
+    for name, joined, width, cycles in (
+        ("am2909", False, 4, 1500),
+        ("am2911", True, 4, 1000),
+        ("am2909_cascade", False, 12, 1000),
+        ("am2911_cascade", True, 12, 1000),
+    ):
+        lines = []
+        s = m.Seq(width)
+        digits = width // 4
+        for given in printed(m.gen, cycles, 2909, width, joined):
+            o = s.cycle(*given)
+            select, fe_n, pup, re_n, r, d, ori, zero_n, _, cn = given
+            controls = bits(fe_n, pup, re_n, zero_n, cn)
+            words = " ".join(f"{n:0{digits}x}" for n in (r, d, ori))
+            lines.append(f"{select:x} {controls:02x} {words} {o['Y']:0{digits}x} {o['CN4']:x}")
+        chips = f"{'One' if width == 4 else 'Three'} {'Am2911' if joined else 'Am2909'}{'s' * (width > 4)}"
+        about = [
+            f"{chips}, a line for each clock pulse. Given: S, controls",
+            "(~FE, PUP, ~RE, ~ZERO, Cn from bit 0 up), R, D, OR. Expected before the rise:",
+            "Y, carry out.",
+        ]
+        write(name, about, lines)
+
+
+def am2910(repo):
+    m = model(repo, "Am2910")
+    for depth in (9, 5):
+        lines = []
+        s = m.Am2910(depth)
+        for i, cc_n, ccen_n, rld_n, ci, _, d in printed(m.gen, 3000, 2910):
+            o = s.comb(i, cc_n, ccen_n, d)
+            controls = bits(cc_n, ccen_n, rld_n, ci)
+            flags = bits(*(o[k] for k in ("FULL_n", "PL_n", "MAP_n", "VECT_n")))
+            lines.append(f"{i:x} {controls:x} {d:03x} {o['Y']:03x} {flags:x}")
+            s.clock(i, cc_n, ccen_n, rld_n, ci, d, o["Y"])
+        about = [
+            f"Am2910 with a stack of {depth} words, a line for each clock pulse. Given: I, controls",
+            "(~CC, ~CCEN, ~RLD, CI from bit 0 up), D. Expected before the rise: Y, flags",
+            "(~FULL, ~PL, ~MAP, ~VECT).",
+        ]
+        write(f"am2910_{depth}", about, lines)
 
 
 def am2902(repo):
@@ -118,5 +173,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902):
+    for chip in (am2901, am2902, am2909, am2910):
         chip(folder)
