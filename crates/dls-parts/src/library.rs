@@ -1285,6 +1285,27 @@ static TIMER_556: DipDef = DipDef {
     eval: |_| {},
 };
 
+static MONOSTABLE: DipDef = DipDef {
+    name: "74123",
+    description: "Dual retriggerable one-shot with clear: pulses of 0.45 r c",
+    pinout: "1A 1B ~1CLR >~1Q >2Q -2Cext -2Rext GND 2A 2B ~2CLR >~2Q >1Q -1Cext -1Rext VCC",
+    delay_ns: 25,
+    eval: |_| {},
+};
+
+const MONOSTABLE_PARAMS: &[ParamInfo] = &[
+    ParamInfo { name: "r", default: "10k", description: "resistor of the first, in ohms", choices: &[] },
+    ParamInfo { name: "c", default: "100n", description: "capacitor of the first, in farads", choices: &[] },
+    ParamInfo { name: "r_2", default: "10k", description: "resistor of the second", choices: &[] },
+    ParamInfo { name: "c_2", default: "100n", description: "capacitor of the second", choices: &[] },
+];
+
+fn monostable(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let value = |n: &str| crate::timer555::parse_component(p.get(n)).map_err(|e| format!("{n}: {e}"));
+    let timing = [(value("r")?, value("c")?), (value("r_2")?, value("c_2")?)];
+    Ok(Box::new(crate::monostable::Monostable::new(timing)?))
+}
+
 /// A share such as `50%` or `0.5`.
 fn share(p: &ChipParams, name: &str) -> Result<f64, String> {
     let text = p.get(name);
@@ -1450,20 +1471,29 @@ pub fn package_pin(pins: &[PinSpec], name: &str) -> Option<(usize, u32)> {
     (bit < pins[i].width).then_some((i, bit))
 }
 
-/// Builds a 7400 or 4000 series chip in its chosen family, or one of the
+/// The logic family chosen for a 7400 or 4000 series chip, or that of the
 /// Am2900 family, which has no choice of them.
-fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
-    let def = p.info.dip.expect("DIP chips have a definition");
-    let families = def.families();
+fn dip_family(p: &ChipParams) -> Result<&'static dip::Family, String> {
+    let families = p.info.dip.expect("DIP chips have a definition").families();
     let Some(param) = p.info.params.first().map(|param| param.name) else {
-        return Ok(Box::new(DipChip::new(def, &families[0])));
+        return Ok(&families[0]);
     };
     let wanted = p.get(param);
-    let family = families.iter().find(|f| f.name.eq_ignore_ascii_case(wanted)).ok_or_else(|| {
+    families.iter().find(|f| f.name.eq_ignore_ascii_case(wanted)).ok_or_else(|| {
         let names: Vec<&str> = families.iter().map(|f| f.name).collect();
         format!("{param}: {wanted:?} is not one of {}", names.join(", "))
-    })?;
-    Ok(Box::new(DipChip::new(def, family)))
+    })
+}
+
+fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let def = p.info.dip.expect("DIP chips have a definition");
+    Ok(Box::new(DipChip::new(def, dip_family(p)?)))
+}
+
+fn analog_switch(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let chip = crate::analog::ANALOG.iter().find(|d| d.dip.name == p.info.name);
+    let chip = chip.expect("one of the analog switches");
+    Ok(Box::new(crate::analog::AnalogSwitch::new(chip, dip_family(p)?)))
 }
 
 /// The library's own chips.
@@ -1486,6 +1516,14 @@ fn built_in() -> &'static [ChipInfo] {
             params: TIMER2_PARAMS,
             dip: Some(&TIMER_556),
             build: |p| timer(p, 2),
+        });
+        all.push(ChipInfo {
+            name: "74123",
+            category: "Timers",
+            description: MONOSTABLE.description,
+            params: MONOSTABLE_PARAMS,
+            dip: Some(&MONOSTABLE),
+            build: monostable,
         });
         all.push(ChipInfo {
             name: "am2901",
@@ -1582,6 +1620,16 @@ fn built_in() -> &'static [ChipInfo] {
                 params,
                 dip: Some(def),
                 build: dip_chip,
+            });
+        }
+        for def in crate::analog::ANALOG {
+            all.push(ChipInfo {
+                name: def.dip.name,
+                category: "4000 series",
+                description: def.dip.description,
+                params: CMOS_PARAMS,
+                dip: Some(&def.dip),
+                build: analog_switch,
             });
         }
         all

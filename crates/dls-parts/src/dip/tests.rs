@@ -179,7 +179,7 @@ fn pinouts_are_well_formed() {
         // supply at the last pin overall, except for the few chips whose
         // datasheets say otherwise.
         let n = pins.len() as u8;
-        let odd = ["7476", "7493", "4049", "4050"];
+        let odd = ["7476", "7483", "7490", "7493", "4049", "4050"];
         if !odd.contains(&def.name) {
             let ground = pins.iter().find(|p| p.name == "GND" || p.name == "VSS").unwrap();
             let supply = pins.iter().find(|p| p.name == "VCC" || p.name == "VDD").unwrap();
@@ -1779,6 +1779,244 @@ fn the_oscillation_limit_is_for_each_wire_of_a_chip() {
                 assert!(["n4", "n5", "n6", "gate"].contains(&&*net), "{net} is not in the ring");
             }
             other => panic!("{other}"),
+        }
+    }
+}
+
+/// The levels of `pins`, the last one first, as a number.
+fn number(dut: &Dut, pins: &[&str]) -> Option<u64> {
+    pins.iter().rev().try_fold(0, |n, pin| match dut.get(pin) {
+        '0' => Some(n << 1),
+        '1' => Some(n << 1 | 1),
+        _ => None,
+    })
+}
+
+fn dut(name: &str) -> Dut {
+    Dut::new(name, &all().find(|d| d.name == name).unwrap().families()[0])
+}
+
+#[test]
+fn ripple_counters_7490_74390_74393() {
+    table(
+        "7490",
+        &[
+            "R0(1)=1 R0(2)=1 => QA=0 QB=0 QC=0 QD=0",
+            "R9(1)=1 R9(2)=1 => QA=1 QB=0 QC=0 QD=1", // 9 goes before 0
+            "R0(1)=0 R9(1)=0 vCKA => QA=0 QD=1",
+            "vCKA => QA=1",
+            "vCKB => QB=0 QC=0 QD=0",
+            "vCKB => QB=1 QC=0 QD=0",
+            "vCKB vCKB => QB=1 QC=1 QD=0",
+            "vCKB => QB=0 QC=0 QD=1",
+        ],
+    );
+    let mut dut = dut("7490");
+    dut.row("R0(1)=1 R0(2)=1 vCKA R0(1)=0 vCKA => QA=1");
+    dut.row("R0(1)=x => QA=x QB=0 QC=0 QD=0");
+    dut.row("vCKB => QB=x QC=x QD=x");
+    dut.row("R0(1)=0 => QA=x QB=x");
+    dut.row("R9(1)=1 R9(2)=1 => QA=1 QB=0 QC=0 QD=1");
+
+    let mut dut = self::dut("74390");
+    dut.row("1CLR=1 2CLR=1 => 1QA=0 1QB=0 2QA=0 2QD=0");
+    dut.row("1CLR=0 2CLR=0 v1CKA v2CKA v2CKA v2CKA => 1QA=1 2QA=1 1QB=0 2QB=0");
+    for n in 1..=12 {
+        dut.row(&format!("v{}CKB", 1 + n % 2));
+        assert_eq!(number(&dut, &["1QB", "1QC", "1QD"]), Some(n / 2 % 5), "{n}");
+        assert_eq!(number(&dut, &["2QB", "2QC", "2QD"]), Some(n.div_ceil(2) % 5), "{n}");
+    }
+    dut.row("2CLR=1 => 2QA=0 2QB=0 2QC=0 2QD=0 1QA=1");
+
+    let mut dut = self::dut("74393");
+    dut.row("1CLR=1 2CLR=1 1CLR=0 2CLR=0");
+    for n in 1..=20 {
+        dut.row("v1A");
+        assert_eq!(number(&dut, &["1QA", "1QB", "1QC", "1QD"]), Some(n % 16));
+        assert_eq!(number(&dut, &["2QA", "2QB", "2QC", "2QD"]), Some(0));
+    }
+    dut.row("v2A 1CLR=1 => 1QC=0 2QA=1");
+}
+
+#[test]
+fn up_down_counters_with_a_direction() {
+    for (name, states) in [("74190", 10), ("74191", 16)] {
+        let mut dut = dut(name);
+        const Q: [&str; 4] = ["QA", "QB", "QC", "QD"];
+        dut.row("~CTEN=1 CLK=1 D/~U=0 ~LOAD=0 A=1 B=1 C=1 D=0 ~LOAD=1 ~CTEN=0");
+        let mut count = 7;
+        for (direction, steps) in [(0, 20), (1, 25)] {
+            dut.set("D/~U", &direction.to_string());
+            for _ in 0..steps {
+                let end = if direction == 1 { 0 } else { states - 1 };
+                // Low clock, then the edge that counts.
+                dut.row("CLK=0");
+                let at_end = count == end;
+                assert_eq!(dut.get("MAX/MIN"), if at_end { '1' } else { '0' }, "{name} at {count}");
+                assert_eq!(dut.get("~RCO"), if at_end { '0' } else { '1' }, "{name} at {count}");
+                dut.row("CLK=1 => ~RCO=1");
+                count = (count + if direction == 1 { states - 1 } else { 1 }) % states;
+                assert_eq!(number(&dut, &Q), Some(count), "{name}");
+            }
+        }
+        // Held, and loaded without a clock.
+        dut.row("~CTEN=1 ^CLK");
+        assert_eq!(number(&dut, &Q), Some(count));
+        dut.row("A=0 B=1 C=0 D=0 ~LOAD=0 => QA=0 QB=1 QC=0 QD=0");
+        dut.row("~LOAD=1 ~CTEN=0 D/~U=x => MAX/MIN=0");
+        dut.row("^CLK => QA=x MAX/MIN=x");
+    }
+}
+
+#[test]
+fn adder_7483() {
+    let mut dut = dut("7483");
+    for (a, b, c) in [(0, 0, 0), (0, 0, 1), (5, 10, 1), (9, 8, 0), (15, 15, 1), (3, 6, 0), (12, 1, 1)] {
+        for bit in 0..4 {
+            dut.set(&format!("A{}", bit + 1), &(a >> bit & 1).to_string());
+            dut.set(&format!("B{}", bit + 1), &(b >> bit & 1).to_string());
+        }
+        dut.set("C0", &c.to_string());
+        assert_eq!(number(&dut, &["S1", "S2", "S3", "S4", "C4"]), Some(a + b + c), "{a} + {b} + {c}");
+    }
+    // 1100 + 0001 with a carry that is not known: 1101 or 1110.
+    dut.row("C0=x => S1=x S2=x S3=1 S4=1 C4=0");
+}
+
+#[test]
+fn priority_encoder_74148() {
+    let mut dut = dut("74148");
+    dut.row("~0=0 ~1=0 ~EI=1 => ~A0=1 ~A1=1 ~A2=1 ~GS=1 ~EO=1");
+    for n in (0..8).rev() {
+        // All below it are low too.
+        dut.row("~EI=0 => ~GS=0 ~EO=1");
+        assert_eq!(number(&dut, &["~A0", "~A1", "~A2"]), Some(7 - n), "{n}");
+        dut.set(&format!("~{n}"), "1");
+    }
+    dut.row("=> ~A0=1 ~A1=1 ~A2=1 ~GS=1 ~EO=0");
+    // An input that a higher one makes no matter, and one that is not known.
+    dut.row("~6=0 ~3=x => ~A0=1 ~A1=0 ~A2=0 ~GS=0 ~EO=1");
+    dut.row("~6=1 => ~A0=x ~A1=x ~A2=1 ~GS=x ~EO=x");
+}
+
+#[test]
+fn selectors_latches_and_buffers() {
+    table(
+        "74257",
+        &[
+            "~G=1 1A=1 => 1Y=z 4Y=z",
+            "~G=0 ~A/B=0 => 1Y=1 2Y=0",
+            "3B=1 ~A/B=1 => 1Y=0 3Y=1",
+            "~A/B=x => 1Y=x 2Y=0 3Y=x",
+            "1B=1 => 1Y=1",
+            "~G=x => 1Y=x",
+        ],
+    );
+    table("74132", &["1A=0 1B=1 => 1Y=1", "1A=1 => 1Y=0", "4A=1 4B=1 => 4Y=0", "3A=x 3B=0 => 3Y=1"]);
+    table(
+        "74367",
+        &[
+            "~1G=0 ~2G=1 1A1=1 1A4=1 2A1=1 => 1Y1=1 1Y2=0 1Y4=1 2Y1=z 2Y2=z",
+            "~1G=1 ~2G=0 2A2=1 => 1Y1=z 1Y4=z 2Y1=1 2Y2=1",
+            "~2G=x => 2Y1=x",
+        ],
+    );
+    table(
+        "74259",
+        &[
+            "~CLR=0 ~G=1 => Q0=0 Q7=0",
+            "~CLR=1 D=1 S0=1 S1=0 S2=1 ~G=0 => Q5=1 Q4=0",
+            "~G=1 D=0 => Q5=1",
+            "S0=0 S1=1 D=1 ~G=0 => Q5=1 Q6=1",
+            "D=0 => Q6=0 Q5=1",
+            "~G=1 D=1 => Q6=0",
+            // A decoder: the others go low.
+            "~CLR=0 ~G=0 => Q6=1 Q5=0",
+            "S0=1 => Q6=0 Q7=1",
+            "~G=1 => Q7=0",
+            // Written to one of two.
+            "~CLR=1 S0=x ~G=0 => Q6=x Q7=x Q5=0",
+            "S0=0 => Q6=1 Q7=x",
+        ],
+    );
+}
+
+#[test]
+fn universal_shift_register_74299() {
+    const PINS: [&str; 8] = ["A/QA", "B/QB", "C/QC", "D/QD", "E/QE", "F/QF", "G/QG", "H/QH"];
+    let mut dut = dut("74299");
+    let let_go = PINS.map(|p| format!("{p}=z")).join(" ");
+    dut.row(&format!("~CLR=1 S0=1 S1=1 {let_go} => A/QA=z H/QH=z"));
+    let load = |dut: &mut Dut, byte: u64| {
+        dut.row("S0=1 S1=1 CLK=0");
+        for (bit, pin) in PINS.iter().enumerate() {
+            dut.set(pin, &(byte >> bit & 1).to_string());
+        }
+        dut.row(&format!("^CLK {let_go}"));
+    };
+    load(&mut dut, 0xa6);
+    dut.row("=> QA'=0 QH'=1 A/QA=z");
+    dut.row("S0=0 S1=0 ^CLK");
+    assert_eq!(number(&dut, &PINS), Some(0xa6), "held and shown");
+    dut.row("~G1=1 => A/QA=z QH'=1");
+    dut.row("~G1=0 ~G2=1 => H/QH=z");
+    dut.row("~G2=0 S0=1 SR=1 ^CLK => QA'=1 QH'=0");
+    assert_eq!(number(&dut, &PINS), Some(0x4d), "right: towards H");
+    dut.row("S0=0 S1=1 SL=1 ^CLK");
+    assert_eq!(number(&dut, &PINS), Some(0xa6), "left: towards A");
+    dut.row("SL=x ^CLK => H/QH=x G/QG=1");
+    dut.row("^CLK => H/QH=x G/QG=x F/QF=1");
+    dut.row("~CLR=0 => QA'=0 QH'=0 H/QH=0 G/QG=0");
+}
+
+#[test]
+fn register_file_74670() {
+    let mut dut = dut("74670");
+    dut.row("~GW=1 ~GR=1 => Q1=z Q4=z");
+    let write = |dut: &mut Dut, at: u64, nibble: u64| {
+        let d = |bit: u64| nibble >> bit & 1;
+        let data = format!("D1={} D2={} D3={} D4={}", d(0), d(1), d(2), d(3));
+        dut.row(&format!("WA={} WB={} {data} ~GW=0 ~GW=1", at & 1, at >> 1));
+    };
+    let read = |dut: &mut Dut, at: u64| {
+        dut.row(&format!("RA={} RB={} ~GR=0", at & 1, at >> 1));
+        number(dut, &["Q1", "Q2", "Q3", "Q4"])
+    };
+    for (at, nibble) in [(0, 0x9), (1, 0x6), (2, 0xc), (3, 0x5)] {
+        write(&mut dut, at, nibble);
+    }
+    for (at, nibble) in [(3, 0x5), (0, 0x9), (2, 0xc), (1, 0x6)] {
+        assert_eq!(read(&mut dut, at), Some(nibble), "{at}");
+    }
+    // Read as another is written, and as it is written itself.
+    dut.row("WA=0 WB=1 D1=1 D2=1 D3=1 D4=1 ~GW=0 => Q1=0 Q2=1 Q3=1 Q4=0");
+    dut.row("RA=0 RB=1 => Q1=1 Q4=1");
+    dut.row("D1=0 => Q1=0");
+    dut.row("~GW=1 RA=x => Q1=x Q2=x Q3=1 Q4=x"); // 1110 or 0101
+}
+
+#[test]
+fn oscillator_counter_4060() {
+    let mut dut = dut("4060");
+    dut.row("RESET=1 CLKI=1 => CLKO=0 ~CLKO=1 Q4=0");
+    dut.row("CLKI=0 RESET=0 => CLKO=0 ~CLKO=1");
+    dut.row("CLKI=1 => CLKO=1 ~CLKO=0");
+    const Q: [(&str, u32); 10] = [
+        ("Q4", 4),
+        ("Q5", 5),
+        ("Q6", 6),
+        ("Q7", 7),
+        ("Q8", 8),
+        ("Q9", 9),
+        ("Q10", 10),
+        ("Q12", 12),
+        ("Q13", 13),
+        ("Q14", 14),
+    ];
+    for n in 1..=700 {
+        dut.row("CLKI=0 CLKI=1");
+        for (pin, stage) in Q {
+            assert_eq!(dut.get(pin), if n >> (stage - 1) & 1 == 1 { '1' } else { '0' }, "{pin} at {n}");
         }
     }
 }

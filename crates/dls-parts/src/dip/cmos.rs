@@ -348,6 +348,20 @@ pub static CMOS: &[DipDef] = &[
         eval: |p| hex_buffer(p, false),
     },
     DipDef {
+        name: "4060",
+        description: "14-stage binary ripple counter with the gates of an oscillator: clock it at CLKI",
+        pinout: ">Q12 >Q13 >Q14 >Q6 >Q5 >Q7 >Q4 VSS >CLKO >~CLKO CLKI RESET >Q9 >Q8 >Q10 VDD",
+        delay_ns: 370,
+        eval: |p| {
+            let pins = [(7, 3), (5, 4), (4, 5), (6, 6), (14, 7), (13, 8), (15, 9), (1, 11), (2, 12), (3, 13)];
+            ripple(p, 11, 12, 14, &pins);
+            // The oscillator's gates, which a reset stops.
+            let clock = and(&[p.get(11), not(p.get(12))]);
+            p.set(9, clock);
+            p.set(10, not(clock));
+        },
+    },
+    DipDef {
         name: "4069",
         description: "Hex inverter",
         pinout: "1A >1Y 2A >2Y 3A >3Y VSS >4Y 4A >5Y 5A >6Y 6A VDD",

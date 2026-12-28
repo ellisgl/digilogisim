@@ -65,6 +65,7 @@ macro_rules! bit_code {
 }
 
 pub mod am2900;
+pub mod analog;
 mod arithmetic;
 pub mod bits;
 mod bus_memory;
@@ -81,6 +82,7 @@ pub mod io;
 pub mod library;
 pub mod mcs4;
 mod memory;
+pub mod monostable;
 pub mod mos6502;
 mod random;
 mod sequential;
