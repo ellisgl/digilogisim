@@ -17,6 +17,7 @@ The bigger computers run slower than the real ones in the editor. [Compiled](../
 | Example | What it is | What to do with it |
 |---|---|---|
 | [EGL80](egl80) | Z80 home computer after the ZX81, with a cassette deck | Write programs in [its BASIC](../docs/guide/basic-egl80.md) |
+| [Sprite-80](sprite80) | Z80 home computer with a TMS9918A for the picture and an AY-3-8910 for the sound | Play its game, Rockfall, with a joystick |
 | [BE-6502-SER](BE-6502-SER) | Ben Eater's 6502 computer with a serial port and an LCD | Write programs in [its BASIC](../docs/guide/basic-6502.md) |
 | [BE-6502-SD](BE-6502-SD) | The same with an SD card | Write programs, and keep them on the card |
 | [BE-6502-LCD](BE-6502-LCD) | Ben Eater's 6502 computer with an LCD and buttons | Look through its memory with a monitor |

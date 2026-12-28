@@ -122,6 +122,7 @@ Each is one circuit to open, run and take apart. The [browser version](https://e
 | [BE-6502-LCD](examples/BE-6502-LCD), [BE-6502-SER](examples/BE-6502-SER) | Ben Eater's 6502 computer, with a character LCD, or with a serial port and BASIC |
 | [BE-6502-SD](examples/BE-6502-SD) | The same with an SD card: BASIC's `LOAD` and `SAVE` keep programs on it, in files a PC can read |
 | [EGL80](examples/egl80) | Z80 home computer of our own, after the ZX81: it draws its own picture and runs BASIC, with `SAVE` and `LOAD` on a cassette |
+| [Sprite-80](examples/sprite80) | Z80 home computer of our own with a TMS9918A, an AY-3-8910 and a joystick, playing a game with sprites, a tune and noise |
 | [Altair 8800](examples/altair8800) | Intel 8080 with the front panel's switches and lamps, and a serial terminal |
 | [Altair 8800 with floppy disks](examples/altair_cpm) | The same with 64K and two 8-inch drives: it starts CP/M 2.2 from a disk |
 | [COSMAC ELF](examples/cosmac_elf) | CDP1802 with a front panel, a hex display, CDP1861 graphics and a cassette deck |
