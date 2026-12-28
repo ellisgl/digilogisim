@@ -8,7 +8,9 @@
 use std::path::PathBuf;
 
 use dls_gui::app::EditorApp;
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, vec2};
+use eframe::egui::{
+    Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, TouchPhase, vec2,
+};
 use egui_kittest::Harness;
 
 /// The name of an example's pictures: its path without `.ron`, folders
@@ -454,4 +456,45 @@ fn the_bit_slice_computer() {
         h.event(Event::PointerGone);
         h.run();
     });
+}
+
+/// SLICE-16's slices and their look-ahead carries. The picture on the guide's
+/// page on the Am2900 chips is this one, cut down to their frame.
+#[test]
+#[ignore = "needs a GPU; run explicitly for visual review"]
+fn slices_screenshot() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("slice16/slice16.ron"));
+    app.fit_on_next_frame();
+    let mut h = Harness::builder()
+        .with_size([2100.0, 1000.0])
+        .wgpu()
+        .build_ui_state(|ui, app: &mut EditorApp| app.frame(ui), app);
+    h.run();
+    {
+        use egui_kittest::kittest::Queryable;
+        h.get_by_label("Close window").click();
+        h.run();
+    }
+    let slices = |h: &Harness<'_, EditorApp>| h.state().screen_pos(dls_gui::symbol::GridPos::new(69, 78));
+    let middle = h.state().screen_pos(h.state().canvas_middle());
+    for _ in 0..6 {
+        let at = slices(&h);
+        h.event(Event::PointerMoved(at));
+        h.step();
+        h.event(Event::Zoom(1.2));
+        h.event(Event::MouseWheel {
+            unit: MouseWheelUnit::Point,
+            delta: middle - at,
+            phase: TouchPhase::Move,
+            source: MouseWheelSource::Unknown,
+            modifiers: Modifiers::NONE,
+        });
+        h.run();
+    }
+    h.event(Event::PointerGone);
+    h.run();
+    let dir = std::env::var_os("DLS_SCREENSHOT_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    h.render().expect("render").save(dir.join("slices.png")).expect("save png");
 }
