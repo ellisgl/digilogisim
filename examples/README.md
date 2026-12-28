@@ -76,6 +76,7 @@ New to programming? Start with the [EGL80](egl80): its manual begins from nothin
 |---|---|
 | [displays/oled_picture.ron](displays/oled_picture.ron) | Sends a picture to a 128 x 64 OLED. Run it for 9 ms. |
 | [displays/nokia_picture.ron](displays/nokia_picture.ron) | The same with the LCD of an old Nokia phone. Run it for 5 ms. |
+| [displays/clock.ron](displays/clock.ron) | A DS1307's time on eight digits by a MAX7219, with no processor. Run it in real time. |
 | [video/test_pattern.ron](video/test_pattern.ron) | Two counters make a PAL test pattern on a monitor. |
 
 ### 7400-series and other chips
