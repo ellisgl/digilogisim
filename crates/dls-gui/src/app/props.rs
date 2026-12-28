@@ -1184,8 +1184,18 @@ impl EditorApp {
 }
 
 /// Chips that show a window while the simulation runs.
-const WINDOWED: &[&str] =
-    &["monitor", "text_screen", "serial", "midi_in", "midi_out", "mouse", "joystick", "cassette"];
+const WINDOWED: &[&str] = &[
+    "monitor",
+    "text_screen",
+    "serial",
+    "midi_in",
+    "midi_out",
+    "mouse",
+    "joystick",
+    "cassette",
+    "TMS9918A",
+    "TMS9929A",
+];
 
 /// Colors offered for an LED.
 const LED_COLORS: &[&str] = &["red", "green", "yellow", "amber", "blue", "white"];

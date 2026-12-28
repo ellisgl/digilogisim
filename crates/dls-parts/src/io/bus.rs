@@ -17,6 +17,10 @@ pub(crate) trait Pins {
     /// Drives the `enabled` bits of pin `pin`, `width` bits wide, with
     /// those of `value`, and lets go of the rest.
     fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64);
+    /// The same without the part's delay, for what comes from the chip's
+    /// own clock and not from a pin: a compiled circuit has no such delays,
+    /// and another clock's edge could fall in between.
+    fn put_now(&mut self, pin: usize, width: u32, value: u64, enabled: u64);
     /// The time now.
     fn now(&self) -> Time;
     /// Whether this computation is a wake-up the part asked for.
@@ -44,6 +48,10 @@ impl Pins for EvalContext<'_> {
 
     fn put(&mut self, pin: usize, width: u32, value: u64, enabled: u64) {
         self.drive(pin, Value::from_planes_u64(width, value & enabled, !enabled));
+    }
+
+    fn put_now(&mut self, pin: usize, width: u32, value: u64, enabled: u64) {
+        self.drive_after(pin, Value::from_planes_u64(width, value & enabled, !enabled), 0);
     }
 
     fn now(&self) -> Time {
@@ -81,6 +89,11 @@ impl<P: PinBits> Pins for Bits<'_, P> {
     #[inline]
     fn put(&mut self, pin: usize, _width: u32, value: u64, enabled: u64) {
         self.0.drive_enabled(pin, value & enabled, enabled);
+    }
+
+    #[inline]
+    fn put_now(&mut self, pin: usize, width: u32, value: u64, enabled: u64) {
+        self.put(pin, width, value, enabled);
     }
 
     #[inline]

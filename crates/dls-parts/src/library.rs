@@ -309,6 +309,24 @@ static CHIPS: &[ChipInfo] = &[
         build: monitor,
     },
     ChipInfo {
+        name: "TMS9918A",
+        category: "Displays",
+        description: "TI TMS9918A video processor with its 16K of video memory: four modes and 32 sprites, 60 \
+                      pictures a second in a window",
+        params: &[],
+        dip: Some(&dip::bus::TMS9918A),
+        build: |_| Ok(Box::new(crate::io::Tms9918::new(false))),
+    },
+    ChipInfo {
+        name: "TMS9929A",
+        category: "Displays",
+        description: "TI TMS9929A video processor with its 16K of video memory: four modes and 32 sprites, 50 \
+                      pictures a second in a window",
+        params: &[],
+        dip: Some(&dip::bus::TMS9918A),
+        build: |_| Ok(Box::new(crate::io::Tms9918::new(true))),
+    },
+    ChipInfo {
         name: "text_screen",
         category: "Displays",
         description: "Memory-mapped text display: write characters over a bus; draws 60 frames a second",
