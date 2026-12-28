@@ -1091,6 +1091,15 @@ Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with 
 * Inputs: `s` (2), `fe_n` (1), `pup` (1), `re_n` (1), `d` (4), `zero_n` (1), `oe_n` (1), `cn` (1), `cp` (1)
 * Outputs: `y` (4), `cn4` (1)
 
+### am29705
+
+Am29705 register file: sixteen words of 4 bits, read at two addresses at once and written at one of them, for an Am2903 with more registers.
+
+`Chip(name: "am29705")`
+
+* Inputs: `a` (4), `b` (4), `d` (4), `we1_n` (1), `we2_n` (1), `le` (1), `alo_n` (1), `oea_n` (1), `oeb_n` (1)
+* Outputs: `ya` (4), `yb` (4)
+
 ### am2902
 
 Look-ahead carry generator for four ALU slices.

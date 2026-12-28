@@ -852,3 +852,98 @@ fn what_an_am2904_knows_is_right() {
         check_unknown(Am2904::new, &[&common[..], &[("y", 4)]].concat(), &outputs[..2], 4, given);
     }
 }
+
+const FILE: [(&str, u32); 9] = [
+    ("a", 4),
+    ("b", 4),
+    ("d", 4),
+    ("we1_n", 1),
+    ("we2_n", 1),
+    ("le", 1),
+    ("alo_n", 1),
+    ("oea_n", 1),
+    ("oeb_n", 1),
+];
+
+#[test]
+fn an_am29705_agrees_with_the_model() {
+    let mut b = Board::new();
+    let mut pins: Vec<_> = FILE.iter().map(|&(name, width)| (name, b.input(name, width))).collect();
+    pins.extend(["ya", "yb"].map(|name| (name, b.net(name, 4))));
+    b.part("chip", Am29705::new(), &pins);
+    let mut b = b.run();
+    b.set("we1_n", 1);
+    let mut lines = 0;
+    for (n, v) in vectors(include_str!("vectors/am29705.txt")).enumerate() {
+        let [address, reg, d, controls, ya, yb] = v[..] else { panic!("line {n}") };
+        let control = |bit: u32| controls >> bit & 1;
+        // As the model has it: no word is written and no latch is open
+        // while the addresses change, and a word is written before a latch
+        // opens.
+        for (name, level) in [("we1_n", 1), ("le", 0)] {
+            b.set(name, level);
+            b.settle();
+        }
+        for (name, value) in [("a", address), ("b", reg), ("d", d), ("we2_n", control(1))] {
+            b.set(name, value);
+        }
+        for (name, bit) in [("alo_n", 3), ("oea_n", 4), ("oeb_n", 5)] {
+            b.set(name, control(bit));
+        }
+        b.settle();
+        for (name, bit) in [("we1_n", 0), ("le", 2)] {
+            b.set(name, control(bit));
+            b.settle();
+        }
+        for (name, y) in [("ya", ya), ("yb", yb)] {
+            let expected = if y < 0x10 { format!("{y:04b}") } else { "zzzz".into() };
+            assert_eq!(b.get(name), expected, "{name}, line {n}: {v:x?}");
+        }
+        lines += 1;
+    }
+    assert!(lines >= 3000, "{lines}");
+}
+
+/// With the clock on ~WE1 and LE, the words read keep still while one of
+/// them is written, even if all the inputs change at once.
+#[test]
+fn an_am29705_is_a_clocked_register_file() {
+    let mut b = Board::new();
+    let clk = b.input("clk", 1);
+    let mut pins = vec![("we1_n", clk), ("le", clk)];
+    for (name, width) in FILE.into_iter().filter(|pin| !["we1_n", "le"].contains(&pin.0)) {
+        pins.push((name, b.input(name, width)));
+    }
+    pins.extend(["ya", "yb"].map(|name| (name, b.net(name, 4))));
+    b.part("chip", Am29705::new(), &pins);
+    let mut b = b.run();
+    b.set("alo_n", 1);
+    let mut r = random(29705);
+    let mut words = [0; 16];
+    for _ in 0..500 {
+        let [a, reg, d, off] = [r(16), r(16), r(16), r(2)];
+        for (name, value) in [("clk", 1), ("a", a), ("b", reg), ("we2_n", off)] {
+            b.set(name, value);
+        }
+        b.settle();
+        let read = [words[a as usize], words[reg as usize]];
+        assert_eq!([b.number("ya"), b.number("yb")], read);
+        b.set("d", d);
+        b.set("clk", 0);
+        b.settle();
+        assert_eq!([b.number("ya"), b.number("yb")], read);
+        if off == 0 {
+            words[reg as usize] = d;
+        }
+    }
+}
+
+#[test]
+fn an_am29705_does_the_same_compiled() {
+    check_compiled(Am29705::new);
+}
+
+#[test]
+fn what_an_am29705_knows_is_right() {
+    check_unknown(Am29705::new, &FILE, &[("ya", 4), ("yb", 4)], 2, |_, _, random| random);
+}

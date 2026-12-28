@@ -136,6 +136,14 @@ pub static AM2911: DipDef = DipDef {
     eval: none,
 };
 
+pub static AM29705: DipDef = DipDef {
+    name: "am29705",
+    description: "Am29705 16 x 4-bit two-port register file",
+    pinout: "d1 d0 we1_n b0 b1 b2 b3 alo_n le }yb0 }ya0 }yb1 }ya1 GND }yb2 }ya2 }yb3 }ya3 oeb_n oea_n a3 a2 a1 a0 we2_n d3 d2 VCC",
+    delay_ns: 0,
+    eval: none,
+};
+
 pub static W65C02: DipDef = DipDef {
     name: "65C02",
     description: "WDC W65C02S CPU",

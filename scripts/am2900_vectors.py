@@ -263,6 +263,24 @@ def am2904(repo, scale=1):
     write("am2904", about, lines)
 
 
+def am29705(repo, scale=1):
+    m = model(repo, "Am29705")
+    s = m.Am29705()
+    lines = []
+    for given in printed(m.gen, 3000 * scale, 29705):
+        p = dict(zip(m.FIELDS, given))
+        o = s.step(p)
+        controls = bits(*(p[k] for k in ("WE1_n", "WE2_n", "LE", "ALO_n", "OEA_n", "OEB_n")))
+        out = (f"{o[k]:x}" if o[k + "_oe"] else "10" for k in ("YA", "YB"))
+        lines.append(f"{p['A']:x} {p['B']:x} {p['D']:x} {controls:02x} {' '.join(out)}")
+    about = [
+        "Am29705, a line for each state of its inputs, one after another. Given: A; B; D;",
+        "controls (~WE1, ~WE2, LE, ~A-LO, ~OEA, ~OEB from bit 0 up). Expected: YA and YB, 10",
+        "if they are let go.",
+    ]
+    write("am29705", about, lines)
+
+
 def small(name, about, given, step):
     """The vectors of a chip in a package: for each line's inputs, one bit
     each, `step` gives groups of outputs, None if they are let go."""
@@ -328,5 +346,5 @@ if __name__ == "__main__":
         sys.exit(__doc__)
     sys.dont_write_bytecode = True
     folder = pathlib.Path(sys.argv[1])
-    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2918, am2920, am2921, am2922):
+    for chip in (am2901, am2902, am2903, am2904, am2909, am2910, am2918, am2920, am2921, am2922, am29705):
         chip(folder)

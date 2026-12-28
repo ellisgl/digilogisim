@@ -14,6 +14,7 @@ mod am2903;
 mod am2904;
 mod am2909;
 mod am2910;
+mod am29705;
 
 #[cfg(test)]
 mod tests;
@@ -23,6 +24,7 @@ pub use am2903::Am2903;
 pub use am2904::Am2904;
 pub use am2909::Am2909;
 pub use am2910::Am2910;
+pub use am29705::Am29705;
 
 use dls_core::{EvalContext, PinBits, Value};
 
