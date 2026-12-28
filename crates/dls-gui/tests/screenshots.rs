@@ -427,3 +427,31 @@ fn the_altair_running_cpm() {
         h.run();
     });
 }
+
+/// The front panel of the computer made of bit slices, a while after its
+/// RUN key.
+#[test]
+#[ignore = "needs a GPU; run explicitly for visual review"]
+fn the_bit_slice_computer() {
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("slice16/slice16.ron"));
+    shoot("slice16", app, |h| {
+        use egui_kittest::kittest::Queryable;
+        // Its terminal would cover the lamps.
+        h.get_by_label("Close window").click();
+        h.run();
+        h.get_by_label("Front panel").click();
+        h.run();
+        h.state_mut().fit_on_next_frame();
+        h.key_press(Key::I);
+        h.run();
+        let run_key = h.state().screen_pos(dls_gui::symbol::GridPos::new(9, 41));
+        for pressed in [true, false] {
+            press(h, run_key, pressed);
+            h.state_mut().run_for(100 * dls_core::MS).unwrap();
+        }
+        h.event(Event::PointerGone);
+        h.run();
+    });
+}

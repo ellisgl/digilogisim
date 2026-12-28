@@ -116,6 +116,7 @@ Each is one circuit to open, run and take apart. The [browser version](https://e
 |---|---|
 | [SAP-1](examples/sap1) | 8-bit microcoded computer with 16 bytes of RAM and a front panel |
 | [TTL-8](examples/ttl8) | 8-bit computer built from 7400-series chips |
+| [SLICE-16](examples/slice16) | 16-bit computer made of Am2900 bit slices, with its microcode in ROM, a front panel and a serial terminal |
 | [EPROMMINT](examples/eprommint) | 8-bit CPU made of EPROM lookup tables, after the EPROMINT project |
 | [micro6502](examples/micro6502) | 6502 with a text screen, keyboard and speaker |
 | [BE-6502-LCD](examples/BE-6502-LCD), [BE-6502-SER](examples/BE-6502-SER) | Ben Eater's 6502 computer, with a character LCD, or with a serial port and BASIC |

@@ -1,0 +1,280 @@
+; The microcode of SLICE-16. build.py assembles it into microcode.hex, the
+; ROM, with map.hex and vectors.hex.
+;
+; A line is a microinstruction, which takes one clock cycle: what the
+; Am2901s do, by the names in their data sheet, then what is loaded, then
+; after the | where the Am2910 goes next.
+;
+;   ADD AB RAMF   function, operands and destination.
+;                 Functions: ADD, SUBR (S - R), SUBS (R - S), OR, AND,
+;                 NOTRS (not R, and S), EXOR, EXNOR.
+;                 Operands, R then S: AQ AB ZQ ZB ZA DA DQ DZ, of the
+;                 registers at A and B, Q, the D bus and zero.
+;                 Destinations: RAMF register B; RAMA the same, with A at Y;
+;                 QREG the register Q; RAMD and RAMQD register B (and Q),
+;                 shifted down; RAMQU both, shifted up; NOP nowhere.
+;   a= b=         the registers at A and B: pc, sp, hi, or d and s, the ones
+;                 the instruction names.
+;   cn=           carry in: 0, 1, or c, the C flag.
+;   d=            what is on the D bus: mem, the word at MAR; switches;
+;                 disp, the instruction's low byte with its sign; short, its
+;                 low four bits.
+;   shift=        what goes in at the top of a shift down: 0, c, the sign,
+;                 or the carry out.
+;   flags=        all: N Z C V. nz: N and Z. shift: C, the bit shifted out.
+;   MAR IR SHOW   loads the memory address register or the display lamps
+;                 from Y, or the instruction register from memory.
+;   READ WRITE    reads an input or output chip, or writes Y to memory.
+;   MUL           adds only if Q0 is 1.
+;
+;   | CJP z there   goes there if z; !z is if not. Without a |, to the next
+;                   line. The conditions are n, z, c, v, lt (less, signed),
+;                   key (one is down) and attn (one is, or RUN is off).
+;   | JMP there     goes there.
+;   | LDCT 15       loads the counter; | RPCT there: goes there and counts
+;                   down until the counter is 0.
+;   | JMAP          goes to the instruction's own microcode.
+;   | CJV attn      goes to the front panel's, by the key that is down.
+;
+; "op 11 ADD d,s" gives the instruction with opcode 11 (hexadecimal) the
+; microcode that follows, and says how it is written in a program. "key"
+; does so for the keys. Shorthand in the comments: PC++ is PC, and then
+; adding 1 to it.
+
+; ---- Start, and the front panel --------------------------------------------
+
+; RESET comes here.
+reset:  AND ZB RAMF b=pc CLRRUN                 ; PC = 0
+
+; Each instruction starts here. While RUN is off this is where the machine
+; waits, with the address in PC and its word on the lamps.
+key stopped none
+fetch:  OR ZB b=pc MAR              | CJV attn  ; MAR = PC
+key running none run step examine examine_next deposit deposit_next
+go:     ADD ZB RAMF b=pc cn=1 IR                ; IR = mem, PC++
+                                    | JMAP
+
+key stopped run
+        SETRUN
+; What a key does it does once: the machine waits until it is up.
+release:                            | CJP key release
+                                    | JMP fetch
+key stopped step
+held:                               | CJP key held
+                                    | JMP go
+key stopped examine
+        OR DZ RAMF b=pc d=switches  | JMP release  ; PC = switches
+key stopped examine_next
+        ADD ZB RAMF b=pc cn=1       | JMP release  ; PC++
+key stopped deposit_next
+        ADD ZB RAMF b=pc cn=1 MAR               ; MAR = PC = PC + 1
+key stopped deposit
+        OR DZ d=switches WRITE      | JMP release  ; mem = switches
+key stopped stop
+                                    | JMP release
+
+; ---- Control ---------------------------------------------------------------
+
+op 00 HLT
+key running stop
+halt:   CLRRUN                      | JMP release
+op 01 NOP
+                                    | JMP fetch
+op 02 RSW d                                     ; read the switches
+        OR DZ RAMF b=d d=switches   | JMP fetch
+op 03 OUT s                                     ; show on the display lamps
+        OR ZA a=s SHOW              | JMP fetch
+
+; ---- Between registers -----------------------------------------------------
+
+op 10 MOV d,s
+        OR ZA RAMF a=s b=d          | JMP fetch
+op 11 ADD d,s
+        ADD AB RAMF a=s b=d cn=0 flags=all  | JMP fetch
+op 12 ADC d,s
+        ADD AB RAMF a=s b=d cn=c flags=all  | JMP fetch
+op 13 SUB d,s                                   ; C = 1 is no borrow
+        SUBR AB RAMF a=s b=d cn=1 flags=all | JMP fetch
+op 14 SBC d,s
+        SUBR AB RAMF a=s b=d cn=c flags=all | JMP fetch
+op 15 CMP d,s
+        SUBR AB a=s b=d cn=1 flags=all      | JMP fetch
+op 16 AND d,s
+        AND AB RAMF a=s b=d flags=nz        | JMP fetch
+op 17 OR d,s
+        OR AB RAMF a=s b=d flags=nz         | JMP fetch
+op 18 XOR d,s
+        EXOR AB RAMF a=s b=d flags=nz       | JMP fetch
+op 19 BIC d,s                                   ; d and not s
+        NOTRS AB RAMF a=s b=d flags=nz      | JMP fetch
+op 1a NOT d,s
+        EXNOR ZA RAMF a=s b=d flags=nz      | JMP fetch
+op 1b NEG d,s
+        SUBS ZA RAMF a=s b=d cn=1 flags=all | JMP fetch
+
+; ---- With the word after the instruction -----------------------------------
+
+op 20 MOV d,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR          ; MAR = PC++
+        OR DZ RAMF b=d d=mem        | JMP fetch
+op 21 ADD d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        ADD DA RAMF a=s b=d d=mem cn=0 flags=all  | JMP fetch
+op 22 ADC d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        ADD DA RAMF a=s b=d d=mem cn=c flags=all  | JMP fetch
+op 23 SUB d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        SUBR DA RAMF a=s b=d d=mem cn=1 flags=all | JMP fetch
+op 24 SBC d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        SUBR DA RAMF a=s b=d d=mem cn=c flags=all | JMP fetch
+op 25 CMP d,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        SUBR DA a=d d=mem cn=1 flags=all    | JMP fetch
+op 26 AND d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        AND DA RAMF a=s b=d d=mem flags=nz  | JMP fetch
+op 27 OR d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        OR DA RAMF a=s b=d d=mem flags=nz   | JMP fetch
+op 28 XOR d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        EXOR DA RAMF a=s b=d d=mem flags=nz | JMP fetch
+op 29 BIC d,s,#w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        NOTRS DA RAMF a=s b=d d=mem flags=nz  | JMP fetch
+
+; ---- With a number from 0 to 15 in the instruction -------------------------
+
+op 30 MOVQ d,#n
+        OR DZ RAMF b=d d=short      | JMP fetch
+op 31 ADDQ d,#n
+        ADD DA RAMF a=d b=d d=short cn=0 flags=all  | JMP fetch
+op 32 SUBQ d,#n
+        SUBR DA RAMF a=d b=d d=short cn=1 flags=all | JMP fetch
+op 33 CMPQ d,#n
+        SUBR DA a=d d=short cn=1 flags=all  | JMP fetch
+
+; ---- Memory ----------------------------------------------------------------
+
+op 41 LD d,[s+w]
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        ADD DA a=s d=mem cn=0 MAR   | JMP load  ; MAR = s + mem
+op 42 LD d,[w]
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        OR DZ d=mem MAR             | JMP load  ; MAR = mem
+op 63 POP d
+        ADD ZB RAMA a=sp b=sp cn=1 MAR | JMP load  ; MAR = SP++
+op 40 LD d,[s]
+        OR ZA a=s MAR                           ; MAR = s
+load:   OR DZ RAMF b=d d=mem READ   | JMP fetch
+
+op 49 ST d,[s+w]
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        ADD DA a=s d=mem cn=0 MAR   | JMP store
+op 4a ST d,[w]
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        OR DZ d=mem MAR             | JMP store
+op 62 PUSH d
+        SUBR ZB RAMF b=sp cn=0 MAR  | JMP store ; MAR = SP = SP - 1
+op 48 ST d,[s]
+        OR ZA a=s MAR
+store:  OR ZB b=d WRITE             | JMP fetch
+
+; ---- Shifts down (up is adding a register to itself) -----------------------
+
+; N and Z of the result take a cycle more: the slices make them before the
+; shift.
+op 50 SHR d
+        OR ZB RAMD b=d shift=0 flags=shift    | JMP shifted
+op 51 ASR d
+        OR ZB RAMD b=d shift=sign flags=shift | JMP shifted
+op 52 RCR d
+        OR ZB RAMD b=d shift=c flags=shift
+shifted: OR ZB b=d flags=nz         | JMP fetch
+
+; ---- Multiply and divide, without signs ------------------------------------
+
+; HI and d become d times s. Q starts as d. Each step adds s to HI if Q0 is
+; 1, and shifts the sum and Q down together, the carry coming in at the top:
+; sixteen steps, and Q is the low half.
+op 58 MUL d,s
+        OR ZB QREG b=d                          ; Q = d
+        AND ZB RAMF b=hi            | LDCT 15   ; HI = 0
+times:  ADD AB RAMQD a=s b=hi cn=0 shift=carry MUL | RPCT times
+        OR ZQ RAMF b=d flags=nz     | JMP fetch ; d = Q
+
+; HI and d, a number of 32 bits, over s: d becomes the quotient and HI the
+; remainder. HI has to be less than s. Each step shifts HI and Q up, and
+; takes s from HI if it fits, for a 1 in the quotient. It fits if a 1 was
+; shifted out of HI too.
+op 59 DIV d,s
+        OR ZB QREG b=d              | LDCT 15   ; Q = d
+over:   OR ZB RAMQU b=hi flags=shift            ; HI, Q up; C = what came out
+        SUBR AB a=s b=hi cn=1 flags=all | CJP c fits   ; C = whether s fits
+                                    | CJP !c less
+fits:   SUBR AB RAMF a=s b=hi cn=1              ; HI = HI - s
+        ADD ZQ QREG cn=1                        ; Q0 = 1
+less:                               | RPCT over
+        OR ZQ RAMF b=d flags=nz     | JMP fetch ; d = Q
+
+; ---- Subroutines -----------------------------------------------------------
+
+op 61 CALL s
+        OR ZA QREG a=s              | JMP call  ; Q = s
+op 60 CALL w
+        ADD ZB RAMA a=pc b=pc cn=1 MAR
+        OR DZ QREG d=mem                        ; Q = mem
+call:   SUBR ZB RAMF b=sp cn=0 MAR              ; MAR = SP = SP - 1
+        OR ZB b=pc WRITE                        ; mem = PC
+        OR ZQ RAMF b=pc             | JMP fetch ; PC = Q
+
+; ---- Branches --------------------------------------------------------------
+
+op 70 BR r
+branch: ADD DA RAMF a=pc b=pc d=disp cn=0 | JMP fetch  ; PC = PC + disp
+op 71 BEQ r
+                                    | CJP z branch
+                                    | JMP fetch
+op 72 BNE r
+                                    | CJP !z branch
+                                    | JMP fetch
+op 73 BCS r
+                                    | CJP c branch
+                                    | JMP fetch
+op 74 BCC r
+                                    | CJP !c branch
+                                    | JMP fetch
+op 75 BMI r
+                                    | CJP n branch
+                                    | JMP fetch
+op 76 BPL r
+                                    | CJP !n branch
+                                    | JMP fetch
+op 77 BVS r
+                                    | CJP v branch
+                                    | JMP fetch
+op 78 BVC r
+                                    | CJP !v branch
+                                    | JMP fetch
+; Less, not less, not more and more, with signs.
+op 7b BLE r
+                                    | CJP z branch
+op 79 BLT r
+                                    | CJP lt branch
+                                    | JMP fetch
+op 7c BGT r
+                                    | CJP z fetch
+op 7a BGE r
+                                    | CJP !lt branch
+                                    | JMP fetch
+; More and not more, without signs. BCC is less and BCS not less.
+op 7d BHI r
+                                    | CJP z fetch
+                                    | CJP c branch
+                                    | JMP fetch
+op 7e BLS r
+                                    | CJP z branch
+                                    | CJP !c branch
+                                    | JMP fetch

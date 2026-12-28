@@ -1,0 +1,120 @@
+80001e0e30e000 // 000: reset: AND ZB RAMF b=pc CLRRUN ; PC = 0
+02001e05b66000 // 001: fetch: OR ZB b=pc MAR | CJV attn ; MAR = PC
+04011e0c30e000 // 002: go: ADD ZB RAMF b=pc cn=1 IR ; IR = mem, PC++
+00000005b02000 // 003: | JMAP
+40000005b0e000 // 004: SETRUN
+00000005b53005 // 005: release: | CJP key release
+00000005b73001 // 006: | JMP fetch
+00000005b53007 // 007: held: | CJP key held
+00000005b73002 // 008: | JMP go
+00041e0df73005 // 009: OR DZ RAMF b=pc d=switches | JMP release ; PC = switches
+00011e0c373005 // 00a: ADD ZB RAMF b=pc cn=1 | JMP release ; PC++
+02011e0c30e000 // 00b: ADD ZB RAMF b=pc cn=1 MAR ; MAR = PC = PC + 1
+10040005f73005 // 00c: OR DZ d=switches WRITE | JMP release ; mem = switches
+00000005b73005 // 00d: | JMP release
+80000005b73005 // 00e: halt: CLRRUN | JMP release
+00000005b73001 // 00f: | JMP fetch
+0004800df73001 // 010: OR DZ RAMF b=d d=switches | JMP fetch
+20002005c73001 // 011: OR ZA a=s SHOW | JMP fetch
+0000a00dc73001 // 012: OR ZA RAMF a=s b=d | JMP fetch
+0080a00c173001 // 013: ADD AB RAMF a=s b=d cn=0 flags=all | JMP fetch
+0082a00c173001 // 014: ADD AB RAMF a=s b=d cn=c flags=all | JMP fetch
+0081a00c973001 // 015: SUBR AB RAMF a=s b=d cn=1 flags=all | JMP fetch
+0082a00c973001 // 016: SUBR AB RAMF a=s b=d cn=c flags=all | JMP fetch
+0081a004973001 // 017: SUBR AB a=s b=d cn=1 flags=all | JMP fetch
+0180a00e173001 // 018: AND AB RAMF a=s b=d flags=nz | JMP fetch
+0180a00d973001 // 019: OR AB RAMF a=s b=d flags=nz | JMP fetch
+0180a00f173001 // 01a: EXOR AB RAMF a=s b=d flags=nz | JMP fetch
+0180a00e973001 // 01b: NOTRS AB RAMF a=s b=d flags=nz | JMP fetch
+0180a00fc73001 // 01c: EXNOR ZA RAMF a=s b=d flags=nz | JMP fetch
+0081a00d473001 // 01d: SUBS ZA RAMF a=s b=d cn=1 flags=all | JMP fetch
+02011fe830e000 // 01e: ADD ZB RAMA a=pc b=pc cn=1 MAR ; MAR = PC++
+0000800df73001 // 01f: OR DZ RAMF b=d d=mem | JMP fetch
+02011fe830e000 // 020: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0080a00c573001 // 021: ADD DA RAMF a=s b=d d=mem cn=0 flags=all | JMP fetch
+02011fe830e000 // 022: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0082a00c573001 // 023: ADD DA RAMF a=s b=d d=mem cn=c flags=all | JMP fetch
+02011fe830e000 // 024: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0081a00cd73001 // 025: SUBR DA RAMF a=s b=d d=mem cn=1 flags=all | JMP fetch
+02011fe830e000 // 026: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0082a00cd73001 // 027: SUBR DA RAMF a=s b=d d=mem cn=c flags=all | JMP fetch
+02011fe830e000 // 028: ADD ZB RAMA a=pc b=pc cn=1 MAR
+00814004d73001 // 029: SUBR DA a=d d=mem cn=1 flags=all | JMP fetch
+02011fe830e000 // 02a: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0180a00e573001 // 02b: AND DA RAMF a=s b=d d=mem flags=nz | JMP fetch
+02011fe830e000 // 02c: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0180a00dd73001 // 02d: OR DA RAMF a=s b=d d=mem flags=nz | JMP fetch
+02011fe830e000 // 02e: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0180a00f573001 // 02f: EXOR DA RAMF a=s b=d d=mem flags=nz | JMP fetch
+02011fe830e000 // 030: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0180a00ed73001 // 031: NOTRS DA RAMF a=s b=d d=mem flags=nz | JMP fetch
+000c800df73001 // 032: OR DZ RAMF b=d d=short | JMP fetch
+008cc00c573001 // 033: ADD DA RAMF a=d b=d d=short cn=0 flags=all | JMP fetch
+008dc00cd73001 // 034: SUBR DA RAMF a=d b=d d=short cn=1 flags=all | JMP fetch
+008d4004d73001 // 035: SUBR DA a=d d=short cn=1 flags=all | JMP fetch
+02011fe830e000 // 036: ADD ZB RAMA a=pc b=pc cn=1 MAR
+0200200457303c // 037: ADD DA a=s d=mem cn=0 MAR | JMP load ; MAR = s + mem
+02011fe830e000 // 038: ADD ZB RAMA a=pc b=pc cn=1 MAR
+02000005f7303c // 039: OR DZ d=mem MAR | JMP load ; MAR = mem
+02011dc837303c // 03a: ADD ZB RAMA a=sp b=sp cn=1 MAR | JMP load ; MAR = SP++
+02002005c0e000 // 03b: OR ZA a=s MAR ; MAR = s
+0800800df73001 // 03c: load: OR DZ RAMF b=d d=mem READ | JMP fetch
+02011fe830e000 // 03d: ADD ZB RAMA a=pc b=pc cn=1 MAR
+02002004573043 // 03e: ADD DA a=s d=mem cn=0 MAR | JMP store
+02011fe830e000 // 03f: ADD ZB RAMA a=pc b=pc cn=1 MAR
+02000005f73043 // 040: OR DZ d=mem MAR | JMP store
+02001c0cb73043 // 041: SUBR ZB RAMF b=sp cn=0 MAR | JMP store ; MAR = SP = SP - 1
+02002005c0e000 // 042: OR ZA a=s MAR
+10008005b73001 // 043: store: OR ZB b=d WRITE | JMP fetch
+01008015b73047 // 044: OR ZB RAMD b=d shift=0 flags=shift | JMP shifted
+01208015b73047 // 045: OR ZB RAMD b=d shift=sign flags=shift | JMP shifted
+01108015b0e000 // 046: OR ZB RAMD b=d shift=c flags=shift
+01808005b73001 // 047: shifted: OR ZB b=d flags=nz | JMP fetch
+00008001b0e000 // 048: OR ZB QREG b=d ; Q = d
+00001a0e30c00f // 049: AND ZB RAMF b=hi | LDCT 15 ; HI = 0
+00703a1010904a // 04a: times: ADD AB RAMQD a=s b=hi cn=0 shift=carry MUL | RPCT times
+0180800da73001 // 04b: OR ZQ RAMF b=d flags=nz | JMP fetch ; d = Q
+00008001b0c00f // 04c: OR ZB QREG b=d | LDCT 15 ; Q = d
+01001a19b0e000 // 04d: over: OR ZB RAMQU b=hi flags=shift ; HI, Q up; C = what came out
+00813a04923050 // 04e: SUBR AB a=s b=hi cn=1 flags=all | CJP c fits ; C = whether s fits
+00000005ba3052 // 04f: | CJP !c less
+00013a0c90e000 // 050: fits: SUBR AB RAMF a=s b=hi cn=1 ; HI = HI - s
+0001000020e000 // 051: ADD ZQ QREG cn=1 ; Q0 = 1
+00000005b0904d // 052: less: | RPCT over
+0180800da73001 // 053: OR ZQ RAMF b=d flags=nz | JMP fetch ; d = Q
+00002001c73057 // 054: OR ZA QREG a=s | JMP call ; Q = s
+02011fe830e000 // 055: ADD ZB RAMA a=pc b=pc cn=1 MAR
+00000001f0e000 // 056: OR DZ QREG d=mem ; Q = mem
+02001c0cb0e000 // 057: call: SUBR ZB RAMF b=sp cn=0 MAR ; MAR = SP = SP - 1
+10001e05b0e000 // 058: OR ZB b=pc WRITE ; mem = PC
+00001e0da73001 // 059: OR ZQ RAMF b=pc | JMP fetch ; PC = Q
+00081fec573001 // 05a: branch: ADD DA RAMF a=pc b=pc d=disp cn=0 | JMP fetch ; PC = PC + disp
+00000005b1305a // 05b: | CJP z branch
+00000005b73001 // 05c: | JMP fetch
+00000005b9305a // 05d: | CJP !z branch
+00000005b73001 // 05e: | JMP fetch
+00000005b2305a // 05f: | CJP c branch
+00000005b73001 // 060: | JMP fetch
+00000005ba305a // 061: | CJP !c branch
+00000005b73001 // 062: | JMP fetch
+00000005b0305a // 063: | CJP n branch
+00000005b73001 // 064: | JMP fetch
+00000005b8305a // 065: | CJP !n branch
+00000005b73001 // 066: | JMP fetch
+00000005b3305a // 067: | CJP v branch
+00000005b73001 // 068: | JMP fetch
+00000005bb305a // 069: | CJP !v branch
+00000005b73001 // 06a: | JMP fetch
+00000005b1305a // 06b: | CJP z branch
+00000005b4305a // 06c: | CJP lt branch
+00000005b73001 // 06d: | JMP fetch
+00000005b13001 // 06e: | CJP z fetch
+00000005bc305a // 06f: | CJP !lt branch
+00000005b73001 // 070: | JMP fetch
+00000005b13001 // 071: | CJP z fetch
+00000005b2305a // 072: | CJP c branch
+00000005b73001 // 073: | JMP fetch
+00000005b1305a // 074: | CJP z branch
+00000005ba305a // 075: | CJP !c branch
+00000005b73001 // 076: | JMP fetch
+393*0
