@@ -2671,3 +2671,55 @@ Dual 4-bit binary up counter.
 | Parameter | Default | What it sets |
 |---|---|---|
 | `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4051
+
+8-channel analog multiplexer / demultiplexer: COM joined to the channel picked, both ways.
+
+`Chip(name: "4051")`
+
+* Inputs: `A` (1), `B` (1), `C` (1), `INH` (1)
+* Contacts: `CH4` (1), `CH6` (1), `COM` (1), `CH7` (1), `CH5` (1), `CH3` (1), `CH0` (1), `CH1` (1), `CH2` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4052
+
+Dual 4-channel analog multiplexer / demultiplexer: XCOM and YCOM joined to the channels picked, both ways.
+
+`Chip(name: "4052")`
+
+* Inputs: `A` (1), `B` (1), `INH` (1)
+* Contacts: `Y0` (1), `Y2` (1), `YCOM` (1), `Y3` (1), `Y1` (1), `X3` (1), `X0` (1), `XCOM` (1), `X1` (1), `X2` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4053
+
+Triple 2-channel analog multiplexer / demultiplexer: each common pin joined to its X or Y, both ways.
+
+`Chip(name: "4053")`
+
+* Inputs: `A` (1), `B` (1), `C` (1), `INH` (1)
+* Contacts: `BY` (1), `BX` (1), `CY` (1), `CCOM` (1), `CX` (1), `AX` (1), `AY` (1), `ACOM` (1), `BCOM` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |
+
+### 4066
+
+Quad bilateral switch: each joins its two pins, both ways, while its control is high.
+
+`Chip(name: "4066")`
+
+* Inputs: `CTLA` (1), `CTLB` (1), `CTLC` (1), `CTLD` (1)
+* Contacts: `A1` (1), `A2` (1), `B1` (1), `B2` (1), `C1` (1), `C2` (1), `D1` (1), `D2` (1)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `supply` | `5V` | 5V, 10V or 15V: higher is faster. |

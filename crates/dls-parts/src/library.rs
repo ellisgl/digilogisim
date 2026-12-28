@@ -1490,6 +1490,12 @@ fn dip_chip(p: &ChipParams) -> Result<Box<dyn Component>, String> {
     Ok(Box::new(DipChip::new(def, dip_family(p)?)))
 }
 
+fn analog_switch(p: &ChipParams) -> Result<Box<dyn Component>, String> {
+    let chip = crate::analog::ANALOG.iter().find(|d| d.dip.name == p.info.name);
+    let chip = chip.expect("one of the analog switches");
+    Ok(Box::new(crate::analog::AnalogSwitch::new(chip, dip_family(p)?)))
+}
+
 /// The library's own chips.
 fn built_in() -> &'static [ChipInfo] {
     static ALL: OnceLock<Vec<ChipInfo>> = OnceLock::new();
@@ -1614,6 +1620,16 @@ fn built_in() -> &'static [ChipInfo] {
                 params,
                 dip: Some(def),
                 build: dip_chip,
+            });
+        }
+        for def in crate::analog::ANALOG {
+            all.push(ChipInfo {
+                name: def.dip.name,
+                category: "4000 series",
+                description: def.dip.description,
+                params: CMOS_PARAMS,
+                dip: Some(&def.dip),
+                build: analog_switch,
             });
         }
         all

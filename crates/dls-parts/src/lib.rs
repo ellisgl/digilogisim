@@ -65,6 +65,7 @@ macro_rules! bit_code {
 }
 
 pub mod am2900;
+pub mod analog;
 mod arithmetic;
 pub mod bits;
 mod bus_memory;
