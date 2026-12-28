@@ -984,6 +984,62 @@ SN76489 sound generator: three tones and noise, each with an attenuator; aout go
 | `noise` | `ti` | ti (the SN76489) or sega (the one inside Sega's consoles, whose noise differs). |
 | `divider` | `16` | clock pulses to a step of its counters: 16 (up to 4 MHz), or 2 for an SN76494, the same chip for an eighth of the clock, which is quicker to simulate. |
 
+### ay-3-8910
+
+AY-3-8910 sound generator: three tones, noise, an envelope and two 8-bit ports; its sound goes to a speaker with 10 bits.
+
+`Chip(name: "ay-3-8910")`
+
+* Inputs: `bdir` (1), `bc1` (1), `a8` (1), `reset_n` (1), `clk` (1), `bc2` (1), `a9_n` (1)
+* Outputs: `aout` (10)
+* Both ways: `da` (8), `ioa` (8), `iob` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `output` | `mixed` | mixed (aout, 10 bits, the sum of the channels) or separate (a, b and c, 8 bits each). |
+
+### ay-3-8912
+
+AY-3-8912 sound generator: an AY-3-8910 with one port; its sound goes to a speaker with 10 bits.
+
+`Chip(name: "ay-3-8912")`
+
+* Inputs: `bdir` (1), `bc1` (1), `a8` (1), `reset_n` (1), `clk` (1), `bc2` (1)
+* Outputs: `aout` (10)
+* Both ways: `da` (8), `ioa` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `output` | `mixed` | mixed (aout, 10 bits, the sum of the channels) or separate (a, b and c, 8 bits each). |
+
+### ay-3-8913
+
+AY-3-8913 sound generator: an AY-3-8910 without ports, and with a chip select; its sound goes to a speaker with 10 bits.
+
+`Chip(name: "ay-3-8913")`
+
+* Inputs: `bdir` (1), `bc1` (1), `a8` (1), `reset_n` (1), `clk` (1), `a9_n` (1), `cs_n` (1)
+* Outputs: `aout` (10)
+* Both ways: `da` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `output` | `mixed` | mixed (aout, 10 bits, the sum of the channels) or separate (a, b and c, 8 bits each). |
+
+### ym2149
+
+YM2149 sound generator: an AY-3-8910 with a finer envelope, whose sel_n low halves the clock; its sound goes to a speaker with 10 bits.
+
+`Chip(name: "ym2149")`
+
+* Inputs: `bdir` (1), `bc1` (1), `a8` (1), `reset_n` (1), `clk` (1), `bc2` (1), `a9_n` (1), `sel_n` (1)
+* Outputs: `aout` (10)
+* Both ways: `da` (8), `ioa` (8), `iob` (8)
+
+| Parameter | Default | What it sets |
+|---|---|---|
+| `output` | `mixed` | mixed (aout, 10 bits, the sum of the channels) or separate (a, b and c, 8 bits each). |
+
 ### speaker
 
 Speaker: plays its input's changes as sound, timed by the simulation.

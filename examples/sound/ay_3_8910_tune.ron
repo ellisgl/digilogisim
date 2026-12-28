@@ -1,0 +1,43 @@
+// An AY-3-8910 plays the start of the Minuet in G from Anna Magdalena Bach's
+// notebook, out of a ROM and without a processor. The melody rings out by the
+// chip's envelope, the bass by its level, and noise ticks along with the beat.
+// 480 times a second a counter goes on to the next word: the number of a
+// register if bit 8 is set, or else the byte for it. The chip takes it in
+// while the clock is low: bdir and bc2 are high then, and bc1 tells the two
+// apart. tune.py writes the ROM. Turn on Sound and run in
+// real time.
+Circuit(
+    format_version: 4,
+    name: "ay_3_8910_tune",
+    nets: { "step": 1, "address": 13, "word": 9, "byte": 8, "bc1": 1, "strobe": 1, "clk": 1, "sound": 10 },
+    parts: {
+        "step_clock": (kind: Clock(frequency: "480Hz"), pins: { "out": "step" }, pos: (0, 4)),
+        "counter": (kind: Counter(width: 13, initial: "0"), pins: { "clk": "step", "q": "address" }, pos: (8, 2)),
+        "tune": (kind: Rom(addr_width: 13, data_width: 9, image: "ay_3_8910.hex"), pins: { "addr": "address", "data": "word" }, pos: (20, 1)),
+        "fields": (kind: Tap(fields: [8, 1]), pins: { "bus": "word", "f0": "byte", "f1": "bc1" }, pos: (30, 1)),
+        "while_low": (kind: Not(), pins: { "in": "step", "out": "strobe" }, pos: (30, 14)),
+        "chip_clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }, pos: (30, 18)),
+        "chip": (
+            kind: Chip(name: "ay-3-8910"),
+            pins: { "da": "byte", "bdir": "strobe", "bc1": "bc1", "bc2": "strobe", "clk": "clk", "aout": "sound" },
+            pos: (42, 7),
+        ),
+        "speaker": (kind: Chip(name: "speaker", params: { "bits": "10" }), pins: { "in": "sound" }, pos: (62, 16)),
+    },
+    tests: [
+        Script(
+            name: "the first note sounds",
+            steps: [
+                Run("500us"),
+                Expect({ "word": "0x107", "bc1": "1", "strobe": "1" }),
+                // Its period is in registers 0 and 1, and its envelope begins at the seventh byte.
+                Until(name: "address", value: "0x0e", within: "40ms"),
+                Until(name: "sound", value: "0", within: "5ms"),
+                Until(name: "sound", value: "255", within: "5ms"),
+                // It rings out, and the bass goes on.
+                Run("300ms"),
+                Until(name: "sound", value: "0", within: "10ms"),
+            ],
+        ),
+    ],
+)

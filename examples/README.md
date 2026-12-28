@@ -90,6 +90,7 @@ New to programming? Start with the [EGL80](egl80): its manual begins from nothin
 
 | Circuit | What to try |
 |---|---|
+| [sound/ay_3_8910_tune.ron](sound/ay_3_8910_tune.ron) | An AY-3-8910 plays the same minuet, with its envelope and with noise for the beat. |
 | [sound/sn76489_tune.ron](sound/sn76489_tune.ron) | An SN76489 plays a minuet from a ROM, with no processor. Turn Sound on and run it in real time. |
 
 ### Serial ports and MIDI

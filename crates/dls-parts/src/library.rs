@@ -154,6 +154,23 @@ impl ChipParams<'_> {
     }
 }
 
+/// The settings of the AY-3-8910 and its relatives.
+const AY_PARAMS: &[ParamInfo] = &[ParamInfo {
+    name: "output",
+    default: "mixed",
+    description: "mixed (aout, 10 bits, the sum of the channels) or separate (a, b and c, 8 bits each)",
+    choices: &["mixed", "separate"],
+}];
+
+fn build_ay(p: &ChipParams, kind: crate::sound::AyKind) -> Result<Box<dyn Component>, String> {
+    let separate = match p.get("output") {
+        "mixed" => false,
+        "separate" => true,
+        other => return Err(format!("output: {other:?} is not mixed or separate")),
+    };
+    Ok(Box::new(crate::sound::Ay::new(kind).separate(separate)))
+}
+
 static CHIPS: &[ChipInfo] = &[
     ChipInfo {
         name: "6502",
@@ -1028,6 +1045,42 @@ static CHIPS: &[ChipInfo] = &[
             };
             Ok(Box::new(crate::sound::Sn76489::new(kind).with_divider(p.number("divider")?)?))
         },
+    },
+    ChipInfo {
+        name: "ay-3-8910",
+        category: "Sound",
+        description: "AY-3-8910 sound generator: three tones, noise, an envelope and two 8-bit ports; \
+                      its sound goes to a speaker with 10 bits",
+        params: AY_PARAMS,
+        dip: None,
+        build: |p| build_ay(p, crate::sound::AyKind::Ay8910),
+    },
+    ChipInfo {
+        name: "ay-3-8912",
+        category: "Sound",
+        description: "AY-3-8912 sound generator: an AY-3-8910 with one port; \
+                      its sound goes to a speaker with 10 bits",
+        params: AY_PARAMS,
+        dip: None,
+        build: |p| build_ay(p, crate::sound::AyKind::Ay8912),
+    },
+    ChipInfo {
+        name: "ay-3-8913",
+        category: "Sound",
+        description: "AY-3-8913 sound generator: an AY-3-8910 without ports, and with a chip select; \
+                      its sound goes to a speaker with 10 bits",
+        params: AY_PARAMS,
+        dip: None,
+        build: |p| build_ay(p, crate::sound::AyKind::Ay8913),
+    },
+    ChipInfo {
+        name: "ym2149",
+        category: "Sound",
+        description: "YM2149 sound generator: an AY-3-8910 with a finer envelope, whose sel_n low halves the clock; \
+                      its sound goes to a speaker with 10 bits",
+        params: AY_PARAMS,
+        dip: None,
+        build: |p| build_ay(p, crate::sound::AyKind::Ym2149),
     },
     ChipInfo {
         name: "speaker",
