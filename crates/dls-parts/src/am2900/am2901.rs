@@ -334,12 +334,7 @@ impl Component for Am2901 {
             }
             None => (Bits::unknown(0x1ff), Bits::unknown(0xf), None, None),
         };
-        let y = match Bits::read(ctx, OE_N).get() {
-            Some(0) => Some(y),
-            Some(_) => None,
-            None => Some(Bits::unknown(0xf)),
-        };
-        self.shown.show(ctx, Y, 4, y);
+        self.shown.show(ctx, Y, 4, y.enabled(Bits::read(ctx, OE_N), 0xf));
         for (pin, bit) in FLAGS {
             self.shown.show(ctx, pin, 1, Some(result.bit(bit)));
         }

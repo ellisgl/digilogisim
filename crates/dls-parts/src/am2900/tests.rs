@@ -1,6 +1,6 @@
 use super::*;
 use crate::{Input, Pull};
-use dls_core::{Circuit, NS, NetId, NullObserver, PartId, Simulator};
+use dls_core::{Circuit, Component, NS, NetId, NullObserver, PartId, Simulator};
 
 /// The numbers on each line of a file of vectors.
 fn vectors(text: &str) -> impl Iterator<Item = Vec<u64>> {
@@ -33,7 +33,7 @@ impl Board {
         net
     }
 
-    fn part(&mut self, name: &str, part: impl dls_core::Component, pins: &[(&str, NetId)]) {
+    fn part(&mut self, name: &str, part: impl Component, pins: &[(&str, NetId)]) {
         self.circuit.add_part(name, Box::new(part), pins).unwrap();
     }
 
@@ -271,7 +271,7 @@ fn the_am2901_does_the_same_compiled() {
 /// from the step and one at random; the pins are (name, width). For the
 /// first `load` of every 300 steps they are all known, so that there is
 /// something for the chip to know.
-fn check_unknown<T: dls_core::Component>(
+fn check_unknown<T: Component>(
     make: fn() -> T,
     inputs: &[(&'static str, u32)],
     outputs: &[(&'static str, u32)],
@@ -368,4 +368,111 @@ fn an_unknown_register_can_be_cleared() {
     b.set("i", 0o134);
     b.settle();
     assert_eq!(b.get("y"), "0000");
+}
+
+/// One or more sequencer slices side by side, against the model.
+fn check_slices(chip: fn() -> Am2909, text: &str, slices: usize) {
+    let joined = chip().type_name() == "am2911";
+    let mut b = Board::new();
+    let controls = ["fe_n", "pup", "re_n", "zero_n", "cn"];
+    let mut shared = vec![("s", b.input("s", 2)), ("cp", b.input("cp", 1)), ("oe_n", b.input("oe_n", 1))];
+    shared.extend(controls[..4].iter().map(|&name| (name, b.input(name, 1))));
+    let mut carry = b.input("cn", 1);
+    for n in 0..slices {
+        let mut pins = shared.clone();
+        pins.push(("cn", carry));
+        carry = b.net(&format!("cn4 {n}"), 1);
+        pins.push(("cn4", carry));
+        pins.push(("y", b.net(&format!("y {n}"), 4)));
+        for name in ["d", "r", "or"] {
+            let net = b.input(&format!("{name} {n}"), 4);
+            if name == "d" || !joined {
+                pins.push((name, net));
+            }
+        }
+        b.part(&format!("slice {n}"), chip(), &pins);
+    }
+    let mut b = b.run();
+    let mut lines = 0;
+    for (line, v) in vectors(text).enumerate() {
+        let [s, given, r, d, or, y, out] = v[..] else { panic!("line {line}") };
+        b.set("cp", 0);
+        b.set("s", s);
+        b.set("oe_n", 0);
+        for (bit, name) in controls.iter().enumerate() {
+            b.set(name, given >> bit & 1);
+        }
+        for n in 0..slices {
+            for (name, value) in [("r", r), ("d", d), ("or", or)] {
+                b.set(&format!("{name} {n}"), value >> (4 * n));
+            }
+        }
+        b.settle();
+        let found = (0..slices).fold(0, |all, n| all | b.number(&format!("y {n}")) << (4 * n));
+        assert_eq!((found, b.number(&format!("cn4 {}", slices - 1))), (y, out), "line {line}: {v:x?}");
+        b.set("oe_n", 1);
+        b.settle();
+        assert_eq!(b.get("y 0"), "zzzz");
+        b.set("cp", 1);
+        b.settle();
+        lines += 1;
+    }
+    assert!(lines >= 1000, "{lines}");
+}
+
+#[test]
+fn sequencer_slices_agree_with_the_model() {
+    check_slices(Am2909::new, include_str!("vectors/am2909.txt"), 1);
+    check_slices(Am2909::am2911, include_str!("vectors/am2911.txt"), 1);
+    check_slices(Am2909::new, include_str!("vectors/am2909_cascade.txt"), 3);
+    check_slices(Am2909::am2911, include_str!("vectors/am2911_cascade.txt"), 3);
+}
+
+/// The code for compiled circuits against the simulator's, for a chip
+/// without two-way pins, with inputs at random, now and then open.
+fn check_compiled<T: Component>(make: fn() -> T) {
+    let pins = make().pins();
+    let mut r = random(2900);
+    let compared = crate::bench::check_two_state(
+        &mut make(),
+        &mut make(),
+        20_000,
+        100 * NS,
+        |step, values, floating, _| {
+            for (n, pin) in pins.iter().enumerate().filter(|(_, pin)| pin.is_input()) {
+                if pin.name == "cp" {
+                    values[n] = step as u64 & 1;
+                } else if step & 1 == 0 {
+                    values[n] = r(1 << pin.width);
+                    floating[n] = if r(8) == 0 { r(1 << pin.width) } else { 0 };
+                }
+            }
+        },
+    );
+    assert!(compared > 50_000, "{compared}");
+}
+
+#[test]
+fn sequencer_slices_do_the_same_compiled() {
+    check_compiled(Am2909::new);
+    check_compiled(Am2909::am2911);
+}
+
+#[test]
+fn what_a_sequencer_slice_knows_is_right() {
+    let common = [
+        ("s", 2),
+        ("fe_n", 1),
+        ("pup", 1),
+        ("re_n", 1),
+        ("d", 4),
+        ("zero_n", 1),
+        ("oe_n", 1),
+        ("cn", 1),
+        ("cp", 1),
+    ];
+    let input = |_, _: &str, random| random;
+    let outputs = [("y", 4), ("cn4", 1)];
+    check_unknown(Am2909::am2911, &common, &outputs, 64, input);
+    check_unknown(Am2909::new, &[&common[..], &[("r", 4), ("or", 4)]].concat(), &outputs, 64, input);
 }

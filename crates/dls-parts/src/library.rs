@@ -1398,6 +1398,24 @@ fn built_in() -> &'static [ChipInfo] {
             dip: Some(&dip::bus::AM2901),
             build: |_| Ok(Box::new(crate::Am2901::new())),
         });
+        all.push(ChipInfo {
+            name: "am2909",
+            category: "Am2900 family",
+            description: "Am2909 microprogram sequencer slice: 4 bits of the next address, from a counter, a \
+                          register, a stack of four words or outside",
+            params: &[],
+            dip: Some(&dip::bus::AM2909),
+            build: |_| Ok(Box::new(crate::Am2909::new())),
+        });
+        all.push(ChipInfo {
+            name: "am2911",
+            category: "Am2900 family",
+            description: "Am2911 microprogram sequencer slice: the Am2909 without its OR inputs, and with one \
+                          input for its register and the address from outside",
+            params: &[],
+            dip: Some(&dip::bus::AM2911),
+            build: |_| Ok(Box::new(crate::Am2909::am2911())),
+        });
         for def in dip::all() {
             let (category, params) = match def.name {
                 name if name.starts_with("74") => ("7400 series", TTL_PARAMS),

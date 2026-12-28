@@ -10,11 +10,13 @@
 //! the tests are checked against (`scripts/am2900_vectors.py`).
 
 mod am2901;
+mod am2909;
 
 #[cfg(test)]
 mod tests;
 
 pub use am2901::Am2901;
+pub use am2909::Am2909;
 
 use dls_core::{EvalContext, PinBits, Value};
 
@@ -75,6 +77,41 @@ impl Bits {
         Bits { v: self.v, x: self.x | other.x | (self.v ^ other.v) }
     }
 
+    fn or(self, other: Bits) -> Bits {
+        let ones = self.v & !self.x | other.v & !other.x;
+        Bits { v: ones, x: (self.x | other.x) & !ones }
+    }
+
+    /// These `width` bits and a carry in; the bit above them is the carry
+    /// out.
+    fn plus(self, carry: Bits, width: u32) -> Bits {
+        let (mut sum, mut carry) = (Bits::default(), carry.bit(0));
+        for n in 0..width {
+            let bit = self.bit(n);
+            let level = match (bit.get(), carry.get()) {
+                (Some(bit), Some(carry)) => Bits::known(bit ^ carry),
+                _ => Bits::unknown(1),
+            };
+            sum = sum.with(level.shl(n));
+            carry = match (bit.get(), carry.get()) {
+                (Some(0), _) | (_, Some(0)) => Bits::default(),
+                (Some(_), Some(_)) => Bits::known(1),
+                _ => Bits::unknown(1),
+            };
+        }
+        sum.with(carry.shl(width))
+    }
+
+    /// What a three-state output shows of them, of its `all` bits, enabled
+    /// by a 0 on `off`.
+    fn enabled(self, off: Bits, all: u16) -> Option<Bits> {
+        match off.get() {
+            Some(0) => Some(self),
+            Some(_) => None,
+            None => Some(Bits::unknown(all)),
+        }
+    }
+
     /// Every number it may be.
     fn possible(self) -> impl Iterator<Item = u16> + Clone {
         let Bits { v, x } = self;
@@ -87,9 +124,13 @@ impl Bits {
     }
 
     /// What is known of a result that is one of `results`.
-    fn of(mut results: impl Iterator<Item = u16>) -> Bits {
-        let first = Bits::known(results.next().unwrap_or(0));
-        results.fold(first, |all, one| all.or_maybe(Bits::known(one)))
+    fn of(results: impl Iterator<Item = u16>) -> Bits {
+        Bits::any(results.map(Bits::known))
+    }
+
+    /// What is known of what is one of `ways`.
+    fn any(ways: impl Iterator<Item = Bits>) -> Bits {
+        ways.reduce(Bits::or_maybe).unwrap_or_default()
     }
 
     /// Its `width` bits as a pin's value.
