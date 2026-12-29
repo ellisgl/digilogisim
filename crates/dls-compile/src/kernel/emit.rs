@@ -15,13 +15,18 @@ pub(super) fn hash(text: &str) -> u64 {
     h
 }
 
-/// Code for circuit `netlist`: a module with a `Code` for
+/// Code for circuit `netlist`, run with `timing`: a module with a `Code` for
 /// [`Kernel::with_code`].
-pub fn emit_code(netlist: Netlist) -> Result<String, KernelError> {
+pub fn emit_code(netlist: Netlist, timing: Timing) -> Result<String, KernelError> {
     let host = Host::build(netlist)?;
-    let fingerprint = host.fingerprint();
-    let (host, profile) = Profile::of(host);
-    let body = host.code_text(Some(&profile));
+    let fingerprint = host.fingerprint(timing);
+    let body = match timing {
+        Timing::Steps => {
+            let (host, profile) = Profile::of(host);
+            host.code_text(Some(&profile))
+        }
+        Timing::Delays => host.delays_text(),
+    };
     Ok(format!("{body}\npub const FINGERPRINT: u64 = {fingerprint:#018x};\n"))
 }
 
@@ -56,12 +61,14 @@ struct Program {
 }
 
 impl Program {
-    /// The program for circuit `netlist` (see [`emit_program`]). In a
+    /// The program for circuit `netlist`, run with `timing` (see
+    /// [`emit_program`]). In a
     /// program for a `browser`, which has no disk, the paths of the files
     /// built in are written with `/` between their parts whatever the
     /// system, for `Path` there to take them apart.
     fn new(
         netlist: Netlist,
+        timing: Timing,
         circuit: &Path,
         read: &dls_format::files::Recorded,
         workspace: &Path,
@@ -74,7 +81,7 @@ impl Program {
         let takes_pads = netlist.parts.iter().filter_map(|p| p.kind.as_ref()).any(is_joystick)
             || dls_format::CircuitFile::load(circuit)
                 .is_ok_and(|file| file.panel.is_some_and(|p| p.parts.values().any(|p| p.pad.is_some())));
-        let code = emit_code(netlist)?;
+        let code = emit_code(netlist, timing)?;
         let files: String = read
             .files
             .iter()
@@ -121,19 +128,21 @@ fn path_text(path: &Path, browser: bool) -> String {
 }
 
 /// The files of a crate whose program runs circuit `netlist` with its
-/// generated code: `(path, contents)`. The program loads the circuit from
+/// generated code, for `timing`: `(path, contents)`. The program loads the
+/// circuit from
 /// `circuit` when it starts, with the files it reads (`read`, as
 /// [`dls_format::files::record`] listed them while the circuit was loaded
 /// and flattened) built in, so that it runs where they are not. It uses
 /// the Digilogisim crates in `workspace` (the directory with `crates/`).
 pub fn emit_program(
     netlist: Netlist,
+    timing: Timing,
     circuit: &Path,
     read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
     let Program { name, title, features, dependencies, installs, code, files, canonical } =
-        Program::new(netlist, circuit, read, workspace, false)?;
+        Program::new(netlist, timing, circuit, read, workspace, false)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          {features}[dependencies]\n{dependencies}\n# Not part of any workspace around it.\n[workspace]\n\n\
@@ -157,7 +166,7 @@ mod code;
 use std::path::Path;
 use std::time::Instant;
 
-use dls_compile::kernel::Kernel;
+use dls_compile::kernel::{{Kernel, Timing}};
 
 const CIRCUIT: &str = {circuit:?};
 
@@ -210,7 +219,13 @@ fn main() {{
                 println!("{{verified}}");
                 let took = start.elapsed().as_secs_f64();
                 eprintln!("verified {{}} in {{took:.3}} s", dls_core::format_time(until));
-                std::process::exit(if verified.mismatches.is_empty() {{ 0 }} else {{ 1 }});
+                if verified.mismatches.is_empty() {{
+                    return;
+                }}
+                if k.timing() == Timing::Steps {{
+                    eprintln!("this program has no part's own delay: compiled with `--timing delays`, it does");
+                }}
+                std::process::exit(1);
             }}
             Err(e) => {{
                 eprintln!("{{e}}");
@@ -262,12 +277,13 @@ pub const WEB_BUILD: &str =
 /// reads is built in: a browser has no disk.
 pub fn emit_web_program(
     netlist: Netlist,
+    timing: Timing,
     circuit: &Path,
     read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
     let Program { name, title, features, dependencies, installs, code, files, canonical } =
-        Program::new(netlist, circuit, read, workspace, true)?;
+        Program::new(netlist, timing, circuit, read, workspace, true)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          {features}[lib]\ncrate-type = [\"cdylib\"]\n\n\

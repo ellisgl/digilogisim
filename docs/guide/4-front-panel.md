@@ -92,6 +92,8 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
+The program treats every gate and chip as equally quick, which is what makes it fast, and is right for most circuits. Some depend on one part being quicker than another, or on a gate swallowing a short pulse. `dls compile` tries your circuit for a moment before it writes the program, and if it goes wrong without its parts' own delays, the program has them. It then says so, and runs about half as fast. It cannot try what only happens later, or once you press a button. If a program behaves differently from the editor, check it with `cargo run --release -- --verify`, or compile it again with `--timing delays`.
+
 Above a terminal's text, here and in the editor, are its controls:
 
 * **The speed.** Pick one of the usual baud rates, or **Auto**, which goes by what the circuit sends. The part's `baud` parameter sets what it starts with.
@@ -198,7 +200,7 @@ On the [COSMAC ELF](../../examples/cosmac_elf), the tape holds the picture on th
 
 ### From the editor
 
-The editor can compile too: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way.
+The editor can compile too: **File > Compile...** writes the program for the circuit you have open (saved first), to a folder you choose, and can build it for you. It is the same program either way. **Timing** is what `--timing` is on the command line.
 
 ### For a browser
 

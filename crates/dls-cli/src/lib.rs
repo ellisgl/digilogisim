@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::Instant;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
+use dls_compile::kernel::Timing;
 use dls_core::analysis::combinational_loops;
 use dls_core::time::FormatTime;
 use dls_core::{NetId, Observer, Simulator, Time, Value, VcdWriter, parse_time};
@@ -43,8 +44,7 @@ enum Command {
         files: Vec<PathBuf>,
     },
     /// Compile a circuit to a Rust program that runs it as fast as it can:
-    /// two-state, a gate delay at a time, its gates, chips and memories as
-    /// code of their own.
+    /// two-state, its gates, chips and memories as code of their own.
     Compile(CompileArgs),
     /// Import a circuit made with Digital (.dig), and those it uses, or the
     /// circuits of a project of Logisim or Logisim-evolution (.circ).
@@ -90,6 +90,10 @@ struct CompileArgs {
     #[arg(long, conflicts_with = "web")]
     four_state: bool,
 
+    /// When what a part drives is there for others to read.
+    #[arg(long, value_enum, value_name = "WHEN", default_value = "auto", conflicts_with = "four_state")]
+    timing: WhichTiming,
+
     /// Compile it to run in a browser: a crate that builds to WebAssembly,
     /// and `index.html`, the page it runs on. Built, the directory is a
     /// site to serve.
@@ -100,6 +104,19 @@ struct CompileArgs {
     /// builds against. Default: the one `dls` was built from.
     #[arg(long, value_name = "DIR")]
     crates: Option<PathBuf>,
+}
+
+/// The timing of a compiled program.
+#[derive(Clone, Copy, ValueEnum)]
+enum WhichTiming {
+    /// As `delays`, if the circuit is seen to go wrong with `steps` in its
+    /// first moments; else as `steps`.
+    Auto,
+    /// A step later, whatever the part: the fastest.
+    Steps,
+    /// After the part's own delay, as in `run`, for a circuit that depends
+    /// on it: about half as fast.
+    Delays,
 }
 
 #[derive(clap::Args)]
@@ -367,11 +384,19 @@ fn compile(args: CompileArgs) -> Result<ExitCode, String> {
         (_, true) => dls_compile::Mode::Web,
         _ => dls_compile::Mode::Kernel,
     };
-    let written = dls_compile::program::write(&args.file, &args.out, &source, mode)?;
+    let timing = match args.timing {
+        WhichTiming::Auto => None,
+        WhichTiming::Steps => Some(Timing::Steps),
+        WhichTiming::Delays => Some(Timing::Delays),
+    };
+    let written = dls_compile::program::write(&args.file, &args.out, &source, mode, timing)?;
     for warning in &written.warnings {
         eprintln!("warning: {warning}");
     }
     println!("{}: written to {}", args.file.display(), args.out.display());
+    if let Some(how) = &written.delays {
+        println!("with each part's own delay, which it needs: in steps it goes wrong ({how})");
+    }
     if args.web {
         if args.build {
             let page = dls_compile::program::build_web(&args.out)?;

@@ -118,6 +118,24 @@ python3 examples/eprommint/tools/asm.py \
 The assembler knows the instructions these programs use and no more:
 labels, `.byte`, and `.times N` ... `.end` to repeat lines.
 
+## Compiling it
+
+The machine depends on how long its chips take. At a clock edge, the
+decoder of its write strobes is ready 37 ns later, and the registers take
+the byte that is on the bus then. The EPROMs that put the next byte on the
+bus take another 115 ns. A compiled program that treats all chips as
+equally quick has the next byte there first, and goes wrong at the 22nd
+clock edge. `dls compile` finds that out, and gives the program every
+chip's own delay:
+
+```sh
+dls compile examples/eprommint/eprommint.ron --out eprommint --build
+```
+
+It then does what the simulator does, and still runs faster than the real
+1 MHz machine. `cargo run --release -- 700ms --verify` in the `eprommint`
+folder compares the two through the whole splash.
+
 ## What does not work yet
 
 The machine executes loads, stores, jumps, the conditional jumps, the

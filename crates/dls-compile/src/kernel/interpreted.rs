@@ -28,17 +28,26 @@ pub struct Interpreted {
     /// The other edges that changed nothing, since each part was last
     /// computed (see [`Component::idle_edges`]).
     idled: Vec<IdleEdges>,
-    /// Drives made in a step, applied at its end.
+    /// The inputs that matter to each part until it is next computed (see
+    /// [`Reader::care`]).
+    care: Vec<u64>,
+    /// Drives of the parts just computed.
     pending: Vec<Drive>,
-    /// Sequential parts' drives, waiting for the gates to settle, by
-    /// driver: a part computed twice before then drives what it came to.
-    later: BTreeMap<u32, (u64, u64)>,
+    /// Combinational parts' drives, waiting for the end of the step, and
+    /// sequential parts', waiting for the gates to settle, by driver: a part
+    /// computed twice before then drives what it came to. Both in the order
+    /// that generated code makes them, which can matter where one part lets
+    /// go of a net as another takes over: its own parts' come first, and
+    /// then those that the host computes.
+    held: Vec<((bool, u32), Drive)>,
+    later: BTreeMap<(bool, u32), Drive>,
+    timing: Timing,
     /// What it did, if that is to be counted.
     pub(super) profile: Option<Profile>,
 }
 
 impl Interpreted {
-    pub(super) fn new(host: &Host) -> Interpreted {
+    pub(super) fn new(host: &Host, timing: Timing) -> Interpreted {
         let (nets, drivers, parts) = (host.masks.len(), host.driver_net.len(), host.parts.len());
         Interpreted {
             values: vec![0; nets],
@@ -50,8 +59,11 @@ impl Interpreted {
             in_queue: vec![false; parts],
             seen: vec![0; parts],
             idled: vec![IdleEdges::default(); parts],
+            care: vec![ALWAYS; parts],
             pending: Vec::new(),
+            held: Vec::new(),
             later: BTreeMap::new(),
+            timing,
             profile: None,
         }
     }
@@ -99,22 +111,35 @@ impl Interpreted {
 
     /// Sets driver `d` and the net it drives, waking the net's readers if
     /// it changed.
-    fn drive(&mut self, host: &Host, (d, value, enable): Drive) {
+    fn drive(&mut self, host: &Host, drive: Drive) {
+        if self.set_driver(host, drive) {
+            self.update(host, host.driver_net[drive.0 as usize] as usize);
+        }
+    }
+
+    /// Sets driver `d`, waking the bus taps that look at it. True if it
+    /// changed, and its net may have.
+    fn set_driver(&mut self, host: &Host, (d, value, enable): Drive) -> bool {
         let di = d as usize;
         // A bit that is let go has no value.
         let value = value & enable;
         if self.driver_value[di] == value && self.driver_enable[di] == enable {
-            return;
+            return false;
         }
         self.driver_value[di] = value;
         self.driver_enable[di] = enable;
-        let n = host.driver_net[di] as usize;
-        let (s, e) = host.watcher_ranges[n];
+        let (s, e) = host.watcher_ranges[host.driver_net[di] as usize];
         for &(code, own) in &host.watchers[s as usize..e as usize] {
             if d != own && d != own + 1 {
                 self.wake_code(code);
             }
         }
+        true
+    }
+
+    /// Works out net `n` from its drivers again, waking its readers if it
+    /// changed.
+    fn update(&mut self, host: &Host, n: usize) {
         let (v, f) = self.resolved(host, n);
         let changed = (v ^ self.values[n]) | (f ^ self.floating[n]);
         if changed == 0 {
@@ -123,18 +148,20 @@ impl Interpreted {
         self.values[n] = v;
         self.floating[n] = f;
         let (s, e) = host.reader_ranges[n];
-        for i in s as usize..e as usize {
+        for &Reader { code, bits, care } in &host.net_readers[s as usize..e as usize] {
             // Only the parts reading the bits that changed.
-            let bits = host.reader_masks[i];
             if changed & bits == 0 {
                 continue;
             }
-            let code = host.net_readers[i];
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
             let (p, high) = ((code & INDEX) as usize, v & bits != 0);
             // An edge that changes nothing is only noted.
             match code & (IDLE_FALL | IDLE_RISE) {
-                _ if clock == 0 => self.wake_code(code),
+                _ if clock == 0 => {
+                    if care == ALWAYS || self.care[host.part_of(code) as usize] & care != 0 {
+                        self.wake_code(code);
+                    }
+                }
                 0 if !high => self.seen[p] &= !(1 << clock),
                 IDLE_FALL if !high && f & bits == 0 => self.idled[p].falls |= 1 << (clock - 1),
                 IDLE_RISE if high => self.idled[p].rises |= 1 << (clock - 1),
@@ -159,14 +186,14 @@ impl Interpreted {
     /// once the gates are quiet, if generated code would have it drive: if
     /// that is new, or if the part's own code drove it (`driven`), new or
     /// not.
-    fn count_drives(&mut self, host: &Host, p: u32, driven: bool, from: usize) {
+    fn count_drives(&mut self, host: &Host, p: u32, driven: bool) {
         let Some(profile) = &mut self.profile else { return };
         let inline = matches!(host.parts[p as usize].body, Body::Bits { inline: Some(_), .. });
         let new = |&(d, v, en): &Drive| {
             let (d, bits) = (d as usize, host.driver_mask[d as usize]);
             v & en & bits != self.driver_value[d] || (en ^ self.driver_enable[d]) & bits != 0
         };
-        if driven && !inline || self.pending[from..].iter().any(new) {
+        if driven && !inline || self.pending.iter().any(new) {
             profile.driving.insert(p);
         }
     }
@@ -176,7 +203,6 @@ impl Interpreted {
     fn compute(&mut self, host: &mut Host, p: u32, init: bool, hold: bool) -> bool {
         host.count(1);
         let pi = p as usize;
-        let from = self.pending.len();
         // Its clocks that have risen since it was last computed.
         let now = self.clocks(host, pi);
         let rose = if init { 0 } else { (now & !self.seen[pi]) >> 1 };
@@ -194,8 +220,11 @@ impl Interpreted {
                 driver_enable: &self.driver_enable,
             };
             let driven = host.compute(p, init, rose, nets, &mut self.pending);
+            if self.timing == Timing::Delays {
+                self.care[pi] = host.cares();
+            }
             if !hold {
-                self.drain(host, from);
+                self.drain(host);
             }
             return driven;
         }
@@ -235,7 +264,7 @@ impl Interpreted {
                     let field = to_word::<true>((v >> lo) & mask(w), part.shifts[i + 1], slots);
                     let bits = to_word::<true>(mask(w), part.shifts[i + 1], slots);
                     let d = part.drivers[i + 1];
-                    match self.pending[from..].last_mut() {
+                    match self.pending.last_mut() {
                         Some(last) if last.0 == d => {
                             last.1 |= field;
                             last.2 |= bits;
@@ -263,7 +292,11 @@ impl Interpreted {
                     x |= (input(pin) | if *ttl { float(pin) } else { 0 }) << bit;
                     risen |= (rose >> pin & 1) << bit;
                 }
-                let (v, en) = (code.eval)(x, risen, registers);
+                let mut care = ALWAYS;
+                let (v, en) = (code.step)(x, risen, registers, &mut care);
+                if self.timing == Timing::Delays {
+                    self.care[pi] = care;
+                }
                 // Open-collector outputs let go when high.
                 let en = en & !(v & *open_collector);
                 let changed = (v ^ *out) | (en ^ *enabled);
@@ -297,17 +330,17 @@ impl Interpreted {
             }
         }
         if !hold {
-            self.drain(host, from);
+            self.drain(host);
         }
         false
     }
 
-    /// Makes the drives in `pending` from `from` on, in order.
-    fn drain(&mut self, host: &Host, from: usize) {
-        for i in from..self.pending.len() {
+    /// Makes the drives in `pending`, in order.
+    fn drain(&mut self, host: &Host) {
+        for i in 0..self.pending.len() {
             self.drive(host, self.pending[i]);
         }
-        self.pending.truncate(from);
+        self.pending.clear();
     }
 
     /// Computes everything woken until nothing changes.
@@ -328,12 +361,12 @@ impl Interpreted {
                 let queued = std::mem::take(&mut self.queued);
                 for &p in &queued {
                     self.in_queue[p as usize] = false;
-                    let from = self.pending.len();
                     let driven = self.compute(host, p, false, true);
-                    self.count_drives(host, p, driven, from);
+                    self.count_drives(host, p, driven);
+                    let hosted = host.parts[p as usize].hosted();
+                    self.later.extend(self.pending.drain(..).map(|drive| ((hosted, drive.0), drive)));
                     last = p;
                 }
-                self.later.extend(self.pending.drain(..).map(|(d, v, en)| (d, (v, en))));
                 // Then the gates, last rank first: each reads its inputs
                 // before the parts driving them, of lower ranks, change
                 // them. Parts read by one of a lower rank drive at the end
@@ -343,12 +376,22 @@ impl Interpreted {
                     while bits != 0 {
                         let bit = 63 - bits.leading_zeros() as usize;
                         bits &= !(1 << bit);
-                        let entry = host.order[word * 64 + bit];
+                        let rank = word * 64 + bit;
+                        let entry = host.order[rank];
                         last = entry & !HELD;
                         self.compute(host, last, false, entry & HELD != 0);
+                        // The last rank comes first of those that the host
+                        // computes, and last of the others.
+                        let hosted = host.parts[last as usize].hosted();
+                        let turn = (hosted, if hosted { !(rank as u32) } else { rank as u32 });
+                        self.held.extend(self.pending.drain(..).map(|drive| (turn, drive)));
                     }
                 }
-                self.drain(host, 0);
+                self.held.sort_by_key(|&(turn, _)| turn);
+                for i in 0..self.held.len() {
+                    self.drive(host, self.held[i].1);
+                }
+                self.held.clear();
             }
             if self.later.is_empty() {
                 return Ok(());
@@ -357,15 +400,126 @@ impl Interpreted {
                 let parts = std::mem::take(&mut profile.driving).into_iter().collect();
                 profile.note(Event::Commit(parts));
             }
-            for (d, (v, en)) in std::mem::take(&mut self.later) {
-                self.drive(host, (d, v, en));
+            for drive in std::mem::take(&mut self.later).into_values() {
+                self.drive(host, drive);
             }
         }
     }
 }
 
+impl Interpreted {
+    /// Makes the changes that come now, and then works out each net they are
+    /// on once: a driver that lets go as another takes over is no edge.
+    fn arrive(&mut self, host: &mut Host) {
+        host.arrive(&mut self.pending);
+        let mut nets: Vec<usize> = Vec::new();
+        for i in 0..self.pending.len() {
+            let drive = self.pending[i];
+            self.set_driver(host, drive);
+            nets.push(host.driver_net[drive.0 as usize] as usize);
+        }
+        self.pending.clear();
+        nets.sort_unstable();
+        nets.dedup();
+        for n in nets {
+            self.update(host, n);
+        }
+    }
+
+    /// Runs until `until`, or only what is to be done now, with every
+    /// part's change coming after the part's delay.
+    fn run_delays(&mut self, host: &mut Host, until: Option<Time>) -> Result<(), u32> {
+        let (mut last, mut turns) = (NONE, 0);
+        loop {
+            // Every part woken reads the nets as they now are: what any of
+            // them drives, even with no delay, comes after this.
+            let mut woken = std::mem::take(&mut self.queued);
+            for &p in &woken {
+                self.in_queue[p as usize] = false;
+            }
+            for (word, bits) in self.dirty.iter_mut().enumerate() {
+                let bits = std::mem::take(bits);
+                let ranks = (0..64).filter(|bit| bits >> bit & 1 == 1).map(|bit| word * 64 + bit);
+                woken.extend(ranks.map(|rank| host.order[rank] & !HELD));
+            }
+            for p in woken {
+                self.compute(host, p, false, true);
+                host.send(&mut self.pending);
+                last = p;
+            }
+            let next = host.next_event();
+            if next > until.unwrap_or(host.now) {
+                break;
+            }
+            if next > host.now {
+                host.set_now(next);
+                turns = 0;
+            }
+            turns += 1;
+            if turns > SETTLE_LIMIT {
+                return Err(last);
+            }
+            self.arrive(host);
+            while let Some(p) = host.due() {
+                if let Body::Clock { high, low, level, .. } = &mut host.parts[p as usize].body {
+                    *level = !*level;
+                    let at = host.now + if *level { *high } else { *low };
+                    host.wake_at(at, p);
+                    self.compute(host, p, false, true);
+                    host.send(&mut self.pending);
+                } else {
+                    self.wake(host, p);
+                }
+            }
+        }
+        if let Some(until) = until {
+            host.set_now(until);
+        }
+        Ok(())
+    }
+}
+
+/// How a circuit's nets and their drivers stand once it has started.
+pub struct Started {
+    /// Each net's value, and its bits that nothing drives.
+    pub values: Vec<u64>,
+    pub floating: Vec<u64>,
+    /// Each driver's value and enabled bits.
+    pub driver_value: Vec<u64>,
+    pub driver_enable: Vec<u64>,
+    /// The inputs that matter to each part, as it says.
+    pub care: Vec<u64>,
+}
+
+impl Host {
+    /// For generated code with [`Timing::Delays`]: starts every part at time
+    /// 0 and settles the circuit, before the code takes any part. The clocks
+    /// are the code's to run from then on.
+    pub fn start(&mut self) -> Result<Started, u32> {
+        let mut code = Interpreted::new(self, Timing::Delays);
+        code.start(self)?;
+        for (p, idled) in code.idled.iter().enumerate().filter(|(_, idled)| **idled != IdleEdges::default()) {
+            self.clocks_moved(p as u32, idled.falls, idled.rises);
+        }
+        let parts = &self.parts;
+        self.timers.retain(|Reverse((_, p))| !matches!(parts[*p as usize].body, Body::Clock { .. }));
+        self.next = self.timers.peek().map_or(Time::MAX, |&Reverse((t, _))| t);
+        Ok(Started {
+            values: code.values,
+            floating: code.floating,
+            driver_value: code.driver_value,
+            driver_enable: code.driver_enable,
+            care: code.care,
+        })
+    }
+}
+
 impl Code for Interpreted {
     const FINGERPRINT: Option<u64> = None;
+
+    fn timing(&self) -> Timing {
+        self.timing
+    }
 
     fn values(&self) -> &[u64] {
         &self.values
@@ -408,10 +562,20 @@ impl Code for Interpreted {
                 self.wake(host, p);
             }
         }
-        self.settle(host)
+        // It starts settled, however long that takes.
+        self.settle(host)?;
+        if self.timing == Timing::Delays {
+            let drivers = self.driver_value.iter().zip(&self.driver_enable);
+            host.delayed = Delayed::new(drivers.map(|(&value, &enable)| [value, enable]));
+            host.asked.clear();
+        }
+        Ok(())
     }
 
     fn run(&mut self, host: &mut Host, until: Option<Time>) -> Result<(), u32> {
+        if self.timing == Timing::Delays {
+            return self.run_delays(host, until);
+        }
         self.settle(host)?;
         let Some(until) = until else { return Ok(()) };
         while host.next_timer() <= until {
@@ -437,6 +601,10 @@ impl Code for Interpreted {
     }
 
     fn set_input(&mut self, host: &mut Host, p: u32, _value: u64) {
-        self.compute(host, p, false, false);
+        let delays = self.timing == Timing::Delays;
+        self.compute(host, p, false, delays);
+        if delays {
+            host.send(&mut self.pending);
+        }
     }
 }

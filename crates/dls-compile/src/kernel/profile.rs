@@ -70,7 +70,7 @@ impl Profile {
     /// Runs the circuit laid out in `host`, and gives it back with what it
     /// did. One that does not settle has done what it had until then.
     pub(super) fn of(mut host: Host) -> (Host, Profile) {
-        let mut code = Interpreted::new(&host);
+        let mut code = Interpreted::new(&host, Timing::Steps);
         code.profile = Some(Profile::default());
         let mut settled = code.start(&mut host);
         while settled.is_ok() && host.evaluations < EVALUATIONS && host.now < TIME {

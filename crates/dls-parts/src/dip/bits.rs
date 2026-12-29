@@ -61,7 +61,9 @@ const INVERTERS: &[(u64, u64)] =
 macro_rules! chips {
     ($($name:literal: $f:ident $inputs:expr => $outputs:expr, clocks $clocks:expr, $sections:expr,
         care |$levels:pat_param, $held:pat_param| $care:expr, idle $idle:expr;)*) => {
-        const CODE: &[ChipCode] = &[$(ChipCode {
+        /// Every chip's two-state code. Generated code takes a chip's
+        /// [`ChipCode::step`] from its place here.
+        pub const CODE: &[ChipCode] = &[$(ChipCode {
             chip: $name,
             inputs: &$inputs,
             outputs: &$outputs,
