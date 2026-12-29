@@ -37,33 +37,41 @@ pub const SOURCE_URL: &str =
     concat!("https://github.com/ellisgl/digilogisim/archive/refs/tags/v", env!("CARGO_PKG_VERSION"), ".zip");
 
 /// The Digilogisim source directory (the one with `crates/`) to build a
-/// program against: the one `given`, or else the one this crate was built
-/// from, which a downloaded Digilogisim does not have. Without the source
-/// of this version, the error says where to get it, and then `give`: what
-/// to do with it.
+/// program against: the one `given`, or else this copy's own. That is the
+/// folder `source` beside the running program, where a download has it, or
+/// the directory this crate was built from. Without the source of this
+/// version, the error says where to get it, and then `give`: what to do
+/// with it.
 pub fn source(given: Option<&Path>, give: &str) -> Result<PathBuf, String> {
-    source_or(given, Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")), give)
+    // The program itself, if a link to it was started.
+    let program = std::env::current_exe().and_then(|program| program.canonicalize()).ok();
+    let beside = program.as_deref().and_then(Path::parent).map(|dir| dir.join("source"));
+    let built_from = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+    source_or(given, beside.into_iter().chain([built_from]), give)
 }
 
-/// [`source`], with the directory this crate was built from as `own`.
-fn source_or(given: Option<&Path>, own: &Path, give: &str) -> Result<PathBuf, String> {
-    let wrong = match given.map(check_source) {
-        None => match check_source(own) {
-            Ok(dir) => return Ok(dir),
-            Err(_) => {
-                "a compiled program is built from Digilogisim's source, which did not come with this copy"
-                    .to_string()
-            }
-        },
-        Some(Err(e)) => return Err(format!("{e}; {give}")),
-        Some(Ok(dir)) => match source_version(&dir) {
-            // What is written for one version need not build with another's
-            // source, nor do the same.
+/// [`source`], with the first source among `own` as this copy's.
+fn source_or(
+    given: Option<&Path>,
+    own: impl IntoIterator<Item = PathBuf>,
+    give: &str,
+) -> Result<PathBuf, String> {
+    let found = match given {
+        Some(dir) => Some(check_source(dir).map_err(|e| format!("{e}; {give}"))?),
+        None => own.into_iter().find_map(|dir| check_source(&dir).ok()),
+    };
+    let wrong = match found {
+        // What is written for one version need not build with another's
+        // source, nor do the same.
+        Some(dir) => match source_version(&dir) {
             Some(other) if other != VERSION => {
                 format!("the source in {} is version {other}'s, and this is {VERSION}", dir.display())
             }
             _ => return Ok(dir),
         },
+        None => "a compiled program is built from Digilogisim's source, and the folder \"source\", which a \
+                 download has it in, is not beside this program"
+            .to_string(),
     };
     Err(format!("{wrong}. Download version {VERSION}'s from {SOURCE_URL} and unpack it, then {give}"))
 }
@@ -228,12 +236,13 @@ mod tests {
     /// then helps.
     #[test]
     fn the_source_has_to_be_there_and_of_this_version() {
-        let own = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
-        let (nowhere, give) = (Path::new("no/such/source"), "give it");
-        assert_eq!(source_or(None, own, give).unwrap(), own.canonicalize().unwrap());
-        let e = source_or(None, nowhere, give).unwrap_err();
+        let built_from = || PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let (nowhere, give) = (|| PathBuf::from("no/such/source"), "give it");
+        let found = source_or(None, [nowhere(), built_from()], give).unwrap();
+        assert_eq!(found, built_from().canonicalize().unwrap());
+        let e = source_or(None, [nowhere(), nowhere()], give).unwrap_err();
         assert!(
-            e.contains("did not come with this copy") && e.contains(SOURCE_URL) && e.ends_with(give),
+            e.contains("is not beside this program") && e.contains(SOURCE_URL) && e.ends_with(give),
             "{e}"
         );
 
@@ -244,11 +253,17 @@ mod tests {
             std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
         };
         has("0.1.0");
-        let e = source_or(Some(&dir), own, give).unwrap_err();
-        assert!(e.contains("is version 0.1.0's") && e.contains(SOURCE_URL) && e.ends_with(give), "{e}");
+        for e in [
+            source_or(Some(&dir), [built_from()], give).unwrap_err(),
+            source_or(None, [dir.clone(), built_from()], give).unwrap_err(),
+        ] {
+            assert!(e.contains("is version 0.1.0's") && e.contains(SOURCE_URL) && e.ends_with(give), "{e}");
+        }
         has(VERSION);
-        assert_eq!(source_or(Some(&dir), nowhere, give).unwrap(), dir.canonicalize().unwrap());
-        let e = source_or(Some(&dir.join("crates")), own, give).unwrap_err();
+        let own = dir.canonicalize().unwrap();
+        assert_eq!(source_or(Some(&dir), [nowhere()], give).unwrap(), own);
+        assert_eq!(source_or(None, [dir.clone(), built_from()], give).unwrap(), own);
+        let e = source_or(Some(&dir.join("crates")), [built_from()], give).unwrap_err();
         assert!(e.ends_with("has no crates/dls-compile; give it"), "{e}");
         std::fs::remove_dir_all(&dir).ok();
     }

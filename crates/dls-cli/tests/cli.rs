@@ -156,6 +156,30 @@ fn compile_needs_the_source() {
     );
 }
 
+/// A downloaded `dls` has its source beside it, and builds against that.
+#[test]
+fn compile_finds_the_source_beside_the_program() {
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("dls-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("source/crates/dls-compile")).unwrap();
+    let manifest = concat!("[workspace.package]\nversion = \"", env!("CARGO_PKG_VERSION"), "\"\n");
+    std::fs::write(dir.join("source/Cargo.toml"), manifest).unwrap();
+    // A link and not a copy: Linux does not start a file that a process
+    // just being started by another test may still have open for writing.
+    let program = dir.join("dls").with_extension(std::env::consts::EXE_EXTENSION);
+    std::fs::hard_link(env!("CARGO_BIN_EXE_dls"), &program).unwrap();
+    let circuit = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron");
+    let out = Command::new(&program)
+        .args(["compile", circuit, "--out", dir.join("counter").to_str().unwrap()])
+        .output()
+        .unwrap();
+    let (_, stderr) = text(&out);
+    assert!(out.status.success(), "{stderr}");
+    let manifest = std::fs::read_to_string(dir.join("counter/Cargo.toml")).unwrap();
+    let runtime = dir.canonicalize().unwrap().join("source").join("crates").join("dls-runtime");
+    assert!(manifest.contains(&format!("{:?}", runtime.display().to_string())), "{manifest}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// A compiled circuit has the timing it needs, or the one asked for.
 #[test]
 fn compile_gives_a_circuit_the_timing_it_needs() {

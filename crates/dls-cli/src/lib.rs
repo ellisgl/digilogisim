@@ -101,8 +101,8 @@ struct CompileArgs {
     web: bool,
 
     /// The Digilogisim source directory (with `crates/`) the program
-    /// builds against, of the same version. Default: the one `dls` was
-    /// built from, which a downloaded `dls` does not have.
+    /// builds against, of the same version. Default: the folder `source`
+    /// beside `dls`, which a download has, or the one `dls` was built from.
     #[arg(long, value_name = "DIR")]
     crates: Option<PathBuf>,
 }
