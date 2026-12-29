@@ -623,6 +623,53 @@ const TWICE: &str = r#"Circuit(format_version: 5, name: "twice", nets: {
     "counted": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "qb", "q": "counted" }),
 })"#;
 
+/// Wires that one part takes over from another at the same moment, each on
+/// the clock of a counter: `line` between two chips, one of which the kernel
+/// hosts, and `loop` between two buffers that it selects itself, once a third
+/// has started it. In steps they change hands in some order, and the wire
+/// goes low in between if the old one lets go first.
+const HANDED: &str = r#"Circuit(format_version: 5, name: "handed", nets: {
+    "clk": 1, "zero": 1, "one": 1, "turn": 1, "nturn": 1, "line": 1, "seen": 4,
+    "start": 1, "started": 1, "help": 1, "loop": 1, "which": 2, "low": 1, "high": 1, "counted": 4,
+}, parts: {
+    "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+    "zero": (kind: Constant(value: "0"), pins: { "out": "zero" }),
+    "one": (kind: Constant(value: "1"), pins: { "out": "one" }),
+    "flip": (kind: DFlipFlop(initial: "0"),
+        pins: { "d": "nturn", "clk": "clk", "q": "turn", "nq": "nturn" }),
+    "latch": (kind: Chip(name: "74373"), delay: "10ns",
+        pins: { "~OE": "turn", "LE": "one", "1D": "one", "1Q": "line" }),
+    "register": (kind: Chip(name: "74374"), delay: "10ns",
+        pins: { "~OE": "nturn", "CLK": "clk", "1D": "one", "1Q": "line" }),
+    "pull_line": (kind: PullDown(), pins: { "out": "line" }),
+    "seen": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "line", "q": "seen" }),
+    "start": (kind: DFlipFlop(initial: "1"),
+        pins: { "d": "zero", "clk": "clk", "q": "start", "nq": "started" }),
+    "help": (kind: DFlipFlop(initial: "1"), pins: { "d": "start", "clk": "clk", "q": "help" }),
+    "first": (kind: TriState(), pins: { "in": "one", "en": "help", "out": "loop" }),
+    "which": (kind: Merge(fields: [1, 1]), pins: { "in0": "clk", "in1": "loop", "out": "which" }),
+    "decode": (kind: Decoder(select: 2),
+        pins: { "in": "which", "en": "started", "out2": "low", "out3": "high" }),
+    "hold0": (kind: TriState(), pins: { "in": "one", "en": "low", "out": "loop" }),
+    "hold1": (kind: TriState(), pins: { "in": "one", "en": "high", "out": "loop" }),
+    "pull_loop": (kind: PullDown(), pins: { "out": "loop" }),
+    "counted": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "loop", "q": "counted" }),
+})"#;
+
+/// A chip that the kernel hosts and that a gate computed after it reads, so
+/// that what it drives waits for the end of the step; and another, computed
+/// between the two, that drives at once. The gate makes a pulse of each edge
+/// of the clock, as the chip follows it late.
+const LATE: &str = r#"Circuit(format_version: 5, name: "late", nets: {
+    "clk": 1, "late": 1, "differ": 1, "through": 1, "back": 1, "pulses": 4,
+}, parts: {
+    "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+    "slow": (kind: Chip(name: "4050"), pins: { "1A": "clk", "1Y": "late", "2A": "back" }),
+    "differ": (kind: Xor(), pins: { "in0": "clk", "in1": "late", "out": "differ" }),
+    "other": (kind: Chip(name: "4050"), pins: { "1A": "differ", "1Y": "back", "2A": "clk", "2Y": "through" }),
+    "pulses": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "differ", "q": "pulses" }),
+})"#;
+
 /// Parts whose pins nothing drives yet when the circuit starts, and nets
 /// that are pulled up until then: a decoder and a ROM that keep themselves
 /// enabled, as a floating enable reads high; a RAM and a full counter that
@@ -954,19 +1001,21 @@ fn generated_kernel_code_runs_as_the_kernel() {
         ("numbers", numbers_text()),
         ("crossed_parts", crossed_parts_text()),
         ("large", large_text()),
-        // One that tries how a circuit starts, some with short pulses, and
-        // one with nothing to compute.
+        // One that tries how a circuit starts, some with short pulses, some
+        // in which it matters what drives first, and one with nothing to
+        // compute.
         ("starting", starting_text()),
         ("pulses", delays::PULSES.to_string()),
         ("twice", TWICE.to_string()),
+        ("handed", HANDED.to_string()),
+        ("late", LATE.to_string()),
         ("clock", clock.to_string()),
         // And ones that stop at a loop that oscillates.
         (UNSETTLED[0].0, UNSETTLED[0].1.to_string()),
         (UNSETTLED[1].0, UNSETTLED[1].1.to_string()),
     ];
     std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
-    // Each circuit, the timing it is run with, and for how long. Steps do for
-    // the made-up ones what they do for the others.
+    // Each circuit, the timing it is run with, and for how long.
     let mut circuits: Vec<(std::path::PathBuf, Timing, Time)> = Vec::new();
     let both =
         |path: std::path::PathBuf| [Steps, Delays].map(|timing| (path.clone(), timing, 2 * dls_core::MS));
@@ -981,7 +1030,9 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let text = random::circuit(seed, 40, if seed % 3 == 0 { &[] } else { &chips });
         let path = dir.join(format!("random{seed}.ron"));
         std::fs::write(&path, &text).unwrap();
-        circuits.push((path, Delays, 20 * dls_core::US));
+        // A few in steps: that code takes much longer to write (see below).
+        let timings: &[Timing] = if seed % 4 == 1 { &[Steps, Delays] } else { &[Delays] };
+        circuits.extend(timings.iter().map(|&timing| (path.clone(), timing, 20 * dls_core::US)));
     }
 
     let dep = |name: &str| {
@@ -1021,7 +1072,8 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let code = kernel::emit_code(CircuitFile::load(path).unwrap().netlist().unwrap(), *timing).unwrap();
         let by_words = code.contains("fn all_g0");
         assert_eq!(by_words, *timing == Steps && path.ends_with("large.ron"), "{}", path.display());
-        assert!(!path.ends_with("twice.ron") || code.contains("host.compute("), "the chip is hosted");
+        let hosts = ["twice.ron", "handed.ron", "late.ron"].iter().any(|name| path.ends_with(name));
+        assert!(!hosts || code.contains("host.compute("), "{} has a chip that is hosted", path.display());
         code
     });
     let mut runs = String::new();
@@ -1067,7 +1119,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let name = path.file_stem().unwrap().to_str().unwrap();
         // The gate's loop takes time to go round, if that is its own.
         assert_eq!(stops, name == "flip" || name == "gate" && timing == Steps, "{run}: {own}");
-        let depends = ["eprommint", "pulses"].contains(&name);
+        let depends = ["eprommint", "pulses", "handed"].contains(&name);
         let alike = verified.ends_with(": alike");
         let made_up = name.starts_with("random");
         assert!(alike != (depends && timing == Steps) || made_up || stops, "{run}: {verified}");

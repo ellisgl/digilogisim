@@ -353,9 +353,15 @@ impl<'a> Writer<'a> {
         bit(name, if name == 'h' { self.sequential.len() } else { self.late.len() } as u32)
     }
 
-    /// True for a part the host computes.
-    fn hosted(p: &Part) -> bool {
-        matches!(p.body, Body::Hosted { .. } | Body::Tap(_) | Body::Bits { inline: None, codegen: None, .. })
+    /// The host's list that takes the drives of part `p`, which it computes:
+    /// those made at once, those that wait for the end of the step, and those
+    /// that wait until the gates are quiet.
+    fn list(p: &Part) -> &'static str {
+        match (p.sequential, p.held) {
+            (true, _) => "later",
+            (false, true) => "held",
+            (false, false) => "pending",
+        }
     }
 
     fn write(&self, o: &mut String) -> std::fmt::Result {
@@ -446,7 +452,7 @@ impl<'a> Writer<'a> {
                 }
                 _ => {}
             }
-            if p.held && !matches!(p.body, Body::Bits { inline: None, .. }) && !Self::hosted(p) {
+            if p.held && !matches!(p.body, Body::Bits { inline: None, .. }) && !p.hosted() {
                 let groups = self.outputs(p).len();
                 field(
                     &format!("What {name} drives at the end of the step."),
@@ -508,9 +514,10 @@ struct State {{
     /// The value and enabled bits of each driver that shares a net.
     dv: [u64; DRIVERS],
     de: [u64; DRIVERS],
-    /// Drives of the parts the host computes, until the end of the step
-    /// and until the gates are quiet.
+    /// Drives of the parts the host computes: made at once, at the end of
+    /// the step, and once the gates are quiet.
     pending: Vec<Drive>,
+    held: Vec<Drive>,
     later: Vec<Drive>,
 {fields}}}
 
@@ -562,6 +569,7 @@ impl State {{
             dv: [0; DRIVERS],
             de: [0; DRIVERS],
             pending: Vec::new(),
+            held: Vec::new(),
             later: Vec::new(),
 {inits}        }}
     }}
@@ -591,7 +599,7 @@ impl State {{
             order = h.order.iter().map(|e| e & !HELD).collect::<Vec<_>>(),
             sequentials = self.sequential.len() + 1,
             sequential = {
-                let host = self.sequential.iter().find(|&&p| Self::hosted(&h.parts[p as usize]));
+                let host = self.sequential.iter().find(|&&p| h.parts[p as usize].hosted());
                 self.sequential.iter().chain([host.unwrap_or(&NONE)]).collect::<Vec<_>>()
             },
         )?;
@@ -730,7 +738,7 @@ impl State {{
                     }
                     writeln!(o, "        self.c{i}(w);")?;
                 }
-                Body::Bits { .. } if !Self::hosted(p) => {
+                Body::Bits { .. } if !p.hosted() => {
                     writeln!(o, "        self.i{i}(host);\n        self.c{i}(w);")?;
                 }
                 Body::Dip { inputs, ttl, .. } => {
@@ -757,9 +765,9 @@ impl State {{
             let i = (entry & !HELD) as usize;
             let p = &h.parts[i];
             match &p.body {
-                _ if Self::hosted(p) => {
+                _ if p.hosted() => {
                     writeln!(o, "        self.e{i}(host, true, 0);")?;
-                    writeln!(o, "        *w = self.drive_pending(*w);")?;
+                    writeln!(o, "        *w = self.drive_{}(*w);", Self::list(p))?;
                 }
                 Body::Bits { inline: None, .. } => {
                     let new = if p.held { "" } else { ", !0" };
@@ -804,7 +812,7 @@ impl State {{
         let drives = |parts: &[u32], list: &str| -> Vec<String> {
             // The host's make theirs together, last.
             let own = |&p: &u32| {
-                if Self::hosted(&self.h.parts[p as usize]) { String::new() } else { self.commit(p) }
+                if self.h.parts[p as usize].hosted() { String::new() } else { self.commit(p) }
             };
             parts.iter().map(own).chain([self.host_drives(list)]).collect()
         };
@@ -813,7 +821,7 @@ impl State {{
         [
             Waiting { name: 'q', last_first: false, computes: true, code: sequential },
             Waiting { name: 'g', last_first: true, computes: true, code: gates },
-            Waiting { name: 'c', last_first: false, computes: false, code: drives(&self.late, "pending") },
+            Waiting { name: 'c', last_first: false, computes: false, code: drives(&self.late, "held") },
             Waiting {
                 name: 'h',
                 last_first: false,
@@ -1082,7 +1090,7 @@ impl State {{
     /// The call that computes part `p`.
     fn compute(&self, p: u32) -> String {
         let part = &self.h.parts[p as usize];
-        let own = matches!(part.body, Body::Bits { inline: None, .. }) || Self::hosted(part);
+        let own = matches!(part.body, Body::Bits { inline: None, .. }) || part.hosted();
         let (f, host) = (if part.sequential { 's' } else { 'p' }, if own { ", host" } else { "" });
         format!("self.{f}{p}(&mut w{host});")
     }
@@ -1090,9 +1098,8 @@ impl State {{
     /// The call that makes the drives of part `p` that have waited.
     fn commit(&self, p: u32) -> String {
         let part = &self.h.parts[p as usize];
-        match (Self::hosted(part), part.sequential) {
-            (true, true) => self.host_drives("later"),
-            (true, false) => self.host_drives("pending"),
+        match (part.hosted(), part.sequential) {
+            (true, _) => self.host_drives(Self::list(part)),
             (false, true) => format!("self.c{p}(&mut w);"),
             (false, false) => format!("self.k{p}(&mut w);"),
         }
@@ -1107,7 +1114,7 @@ impl State {{
 
     /// The bit of `h` or `c` for the drives of part `p` that wait.
     fn waiting(&self, name: char, p: u32) -> (String, u64) {
-        if Self::hosted(&self.h.parts[p as usize]) {
+        if self.h.parts[p as usize].hosted() {
             self.hosts_bit(name)
         } else {
             bit(name, self.place[p as usize])
@@ -1206,8 +1213,8 @@ impl State {{
         }
         // The drives that waited for the end of the step.
         let mut late: Vec<u32> = gates.into_iter().filter(|&p| part(p).held).collect();
-        late.sort_by_key(|&p| (Self::hosted(part(p)), self.place[p as usize]));
-        late.dedup_by_key(|p| if Self::hosted(part(*p)) { NONE } else { *p });
+        late.sort_by_key(|&p| (part(p).hosted(), self.place[p as usize]));
+        late.dedup_by_key(|p| if part(*p).hosted() { NONE } else { *p });
         for p in late {
             let (word, bit) = self.waiting('c', p);
             writeln!(o, "{pad}if {word} & {bit:#x} != 0 {{ {word} &= !{bit:#x}; {} }}", self.commit(p))?;
@@ -1218,7 +1225,7 @@ impl State {{
     /// Makes the drives of `parts`, those of a round.
     fn write_commit(&self, o: &mut String, pad: &str, parts: &[u32]) -> std::fmt::Result {
         // The host's come last, all together.
-        let hosted = |p: &&u32| Self::hosted(&self.h.parts[**p as usize]);
+        let hosted = |p: &&u32| self.h.parts[**p as usize].hosted();
         for &p in parts.iter().filter(|p| !hosted(p)).chain(parts.iter().find(hosted)) {
             writeln!(o, "{pad}{}", self.commit(p))?;
         }
@@ -1299,7 +1306,7 @@ impl State {{
     /// The drives the host makes for the parts it computes.
     fn write_host_drives(&self, o: &mut String) -> std::fmt::Result {
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
-        for p in self.h.parts.iter().filter(|p| Self::hosted(p)) {
+        for p in self.h.parts.iter().filter(|p| p.hosted()) {
             let tap = matches!(p.body, Body::Tap(_));
             let mut last = NONE;
             for &d in p.drivers.iter().filter(|&&d| d != NONE) {
@@ -1314,7 +1321,7 @@ impl State {{
             }
         }
         writeln!(o, "            _ => {{}}\n        }}\n    }}\n")?;
-        for list in ["pending", "later"] {
+        for list in ["pending", "held", "later"] {
             writeln!(o, "    #[inline(never)]\n    fn drive_{list}(&mut self, mut w: Wake) -> Wake {{")?;
             let mut drive = format!("self.drive(&mut w, self.{list}[i]);");
             if list == "later" {
@@ -1773,7 +1780,7 @@ impl State {{
                 close(o)?;
             }
             Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) => {
-                let list = if p.sequential { "later" } else { "pending" };
+                let list = Self::list(p);
                 writeln!(o, "    /// {name}\n    #[inline(never)]")?;
                 writeln!(o, "    fn e{i}(&mut self, host: &mut Host, init: bool, rose: u64) -> bool {{")?;
                 writeln!(
@@ -1787,7 +1794,7 @@ impl State {{
             Body::Taken => unreachable!("code is written before any part is taken"),
         }
         // Drives that waited for the end of the step.
-        if p.held && !Self::hosted(p) && !matches!(p.body, Body::Bits { inline: None, .. }) {
+        if p.held && !p.hosted() && !matches!(p.body, Body::Bits { inline: None, .. }) {
             open(o, 'k', "The drives of")?;
             for (k, (d, _)) in outputs.iter().enumerate() {
                 writeln!(o, "        let (v, en) = self.l{i}[{k}];")?;
@@ -1885,7 +1892,7 @@ impl State {{
         }
         let any: Vec<String> = bits.iter().map(|(word, bits)| format!("{word} & {bits:#x}")).collect();
         writeln!(o, "        if ({}) != 0 {{", any.join(" | "))?;
-        let hosted = Self::hosted(p);
+        let hosted = p.hosted();
         let part =
             if hosted { format!("host.clocks_moved({i}, ") } else { format!("self.b{i}.clocks_moved(") };
         writeln!(o, "            {part}{}, {});", or(&falls, 0), or(&rises, 0))?;
@@ -1899,7 +1906,7 @@ impl State {{
     /// (`e`), and makes its drives or marks them to be made.
     fn write_own(&self, o: &mut String, i: usize, kind: &str) -> std::fmt::Result {
         let p = &self.h.parts[i];
-        let hosted = Self::hosted(p);
+        let hosted = p.hosted();
         let f = if p.sequential { 's' } else { 'p' };
         writeln!(o, "    /// {kind} {}\n    #[inline(always)]", comment(&p.name))?;
         writeln!(o, "    fn {f}{i}(&mut self, w: &mut Wake, host: &mut Host) {{")?;

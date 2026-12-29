@@ -112,7 +112,7 @@ impl<'a> Delays<'a> {
         // parts next to each other.
         let mut fields: Vec<(Option<Time>, Field)> = Vec::new();
         for (part, p) in h.parts.iter().enumerate() {
-            if matches!(p.body, Body::Constant(_)) || Writer::hosted(p) {
+            if matches!(p.body, Body::Constant(_)) || p.hosted() {
                 continue;
             }
             let delay = |pin: usize| {
@@ -895,7 +895,7 @@ impl State {{
         writeln!(o, "                _ => units = 0,\n            }}\n        }}\n    }}\n")?;
         // What comes from the host.
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
-        for (i, p) in h.parts.iter().enumerate().filter(|(i, p)| Writer::hosted(p) || self.odd(*i)) {
+        for (i, p) in h.parts.iter().enumerate().filter(|(i, p)| p.hosted() || self.odd(*i)) {
             let tap = matches!(p.body, Body::Tap(_));
             let drivers: BTreeSet<u32> = p.drivers.iter().copied().filter(|&d| d != NONE).collect();
             debug_assert!(!tap || self.of[i].is_empty(), "the host computes a tap");
@@ -982,7 +982,7 @@ impl State {{
     /// words of its lanes.
     fn compute(&self, i: usize) -> String {
         let p = self.part(i);
-        let hosted = Writer::hosted(p) || self.odd(i);
+        let hosted = p.hosted() || self.odd(i);
         let mut arguments = Vec::new();
         if hosted || matches!(p.body, Body::Bits { inline: None, .. }) {
             arguments.push("host".to_string());
@@ -1014,7 +1014,7 @@ impl State {{
 
     /// Whether part `p` is told of its clocks' rises.
     fn is_clocked(&self, p: &Part) -> bool {
-        p.clocks != 0 || matches!(p.body, Body::Bits { inline: None, .. }) || Writer::hosted(p)
+        p.clocks != 0 || matches!(p.body, Body::Bits { inline: None, .. }) || p.hosted()
     }
 
     /// `p`: computes part `i`, and gives the units of its lanes that change.
@@ -1043,7 +1043,7 @@ impl State {{
             Body::Tap(_) => "Tap".into(),
             Body::Taken => unreachable!("code is written before any part is taken"),
         };
-        let hosted = Writer::hosted(p);
+        let hosted = p.hosted();
         let odd = self.odd(i);
         let mut arguments = String::new();
         if hosted || odd || matches!(p.body, Body::Bits { inline: None, .. }) {

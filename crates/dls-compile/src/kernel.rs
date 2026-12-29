@@ -291,6 +291,16 @@ struct Part {
     cares: bool,
 }
 
+impl Part {
+    /// True for a part that the [`Host`] computes for generated code too.
+    fn hosted(&self) -> bool {
+        matches!(
+            self.body,
+            Body::Hosted { .. } | Body::Tap(_) | Body::Bits { inline: None, codegen: None, .. }
+        )
+    }
+}
+
 /// Where a net is kept.
 struct Slot {
     /// The word it is kept in.

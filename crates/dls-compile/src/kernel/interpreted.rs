@@ -31,11 +31,16 @@ pub struct Interpreted {
     /// The inputs that matter to each part until it is next computed (see
     /// [`Reader::care`]).
     care: Vec<u64>,
-    /// Drives made in a step, applied at its end.
+    /// Drives of the parts just computed.
     pending: Vec<Drive>,
-    /// Sequential parts' drives, waiting for the gates to settle, by
-    /// driver: a part computed twice before then drives what it came to.
-    later: BTreeMap<u32, (u64, u64)>,
+    /// Combinational parts' drives, waiting for the end of the step, and
+    /// sequential parts', waiting for the gates to settle, by driver: a part
+    /// computed twice before then drives what it came to. Both in the order
+    /// that generated code makes them, which can matter where one part lets
+    /// go of a net as another takes over: its own parts' come first, and
+    /// then those that the host computes.
+    held: Vec<((bool, u32), Drive)>,
+    later: BTreeMap<(bool, u32), Drive>,
     timing: Timing,
     /// What it did, if that is to be counted.
     pub(super) profile: Option<Profile>,
@@ -56,6 +61,7 @@ impl Interpreted {
             idled: vec![IdleEdges::default(); parts],
             care: vec![ALWAYS; parts],
             pending: Vec::new(),
+            held: Vec::new(),
             later: BTreeMap::new(),
             timing,
             profile: None,
@@ -180,14 +186,14 @@ impl Interpreted {
     /// once the gates are quiet, if generated code would have it drive: if
     /// that is new, or if the part's own code drove it (`driven`), new or
     /// not.
-    fn count_drives(&mut self, host: &Host, p: u32, driven: bool, from: usize) {
+    fn count_drives(&mut self, host: &Host, p: u32, driven: bool) {
         let Some(profile) = &mut self.profile else { return };
         let inline = matches!(host.parts[p as usize].body, Body::Bits { inline: Some(_), .. });
         let new = |&(d, v, en): &Drive| {
             let (d, bits) = (d as usize, host.driver_mask[d as usize]);
             v & en & bits != self.driver_value[d] || (en ^ self.driver_enable[d]) & bits != 0
         };
-        if driven && !inline || self.pending[from..].iter().any(new) {
+        if driven && !inline || self.pending.iter().any(new) {
             profile.driving.insert(p);
         }
     }
@@ -197,7 +203,6 @@ impl Interpreted {
     fn compute(&mut self, host: &mut Host, p: u32, init: bool, hold: bool) -> bool {
         host.count(1);
         let pi = p as usize;
-        let from = self.pending.len();
         // Its clocks that have risen since it was last computed.
         let now = self.clocks(host, pi);
         let rose = if init { 0 } else { (now & !self.seen[pi]) >> 1 };
@@ -219,7 +224,7 @@ impl Interpreted {
                 self.care[pi] = host.cares();
             }
             if !hold {
-                self.drain(host, from);
+                self.drain(host);
             }
             return driven;
         }
@@ -259,7 +264,7 @@ impl Interpreted {
                     let field = to_word::<true>((v >> lo) & mask(w), part.shifts[i + 1], slots);
                     let bits = to_word::<true>(mask(w), part.shifts[i + 1], slots);
                     let d = part.drivers[i + 1];
-                    match self.pending[from..].last_mut() {
+                    match self.pending.last_mut() {
                         Some(last) if last.0 == d => {
                             last.1 |= field;
                             last.2 |= bits;
@@ -325,17 +330,17 @@ impl Interpreted {
             }
         }
         if !hold {
-            self.drain(host, from);
+            self.drain(host);
         }
         false
     }
 
-    /// Makes the drives in `pending` from `from` on, in order.
-    fn drain(&mut self, host: &Host, from: usize) {
-        for i in from..self.pending.len() {
+    /// Makes the drives in `pending`, in order.
+    fn drain(&mut self, host: &Host) {
+        for i in 0..self.pending.len() {
             self.drive(host, self.pending[i]);
         }
-        self.pending.truncate(from);
+        self.pending.clear();
     }
 
     /// Computes everything woken until nothing changes.
@@ -356,12 +361,12 @@ impl Interpreted {
                 let queued = std::mem::take(&mut self.queued);
                 for &p in &queued {
                     self.in_queue[p as usize] = false;
-                    let from = self.pending.len();
                     let driven = self.compute(host, p, false, true);
-                    self.count_drives(host, p, driven, from);
+                    self.count_drives(host, p, driven);
+                    let hosted = host.parts[p as usize].hosted();
+                    self.later.extend(self.pending.drain(..).map(|drive| ((hosted, drive.0), drive)));
                     last = p;
                 }
-                self.later.extend(self.pending.drain(..).map(|(d, v, en)| (d, (v, en))));
                 // Then the gates, last rank first: each reads its inputs
                 // before the parts driving them, of lower ranks, change
                 // them. Parts read by one of a lower rank drive at the end
@@ -371,12 +376,22 @@ impl Interpreted {
                     while bits != 0 {
                         let bit = 63 - bits.leading_zeros() as usize;
                         bits &= !(1 << bit);
-                        let entry = host.order[word * 64 + bit];
+                        let rank = word * 64 + bit;
+                        let entry = host.order[rank];
                         last = entry & !HELD;
                         self.compute(host, last, false, entry & HELD != 0);
+                        // The last rank comes first of those that the host
+                        // computes, and last of the others.
+                        let hosted = host.parts[last as usize].hosted();
+                        let turn = (hosted, if hosted { !(rank as u32) } else { rank as u32 });
+                        self.held.extend(self.pending.drain(..).map(|drive| (turn, drive)));
                     }
                 }
-                self.drain(host, 0);
+                self.held.sort_by_key(|&(turn, _)| turn);
+                for i in 0..self.held.len() {
+                    self.drive(host, self.held[i].1);
+                }
+                self.held.clear();
             }
             if self.later.is_empty() {
                 return Ok(());
@@ -385,8 +400,8 @@ impl Interpreted {
                 let parts = std::mem::take(&mut profile.driving).into_iter().collect();
                 profile.note(Event::Commit(parts));
             }
-            for (d, (v, en)) in std::mem::take(&mut self.later) {
-                self.drive(host, (d, v, en));
+            for drive in std::mem::take(&mut self.later).into_values() {
+                self.drive(host, drive);
             }
         }
     }
