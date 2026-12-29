@@ -1270,6 +1270,12 @@ impl State {{
         Ok(())
     }
 
+    /// The bit that has the part with wake code `code` computed.
+    fn wakes(&self, code: u32) -> (String, u64) {
+        let index = code & INDEX;
+        if code & SEQUENTIAL == 0 { bit('g', index) } else { bit('q', self.place[index as usize]) }
+    }
+
     /// The word of net `n`, and its floating bits.
     fn word(&self, n: usize) -> String {
         if self.fixed[n] { format!("{:#x}u64", self.initial[n]) } else { format!("self.v[{n}]") }
@@ -1653,16 +1659,7 @@ impl State {{
                 self.write_inline(o, i, *inline, &outputs, &join, &open)?;
             }
             Body::Bits { inline: None, codegen: Some(Codegen { path, bit_code }), .. } => {
-                let pins = p.nets.len();
-                let list = |f: &dyn Fn(usize) -> String| (0..pins).map(f).collect::<Vec<_>>().join(", ");
-                // Its pins as words of their own; at the start a net floats
-                // until it is driven, whether it ever does later or not.
-                let floating = |pin: usize| self.bits_of(p, pin, &format!("self.f[{}]", p.nets[pin]));
-                let words = format!(
-                    "        let values: [u64; {pins}] = [{}];\n        let floating: [u64; {pins}] = [{}];",
-                    list(&|pin| val(pin)),
-                    list(&floating)
-                );
+                let words = self.pin_words(p);
                 let waits = p.sequential || p.held;
                 writeln!(o, "    /// Starts {path} {name}\n    #[cold]\n    #[inline(never)]")?;
                 writeln!(o, "    fn i{i}(&mut self, host: &mut Host) {{\n{words}")?;
@@ -1680,31 +1677,7 @@ impl State {{
                     "{}    }}\n",
                     if waits { format!("        self.y{i} = !0;\n") } else { String::new() }
                 )?;
-                writeln!(o, "    /// {path} {name}: the pins it drives\n    #[inline(never)]")?;
-                writeln!(o, "    fn e{i}(&mut self, host: &mut Host, rose: u64) -> u64 {{")?;
-                writeln!(o, "        let wakeup = std::mem::take(&mut self.u{i});")?;
-                if *bit_code {
-                    writeln!(
-                        o,
-                        "        let mut io = P{i} {{ now: host.now(), wakeup, rose, v: &self.v, f: &self.f, out: &mut self.o{i}, driven: 0, wake_at: Time::MAX }};"
-                    )?;
-                    writeln!(o, "        self.b{i}.eval_code(&mut io);")?;
-                    writeln!(o, "        let (driven, wake_at) = (io.driven, io.wake_at);")?;
-                } else {
-                    writeln!(o, "{words}")?;
-                    writeln!(
-                        o,
-                        "        let mut io = BitIo::new(host.now(), wakeup, &values, &floating, &mut self.o{i}).with_rose(rose);"
-                    )?;
-                    writeln!(o, "        self.b{i}.eval_bits(&mut io);")?;
-                    writeln!(o, "        let driven = if io.driven() {{ !0 }} else {{ 0 }};")?;
-                    writeln!(o, "        let wake_at = io.wake_at().unwrap_or(Time::MAX);")?;
-                }
-                writeln!(
-                    o,
-                    "        if wake_at != Time::MAX {{\n            host.wake_at(wake_at, {i});\n        }}"
-                )?;
-                writeln!(o, "        driven\n    }}\n")?;
+                self.write_call(o, i, path, *bit_code)?;
                 self.write_own(o, i, path)?;
                 let f = if p.sequential { 'c' } else { 'k' };
                 writeln!(o, "    /// The drives of {name}\n    #[inline(always)]")?;
@@ -1753,6 +1726,82 @@ impl State {{
         Ok(())
     }
 
+    /// The pins of part `p`, which runs its own code, as words of their own:
+    /// `values` and `floating`. At the start a net floats until it is driven,
+    /// whether it ever does later or not.
+    fn pin_words(&self, p: &Part) -> String {
+        let pins = p.nets.len();
+        let list = |f: &dyn Fn(usize) -> String| (0..pins).map(f).collect::<Vec<_>>().join(", ");
+        let floating = |pin: usize| self.bits_of(p, pin, &format!("self.f[{}]", p.nets[pin]));
+        format!(
+            "        let values: [u64; {pins}] = [{}];\n        let floating: [u64; {pins}] = [{}];",
+            list(&|pin| self.value(p, pin)),
+            list(&floating)
+        )
+    }
+
+    /// `e`: runs the two-state code of part `i`, of type `path`, which
+    /// leaves what it drives in `o`, and gives the pins it drove.
+    fn write_call(&self, o: &mut String, i: usize, path: &str, bit_code: bool) -> std::fmt::Result {
+        let p = &self.h.parts[i];
+        let (name, words) = (comment(&p.name), self.pin_words(p));
+        writeln!(o, "    /// {path} {name}: the pins it drives\n    #[inline(never)]")?;
+        writeln!(o, "    fn e{i}(&mut self, host: &mut Host, rose: u64) -> u64 {{")?;
+        writeln!(o, "        let wakeup = std::mem::take(&mut self.u{i});")?;
+        if bit_code {
+            writeln!(
+                o,
+                "        let mut io = P{i} {{ now: host.now(), wakeup, rose, v: &self.v, f: &self.f, out: &mut self.o{i}, driven: 0, wake_at: Time::MAX }};"
+            )?;
+            writeln!(o, "        self.b{i}.eval_code(&mut io);")?;
+            writeln!(o, "        let (driven, wake_at) = (io.driven, io.wake_at);")?;
+        } else {
+            writeln!(o, "{words}")?;
+            writeln!(
+                o,
+                "        let mut io = BitIo::new(host.now(), wakeup, &values, &floating, &mut self.o{i}).with_rose(rose);"
+            )?;
+            writeln!(o, "        self.b{i}.eval_bits(&mut io);")?;
+            writeln!(o, "        let driven = if io.driven() {{ !0 }} else {{ 0 }};")?;
+            writeln!(o, "        let wake_at = io.wake_at().unwrap_or(Time::MAX);")?;
+        }
+        writeln!(
+            o,
+            "        if wake_at != Time::MAX {{\n            host.wake_at(wake_at, {i});\n        }}"
+        )?;
+        writeln!(o, "        driven\n    }}\n")
+    }
+
+    /// Tells part `i`, which runs its own code, of the edges that changed
+    /// nothing, noted since it was last computed.
+    fn write_noted(&self, o: &mut String, i: usize) -> std::fmt::Result {
+        let p = &self.h.parts[i];
+        if p.idle == IdleEdges::default() {
+            return Ok(());
+        }
+        let (mut falls, mut rises, mut bits) = (Vec::new(), Vec::new(), Vec::<(String, u64)>::new());
+        for pin in 0..64 {
+            let Some(&at) = self.idles.get(&(i as u32, pin)) else { continue };
+            let (word, bit) = bit('i', at);
+            let list = if p.idle.falls >> pin & 1 == 1 { &mut falls } else { &mut rises };
+            list.push(moved(&word, !0, &[(at % 64, pin)]));
+            match bits.iter_mut().find(|b| b.0 == word) {
+                Some(b) => b.1 |= bit,
+                None => bits.push((word, bit)),
+            }
+        }
+        let any: Vec<String> = bits.iter().map(|(word, bits)| format!("{word} & {bits:#x}")).collect();
+        writeln!(o, "        if ({}) != 0 {{", any.join(" | "))?;
+        let hosted = Self::hosted(p);
+        let part =
+            if hosted { format!("host.clocks_moved({i}, ") } else { format!("self.b{i}.clocks_moved(") };
+        writeln!(o, "            {part}{}, {});", or(&falls, 0), or(&rises, 0))?;
+        for (word, bits) in &bits {
+            writeln!(o, "            {word} &= !{bits:#x};")?;
+        }
+        writeln!(o, "        }}")
+    }
+
     /// What the loop does for part `i`, which runs its own code: calls it
     /// (`e`), and makes its drives or marks them to be made.
     fn write_own(&self, o: &mut String, i: usize, kind: &str) -> std::fmt::Result {
@@ -1763,29 +1812,7 @@ impl State {{
         writeln!(o, "    fn {f}{i}(&mut self, w: &mut Wake, host: &mut Host) {{")?;
         let (rose, forget) = self.rose(i, &|pin| pin);
         writeln!(o, "        let rose = {rose};\n        {forget}")?;
-        // The edges that changed nothing, noted since.
-        if p.idle != IdleEdges::default() {
-            let (mut falls, mut rises, mut bits) = (Vec::new(), Vec::new(), Vec::<(String, u64)>::new());
-            for pin in 0..64 {
-                let Some(&at) = self.idles.get(&(i as u32, pin)) else { continue };
-                let (word, bit) = bit('i', at);
-                let list = if p.idle.falls >> pin & 1 == 1 { &mut falls } else { &mut rises };
-                list.push(moved(&word, !0, &[(at % 64, pin)]));
-                match bits.iter_mut().find(|b| b.0 == word) {
-                    Some(b) => b.1 |= bit,
-                    None => bits.push((word, bit)),
-                }
-            }
-            let any: Vec<String> = bits.iter().map(|(word, bits)| format!("{word} & {bits:#x}")).collect();
-            writeln!(o, "        if ({}) != 0 {{", any.join(" | "))?;
-            let part =
-                if hosted { format!("host.clocks_moved({i}, ") } else { format!("self.b{i}.clocks_moved(") };
-            writeln!(o, "            {part}{}, {});", or(&falls, 0), or(&rises, 0))?;
-            for (word, bits) in &bits {
-                writeln!(o, "            {word} &= !{bits:#x};")?;
-            }
-            writeln!(o, "        }}")?;
-        }
+        self.write_noted(o, i)?;
         if hosted {
             writeln!(o, "        if self.e{i}(host, false, rose) {{")?;
         } else {
@@ -1892,9 +1919,6 @@ impl PinBits for P{i}<'_> {{
         open: &dyn Fn(&mut String, char, &str) -> std::fmt::Result,
     ) -> std::fmt::Result {
         let p = &self.h.parts[i];
-        let val = |pin: usize| self.value(p, pin);
-        let high = |pin: usize| self.high(p, pin);
-        let high_or_floating = |pin: usize| self.high_or_floating(p, pin);
         let all = |pin: usize| mask(p.widths[pin]);
         let kind = format!("{inline:?}");
         // Drives each output with bits of `v`, `at` giving each pin's place
@@ -1935,19 +1959,18 @@ impl PinBits for P{i}<'_> {{
             writeln!(o, "    }}\n")
         };
         match inline {
-            Inline::Mux { select } => {
+            Inline::Mux { .. }
+            | Inline::Encoder { .. }
+            | Inline::Comparator { .. }
+            | Inline::Alu
+            | Inline::Adder => {
                 open(o, 'p', &kind)?;
-                let n = 1usize << select;
-                writeln!(o, "        let v = match {} {{", val(n))?;
-                for k in 0..n - 1 {
-                    writeln!(o, "            {k} => {},", val(k))?;
-                }
-                writeln!(o, "            _ => {},\n        }};", val(n - 1))?;
-                drive_all(o, &|_| "v".into())
+                let values = self.write_values(o, i, inline)?;
+                drive_all(o, &|pin| values.iter().find(|v| v.0 == pin).expect("an output").1.clone())
             }
             Inline::Decoder => {
                 self.open_enabled(o, i, &kind)?;
-                writeln!(o, "        let v = if on {{ 1u64 << {} }} else {{ 0 }};", val(0))?;
+                self.write_next(o, i, inline, "")?;
                 writeln!(
                     o,
                     "        let new = v ^ self.s{i};\n        if new == 0 {{\n            return;\n        }}"
@@ -1956,48 +1979,10 @@ impl PinBits for P{i}<'_> {{
                 drive_new(o, &|pin| pin as u32 - 2)?;
                 writeln!(o, "    }}\n")
             }
-            Inline::Encoder { select } => {
-                open(o, 'p', &kind)?;
-                let n = 1usize << select;
-                let terms: Vec<String> = (0..n).map(|k| format!("({} << {k})", val(k))).collect();
-                writeln!(o, "        let x = {};", terms.join(" | "))?;
-                writeln!(o, "        let v = (63 - (x | 1).leading_zeros()) as u64;")?;
-                drive_all(o, &|pin| if pin == n { "v".into() } else { "((x != 0) as u64)".into() })
-            }
-            Inline::Comparator { signed } => {
-                open(o, 'p', &kind)?;
-                if signed {
-                    // With their signs turned round, they compare as
-                    // unsigned numbers do.
-                    let sign = 1u64 << (p.widths[0] - 1);
-                    writeln!(o, "        let (a, b) = ({} ^ {sign:#x}, {} ^ {sign:#x});", val(0), val(1))?;
-                } else {
-                    writeln!(o, "        let (a, b) = ({}, {});", val(0), val(1))?;
-                }
-                drive_all(o, &|pin| format!("((a {} b) as u64)", ["<", "==", ">"][pin - 2]))
-            }
-            Inline::Alu => {
-                open(o, 'p', &kind)?;
-                let w = p.widths[0];
-                writeln!(o, "        let (v, carry) = parts::alu({w}, {}, {}, {});", val(2), val(0), val(1))?;
-                drive_all(o, &|pin| ["v", "carry", "((v == 0) as u64)"][pin - 3].into())
-            }
-            Inline::Adder => {
-                open(o, 'p', &kind)?;
-                let w = p.widths[0];
-                writeln!(o, "        let (v, carry) = parts::add({w}, {}, {}, {});", val(0), val(1), val(2))?;
-                drive_all(o, &|pin| ["v", "carry"][pin - 3].into())
-            }
             Inline::Register { .. } => {
                 open(o, 's', &kind)?;
                 rose(o)?;
-                writeln!(
-                    o,
-                    "        let v = if {} {{ 0 }} else if rose && {} {{ {} }} else {{ self.s{i} }};",
-                    high(4),
-                    high_or_floating(3),
-                    val(0)
-                )?;
+                self.write_next(o, i, inline, &format!("self.s{i}"))?;
                 keep(o)?;
                 open(o, 'c', &kind)?;
                 writeln!(o, "        let v = self.s{i};")?;
@@ -2008,17 +1993,7 @@ impl PinBits for P{i}<'_> {{
                 let w = p.widths[0];
                 open(o, 's', &kind)?;
                 rose(o)?;
-                // The count, with the carry above it.
-                writeln!(o, "        let en = {};", high_or_floating(5))?;
-                writeln!(
-                    o,
-                    "        let q = parts::count({w}, self.s{i} & {:#x}, rose, {}, {}, en, {});",
-                    all(0),
-                    val(0),
-                    high(4),
-                    high(6)
-                )?;
-                writeln!(o, "        let v = q | ((en && q == {:#x}) as u64) << {w};", all(0))?;
+                self.write_next(o, i, inline, &format!("self.s{i} & {:#x}", all(0)))?;
                 keep(o)?;
                 open(o, 'c', &kind)?;
                 writeln!(o, "        let v = self.s{i};")?;
@@ -2029,34 +2004,126 @@ impl PinBits for P{i}<'_> {{
                 let n = if of == FlipFlopKind::Jk { 2 } else { 1 };
                 open(o, 's', &kind)?;
                 rose(o)?;
-                let q = format!("(self.s{i} & 1 != 0)");
-                let next = match of {
-                    FlipFlopKind::D => high(0),
-                    FlipFlopKind::T => format!("{q} ^ {}", high(0)),
-                    FlipFlopKind::Jk => format!("({} && !{q}) || (!{} && {q})", high(0), high(1)),
-                };
-                writeln!(
-                    o,
-                    "        let v = parts::flip_flop({q}, rose, {next}, {}, {});",
-                    high(n + 1),
-                    high(n + 2)
-                )?;
+                self.write_next(o, i, inline, &format!("(self.s{i} & 1 != 0)"))?;
                 keep(o)?;
                 open(o, 'c', &kind)?;
                 writeln!(o, "        let v = self.s{i};")?;
                 drive_new(o, &|pin| (pin - n - 2) as u32)?;
                 writeln!(o, "    }}\n")
             }
-            Inline::Latch { kind: of } => {
+            Inline::Latch { .. } => {
                 open(o, 's', &kind)?;
-                let f = if of == LatchKind::D { "d_latch" } else { "sr_latch" };
-                writeln!(o, "        let v = parts::{f}(self.s{i} & 1 != 0, {}, {});", high(0), high(1))?;
+                self.write_next(o, i, inline, &format!("self.s{i} & 1 != 0"))?;
                 keep(o)?;
                 open(o, 'c', &kind)?;
                 writeln!(o, "        let v = self.s{i};")?;
                 drive_new(o, &|pin| pin as u32 - 1)?;
                 writeln!(o, "    }}\n")
             }
+        }
+    }
+
+    /// Works out what part `i` drives, if it keeps nothing: the code for
+    /// each output pin's value, once what this writes has run.
+    fn write_values(
+        &self,
+        o: &mut String,
+        i: usize,
+        inline: Inline,
+    ) -> Result<Vec<(usize, String)>, std::fmt::Error> {
+        let p = &self.h.parts[i];
+        let val = |pin: usize| self.value(p, pin);
+        let list = |pins: &[(usize, &str)]| pins.iter().map(|&(pin, v)| (pin, v.to_string())).collect();
+        Ok(match inline {
+            Inline::Mux { select } => {
+                let n = 1usize << select;
+                writeln!(o, "        let v = match {} {{", val(n))?;
+                for k in 0..n - 1 {
+                    writeln!(o, "            {k} => {},", val(k))?;
+                }
+                writeln!(o, "            _ => {},\n        }};", val(n - 1))?;
+                list(&[(n + 1, "v")])
+            }
+            Inline::Encoder { select } => {
+                let n = 1usize << select;
+                let terms: Vec<String> = (0..n).map(|k| format!("({} << {k})", val(k))).collect();
+                writeln!(o, "        let x = {};", terms.join(" | "))?;
+                writeln!(o, "        let v = (63 - (x | 1).leading_zeros()) as u64;")?;
+                list(&[(n, "v"), (n + 1, "((x != 0) as u64)")])
+            }
+            Inline::Comparator { signed } => {
+                if signed {
+                    // With their signs turned round, they compare as
+                    // unsigned numbers do.
+                    let sign = 1u64 << (p.widths[0] - 1);
+                    writeln!(o, "        let (a, b) = ({} ^ {sign:#x}, {} ^ {sign:#x});", val(0), val(1))?;
+                } else {
+                    writeln!(o, "        let (a, b) = ({}, {});", val(0), val(1))?;
+                }
+                list(&[(2, "((a < b) as u64)"), (3, "((a == b) as u64)"), (4, "((a > b) as u64)")])
+            }
+            Inline::Alu => {
+                let w = p.widths[0];
+                writeln!(o, "        let (v, carry) = parts::alu({w}, {}, {}, {});", val(2), val(0), val(1))?;
+                list(&[(3, "v"), (4, "carry"), (5, "((v == 0) as u64)")])
+            }
+            Inline::Adder => {
+                let w = p.widths[0];
+                writeln!(o, "        let (v, carry) = parts::add({w}, {}, {}, {});", val(0), val(1), val(2))?;
+                list(&[(3, "v"), (4, "carry")])
+            }
+            _ => unreachable!("{inline:?} keeps something"),
+        })
+    }
+
+    /// Works out `v`, what part `i` drives from now on with each output pin
+    /// at its place in one word: a decoder, told whether it is `on`, or a
+    /// part that keeps `held`, told whether its clock `rose`.
+    fn write_next(&self, o: &mut String, i: usize, inline: Inline, held: &str) -> std::fmt::Result {
+        let p = &self.h.parts[i];
+        let val = |pin: usize| self.value(p, pin);
+        let high = |pin: usize| self.high(p, pin);
+        match inline {
+            Inline::Decoder => writeln!(o, "        let v = if on {{ 1u64 << {} }} else {{ 0 }};", val(0)),
+            Inline::Register { .. } => writeln!(
+                o,
+                "        let v = if {} {{ 0 }} else if rose && {} {{ {} }} else {{ {held} }};",
+                high(4),
+                self.high_or_floating(p, 3),
+                val(0)
+            ),
+            // The count, with the carry above it.
+            Inline::Counter { .. } => {
+                let (w, all) = (p.widths[0], mask(p.widths[0]));
+                writeln!(o, "        let en = {};", self.high_or_floating(p, 5))?;
+                writeln!(
+                    o,
+                    "        let q = parts::count({w}, {held}, rose, {}, {}, en, {});",
+                    val(0),
+                    high(4),
+                    high(6)
+                )?;
+                writeln!(o, "        let v = q | ((en && q == {all:#x}) as u64) << {w};")
+            }
+            Inline::FlipFlop { kind: of, .. } => {
+                let n = if of == FlipFlopKind::Jk { 2 } else { 1 };
+                let next = match of {
+                    FlipFlopKind::D => high(0),
+                    FlipFlopKind::T => format!("{held} ^ {}", high(0)),
+                    FlipFlopKind::Jk => format!("({} && !{held}) || (!{} && {held})", high(0), high(1)),
+                };
+                writeln!(
+                    o,
+                    "        let v = parts::flip_flop({held}, rose, {next}, {}, {});",
+                    high(n + 1),
+                    high(n + 2)
+                )
+            }
+            Inline::Latch { kind: of } => {
+                let f = if of == LatchKind::D { "d_latch" } else { "sr_latch" };
+                writeln!(o, "        let v = parts::{f}({held}, {}, {});", high(0), high(1))
+            }
+            _ => unreachable!("{inline:?} keeps nothing"),
         }
     }
 
@@ -2068,7 +2135,7 @@ impl PinBits for P{i}<'_> {{
         if self.constant[d].is_some() {
             return Ok(());
         }
-        let (m, bits, sure) = (h.masks[n], h.driver_mask[d], h.driver_sure[d]);
+        let (bits, sure) = (h.driver_mask[d], h.driver_sure[d]);
         writeln!(o, "    #[inline(always)]")?;
         writeln!(
             o,
@@ -2093,29 +2160,58 @@ impl PinBits for P{i}<'_> {{
             let (s, e) = h.watcher_ranges[n];
             for &(code, own) in &h.watchers[s as usize..e as usize] {
                 if d as u32 != own && d as u32 != own + 1 {
-                    let (word, bit) = bit('g', code & INDEX);
+                    let (word, bit) = self.wakes(code);
                     writeln!(o, "        {word} |= {bit:#x};")?;
                 }
             }
         }
-        // What all the drivers of these bits make of them: (values,
-        // enabled bits) of the strong and of the weak, each as terms and
-        // the bits that never change.
+        let (new, en) = self.resolution(bits, Some(d), &self.others[d]);
+        writeln!(o, "        let new = {new};")?;
+        self.write_change(o, n, bits, &en)
+    }
+
+    /// The end of a function that worked out `new`, the bits `bits` of net
+    /// `n`, of which `en` are driven: has the net change.
+    fn write_change(&self, o: &mut String, n: usize, bits: u64, en: &str) -> std::fmt::Result {
+        let floats = self.floats[n];
+        let keep = self.h.masks[n] & !bits;
+        let v = if keep == 0 { "new".to_string() } else { format!("(self.v[{n}] & {keep:#x}) | new") };
+        if floats == 0 {
+            return writeln!(o, "        self.n{n}(w, {v});\n    }}\n");
+        }
+        let f = if floats & bits == 0 {
+            format!("self.f[{n}]")
+        } else if keep == 0 {
+            format!("!({en}) & {bits:#x}")
+        } else {
+            format!("(self.f[{n}] & {keep:#x}) | (!({en}) & {bits:#x})")
+        };
+        writeln!(o, "        let floating = {f};")?;
+        writeln!(o, "        self.n{n}(w, {v}, floating);\n    }}\n")
+    }
+
+    /// What the drivers of the bits `bits` of a net make of them, as code:
+    /// their values, and which of them any drives. Driver `own`, if it is
+    /// one, drives `v` and `en`, and `others` what is kept of them, or what
+    /// they always do.
+    fn resolution(&self, bits: u64, own: Option<usize>, others: &[u32]) -> (String, String) {
+        let h = self.h;
+        // (Values, enabled bits) of the strong and of the weak, each as
+        // terms and the bits that never change.
         let mut sides = [(Vec::new(), 0u64, Vec::new(), 0u64), (Vec::new(), 0, Vec::new(), 0)];
-        for &e in [d as u32].iter().chain(&self.others[d]) {
-            let e = e as usize;
+        for e in own.into_iter().chain(others.iter().map(|&e| e as usize)) {
             let (values, fixed, enables, always) = &mut sides[h.driver_weak[e] as usize];
             let of = h.driver_mask[e];
             // A driver of other bits too.
             let within = |x: String| if of & !bits == 0 { x } else { format!("({x} & {bits:#x})") };
             match self.constant[e] {
                 Some(v) => *fixed |= v & bits,
-                None if e == d => values.push("v".to_string()),
+                None if own == Some(e) => values.push("v".to_string()),
                 None => values.push(within(format!("self.dv[{e}]"))),
             }
             if h.driver_sure[e] {
                 *always |= of & bits;
-            } else if e == d {
+            } else if own == Some(e) {
                 enables.push("en".to_string());
             } else {
                 enables.push(within(format!("self.de[{e}]")));
@@ -2124,35 +2220,12 @@ impl PinBits for P{i}<'_> {{
         let [(strong, strong_fixed, strong_en, strong_always), (weak, weak_fixed, weak_en, weak_always)] =
             sides;
         let alone = weak.is_empty() && weak_fixed == 0;
-        let v = or(&strong, strong_fixed);
-        if alone || strong_always == bits {
-            writeln!(o, "        let new = {v};")?;
-        } else {
-            writeln!(
-                o,
-                "        let new = {v} | (({}) & !({}));",
-                or(&weak, weak_fixed),
-                or(&strong_en, strong_always)
-            )?;
+        let mut v = or(&strong, strong_fixed);
+        if !alone && strong_always != bits {
+            v = format!("{v} | (({}) & !({}))", or(&weak, weak_fixed), or(&strong_en, strong_always));
         }
-        let floats = self.floats[n];
-        let keep = m & !bits;
-        let v = if keep == 0 { "new".to_string() } else { format!("(self.v[{n}] & {keep:#x}) | new") };
-        if floats == 0 {
-            writeln!(o, "        self.n{n}(w, {v});\n    }}\n")
-        } else {
-            let enables: Vec<String> = strong_en.into_iter().chain(weak_en).collect();
-            let en = or(&enables, strong_always | weak_always);
-            let f = if floats & bits == 0 {
-                format!("self.f[{n}]")
-            } else if keep == 0 {
-                format!("!({en}) & {bits:#x}")
-            } else {
-                format!("(self.f[{n}] & {keep:#x}) | (!({en}) & {bits:#x})")
-            };
-            writeln!(o, "        let floating = {f};")?;
-            writeln!(o, "        self.n{n}(w, {v}, floating);\n    }}\n")
-        }
+        let enables: Vec<String> = strong_en.into_iter().chain(weak_en).collect();
+        (v, or(&enables, strong_always | weak_always))
     }
 
     /// Net `n`: what a change of it updates and wakes.
@@ -2206,14 +2279,9 @@ impl PinBits for P{i}<'_> {{
                 }
             };
             let to = &mut wakes[at].1;
-            let index = code & INDEX;
-            if code & SEQUENTIAL == 0 {
-                add(&mut to.change, bit('g', index));
-                continue;
-            }
-            let wake = bit('q', self.place[index as usize]);
+            let (index, wake) = (code & INDEX, self.wakes(code));
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
-            if clock == 0 {
+            if code & SEQUENTIAL == 0 || clock == 0 {
                 add(&mut to.change, wake);
                 continue;
             }
