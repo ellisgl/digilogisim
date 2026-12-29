@@ -206,10 +206,10 @@ impl Cdp1861 {
         }
         // The flip-flop: DISP ON sets it, and a rising edge on DISP OFF
         // clears it when DISP ON is not holding it set.
-        let disp_off_edge = i.disp_off && !std::mem::replace(&mut self.prev_disp_off, i.disp_off);
+        let disp_off = std::mem::replace(&mut self.prev_disp_off, i.disp_off);
         if i.disp_on {
             self.enabled = true;
-        } else if disp_off_edge {
+        } else if i.disp_off && !disp_off {
             self.enabled = false;
         }
 
