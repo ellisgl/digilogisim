@@ -6,13 +6,12 @@ use std::collections::BTreeMap;
 use eframe::egui;
 
 use super::EditorApp;
-use crate::devices::{image, keys_typed};
+use crate::devices::{ScreenTexture, keys_typed};
 
 /// One window per monitor, by part name.
 #[derive(Default)]
 pub(super) struct Screens {
-    /// The texture of each monitor and the frame count it shows.
-    textures: BTreeMap<String, (egui::TextureHandle, u64)>,
+    textures: BTreeMap<String, ScreenTexture>,
     /// Monitors whose windows the user closed.
     closed: BTreeMap<String, bool>,
 }
@@ -34,30 +33,12 @@ impl EditorApp {
                 keyboards.push(id);
             }
             let Some(picture) = device.picture() else { continue };
-            let (count, aspect) = (picture.frames, picture.aspect);
-            let texture = match self.screens.textures.get_mut(&name) {
-                Some((texture, shown)) => {
-                    if *shown != count || count == u64::MAX {
-                        texture.set(image(&picture), egui::TextureOptions::NEAREST);
-                        *shown = count;
-                    }
-                    texture.clone()
-                }
-                None => {
-                    let texture = ctx.load_texture(
-                        format!("screen {name}"),
-                        image(&picture),
-                        egui::TextureOptions::NEAREST,
-                    );
-                    self.screens.textures.insert(name.clone(), (texture.clone(), count));
-                    texture
-                }
-            };
-            monitors.push((name, texture, aspect));
+            self.screens.textures.entry(name.clone()).or_default().update(ctx, &name, &picture);
+            monitors.push((name, picture.aspect));
         }
         let has_keyboard = !keyboards.is_empty();
-        self.screens.textures.retain(|name, _| monitors.iter().any(|(n, ..)| n == name));
-        for (i, (name, texture, aspect)) in monitors.into_iter().enumerate() {
+        self.screens.textures.retain(|name, _| monitors.iter().any(|(n, _)| n == name));
+        for (i, (name, aspect)) in monitors.into_iter().enumerate() {
             let open = self.screens.closed.entry(name.clone()).or_insert(true);
             if !*open {
                 continue;
@@ -71,10 +52,13 @@ impl EditorApp {
                 .resizable(true)
                 .show(ctx, |ui| {
                     let w = ui.available_width().max(320.0);
+                    let size = egui::vec2(w, w / aspect);
+                    let texture = self.screens.textures.get_mut(&name).and_then(|t| t.at_size(ctx, size));
+                    let Some(texture) = texture else { return };
                     let response = ui.add(
-                        egui::Image::new(&texture)
+                        egui::Image::new(texture)
                             .maintain_aspect_ratio(false)
-                            .fit_to_exact_size(egui::vec2(w, w / aspect))
+                            .fit_to_exact_size(size)
                             .sense(egui::Sense::click()),
                     );
                     if !has_keyboard {

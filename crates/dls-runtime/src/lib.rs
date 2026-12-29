@@ -31,7 +31,7 @@ use dls_format::{CircuitFile, ImageFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::deck::{self, DeckStatus};
-use dls_gui::devices::{TextScreen, face, image, typed_and_pasted};
+use dls_gui::devices::{ScreenTexture, TextScreen, face, typed_and_pasted};
 use dls_gui::model::Document;
 use dls_gui::panel::{
     deck_key_at, flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked,
@@ -484,9 +484,7 @@ fn hold_key<C: Code>(s: &mut Shared<C>, name: &str, key: Option<usize>) {
 /// A screen of the circuit, and its picture as last shown.
 struct Screen {
     name: String,
-    texture: Option<egui::TextureHandle>,
-    /// The frame count of the picture shown.
-    shown: u64,
+    texture: ScreenTexture,
     /// Width over height.
     aspect: f32,
 }
@@ -630,7 +628,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 keyboards.push(name.clone());
             }
             if device.picture().is_some() {
-                screens.push(Screen { name, texture: None, shown: 0, aspect: 4.0 / 3.0 });
+                screens.push(Screen { name, texture: ScreenTexture::default(), aspect: 4.0 / 3.0 });
             }
         }
         let terminals: Vec<Terminal> = kernel
@@ -735,7 +733,7 @@ impl<C: Code + Send + 'static> Window<C> {
         }
         self.pads.power_on();
         for screen in &mut self.screens {
-            screen.texture = None;
+            screen.texture = ScreenTexture::default();
         }
         for terminal in &mut self.terminals {
             terminal.screen = TextScreen::default();
@@ -928,19 +926,8 @@ impl<C: Code + Send + 'static> Window<C> {
         for screen in &mut self.screens {
             let device = s.kernel.component_mut(&screen.name).and_then(|c| c.device());
             let Some(shown) = device.and_then(|d| d.picture()) else { continue };
-            let (count, aspect) = (shown.frames, shown.aspect);
-            if screen.texture.is_some() && count == screen.shown && count != u64::MAX {
-                continue;
-            }
-            let picture = image(&shown);
-            match &mut screen.texture {
-                Some(texture) => texture.set(picture, egui::TextureOptions::NEAREST),
-                None => {
-                    let name = format!("screen {}", screen.name);
-                    screen.texture = Some(ctx.load_texture(name, picture, egui::TextureOptions::NEAREST));
-                }
-            }
-            (screen.shown, screen.aspect) = (count, aspect);
+            screen.texture.update(ctx, &screen.name, &shown);
+            screen.aspect = shown.aspect;
         }
     }
 
@@ -978,14 +965,14 @@ impl<C: Code + Send + 'static> Window<C> {
     }
 
     /// Each screen's picture, in `cells`, one each, as large as fits.
-    fn draw_screens(&self, ui: &egui::Ui, cells: &[Rect]) {
-        for (screen, &cell) in self.screens.iter().zip(cells) {
-            let Some(texture) = &screen.texture else { continue };
+    fn draw_screens(&mut self, ui: &egui::Ui, cells: &[Rect]) {
+        for (screen, &cell) in self.screens.iter_mut().zip(cells) {
             let size = if cell.width() / cell.height() > screen.aspect {
                 egui::vec2(cell.height() * screen.aspect, cell.height())
             } else {
                 egui::vec2(cell.width(), cell.width() / screen.aspect)
             };
+            let Some(texture) = screen.texture.at_size(ui.ctx(), size) else { continue };
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             let at = egui::Rect::from_center_size(cell.center(), size);
             ui.painter().image(texture.id(), at, uv, egui::Color32::WHITE);
@@ -1058,7 +1045,7 @@ impl<C: Code + Send + 'static> Window<C> {
             }
             (s.kernel.now(), s.error.clone())
         };
-        let frames = self.screens.first().map_or(0, |s| s.shown);
+        let frames = self.screens.first().map_or(0, |s| s.texture.frames());
         self.rate.measure(Instant::now(), now, if frames == u64::MAX { 0 } else { frames });
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
