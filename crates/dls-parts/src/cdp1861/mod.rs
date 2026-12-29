@@ -54,6 +54,8 @@ const EFX: usize = 10;
 const COMP_SYNC: usize = 11;
 const VIDEO: usize = 12;
 const CLEAR: usize = 13;
+/// The output pins, in the order of [`Cdp1861::outputs`].
+const OUTPUTS: [usize; 6] = [DMAO, INT, EFX, COMP_SYNC, VIDEO, CLEAR];
 
 /// The input pins as the chip reads them.
 struct Inputs {
@@ -99,6 +101,8 @@ pub struct Cdp1861 {
     prev_clk: Logic,
     prev_tpa: Logic,
     prev_disp_off: bool,
+    /// Which of the output pins were last driven high.
+    driven: [bool; OUTPUTS.len()],
 }
 
 impl Default for Cdp1861 {
@@ -118,6 +122,7 @@ impl Cdp1861 {
             prev_clk: Logic::X,
             prev_tpa: Logic::X,
             prev_disp_off: false,
+            driven: [false; OUTPUTS.len()],
         }
     }
 
@@ -230,8 +235,8 @@ impl Cdp1861 {
     }
 
     /// The video pin: the top bit of the shift register.
-    fn video(&self) -> u64 {
-        (self.shift >> 7) as u64
+    fn video(&self) -> bool {
+        self.shift & 0x80 != 0
     }
 }
 
@@ -282,8 +287,9 @@ impl Component for Cdp1861 {
         if i.reset {
             self.reset();
         }
-        for (pin, value) in self.outputs(i.reset) {
-            ctx.drive_after(pin, value, 0);
+        self.driven = self.outputs(i.reset);
+        for (pin, high) in OUTPUTS.into_iter().zip(self.driven) {
+            ctx.drive_after(pin, level(pin, high), 0);
         }
     }
 
@@ -292,9 +298,17 @@ impl Component for Cdp1861 {
         if !self.step(&i) {
             return;
         }
-        for (pin, value) in self.outputs(i.reset) {
-            ctx.drive(pin, value);
+        // At most clocks no pin changes.
+        let outputs = self.outputs(i.reset);
+        if outputs == self.driven {
+            return;
         }
+        for (pin, (high, driven)) in OUTPUTS.into_iter().zip(outputs.into_iter().zip(self.driven)) {
+            if high != driven {
+                ctx.drive(pin, level(pin, high));
+            }
+        }
+        self.driven = outputs;
     }
 }
 
@@ -322,36 +336,41 @@ impl BitCode for Cdp1861 {
 }
 
 impl Cdp1861 {
-    /// The pins to drive and what to put on them. `dmao_n` and `int_n`
-    /// are open drain, so they appear only when asserted.
-    fn outputs(&self, reset: bool) -> Vec<(usize, Value)> {
-        let one = |v: bool| Value::from_u64(1, v as u64);
-        let mut out = vec![
+    /// Which of [`OUTPUTS`] are to be high.
+    #[inline(always)]
+    fn outputs(&self, reset: bool) -> [bool; OUTPUTS.len()] {
+        [
             // Reset puts every control output high.
-            (EFX, one(!(self.efx() && !reset))),
-            (COMP_SYNC, one(!(self.comp_sync() && !reset))),
-            (VIDEO, Value::from_u64(1, if reset { 0 } else { self.video() })),
-            (CLEAR, one(!reset)),
-        ];
-        for (pin, low) in [(DMAO, self.dmao()), (INT, self.int())] {
-            out.push((pin, if low && !reset { Value::from_u64(1, 0) } else { Value::z(1) }));
-        }
-        out
+            reset || !self.dmao(),
+            reset || !self.int(),
+            reset || !self.efx(),
+            reset || !self.comp_sync(),
+            !reset && self.video(),
+            !reset,
+        ]
     }
 
     #[inline(always)]
     fn drive_bits(&self, io: &mut impl PinBits, reset: bool) {
-        io.drive(EFX, !(self.efx() && !reset) as u64);
-        io.drive(COMP_SYNC, !(self.comp_sync() && !reset) as u64);
-        io.drive(VIDEO, if reset { 0 } else { self.video() });
-        io.drive(CLEAR, !reset as u64);
-        for (pin, low) in [(DMAO, self.dmao()), (INT, self.int())] {
-            match low && !reset {
-                true => io.drive(pin, 0),
-                false => io.drive_enabled(pin, 0, 0),
+        for (pin, high) in OUTPUTS.into_iter().zip(self.outputs(reset)) {
+            if high && open_drain(pin) {
+                io.drive_enabled(pin, 0, 0);
+            } else {
+                io.drive(pin, high as u64);
             }
         }
     }
+}
+
+/// The output pins that are let go of where another would be driven high.
+#[inline(always)]
+fn open_drain(pin: usize) -> bool {
+    pin == DMAO || pin == INT
+}
+
+/// What to drive an output pin to.
+fn level(pin: usize, high: bool) -> Value {
+    if high && open_drain(pin) { Value::z(1) } else { Value::from_u64(1, high as u64) }
 }
 
 fn read_inputs(ctx: &mut EvalContext<'_>) -> Inputs {
