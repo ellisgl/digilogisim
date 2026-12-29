@@ -85,6 +85,10 @@ Above a terminal's text, here and in the editor, are its controls:
 
 If your circuit has a joystick or a mouse, the program's window has a pad for it at the bottom, as the editor's windows for them do. The keyboard plays the joystick: the arrow keys steer and **Z** fires, and the pad says which other keys a game controller has. If the circuit has a keyboard or a serial terminal too, typing goes there until you click the joystick's pad; click the screen or the terminal to type again. **Joystick** in the menu bar puts the pads away, and the keys still work.
 
+A game pad, such as an Xbox one, plays the joystick too, in the editor, the program and the browser. Plug it in at any time. The D-pad or the left stick steers, and an analog joystick follows the stick; **A** fires, and a game controller's other buttons are the pad's of the same name. With more than one joystick in the circuit, the first game pad plays the one you clicked last. It works while the circuit's window is the one in front. In a browser, press a button on the pad first: pages are not told of it before that.
+
+On Linux, building a program for a circuit with a joystick needs the headers of libudev (`libudev-dev` on Debian and Ubuntu) for this. To do without them and game pads, build it with `cargo build --release --no-default-features`.
+
 If your circuit has a ROM, the program can start it with another image without being compiled again. In the window's **Machine** menu, open the memory and pick **Load image…**, or drop the file on the window (not on Linux under Wayland, where windows do not take dropped files yet). The machine starts again with it, its switches as they were; **Back to** returns to the image it was compiled with, and **Restart** starts the machine again as it is. From the command line, `--rom` does it:
 
 ```sh

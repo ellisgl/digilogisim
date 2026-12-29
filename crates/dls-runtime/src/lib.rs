@@ -32,6 +32,7 @@ use dls_gui::audio::{AudioOut, mix};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::deck::{self, DeckStatus};
 use dls_gui::devices::{ScreenTexture, TextScreen, face, typed_and_pasted};
+use dls_gui::gamepads::GamePads;
 use dls_gui::model::Document;
 use dls_gui::panel::{
     deck_key_at, flipped, held_input, initial_input, is_keypad, keypad_key_at, momentary, part_at, poked,
@@ -106,7 +107,9 @@ pub fn run<C: Code + Default + Send + 'static>(
     eframe::run_native(
         &title,
         options,
-        Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build, place)))),
+        Box::new(move |_| {
+            Ok(Box::new(Window::new(kernel, file, build, place).with_gamepads(GamePads::plugged_in())))
+        }),
     )
 }
 
@@ -182,7 +185,9 @@ pub async fn start_web<C: Code + Default + Send + 'static>(
         .start(
             canvas,
             eframe::WebOptions::default(),
-            Box::new(move |_| Ok(Box::new(Window::new(kernel, file, build, place)))),
+            Box::new(move |_| {
+                Ok(Box::new(Window::new(kernel, file, build, place).with_gamepads(GamePads::plugged_in())))
+            }),
         )
         .await;
     match &started {
@@ -676,6 +681,12 @@ impl<C: Code + Send + 'static> Window<C> {
             audio_error: None,
             rate: Rate::default(),
         }
+    }
+
+    /// Has `gamepads` play the joysticks.
+    fn with_gamepads(mut self, gamepads: GamePads) -> Window<C> {
+        self.pads.gamepads = gamepads;
+        self
     }
 
     /// Does what the user asked of the Machine menu.
@@ -1246,6 +1257,42 @@ mod tests {
         h.event(button(false));
         assert_eq!(lines(&mut h), [0, 1]);
         assert_eq!(h.state().keys_to, KeysTo::Joystick(0));
+    }
+
+    /// A game pad plays the joystick beside the keyboard, also while typing
+    /// goes to a terminal, and an analog joystick follows its stick.
+    #[test]
+    fn a_game_pad_plays_the_joystick() {
+        use dls_parts::io::joystick::PadState;
+        use egui_kittest::{Harness, kittest::Queryable};
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "stick", nets: { "x": 8, "y": 8, "fire": 1, "line": 1 }, parts: {
+                "stick": (kind: Chip(name: "joystick", params: { "kind": "analog" }),
+                    pins: { "x": "x", "y": "y", "fire": "fire" }),
+                "port": (kind: Chip(name: "serial"), pins: { "rx": "line", "tx": "line" }),
+            })"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut h = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        let nets = |h: &mut Harness<Window<_>>, held: Vec<PadState>| {
+            h.state_mut().pads.gamepads = GamePads::holding(held);
+            h.run_steps(3);
+            let mut s = h.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            ["x", "y", "fire"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        let pushed = PadState { a: true, stick: Some((1.0, -1.0)), ..PadState::default() };
+        assert_eq!(nets(&mut h, vec![PadState::default()]), [128, 128, 0]);
+        assert_eq!(nets(&mut h, vec![pushed]), [255, 0, 1]);
+        h.get_by_label("Play it with the game pad, or click here for the keyboard.");
+        h.get_by_label("Joystick").click();
+        assert_eq!(nets(&mut h, vec![pushed]), [255, 0, 1], "with its pad put away");
+        assert_eq!(nets(&mut h, vec![]), [128, 128, 0], "the game pad is taken away");
     }
 
     /// The pointer over a mouse's pad moves it, and its buttons are the

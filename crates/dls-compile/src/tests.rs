@@ -1048,6 +1048,18 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
     let circuit = workspace.join("examples/counter.ron");
     let files = kernel::emit_program(counter.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap();
     assert!(!files.iter().any(|(_, text)| text.contains("lfsr") || text.contains("library::install")));
+    // One with no joystick does without game pads, and what they need.
+    let gamepads = |files: &[(String, String)]| {
+        let cargo = &files.iter().find(|(path, _)| path == "Cargo.toml").unwrap().1;
+        assert!(cargo.contains("default-features = false"), "{cargo}");
+        cargo.contains("default = [\"gamepad\"]")
+    };
+    assert!(!gamepads(&files));
+    let controls = example("controls.ron");
+    let circuit = workspace.join("examples/controls.ron");
+    for emit in [kernel::emit_program, kernel::emit_web_program] {
+        assert!(gamepads(&emit(controls.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap()));
+    }
 }
 
 /// A circuit compiled for a browser is a crate that builds to WebAssembly

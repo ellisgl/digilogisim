@@ -42,6 +42,8 @@ struct Program {
     /// The crate's name.
     name: String,
     title: String,
+    /// The `[features]` section, if it has one.
+    features: &'static str,
     /// The `[dependencies]` lines for the Digilogisim crates and plugins.
     dependencies: String,
     /// The code that installs the plugins, for the start of `main`.
@@ -67,6 +69,10 @@ impl Program {
         let name = crate_name(&netlist.name);
         let title = netlist.name.clone();
         let plugins = crate::plugins_used(&netlist);
+        let has_joystick = netlist
+            .parts
+            .iter()
+            .any(|p| matches!(&p.kind, Some(PartKind::Chip { name, .. }) if name == "joystick"));
         let code = emit_code(netlist)?;
         let files: String = read
             .files
@@ -78,9 +84,19 @@ impl Program {
             .iter()
             .map(|(from, to)| format!("    ({}, {}),\n", path_text(from, browser), path_text(to, browser)))
             .collect();
-        let dep = |name: &str| {
-            let path = workspace.join("crates").join(name);
-            format!("{name} = {{ path = {:?} }}\n", path.display().to_string())
+        let path = |name: &str| workspace.join("crates").join(name).display().to_string();
+        let dep = |name: &str| format!("{name} = {{ path = {:?} }}\n", path(name));
+        // Game pads need libudev on Linux: only for a circuit they can play.
+        let runtime =
+            format!("dls-runtime = {{ path = {:?}, default-features = false }}\n", path("dls-runtime"));
+        let features = match has_joystick {
+            true => {
+                "[features]\ndefault = [\"gamepad\"]\n\
+                 # Game pads play the joystick. On Linux this needs libudev's headers\n\
+                 # (libudev-dev) to build; --no-default-features leaves it out.\n\
+                 gamepad = [\"dls-runtime/gamepad\"]\n\n"
+            }
+            false => "",
         };
         let dependencies = format!(
             "{}{}{}{}{}{}",
@@ -88,11 +104,11 @@ impl Program {
             dep("dls-parts"),
             dep("dls-format"),
             dep("dls-compile"),
-            dep("dls-runtime"),
+            runtime,
             crate::plugin_dependencies(&plugins),
         );
         let installs = crate::plugin_installs(&plugins);
-        Ok(Program { name, title, dependencies, installs, code, files, canonical })
+        Ok(Program { name, title, features, dependencies, installs, code, files, canonical })
     }
 }
 
@@ -115,11 +131,11 @@ pub fn emit_program(
     read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
-    let Program { name, title, dependencies, installs, code, files, canonical } =
+    let Program { name, title, features, dependencies, installs, code, files, canonical } =
         Program::new(netlist, read, workspace, false)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [dependencies]\n{dependencies}\n# Not part of any workspace around it.\n[workspace]\n\n\
+         {features}[dependencies]\n{dependencies}\n# Not part of any workspace around it.\n[workspace]\n\n\
          [profile.release]\ncodegen-units = 1\n",
     );
     let main = format!(
@@ -249,11 +265,11 @@ pub fn emit_web_program(
     read: &dls_format::files::Recorded,
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
-    let Program { name, title, dependencies, installs, code, files, canonical } =
+    let Program { name, title, features, dependencies, installs, code, files, canonical } =
         Program::new(netlist, read, workspace, true)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
-         [lib]\ncrate-type = [\"cdylib\"]\n\n\
+         {features}[lib]\ncrate-type = [\"cdylib\"]\n\n\
          [target.'cfg(target_arch = \"wasm32\")'.dependencies]\n{dependencies}\
          wasm-bindgen = \"0.2\"\nwasm-bindgen-futures = \"0.4\"\n\n\
          # Not part of any workspace around it.\n[workspace]\n\n\

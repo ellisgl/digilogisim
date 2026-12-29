@@ -1284,6 +1284,42 @@ fn a_joystick_window_presses_the_circuits_switches() {
     assert_eq!(on(&h, "west_on"), Some(1));
 }
 
+/// The first game pad plays the first joystick, the NES controller here,
+/// until another is clicked; the next pad plays the other.
+#[test]
+fn game_pads_play_the_joysticks() {
+    use dls_gui::gamepads::GamePads;
+    use dls_parts::io::joystick::PadState;
+    let mut h = harness();
+    let path = std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/controls.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let (up, left) = (
+        PadState { up: true, ..PadState::default() },
+        PadState { left: true, a: true, ..PadState::default() },
+    );
+    let on = |h: &mut Harness<'_, EditorApp>| {
+        h.run();
+        h.state_mut().run_for(dls_core::MS).unwrap();
+        h.run();
+        ["up_on", "west_on", "fire_on"].map(|net| h.state().net_value(net).and_then(|v| v.to_u64()).unwrap())
+    };
+    h.state_mut().set_gamepads(GamePads::holding(vec![up]));
+    assert_eq!(on(&mut h), [0, 0, 0]);
+    h.state_mut().set_gamepads(GamePads::holding(vec![up, left]));
+    assert_eq!(on(&mut h), [0, 1, 1]);
+    // A click on the digital stick's pad, off its controls.
+    let hint = h
+        .get_all_by_label("Play it with the game pad, or click here for the keyboard.")
+        .map(|n| n.rect())
+        .max_by(|a, b| a.left().total_cmp(&b.left()))
+        .unwrap();
+    let middle = hint.left_top() + eframe::egui::vec2(150.0, -64.0);
+    press(&mut h, middle, true);
+    press(&mut h, middle, false);
+    assert_eq!(on(&mut h), [1, 0, 0]);
+}
+
 #[test]
 fn a_front_panel_shows_its_parts_to_play_and_arrange() {
     let mut h = harness();

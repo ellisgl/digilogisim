@@ -189,7 +189,7 @@ impl EditorApp {
             #[cfg(not(target_arch = "wasm32"))]
             frame_began: None,
             midi: midi::MidiWindows::default(),
-            controls: controls::Controls::default(),
+            controls: controls::Controls::new(crate::gamepads::GamePads::plugged_in()),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -224,6 +224,11 @@ impl EditorApp {
             app.open_path(&path);
         }
         app
+    }
+
+    /// Has `gamepads` play the joysticks instead of those plugged in.
+    pub fn set_gamepads(&mut self, gamepads: crate::gamepads::GamePads) {
+        self.controls = controls::Controls::new(gamepads);
     }
 
     /// An app with no window, for tests.

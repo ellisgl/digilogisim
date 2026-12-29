@@ -13,7 +13,7 @@ dls-parts = { path = "crates/dls-parts" }
 dls-format = { path = "crates/dls-format" }
 dls-import = { path = "crates/dls-import" }
 dls-compile = { path = "crates/dls-compile" }
-dls-gui = { path = "crates/dls-gui" }
+dls-gui = { path = "crates/dls-gui", default-features = false }
 dls-plugin-api = { path = "crates/dls-plugin-api" }
 dls-plugin-host = { path = "crates/dls-plugin-host" }
 dls-cli = { path = "crates/dls-cli" }
