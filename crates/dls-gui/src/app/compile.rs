@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
 use dls_compile::Mode;
+use dls_compile::kernel::Timing;
 use eframe::egui;
 
 use super::EditorApp;
@@ -26,6 +27,9 @@ pub(super) struct CompileDialog {
     /// built from until another is chosen.
     pub source: Option<PathBuf>,
     pub mode: Mode,
+    /// The timing of a two-state program, or none for the one that the
+    /// circuit needs.
+    pub timing: Option<Timing>,
     /// Build the crate with cargo once it is written.
     pub build: bool,
     /// A build running, and what it says when it ends.
@@ -106,6 +110,25 @@ impl EditorApp {
                     .response
                     .labelled_by(label.id);
             });
+            // The four-state simulator has every delay as it is.
+            if settings.mode != Mode::FourState {
+                ui.horizontal(|ui| {
+                    let label = ui.label("Timing");
+                    let why = "In steps, every part takes as long as another, which is the fastest. \
+                               A circuit that depends on its parts' delays goes wrong so: the program \
+                               then has them, and is about half as fast.";
+                    egui::ComboBox::from_id_salt("compile_timing")
+                        .selected_text(timing_label(settings.timing))
+                        .show_ui(ui, |ui| {
+                            for timing in [None, Some(Timing::Steps), Some(Timing::Delays)] {
+                                ui.selectable_value(&mut settings.timing, timing, timing_label(timing));
+                            }
+                        })
+                        .response
+                        .on_hover_text(why)
+                        .labelled_by(label.id);
+                });
+            }
             let builder = if settings.mode == Mode::Web { "wasm-pack" } else { "cargo" };
             ui.checkbox(&mut settings.build, format!("Build it with {builder} too (minutes)"));
             ui.collapsing("Digilogisim source", |ui| {
@@ -158,14 +181,18 @@ impl EditorApp {
         }
         let out = self.compile.out.clone().ok_or("Choose a folder to write the program to")?;
         let source = self.compile.source();
-        let written = dls_compile::program::write(&path, &out, &source, self.compile.mode)?;
+        let (mode, timing) = (self.compile.mode, self.compile.timing);
+        let written = dls_compile::program::write(&path, &out, &source, mode, timing)?;
         for warning in &written.warnings {
             self.set_status(format!("Compiled with a warning: {warning}"));
         }
+        let needs = written.delays.map_or(String::new(), |how| {
+            format!("\nIt has each part's own delay, which it needs: in steps it goes wrong ({how})")
+        });
         let web = self.compile.mode == Mode::Web;
         if !self.compile.build {
             let how = if web { dls_compile::kernel::WEB_BUILD } else { "cargo build --release" };
-            return Ok(format!("Written to {}: build it with `{how}` there", out.display()));
+            return Ok(format!("Written to {}: build it with `{how}` there{needs}", out.display()));
         }
         let (send, receive) = channel();
         std::thread::spawn(move || {
@@ -174,14 +201,22 @@ impl EditorApp {
             let _ = send.send(built);
         });
         self.compile.building = Some(receive);
-        Ok(format!("Written; building it with {}...", if web { "wasm-pack" } else { "cargo" }))
+        Ok(format!("Written; building it with {}...{needs}", if web { "wasm-pack" } else { "cargo" }))
     }
 }
 
 fn mode_label(mode: Mode) -> &'static str {
     match mode {
-        Mode::Kernel => "Fast: two-state, a gate delay at a time",
+        Mode::Kernel => "Fast: two-state",
         Mode::FourState => "Four-state: with X and Z, and every delay",
         Mode::Web => "Web: fast, as a page for a browser (HTML and WebAssembly)",
+    }
+}
+
+fn timing_label(timing: Option<Timing>) -> &'static str {
+    match timing {
+        None => "Automatic: the one it needs",
+        Some(Timing::Steps) => "In steps: fastest",
+        Some(Timing::Delays) => "Each part's own delay, as in the editor",
     }
 }

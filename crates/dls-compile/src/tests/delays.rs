@@ -186,3 +186,59 @@ fn verification_compares_what_has_not_settled() {
     let verified = verify(&file, &mut steps, 10 * dls_core::US).unwrap();
     assert!(verified.skipped > 100, "{verified}");
 }
+
+/// A circuit is run in steps unless it goes wrong with that, and right with
+/// its parts' delays.
+#[test]
+fn a_circuit_gets_the_timing_it_needs() {
+    let needs = |file: &CircuitFile| needs(file).unwrap();
+    for path in ["counter.ron", "ring_oscillator.ron", "tristate_bus.ron", "adder4.ron"] {
+        let steps = Needs { timing: Timing::Steps, differs: None };
+        assert_eq!(needs(&example(path)), steps, "{path}");
+    }
+    // Registers that take what is on a bus before slower memories change it.
+    let mint = needs(&example("eprommint/eprommint.ron"));
+    assert_eq!(mint.timing, Timing::Delays);
+    assert!(mint.differs.unwrap().starts_with("address_Q0 at 22.499999us"));
+    // Pulses that some parts swallow.
+    let pulses = needs(&CircuitFile::from_ron(PULSES).unwrap());
+    assert_eq!(pulses.timing, Timing::Delays);
+    let how = pulses.differs.unwrap();
+    assert!(how.starts_with("missed at ") && how.contains("compiled 0x1, interactive 0"), "{how}");
+    // A loop that takes no time to go round, unless it is given its own.
+    let gate = needs(&CircuitFile::from_ron(UNSETTLED[0].1).unwrap());
+    assert_eq!(gate.timing, Timing::Delays);
+    assert!(gate.differs.unwrap().contains("does not settle"));
+    // One that cannot start either way is run in steps, for what it is.
+    let flip = needs(&CircuitFile::from_ron(UNSETTLED[1].1).unwrap());
+    assert_eq!(flip.timing, Timing::Steps);
+    assert!(flip.differs.unwrap().contains("does not settle"));
+    // One that the kernel does not run at all.
+    let switches = crate::needs(&example("switches_spdt.ron")).unwrap_err();
+    assert!(switches.to_string().contains("switch contacts"), "{switches}");
+}
+
+/// The program of a circuit that depends on its parts' delays has them,
+/// and why is said, unless one without them is asked for.
+#[test]
+fn a_program_has_the_delays_its_circuit_needs() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let dir = std::env::temp_dir().join(format!("dls-delays-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let circuit = dir.join("pulses.ron");
+    std::fs::write(&circuit, PULSES.replace("1MHz", "10kHz")).unwrap();
+    let (native, web) = (crate::Mode::Kernel, crate::Mode::Web);
+    for (mode, timing) in [(native, None), (web, None), (native, Some(Timing::Steps))] {
+        let written = crate::program::write(&circuit, &dir, &workspace, mode, timing).unwrap();
+        assert_eq!(written.warnings, [""; 0], "{mode:?} {timing:?}");
+        assert_eq!(written.delays.is_some(), timing.is_none(), "{mode:?} {timing:?}");
+        let code = std::fs::read_to_string(dir.join("src/code.rs")).unwrap();
+        assert_eq!(code.contains("Timing::Delays"), timing.is_none(), "{mode:?} {timing:?}");
+    }
+    // One that is not right either way is written all the same, and said so.
+    std::fs::write(&circuit, UNSETTLED[1].1).unwrap();
+    let written = crate::program::write(&circuit, &dir, &workspace, native, None).unwrap();
+    assert!(written.delays.is_none() && written.warnings.len() == 1, "{:?}", written.warnings);
+    assert!(written.warnings[0].contains("does not settle"), "{:?}", written.warnings);
+    std::fs::remove_dir_all(&dir).ok();
+}

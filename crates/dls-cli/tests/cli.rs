@@ -144,6 +144,43 @@ fn compile_writes_a_crate() {
     }
 }
 
+/// A compiled circuit has the timing it needs, or the one asked for.
+#[test]
+fn compile_gives_a_circuit_the_timing_it_needs() {
+    let dir = std::env::temp_dir().join(format!("dls-cli-timing-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let circuit = dir.join("pulses.ron");
+    // At each rise of the clock a pulse of 5 ns, which does not get through
+    // the buffer.
+    let text = r#"Circuit(format_version: 5, name: "pulses",
+        nets: { "clk": 1, "late": 1, "pulse": 1, "clean": 1, "count": 4 },
+        parts: {
+            "clock": (kind: Clock(frequency: "10kHz"), pins: { "out": "clk" }),
+            "not": (kind: Not(), pins: { "in": "clk", "out": "late" }, delay: "5ns"),
+            "and": (kind: And(), pins: { "in0": "clk", "in1": "late", "out": "pulse" }),
+            "buffer": (kind: Buffer(), pins: { "in": "pulse", "out": "clean" }, delay: "20ns"),
+            "counter": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "clean", "q": "count" }),
+        })"#;
+    std::fs::write(&circuit, text).unwrap();
+    let out_dir = dir.join("program");
+    let compile = |options: &[&str]| {
+        let args = ["compile", circuit.to_str().unwrap(), "--out", out_dir.to_str().unwrap()];
+        let out = dls(&[&args, options].concat());
+        let (stdout, stderr) = self::text(&out);
+        assert!(out.status.success(), "{stderr}");
+        let code = std::fs::read_to_string(out_dir.join("src/code.rs")).unwrap();
+        (code.contains("Timing::Delays"), stdout)
+    };
+    let why = "with each part's own delay, which it needs: in steps it goes wrong (count at ";
+    let (delays, said) = compile(&[]);
+    assert!(delays && said.contains(why), "{said}");
+    let (delays, said) = compile(&["--timing", "steps"]);
+    assert!(!delays && !said.contains(why), "{said}");
+    let (delays, said) = compile(&["--timing", "delays"]);
+    assert!(delays && !said.contains(why), "{said}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The LFSR example plugin, built as a WASM module.
 fn lfsr_module() -> std::path::PathBuf {
     let target = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("plugin-modules");

@@ -1,11 +1,12 @@
 //! A circuit run compiled and in the interactive simulator, side by side,
-//! and compared at its clock edges ([`verify`]).
+//! and compared at its clock edges: to verify a program ([`verify`]), and
+//! to see which timing a circuit needs ([`needs`]).
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 use std::fmt;
 
-use dls_core::{NetId, NullObserver, Simulator, Time, format_time};
+use dls_core::{NetId, NullObserver, SEC, Simulator, Time, US, format_time};
 use dls_format::CircuitFile;
 
 use crate::kernel::{Code, Kernel, KernelError, Timing};
@@ -158,6 +159,74 @@ pub fn verify<C: Code>(file: &CircuitFile, kernel: &mut Kernel<C>, until: Time) 
         }
     }
     Ok(runs.verified)
+}
+
+/// The timing that a circuit needs, compiled, to do what it does in the
+/// interactive simulator ([`needs`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Needs {
+    pub timing: Timing,
+    /// How it was seen to differ from the interactive simulator: with
+    /// [`Timing::Delays`], if it had the other; with [`Timing::Steps`],
+    /// whichever it has.
+    pub differs: Option<String>,
+}
+
+/// How long [`needs`] runs a circuit for: until so many parts have been
+/// computed, or for so long. It compares the runs this often, if no clock
+/// has it do so sooner.
+const EVALUATIONS: u64 = 1_000_000;
+const TIME: Time = SEC;
+const OFTEN: Time = 100 * US;
+
+/// Finds the timing that the circuit in `file` needs, by running it beside
+/// the interactive simulator for a moment: [`Timing::Steps`], which is
+/// faster, unless it goes wrong with that and gets further with
+/// [`Timing::Delays`]. What it only does later, or once its switches are
+/// worked, is not seen.
+///
+/// An error is a circuit that the kernel cannot run.
+pub fn needs(file: &CircuitFile) -> Result<Needs, KernelError> {
+    let Some((at, differs)) = first_difference(file, Timing::Steps, TIME)? else {
+        return Ok(Needs { timing: Timing::Steps, differs: None });
+    };
+    let better = first_difference(file, Timing::Delays, at + 1)?.is_none();
+    let timing = if better { Timing::Delays } else { Timing::Steps };
+    Ok(Needs { timing, differs: Some(differs) })
+}
+
+/// When the circuit in `file`, run with `timing` until `until` at the
+/// longest, first differs from the interactive simulator, and how, if it
+/// does.
+fn first_difference(
+    file: &CircuitFile,
+    timing: Timing,
+    until: Time,
+) -> Result<Option<(Time, String)>, KernelError> {
+    let netlist = file.netlist().map_err(|e| KernelError::Build(e.to_string()))?;
+    let mut kernel = match Kernel::with_timing(netlist, timing) {
+        Ok(kernel) => kernel,
+        Err(e @ KernelError::Unsettled { time, .. }) => return Ok(Some((time, e.to_string()))),
+        Err(e) => return Err(e),
+    };
+    let mut clocks = kernel.clocks();
+    clocks.push((OFTEN, OFTEN));
+    // With no simulator to compare it with, nothing says that it differs.
+    let Ok(mut runs) = Beside::new(file, &mut kernel) else { return Ok(None) };
+    for at in times(clocks, until) {
+        match runs.compare(at) {
+            Ok(()) => {}
+            Err(Stopped::Interactive(_)) => break,
+            Err(Stopped::Compiled(e)) => return Ok(Some((at, e.to_string()))),
+        }
+        if let Some(mismatch) = runs.verified.mismatches.first() {
+            return Ok(Some((at, mismatch.to_string())));
+        }
+        if runs.kernel.evaluations() > EVALUATIONS {
+            break;
+        }
+    }
+    Ok(None)
 }
 
 /// The times to compare at, in order: just before each rising edge up to

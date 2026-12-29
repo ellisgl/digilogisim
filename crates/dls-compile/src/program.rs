@@ -3,20 +3,21 @@
 //!
 //! [`write`] reads a circuit file and writes the program's crate to a
 //! directory: a program to run natively, or ([`Mode::Web`]) one for a
-//! browser, with the page it runs on. The program is built from Digilogisim's own source, so the
-//! source directory must be at hand ([`source_dir`] is the one this crate
-//! was built from).
+//! browser, with the page it runs on. The program is built from
+//! Digilogisim's own source, so the source directory must be at hand
+//! ([`source_dir`] is the one this crate was built from).
 
 use std::path::{Path, PathBuf};
 
 use dls_format::CircuitFile;
 
 use crate::kernel::Timing;
+use crate::verify::{Needs, needs};
 
 /// How a circuit is compiled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
-    /// The two-state kernel, a gate delay at a time: as fast as it goes.
+    /// The two-state kernel: as fast as it goes.
     #[default]
     Kernel,
     /// Only the gates, into the four-state simulator: slower, but with
@@ -52,20 +53,32 @@ pub struct Written {
     pub files: Vec<String>,
     /// What the compiler had to say about the circuit.
     pub warnings: Vec<String>,
+    /// Why the program has its parts' own delays, if it was left to the
+    /// compiler and the circuit needs them.
+    pub delays: Option<String>,
 }
 
 /// Compiles the circuit in `file` and writes its program's crate to `out`,
 /// to be built against the Digilogisim source in `source` (see
 /// [`source_dir`]). Files already there are overwritten; others are left.
-pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Written, String> {
+/// The two-state kernel runs it with `timing`, or if that is `None`, with
+/// the timing that it [`needs`].
+pub fn write(
+    file: &Path,
+    out: &Path,
+    source: &Path,
+    mode: Mode,
+    timing: Option<Timing>,
+) -> Result<Written, String> {
     let circuit = file.canonicalize().map_err(|e| format!("{}: {e}", file.display()))?;
     let source = check_source(source)?;
     // The files the circuit reads, for the program to build in.
     let (loaded, read) = dls_format::files::record(|| {
         let file = CircuitFile::load(&circuit).map_err(|e| format!("{}: {e}", circuit.display()))?;
-        file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))
+        let netlist = file.netlist().map_err(|e| format!("{}: {e}", circuit.display()))?;
+        Ok::<_, String>((file, netlist))
     });
-    let netlist = loaded?;
+    let (loaded, netlist) = loaded?;
     if let Some(p) = crate::plugins_used(&netlist).into_iter().find(|p| p.loaded) {
         return Err(format!(
             "{}: the plugin {} was loaded from a WASM module ({}), and a compiled circuit builds its \
@@ -77,12 +90,27 @@ pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Writt
             p.package
         ));
     }
-    let mut warnings = Vec::new();
+    let (mut warnings, mut delays) = (Vec::new(), None);
     let files = match mode {
-        Mode::Kernel => crate::kernel::emit_program(netlist, Timing::Steps, &circuit, &read, &source)
-            .map_err(|e| format!("{}: {e}", circuit.display()))?,
-        Mode::Web => crate::kernel::emit_web_program(netlist, Timing::Steps, &circuit, &read, &source)
-            .map_err(|e| format!("{}: {e}", circuit.display()))?,
+        Mode::Kernel | Mode::Web => {
+            let emit =
+                if mode == Mode::Web { crate::kernel::emit_web_program } else { crate::kernel::emit_program };
+            let because = |e| format!("{}: {e}", circuit.display());
+            let timing = match timing {
+                Some(timing) => timing,
+                None => {
+                    let Needs { timing, differs } = needs(&loaded).map_err(because)?;
+                    match timing {
+                        Timing::Delays => delays = differs,
+                        Timing::Steps => warnings.extend(differs.map(|how| {
+                            format!("the program does not do all that the interactive simulator does: {how}")
+                        })),
+                    }
+                    timing
+                }
+            };
+            emit(netlist, timing, &circuit, &read, &source).map_err(because)?
+        }
         Mode::FourState => {
             let plan = crate::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;
             warnings = plan.warnings.clone();
@@ -104,7 +132,7 @@ pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Writt
         std::fs::copy(&lock, out.join("Cargo.lock")).map_err(|e| format!("{}: {e}", lock.display()))?;
         written.push("Cargo.lock".to_string());
     }
-    Ok(Written { out: out.to_path_buf(), files: written, warnings })
+    Ok(Written { out: out.to_path_buf(), files: written, warnings, delays })
 }
 
 /// Builds the crate in `out` with `cargo build --release`, and gives the

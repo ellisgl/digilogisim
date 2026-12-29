@@ -1115,7 +1115,7 @@ fn a_circuit_compiles_to_a_page_for_a_browser() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let circuit = workspace.join("examples/mcs4/mcs4.ron").canonicalize().unwrap();
     let dir = std::env::temp_dir().join(format!("dls-web-{}", std::process::id()));
-    let written = crate::program::write(&circuit, &dir, &workspace, crate::Mode::Web).unwrap();
+    let written = crate::program::write(&circuit, &dir, &workspace, crate::Mode::Web, None).unwrap();
     for file in ["Cargo.toml", "src/lib.rs", "src/code.rs", "index.html", "Cargo.lock"] {
         assert!(written.files.iter().any(|f| f == file), "{file} in {:?}", written.files);
     }

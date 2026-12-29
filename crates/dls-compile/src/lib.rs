@@ -430,7 +430,7 @@ pub fn run(item: usize, op: &Op, state: &mut Gates<'_>) {
 
 pub use emit::{emit_crate, emit_gates};
 pub use program::Mode;
-pub use verify::{Mismatch, Verified, verify};
+pub use verify::{Mismatch, Needs, Verified, needs, verify};
 
 #[cfg(test)]
 mod tests;

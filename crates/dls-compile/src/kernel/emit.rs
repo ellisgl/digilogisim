@@ -166,7 +166,7 @@ mod code;
 use std::path::Path;
 use std::time::Instant;
 
-use dls_compile::kernel::Kernel;
+use dls_compile::kernel::{{Kernel, Timing}};
 
 const CIRCUIT: &str = {circuit:?};
 
@@ -219,7 +219,13 @@ fn main() {{
                 println!("{{verified}}");
                 let took = start.elapsed().as_secs_f64();
                 eprintln!("verified {{}} in {{took:.3}} s", dls_core::format_time(until));
-                std::process::exit(if verified.mismatches.is_empty() {{ 0 }} else {{ 1 }});
+                if verified.mismatches.is_empty() {{
+                    return;
+                }}
+                if k.timing() == Timing::Steps {{
+                    eprintln!("this program has no part's own delay: compiled with `--timing delays`, it does");
+                }}
+                std::process::exit(1);
             }}
             Err(e) => {{
                 eprintln!("{{e}}");
