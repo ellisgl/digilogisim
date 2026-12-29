@@ -109,6 +109,11 @@ impl Component for TextScreen {
         "text_screen"
     }
 
+    /// Its own clock makes the pictures.
+    fn undelayed(&self) -> u64 {
+        1 << VBLANK_PIN
+    }
+
     fn pins(&self) -> Vec<PinSpec> {
         vec![
             PinSpec::sampled("addr", self.addr_bits),

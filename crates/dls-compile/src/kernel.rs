@@ -1,6 +1,5 @@
-//! The kernel: a two-state, zero-delay engine for running a circuit as
-//! fast as it can go, cycle by cycle, rather than with the simulator's
-//! timing.
+//! The kernel: a two-state engine for running a circuit as fast as it can
+//! go.
 //!
 //! Every net is a word of bits, 0 or 1, with no `X` or `Z`. A net with
 //! several drivers, or one that can let go (a tri-state or open-collector
@@ -16,9 +15,10 @@
 //! (two taps cross its wires, or it shares only some of them with
 //! another bus) is several runs of the word's bits.
 //!
-//! Time moves from clock edge to clock edge (and to the wake-ups parts ask
-//! for). At each, the parts woken are settled in steps of one gate delay
-//! until nothing changes:
+//! A kernel has one of two timings. With [`Timing::Steps`], the faster, time
+//! moves from clock edge to clock edge (and to the wake-ups parts ask for).
+//! At each, the parts woken are settled in steps of one gate delay until
+//! nothing changes:
 //!
 //! 1. Every combinational part woken computes from the values of the step
 //!    before, and its outputs change at the end of the step. A clock
@@ -28,6 +28,11 @@
 //!    sample the same values, as at a real clock edge, but drive their
 //!    outputs only once the gates are quiet: a register is slower than a
 //!    gate.
+//!
+//! With [`Timing::Delays`], for a circuit that depends on which of two parts
+//! is quicker, time moves from change to change: what a part drives reaches
+//! its nets after the part's own delay, by the simulator's rules, and every
+//! part that a time's changes wake is computed once they have all been made.
 //!
 //! Gates, buffers, splits, merges, constants, clocks, inputs, ROMs, RAMs
 //! and the chips with [`ChipCode`] are computed by the kernel itself. Other
@@ -48,7 +53,7 @@ use std::collections::{BinaryHeap, HashMap};
 use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
-use dls_core::{BitIo, Codegen, Component, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
+use dls_core::{BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, NetlistPart, PartKind};
 use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
@@ -56,10 +61,12 @@ use dls_parts::storage::Held;
 use dls_parts::{FlipFlopKind, GateOp, LatchKind, Ram, Rom};
 
 mod code;
+mod delayed;
 mod emit;
 mod interpreted;
 mod profile;
 
+use delayed::Delayed;
 pub use emit::{WEB_BUILD, WEB_MODULE, emit_code, emit_program, emit_web_program};
 pub use interpreted::Interpreted;
 
@@ -84,9 +91,21 @@ const IN_RUNS: u32 = 1 << 31;
 
 const CHANGED: &str = "the circuit has changed since its code was generated: generate it again";
 
+/// When what a part drives reaches its nets.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Timing {
+    /// In steps: every gate takes one, and no time.
+    #[default]
+    Steps,
+    /// After the part's own delay, as in the simulator, where a pulse
+    /// shorter than that is swallowed.
+    Delays,
+}
+
 /// Steps of one gate delay at one instant before giving up on the circuit
 /// settling (an oscillating loop, of gates or through sequential parts); in
-/// generated code, turns of either of its loops.
+/// generated code, turns of either of its loops. With [`Timing::Delays`],
+/// times over that changes come at one instant.
 pub const SETTLE_LIMIT: u32 = 10_000;
 
 /// The most parts of one type whose own code ([`Component::codegen`])
@@ -319,6 +338,11 @@ pub trait Code {
     /// [`Interpreted`], which runs any.
     const FINGERPRINT: Option<u64>;
 
+    /// When what a part drives reaches its nets.
+    fn timing(&self) -> Timing {
+        Timing::Steps
+    }
+
     /// Each net's value.
     fn values(&self) -> &[u64];
 
@@ -395,6 +419,9 @@ pub struct Host {
     driver_net: Vec<u32>,
     driver_weak: Vec<bool>,
     driver_mask: Vec<u64>,
+    /// The pins it drives for, with [`Timing::Delays`]: the bits of each,
+    /// which change together, and its delay.
+    driver_pins: Vec<Vec<(u64, Delay)>>,
     /// True for a driver that never lets go of its bits.
     driver_sure: Vec<bool>,
     /// True for one of those that shares bits with other drivers, but for
@@ -408,6 +435,11 @@ pub struct Host {
     /// Wake-ups: (time, part), and the time of the first.
     timers: BinaryHeap<Reverse<(Time, u32)>>,
     next: Time,
+    /// With [`Timing::Delays`], the changes on their way that are not kept
+    /// elsewhere, and the delay that a hosted part, if it was the last
+    /// computed, asked for each of its drives, `None` for its own.
+    delayed: Delayed,
+    asked: Vec<Option<Time>>,
     /// Parts computed so far.
     evaluations: u64,
 }
@@ -581,8 +613,13 @@ fn two_state(value: &Value) -> (u64, u64) {
 impl Kernel {
     /// Builds a kernel for a flattened circuit and starts it at time 0.
     pub fn new(netlist: Netlist) -> Result<Kernel, KernelError> {
+        Kernel::with_timing(netlist, Timing::Steps)
+    }
+
+    /// The same, with `timing`.
+    pub fn with_timing(netlist: Netlist, timing: Timing) -> Result<Kernel, KernelError> {
         let host = Host::build(netlist)?;
-        let code = Interpreted::new(&host);
+        let code = Interpreted::new(&host, timing);
         Kernel::start(code, host)
     }
 }
@@ -623,6 +660,11 @@ impl<C: Code> Kernel<C> {
     fn settle(&mut self) -> Result<(), KernelError> {
         let result = self.code.run(&mut self.host, None);
         self.settled(result)
+    }
+
+    /// When what a part drives reaches its nets.
+    pub fn timing(&self) -> Timing {
+        self.code.timing()
     }
 
     /// Simulated time.
@@ -952,6 +994,7 @@ impl Host {
         let mut driver_net: Vec<u32> = Vec::new();
         let mut driver_weak: Vec<bool> = Vec::new();
         let mut driver_mask: Vec<u64> = Vec::new();
+        let mut driver_pins: Vec<Vec<(u64, Delay)>> = Vec::new();
         let mut driver_sure: Vec<bool> = Vec::new();
         // The pins that wake their part, by net, those of a part together.
         let mut wakes: Vec<(u32, Reader)> = Vec::new();
@@ -1001,6 +1044,14 @@ impl Host {
                 Some(_) => false,
                 None => p.component.has_bits(),
             };
+            // What comes from outside, or from a part's own clock, comes at
+            // once.
+            let delay = match &body {
+                Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => Delay::ZERO,
+                _ => p.delay.unwrap_or_else(|| p.component.default_delay()),
+            };
+            let undelayed = p.component.undelayed();
+            let delay = |pin: usize| if pin < 64 && undelayed >> pin & 1 == 1 { Delay::ZERO } else { delay };
             // The output pin before this one, if its driver can take more
             // bits: (net, weak, driver).
             let mut group: Option<(u32, bool, u32)> = None;
@@ -1046,6 +1097,7 @@ impl Host {
                             if merge && n == net && w == weak && driver_mask[d as usize] & bits == 0 =>
                         {
                             driver_mask[d as usize] |= bits;
+                            driver_pins[d as usize].push((bits, delay(pin)));
                             driver_sure[d as usize] &= sure(pin);
                             d
                         }
@@ -1053,12 +1105,14 @@ impl Host {
                             driver_net.push(net);
                             driver_weak.push(weak);
                             driver_mask.push(bits);
+                            driver_pins.push(vec![(bits, delay(pin))]);
                             driver_sure.push(sure(pin));
                             if spec.dir == PinDir::Pass {
                                 // Its weak twin.
                                 driver_net.push(net);
                                 driver_weak.push(true);
                                 driver_mask.push(bits);
+                                driver_pins.push(vec![(bits, delay(pin))]);
                                 driver_sure.push(false);
                             }
                             driver_net.len() as u32 - 1 - (spec.dir == PinDir::Pass) as u32
@@ -1322,6 +1376,7 @@ impl Host {
             driver_net,
             driver_weak,
             driver_mask,
+            driver_pins,
             driver_sure,
             driver_early,
             parts,
@@ -1329,6 +1384,8 @@ impl Host {
             order,
             timers: BinaryHeap::new(),
             next: Time::MAX,
+            delayed: Delayed::new(std::iter::empty()),
+            asked: Vec::new(),
             evaluations: 0,
         })
     }
@@ -1485,6 +1542,8 @@ impl Host {
                     let word = |v| to_word::<true>(v, shifts[pin], slots);
                     (drivers[pin], word(val), word(en))
                 }));
+                self.asked.clear();
+                self.asked.extend_from_slice(host.delays());
                 if let Some(t) = host.next_wake() {
                     self.wake_at(t, p);
                 }

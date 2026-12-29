@@ -425,6 +425,11 @@ impl Component for Tms9918 {
         Delay::uniform(150 * NS)
     }
 
+    /// It asks for an interrupt when a picture is done, by its own clock.
+    fn undelayed(&self) -> u64 {
+        1 << INT
+    }
+
     fn is_sequential(&self) -> bool {
         true
     }

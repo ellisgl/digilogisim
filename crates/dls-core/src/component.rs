@@ -228,6 +228,15 @@ pub trait Component: std::any::Any + Send {
         Delay::ZERO
     }
 
+    /// Output pins (a bit for each, in [`Component::pins`] order) that
+    /// change at once, whatever the part's delay is: those it drives with
+    /// [`EvalContext::drive_after`] and no delay, as what comes from its own
+    /// clock and not from a pin. For compiled simulation, as two-state code
+    /// has no way to say so.
+    fn undelayed(&self) -> u64 {
+        0
+    }
+
     /// Called once at time 0, before any events. Defaults to
     /// [`Component::evaluate`], which suits combinational parts.
     fn init(&mut self, ctx: &mut EvalContext<'_>) {

@@ -1,0 +1,269 @@
+//! Circuits made up at random, their parts' delays too, for two ways to run
+//! one to be compared.
+
+use std::collections::BTreeMap;
+use std::fmt::Write;
+
+use dls_core::{NS, PinDir, Time, US};
+use dls_format::{CircuitFile, PartKind};
+use dls_parts::library::{self, ChipInfo, DipPinKind};
+
+/// The clocks of a circuit made up here start after this, for it to settle
+/// first.
+pub const QUIET: Time = US;
+
+/// Numbers that look random, the same ones for the same seed.
+pub struct Random(u64);
+
+impl Random {
+    pub fn new(seed: u64) -> Random {
+        Random(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 16
+    }
+
+    /// A number below `n`.
+    pub fn below(&mut self, n: usize) -> usize {
+        self.next() as usize % n
+    }
+
+    pub fn pick<'a, T: ?Sized>(&mut self, of: &[&'a T]) -> &'a T {
+        of[self.below(of.len())]
+    }
+}
+
+/// A circuit being made up. A part reads nets that are there already, so
+/// there are no loops but those inside of chips.
+struct Maker {
+    random: Random,
+    nets: Vec<(String, u32)>,
+    parts: String,
+    count: usize,
+}
+
+impl Maker {
+    /// A new net.
+    fn net(&mut self, width: u32) -> String {
+        let name = format!("n{}", self.nets.len());
+        self.nets.push((name.clone(), width));
+        name
+    }
+
+    /// One of the nets of `width`, or a new one joined from others.
+    fn some(&mut self, width: u32) -> String {
+        let fit: Vec<&str> = self.nets.iter().filter(|n| n.1 == width).map(|n| n.0.as_str()).collect();
+        if !fit.is_empty() && (width == 1 || self.random.below(8) > 0) {
+            // The latest ones as often as all others: for chains of parts.
+            let from = if self.random.below(2) == 0 { fit.len() * 3 / 4 } else { 0 };
+            return self.random.pick(&fit[from..]).to_string();
+        }
+        let mut pins: Vec<(String, String)> = (0..width).map(|i| (format!("in{i}"), self.some(1))).collect();
+        let out = self.net(width);
+        pins.push(("out".into(), out.clone()));
+        self.part(&format!("Merge(fields: [{}])", vec!["1"; width as usize].join(", ")), &pins, false);
+        out
+    }
+
+    /// A part's delay, or its own: often one that others have too, now and
+    /// then none, one that is not the same for a rise and a fall, or one
+    /// that lets short pulses through.
+    fn delay(&mut self) -> String {
+        let mut ns = || [1, 2, 3, 5, 8, 10, 10, 10, 20][self.random.below(9)];
+        let (a, b) = (ns(), ns());
+        match self.random.below(16) {
+            0..6 => String::new(),
+            6..13 => format!(", delay: \"{a}ns\""),
+            13 => format!(", delay: \"{a}ns/{b}ns\""),
+            14 => format!(", delay: \"{a}ns\", delay_mode: Transport"),
+            _ => ", delay: \"0ns\"".into(),
+        }
+    }
+
+    /// Adds a part, its delay made up if `delayed`.
+    fn part(&mut self, kind: &str, pins: &[(String, String)], delayed: bool) {
+        let pins: Vec<String> = pins.iter().map(|(pin, net)| format!("\"{pin}\": \"{net}\"")).collect();
+        let delay = if delayed { self.delay() } else { String::new() };
+        let (n, pins) = (self.count, pins.join(", "));
+        writeln!(self.parts, "    \"p{n}\": (kind: {kind}, pins: {{ {pins} }}{delay}),").unwrap();
+        self.count += 1;
+    }
+
+    /// Adds a part whose inputs, given by name and width, read nets that are
+    /// there, and whose outputs drive new ones.
+    fn add(&mut self, kind: &str, inputs: &[(&str, u32)], outputs: &[(&str, u32)]) {
+        let inputs: Vec<_> = inputs.iter().map(|&(pin, width)| (pin.to_string(), self.some(width))).collect();
+        let outputs: Vec<_> =
+            outputs.iter().map(|&(pin, width)| (pin.to_string(), self.net(width))).collect();
+        self.part(kind, &[inputs, outputs].concat(), true);
+    }
+
+    fn gate(&mut self) {
+        let kind = self.random.pick(&["And", "Or", "Xor", "Nand", "Nor", "Xnor", "Not", "Buffer"]);
+        let width = if self.random.below(4) == 0 { 4 } else { 1 };
+        let inputs = [("in0", width), ("in1", width), ("in2", width)];
+        if matches!(kind, "Not" | "Buffer") {
+            return self.add(&format!("{kind}(width: {width})"), &[("in", width)], &[("out", width)]);
+        }
+        let n = 2 + self.random.below(3) / 2;
+        self.add(&format!("{kind}(inputs: {n}, width: {width})"), &inputs[..n], &[("out", width)]);
+    }
+
+    /// A part that a circuit file has a kind for, other than a gate.
+    fn block(&mut self) {
+        let (start, bit) = (self.random.below(16), self.random.below(2));
+        let words: Vec<String> = (0..16).map(|_| format!("{:x}", self.random.below(16))).collect();
+        let words = words.join(" ");
+        let (q, both) = ([("q", 4)], [("q", 1), ("nq", 1)]);
+        match self.random.below(17) {
+            0 => self.add("Adder(width: 4)", &[("a", 4), ("b", 4), ("cin", 1)], &[("sum", 4), ("cout", 1)]),
+            1 => self.add("Mux(width: 4)", &[("in0", 4), ("in1", 4), ("sel", 1)], &[("out", 4)]),
+            2 => {
+                let inputs = [("in0", 1), ("in1", 1), ("in2", 1), ("in3", 1), ("sel", 2)];
+                self.add("Mux(select: 2)", &inputs, &[("out", 1)]);
+            }
+            3 => {
+                let outputs = [("out0", 1), ("out1", 1), ("out2", 1), ("out3", 1)];
+                self.add("Decoder(select: 2)", &[("in", 2), ("en", 1)], &outputs);
+            }
+            4 => self.add("Comparator(width: 4)", &[("a", 4), ("b", 4)], &[("lt", 1), ("eq", 1), ("gt", 1)]),
+            5 => self.add("Split(fields: [1, 1, 2])", &[("in", 4)], &[("out0", 1), ("out1", 1), ("out2", 2)]),
+            6 => self.add("Merge(fields: [2, 2])", &[("in0", 2), ("in1", 2)], &[("out", 4)]),
+            7 | 8 => {
+                // Enabled or cleared.
+                let other = self.random.pick(&["en", "clr"]);
+                let kind = format!("Register(width: 4, initial: \"{start}\")");
+                self.add(&kind, &[("d", 4), ("clk", 1), (other, 1)], &q);
+            }
+            9 => {
+                let kind = format!("Counter(width: 4, initial: \"{start}\")");
+                self.add(&kind, &[("clk", 1), ("en", 1)], &[("q", 4), ("carry", 1)]);
+            }
+            10 => {
+                // Not both: let go of together, they leave it unknown.
+                let force = self.random.pick(&["set", "reset"]);
+                let kind = format!("DFlipFlop(initial: \"{bit}\")");
+                self.add(&kind, &[("d", 1), ("clk", 1), (force, 1)], &both);
+            }
+            11 => self.add(&format!("TFlipFlop(initial: \"{bit}\")"), &[("t", 1), ("clk", 1)], &both),
+            12 => {
+                let kind = format!("JkFlipFlop(initial: \"{bit}\")");
+                self.add(&kind, &[("j", 1), ("k", 1), ("clk", 1), ("reset", 1)], &both);
+            }
+            13 => self.add("DLatch", &[("d", 1), ("en", 1)], &both),
+            14 => {
+                let kind = format!("Rom(addr_width: 4, data_width: 4, contents: \"{words}\")");
+                self.add(&kind, &[("addr", 4)], &[("data", 4)]);
+            }
+            15 => {
+                let kind = format!("Ram(addr_width: 4, data_width: 4, contents: \"{words}\")");
+                self.add(&kind, &[("addr", 4), ("d", 4), ("we", 1), ("clk", 1)], &q);
+            }
+            _ => {
+                let kind = format!("ShiftRegister(length: 4, initial: \"{start}\")");
+                self.add(&kind, &[("in", 1), ("clk", 1), ("shift", 1)], &[("q", 4), ("out", 1)]);
+            }
+        }
+    }
+
+    /// Several parts that drive one net in turns, with a pull-up or
+    /// pull-down for when none does.
+    fn shared(&mut self) {
+        let width = if self.random.below(2) == 0 { 4 } else { 1 };
+        let mut select = vec![("in".to_string(), self.some(2))];
+        select.extend((0..4).map(|i| (format!("out{i}"), self.net(1))));
+        self.part("Decoder(select: 2)", &select, true);
+        let bus = self.net(width);
+        for (_, enable) in &select[1..3 + self.random.below(3)] {
+            let pins = [("in", self.some(width)), ("en", enable.clone()), ("out", bus.clone())];
+            let pins = pins.map(|(pin, net)| (pin.to_string(), net));
+            self.part(&format!("TriState(width: {width})"), &pins, true);
+        }
+        let pull = self.random.pick(&["PullUp", "PullDown"]);
+        self.part(&format!("{pull}(width: {width})"), &[("out".into(), bus)], false);
+    }
+
+    /// One of `chips`. What may let go of a net has it pulled up.
+    fn chip(&mut self, chips: &[&'static ChipInfo]) {
+        let chip = self.random.pick(chips);
+        let part = chip.build(&BTreeMap::new()).expect("it takes its defaults");
+        let (inputs, outputs): (Vec<_>, Vec<_>) =
+            part.pins().into_iter().partition(|spec| spec.dir == PinDir::In);
+        let mut pins: Vec<(String, String)> =
+            inputs.iter().map(|spec| (spec.name.to_string(), self.some(spec.width))).collect();
+        for spec in &outputs {
+            let net = self.net(spec.width);
+            pins.push((spec.name.to_string(), net.clone()));
+            let of_package = chip.dip.and_then(|dip| dip.pins().into_iter().find(|p| p.name == spec.name));
+            if of_package.is_none_or(|pin| pin.kind != DipPinKind::Output) {
+                self.part(&format!("PullUp(width: {})", spec.width), &[("out".into(), net)], false);
+            }
+        }
+        self.part(&format!("Chip(name: \"{}\")", chip.name), &pins, true);
+    }
+}
+
+/// The chips of the library that `wanted` picks, for [`circuit`] to use, but
+/// for those with switch contacts, which the kernel does not run.
+pub fn chips(wanted: impl Fn(&ChipInfo) -> bool) -> Vec<&'static ChipInfo> {
+    let runs = |chip: &ChipInfo| {
+        let part = chip.build(&BTreeMap::new());
+        part.is_ok_and(|part| part.pins().iter().all(|pin| pin.dir != PinDir::Pass && pin.width <= 64))
+    };
+    library::chips().into_iter().filter(|chip| wanted(chip) && runs(chip)).collect()
+}
+
+/// The text of a circuit made up from `seed`, of about `size` parts, half of
+/// them `chips` if there are any.
+pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo]) -> String {
+    let mut m = Maker { random: Random::new(seed), nets: Vec::new(), parts: String::new(), count: 0 };
+    // One or two clocks, three inputs, and counters, for much to happen.
+    for _ in 0..1 + m.random.below(2) {
+        let period = [20, 34, 50, 100, 166, 250, 400][m.random.below(7)];
+        let (phase, out) = (QUIET / NS + m.random.below(period) as u64, m.net(1));
+        let kind = format!("Clock(period: \"{period}ns\", phase: \"{phase}ns\")");
+        m.part(&kind, &[("out".into(), out)], false);
+    }
+    for width in [1, 1, 4] {
+        let kind = format!("Input(width: {width}, initial: \"{}\")", m.random.below(2));
+        let out = m.net(width);
+        m.part(&kind, &[("out".into(), out)], false);
+    }
+    for _ in 0..3 {
+        let clock = m.random.pick(&["n0", "n0", "n1"]).to_string();
+        let start = m.random.below(16);
+        let (q, carry) = (m.net(4), m.net(1));
+        let pins = [("clk", clock), ("q", q.clone()), ("carry", carry)];
+        let pins = pins.map(|(pin, net)| (pin.to_string(), net));
+        m.part(&format!("Counter(width: 4, initial: \"{start}\")"), &pins, true);
+        let mut bits = vec![("in".to_string(), q)];
+        bits.extend((0..4).map(|i| (format!("out{i}"), m.net(1))));
+        m.part("Split(fields: [1, 1, 1, 1])", &bits, false);
+    }
+    while m.count < size {
+        match m.random.below(20) {
+            0..10 if !chips.is_empty() => m.chip(chips),
+            n if n % 10 < 5 => m.gate(),
+            n if n % 10 < 9 => m.block(),
+            _ => m.shared(),
+        }
+    }
+    let nets: Vec<String> = m.nets.iter().map(|(name, width)| format!("\"{name}\": {width}")).collect();
+    let (nets, parts) = (nets.join(", "), m.parts);
+    format!("Circuit(format_version: 5, name: \"random{seed}\", nets: {{ {nets} }}, parts: {{\n{parts}}})\n")
+}
+
+/// The inputs of the circuit in `file`, and their widths.
+pub fn inputs(file: &CircuitFile) -> Vec<(String, u32)> {
+    let netlist = file.netlist().unwrap();
+    let width = |kind: &PartKind| match kind {
+        PartKind::Input { width, .. } => Some(*width),
+        PartKind::Button { .. } => Some(1),
+        _ => None,
+    };
+    netlist.parts.iter().filter_map(|p| Some((p.name.clone(), width(p.kind.as_ref()?)?))).collect()
+}
