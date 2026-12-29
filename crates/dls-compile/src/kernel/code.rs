@@ -2197,8 +2197,7 @@ impl PinBits for P{i}<'_> {{
         }
         let mut wakes: Vec<(u64, Wakes)> = Vec::new();
         let (s, e) = h.reader_ranges[n];
-        for i in s as usize..e as usize {
-            let (code, read) = (h.net_readers[i], h.reader_masks[i]);
+        for &Reader { code, bits: read } in &h.net_readers[s as usize..e as usize] {
             let at = match wakes.iter().position(|(of, _)| *of == read) {
                 Some(at) => at,
                 None => {

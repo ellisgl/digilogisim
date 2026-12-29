@@ -283,6 +283,15 @@ struct Slot {
     runs: Box<[Run]>,
 }
 
+/// A part that a change of a net wakes.
+#[derive(Clone, Copy)]
+struct Reader {
+    /// Its wake code (see [`SEQUENTIAL`]).
+    code: u32,
+    /// The bits of the net that do.
+    bits: u64,
+}
+
 /// A drive: (driver, value, enabled bits).
 pub type Drive = (u32, u64, u64);
 
@@ -369,11 +378,9 @@ pub struct Host {
     /// Range into `net_drivers` of each net.
     driver_ranges: Vec<(u32, u32)>,
     net_drivers: Vec<u32>,
-    /// Range into `net_readers`: the parts a change of each net wakes, as
-    /// wake codes (see [`SEQUENTIAL`]), and the bits of the net each reads.
+    /// Range into `net_readers`: the parts a change of each net wakes.
     reader_ranges: Vec<(u32, u32)>,
-    net_readers: Vec<u32>,
-    reader_masks: Vec<u64>,
+    net_readers: Vec<Reader>,
     /// Range into `watchers`: the bus taps a change of any driver of each
     /// net wakes, but a change of the tap's own (the driver given, and
     /// its weak twin), as (wake code, driver).
@@ -946,8 +953,8 @@ impl Host {
         let mut driver_weak: Vec<bool> = Vec::new();
         let mut driver_mask: Vec<u64> = Vec::new();
         let mut driver_sure: Vec<bool> = Vec::new();
-        // Every pin that wakes its part: (net, (wake code, its bits)).
-        let mut wakes: Vec<(u32, (u32, u64))> = Vec::new();
+        // The pins that wake their part, by net, those of a part together.
+        let mut wakes: Vec<(u32, Reader)> = Vec::new();
         // Every input pin's (net, (part, its bits)), sampled or not.
         let mut reads: Vec<(u32, (u32, u64))> = Vec::new();
         // Every bus tap's pin: (net, (part, its driver)).
@@ -1007,6 +1014,8 @@ impl Host {
                 pins.iter().take(64).enumerate().fold(0, |m, (i, s)| m | (a_clock(s) as u64) << i);
             idle.falls &= clock_pins & !rising;
             idle.rises &= clock_pins & !idle.falls;
+            // Its pins that wake it, by net.
+            let mut waking: Vec<(u32, Reader)> = Vec::new();
             for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
@@ -1077,9 +1086,14 @@ impl Host {
                     if clock != 0 && spec.width != 1 {
                         return Err(err(format!("{}: clock pin {} is not one bit wide", p.name, spec.name)));
                     }
-                    wakes.push((net, (parts.len() as u32 | clock, bits)));
+                    let code = parts.len() as u32 | clock;
+                    match waking.iter_mut().find(|w| (w.0, w.1.code) == (net, code)) {
+                        Some((_, reader)) if clock == 0 => reader.bits |= bits,
+                        _ => waking.push((net, Reader { code, bits })),
+                    }
                 }
             }
+            wakes.extend(waking);
             let sequential = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => true,
                 Some(_) => false,
@@ -1203,8 +1217,7 @@ impl Host {
         let driver_pairs: Vec<(u32, u32)> =
             driver_net.iter().enumerate().map(|(d, &n)| (n, d as u32)).collect();
         let (driver_ranges, net_drivers) = group(n_nets, &driver_pairs);
-        let (reader_ranges, readers) = group(n_nets, &wakes);
-        let (mut net_readers, reader_masks): (Vec<u32>, Vec<u64>) = readers.into_iter().unzip();
+        let (reader_ranges, mut net_readers) = group(n_nets, &wakes);
         // The combinational parts in order: an edge from each to the
         // combinational parts reading its outputs.
         let comb: Vec<u32> = (0..parts.len() as u32).filter(|&i| !parts[i as usize].sequential).collect();
@@ -1270,7 +1283,7 @@ impl Host {
             })
             .collect();
         for r in &mut net_readers {
-            *r = codes[(*r & INDEX) as usize] | (*r & !INDEX);
+            r.code = codes[(r.code & INDEX) as usize] | (r.code & !INDEX);
         }
         let (watcher_ranges, mut watchers) = group(n_nets, &watches);
         for (part, _) in &mut watchers {
@@ -1303,7 +1316,6 @@ impl Host {
             net_drivers,
             reader_ranges,
             net_readers,
-            reader_masks,
             watcher_ranges,
             watchers,
             codes,

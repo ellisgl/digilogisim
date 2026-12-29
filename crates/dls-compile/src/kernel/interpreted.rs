@@ -123,13 +123,11 @@ impl Interpreted {
         self.values[n] = v;
         self.floating[n] = f;
         let (s, e) = host.reader_ranges[n];
-        for i in s as usize..e as usize {
+        for &Reader { code, bits } in &host.net_readers[s as usize..e as usize] {
             // Only the parts reading the bits that changed.
-            let bits = host.reader_masks[i];
             if changed & bits == 0 {
                 continue;
             }
-            let code = host.net_readers[i];
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
             let (p, high) = ((code & INDEX) as usize, v & bits != 0);
             // An edge that changes nothing is only noted.
