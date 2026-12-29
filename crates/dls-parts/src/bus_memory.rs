@@ -55,16 +55,6 @@ impl Read {
             Read::Word(v) => Value::from_u64(width, v),
         }
     }
-
-    /// Puts it on `d`, two-state: an unknown word is 0.
-    #[inline(always)]
-    fn drive_bits(self, io: &mut impl PinBits) {
-        match self {
-            Read::Off => io.drive_enabled(D, 0, 0),
-            Read::Unknown => io.drive(D, 0),
-            Read::Word(v) => io.drive(D, v),
-        }
-    }
 }
 
 /// The level on the 1-bit pin `pin`.
@@ -135,6 +125,15 @@ fn read(cells: &Cells, bus: &Bus) -> Read {
     }
 }
 
+/// Puts what a read gives on `d`, two-state: an unknown word is 0.
+#[inline(always)]
+fn read_bits(cells: &Cells, bus: &Bus, io: &mut impl PinBits) {
+    match (bus.read, bus.addr) {
+        (Logic::One, Some(a)) => io.drive(D, cells.word(a)),
+        _ => io.drive_enabled(D, 0, 0),
+    }
+}
+
 fn pins(addr_width: u32, data_width: u32, writable: bool) -> Vec<PinSpec> {
     let mut pins = vec![
         PinSpec::input("a", addr_width),
@@ -186,8 +185,9 @@ impl BusRam {
         &mut self.cells
     }
 
+    /// Makes the write that `bus` asks for, if it does.
     #[inline]
-    fn step(&mut self, bus: &Bus) -> Read {
+    fn write(&mut self, bus: &Bus) {
         // Only a write the controls surely ask for counts: while the
         // circuit starts, before its gates settle, they are unknown.
         if bus.write == Logic::One {
@@ -197,7 +197,6 @@ impl BusRam {
                 None => self.cells = Cells::new(self.addr_width, self.cells.data_width, true),
             }
         }
-        read(&self.cells, bus)
     }
 }
 
@@ -232,15 +231,18 @@ impl Component for BusRam {
         if std::mem::replace(&mut self.off, off) && off {
             return; // Whatever `a` and `d` do.
         }
-        let out = self.step(&Bus::of(ctx, true));
-        ctx.drive(D, out.value(self.cells.data_width));
+        let bus = Bus::of(ctx, true);
+        self.write(&bus);
+        ctx.drive(D, read(&self.cells, &bus).value(self.cells.data_width));
     }
 }
 
 impl BitCode for BusRam {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
-        self.step(&Bus::of_bits(io, true)).drive_bits(io);
+        let bus = Bus::of_bits(io, true);
+        self.write(&bus);
+        read_bits(&self.cells, &bus, io);
     }
 }
 
@@ -393,9 +395,13 @@ impl BusRom {
     /// woken.
     #[inline]
     fn step(&mut self, now: Time, bus: &Bus) -> (Read, Option<Time>) {
-        let Some(write_time) = self.write_time else {
-            return (read(&self.cells, bus), None);
-        };
+        match self.write_time {
+            Some(write_time) => self.step_eeprom(now, bus, write_time),
+            None => (read(&self.cells, bus), None),
+        }
+    }
+
+    fn step_eeprom(&mut self, now: Time, bus: &Bus, write_time: Time) -> (Read, Option<Time>) {
         let mut wake = self.advance(now, write_time);
         let writing = matches!(self.phase, Phase::Writing { .. });
         if bus.write == Logic::One && !writing {
@@ -481,8 +487,15 @@ impl BitCode for BusRom {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
         let bus = Bus::of_bits(io, self.writes);
-        let (out, wake) = self.step(io.now(), &bus);
-        out.drive_bits(io);
+        let Some(write_time) = self.write_time else {
+            return read_bits(&self.cells, &bus, io);
+        };
+        let (out, wake) = self.step_eeprom(io.now(), &bus, write_time);
+        match out {
+            Read::Off => io.drive_enabled(D, 0, 0),
+            Read::Unknown => io.drive(D, 0),
+            Read::Word(v) => io.drive(D, v),
+        }
         if let Some(t) = wake {
             io.wake_after(t);
         }

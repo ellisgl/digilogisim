@@ -23,6 +23,7 @@ pub(crate) fn check(addr_width: u32, data_width: u32) -> Result<(), String> {
 /// Memory contents: known words, or unknown (never written) ones.
 #[derive(Clone)]
 pub(crate) struct Cells {
+    /// 0 for an unknown word, as it reads two-state.
     words: Vec<u64>,
     /// One bit per word: set when the word is unknown.
     unknown: Vec<u64>,
@@ -49,7 +50,7 @@ impl Cells {
     /// The word at `addr`, two-state: an unknown word reads 0.
     #[inline]
     pub(crate) fn word(&self, addr: usize) -> u64 {
-        self.known(addr).unwrap_or(0)
+        self.words[addr]
     }
 
     /// Writes `value`, or a word that is not known.
@@ -60,7 +61,10 @@ impl Cells {
                 self.words[addr] = v;
                 self.unknown[addr / 64] &= !(1 << (addr % 64));
             }
-            None => self.unknown[addr / 64] |= 1 << (addr % 64),
+            None => {
+                self.words[addr] = 0;
+                self.unknown[addr / 64] |= 1 << (addr % 64);
+            }
         }
     }
 
