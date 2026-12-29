@@ -860,6 +860,27 @@ fn the_kernel_stops_at_a_loop_that_oscillates() {
     assert_eq!(error(1), says(0, "flip"));
 }
 
+/// What `work` gives for each of `items`, told its number, with a few of them
+/// done at a time.
+fn several_at_once<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R + Sync) -> Vec<R> {
+    let (next, done) = (std::sync::atomic::AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+    std::thread::scope(|threads| {
+        for _ in 0..4 {
+            threads.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(item) = items.get(i) else { break };
+                    let result = work(i, item);
+                    done.lock().unwrap().push((i, result));
+                }
+            });
+        }
+    });
+    let mut done = done.into_inner().unwrap();
+    done.sort_by_key(|&(i, _)| i);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
 /// Writes kernel code for the examples, and the circuits with two-way bus
 /// taps, into a crate, builds it with cargo, runs each and compares
 /// every net, and how many parts were computed, with the kernel's own run.
@@ -961,10 +982,15 @@ fn generated_kernel_code_runs_as_the_kernel() {
          \x20   println!(\"evaluations {}\", k.evaluations());\n\
          }\n\n",
     );
-    for (i, path) in paths.iter().enumerate() {
-        main += &format!("mod c{i};\n");
+    // Each circuit is first run to see what it does often: a few seconds,
+    // when this is not optimised.
+    let codes = several_at_once(&paths, |_, path| {
         let code = kernel::emit_code(load(path).netlist().unwrap()).unwrap();
         assert_eq!(code.contains("fn all_g0"), path.ends_with("large.ron"), "{}", path.display());
+        code
+    });
+    for (i, code) in codes.iter().enumerate() {
+        main += &format!("mod c{i};\n");
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
@@ -991,7 +1017,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
     let exe = workspace
         .join("target/compiled/debug")
         .join(format!("kernel-code-test{}", std::env::consts::EXE_SUFFIX));
-    for (i, circuit) in paths.iter().enumerate() {
+    several_at_once(&paths, |i, circuit| {
         let path = circuit.display();
         let out = std::process::Command::new(&exe)
             .args([&i.to_string(), circuit.to_str().unwrap(), "2ms"])
@@ -1004,7 +1030,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let stops = dump.contains("does not settle");
         assert_eq!(stops, unsettled.contains(circuit), "{path}: {dump}");
         if stops {
-            continue;
+            return;
         }
         // And as the simulator does, at every clock edge.
         let out = std::process::Command::new(&exe)
@@ -1014,7 +1040,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
         let verified = String::from_utf8(out.stdout).unwrap();
         assert!(verified.trim_end().ends_with(": alike"), "{path}: {verified}");
-    }
+    });
     std::fs::remove_dir_all(&dir).ok();
 }
 
