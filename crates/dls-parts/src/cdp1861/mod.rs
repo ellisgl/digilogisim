@@ -200,21 +200,23 @@ impl Cdp1861 {
     }
 
     fn step(&mut self, i: &Inputs) -> bool {
+        // The levels before, also during a reset: what rose in it does not
+        // rise again after it.
+        let disp_off = std::mem::replace(&mut self.prev_disp_off, i.disp_off);
+        let tpa = std::mem::replace(&mut self.prev_tpa, i.tpa);
+        let clk = std::mem::replace(&mut self.prev_clk, i.clk);
         if i.reset {
             self.reset();
             return true;
         }
         // The flip-flop: DISP ON sets it, and a rising edge on DISP OFF
         // clears it when DISP ON is not holding it set.
-        let disp_off = std::mem::replace(&mut self.prev_disp_off, i.disp_off);
         if i.disp_on {
             self.enabled = true;
         } else if i.disp_off && !disp_off {
             self.enabled = false;
         }
 
-        let tpa = std::mem::replace(&mut self.prev_tpa, i.tpa);
-        let clk = std::mem::replace(&mut self.prev_clk, i.clk);
         let mut changed = false;
         if tpa != Logic::One && i.tpa == Logic::One {
             self.count();
