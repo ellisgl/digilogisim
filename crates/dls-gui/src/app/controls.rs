@@ -1,85 +1,22 @@
-//! Windows that play the circuit's mice and joysticks.
-//!
-//! A mouse moves with the pointer over its pad, and its buttons are the
-//! pointer's buttons there. A joystick shows its controls; click them, or
-//! click the window and use the keyboard: the arrow keys for the stick,
-//! Z, X, A, S for A, B, Y, X, Q and W for L and R, Enter for Start and
-//! Space for Select. An analog stick also follows a drag in its square.
+//! Windows that play the circuit's mice and joysticks, each with its pad
+//! ([`crate::controls`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use dls_parts::io::Joystick;
 use dls_parts::io::Mouse;
-use dls_parts::io::joystick::{Kind, PadState};
-use eframe::egui::{self, Color32, Key, Pos2, Rect, Sense, Stroke, vec2};
+use dls_parts::io::joystick::PadState;
+use eframe::egui::{self, vec2};
 
 use super::EditorApp;
+use crate::controls::{MousePad, joystick_pad};
 
 #[derive(Default)]
 pub(super) struct Controls {
-    /// The pointer's last position over each mouse pad.
-    last: BTreeMap<String, Pos2>,
-    /// Buttons last sent to each mouse.
-    buttons: BTreeMap<String, [bool; 3]>,
+    mice: BTreeMap<String, MousePad>,
+    /// What was last pressed on each joystick.
     pads: BTreeMap<String, PadState>,
     closed: BTreeSet<String>,
-}
-
-/// The keyboard's part of a controller.
-fn keys_held(input: &egui::InputState) -> PadState {
-    let k = |key| input.key_down(key);
-    PadState {
-        up: k(Key::ArrowUp),
-        down: k(Key::ArrowDown),
-        left: k(Key::ArrowLeft),
-        right: k(Key::ArrowRight),
-        a: k(Key::Z),
-        b: k(Key::X),
-        y: k(Key::A),
-        x: k(Key::S),
-        l: k(Key::Q),
-        r: k(Key::W),
-        start: k(Key::Enter),
-        select: k(Key::Space),
-        stick: None,
-    }
-}
-
-/// On-screen controls of a pad: name, place (relative to a 300 x 120
-/// area), and which field they press.
-type Field = fn(&mut PadState) -> &mut bool;
-const CONTROLS: [(&str, (f32, f32), Field); 12] = [
-    ("Up", (50.0, 25.0), |s| &mut s.up),
-    ("Down", (50.0, 95.0), |s| &mut s.down),
-    ("Left", (15.0, 60.0), |s| &mut s.left),
-    ("Right", (85.0, 60.0), |s| &mut s.right),
-    ("Select", (125.0, 95.0), |s| &mut s.select),
-    ("Start", (175.0, 95.0), |s| &mut s.start),
-    ("Y", (215.0, 60.0), |s| &mut s.y),
-    ("X", (250.0, 25.0), |s| &mut s.x),
-    ("B", (250.0, 95.0), |s| &mut s.b),
-    ("A", (285.0, 60.0), |s| &mut s.a),
-    ("L", (125.0, 20.0), |s| &mut s.l),
-    ("R", (175.0, 20.0), |s| &mut s.r),
-];
-
-/// The controls a kind has.
-fn has_control(kind: Kind, name: &str) -> bool {
-    match kind {
-        Kind::Digital { .. } => matches!(name, "Up" | "Down" | "Left" | "Right" | "A"),
-        Kind::Analog => matches!(name, "Up" | "Down" | "Left" | "Right" | "A" | "B"),
-        Kind::Nes => !matches!(name, "X" | "Y" | "L" | "R"),
-        Kind::Snes => true,
-    }
-}
-
-/// What a control is called on a kind of controller.
-fn control_label(kind: Kind, name: &str) -> &str {
-    match (kind, name) {
-        (Kind::Digital { .. } | Kind::Analog, "A") => "Fire",
-        (Kind::Analog, "B") => "Fire 2",
-        _ => name,
-    }
 }
 
 impl EditorApp {
@@ -95,8 +32,7 @@ impl EditorApp {
                 continue;
             }
             let mut open = true;
-            let mut moved = (0.0f32, 0.0f32);
-            let mut buttons = [false; 3];
+            let mut change = None;
             let at = self.canvas_rect.left_bottom() + vec2(16.0 + 330.0 * order, -230.0);
             order += 1.0;
             egui::Window::new(format!("Mouse: {name}"))
@@ -104,57 +40,12 @@ impl EditorApp {
                 .open(&mut open)
                 .default_pos(at)
                 .resizable(false)
-                .show(ctx, |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(300.0, 160.0), Sense::click_and_drag());
-                    let visuals = ui.visuals();
-                    ui.painter().rect(
-                        rect,
-                        6.0,
-                        visuals.extreme_bg_color,
-                        visuals.widgets.inactive.bg_stroke,
-                        egui::StrokeKind::Inside,
-                    );
-                    let hover = response.hover_pos();
-                    if let (Some(p), Some(last)) = (hover, self.controls.last.get(&name)) {
-                        moved = (p.x - last.x, p.y - last.y);
-                    }
-                    match hover {
-                        Some(p) => {
-                            self.controls.last.insert(name.clone(), p);
-                        }
-                        None => {
-                            self.controls.last.remove(&name);
-                        }
-                    }
-                    if response.hovered() || response.is_pointer_button_down_on() {
-                        ui.input(|i| {
-                            buttons = [
-                                i.pointer.primary_down(),
-                                i.pointer.secondary_down(),
-                                i.pointer.middle_down(),
-                            ];
-                        });
-                    }
-                    ui.painter().text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        "Move and click here",
-                        egui::FontId::proportional(14.0),
-                        visuals.weak_text_color(),
-                    );
-                });
+                .show(ctx, |ui| change = self.controls.mice.entry(name.clone()).or_default().show(ui));
             if !open {
                 self.controls.closed.insert(name.clone());
             }
-            let changed = self.controls.buttons.get(&name) != Some(&buttons);
-            let steps = (moved.0.round() as i32, moved.1.round() as i32);
-            if steps != (0, 0) || changed {
-                self.session.operate(id, move |mouse: &mut Mouse| {
-                    mouse.moved(steps.0, steps.1);
-                    mouse.buttons(buttons);
-                });
-                self.controls.buttons.insert(name.clone(), buttons);
+            if let Some(change) = change {
+                self.session.operate(id, move |mouse: &mut Mouse| change.apply(mouse));
             }
         }
         for (name, id) in sticks {
@@ -175,73 +66,7 @@ impl EditorApp {
                 .open(&mut open)
                 .default_pos(at)
                 .resizable(false)
-                .show(ctx, |ui| {
-                    let (rect, response) =
-                        ui.allocate_exact_size(vec2(300.0, 120.0), Sense::click_and_drag());
-                    if response.is_pointer_button_down_on() && !response.has_focus() {
-                        response.request_focus();
-                    }
-                    let focused = response.has_focus();
-                    if focused {
-                        let filter = egui::EventFilter {
-                            tab: false,
-                            horizontal_arrows: true,
-                            vertical_arrows: true,
-                            escape: false,
-                        };
-                        ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-                        state = ui.input(keys_held);
-                    }
-                    let pointer =
-                        response.interact_pointer_pos().filter(|_| response.is_pointer_button_down_on());
-                    let painter = ui.painter();
-                    let visuals = ui.visuals();
-                    let on = visuals.selection.bg_fill;
-                    let off = visuals.widgets.inactive.bg_fill;
-                    let stroke = Stroke::new(1.0, visuals.widgets.inactive.fg_stroke.color);
-                    for (control, (x, y), field) in CONTROLS {
-                        if !has_control(kind, control) {
-                            continue;
-                        }
-                        let r = Rect::from_center_size(rect.min + vec2(x, y), vec2(30.0, 24.0));
-                        if pointer.is_some_and(|p| r.contains(p)) {
-                            *field(&mut state) = true;
-                        }
-                        let fill = if *field(&mut state) { on } else { off };
-                        painter.rect(r, 5.0, fill, stroke, egui::StrokeKind::Inside);
-                        painter.text(
-                            r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            control_label(kind, control),
-                            egui::FontId::proportional(10.0),
-                            visuals.text_color(),
-                        );
-                    }
-                    if kind == Kind::Analog {
-                        // A drag in the stick's square sets its position.
-                        let square = Rect::from_center_size(rect.min + vec2(160.0, 55.0), vec2(70.0, 70.0));
-                        painter.rect(square, 4.0, Color32::TRANSPARENT, stroke, egui::StrokeKind::Inside);
-                        if let Some(p) = pointer.filter(|p| square.contains(*p)) {
-                            let rel = (p - square.center()) / (square.width() / 2.0);
-                            state.stick = Some((rel.x, rel.y));
-                        }
-                        let (sx, sy) = match state.stick {
-                            Some(s) => s,
-                            None => (
-                                state.right as i32 as f32 - state.left as i32 as f32,
-                                state.down as i32 as f32 - state.up as i32 as f32,
-                            ),
-                        };
-                        let knob = square.center() + vec2(sx, sy) * square.width() / 2.0;
-                        painter.circle(knob, 7.0, on, stroke);
-                    }
-                    if focused {
-                        painter.rect_stroke(rect, 0.0, visuals.selection.stroke, egui::StrokeKind::Outside);
-                        ui.weak("Arrows; Z X A S for A B Y X; Q W for L R; Enter Start; Space Select.");
-                    } else {
-                        ui.weak("Click the controls, or click here to play from the keyboard.");
-                    }
-                });
+                .show(ctx, |ui| state = joystick_pad(ui, kind, None).0);
             if !open {
                 self.controls.closed.insert(name.clone());
             }
