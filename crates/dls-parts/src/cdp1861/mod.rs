@@ -54,16 +54,21 @@ const EFX: usize = 10;
 const COMP_SYNC: usize = 11;
 const VIDEO: usize = 12;
 const CLEAR: usize = 13;
+/// The output pins, in the order of [`Cdp1861::outputs`].
+const OUTPUTS: [usize; 6] = [DMAO, INT, EFX, COMP_SYNC, VIDEO, CLEAR];
 
-/// The input pins as the chip reads them.
+/// The inputs whose edges count, as bits of [`Inputs::high`].
+const CLK_HIGH: u8 = 1;
+const TPA_HIGH: u8 = 2;
+const DISP_OFF_HIGH: u8 = 4;
+
+/// The input pins that the chip always reads.
 struct Inputs {
-    clk: Logic,
-    tpa: Logic,
-    tpb: bool,
-    dma_cycle: bool,
-    byte: u8,
+    /// Which of the pins with edges are high: a bit for each.
+    high: u8,
+    /// Low, and not merely unknown.
+    clk_low: bool,
     disp_on: bool,
-    disp_off: bool,
     reset: bool,
 }
 
@@ -96,9 +101,10 @@ pub struct Cdp1861 {
     shift: u8,
     /// The display control flip-flop.
     enabled: bool,
-    prev_clk: Logic,
-    prev_tpa: Logic,
-    prev_disp_off: bool,
+    /// What [`Inputs::high`] was, for the edges.
+    high: u8,
+    /// Which of the output pins were last driven high.
+    driven: [bool; OUTPUTS.len()],
 }
 
 impl Default for Cdp1861 {
@@ -115,9 +121,8 @@ impl Cdp1861 {
             cycle: CYCLES_PER_LINE - 1,
             shift: 0,
             enabled: false,
-            prev_clk: Logic::X,
-            prev_tpa: Logic::X,
-            prev_disp_off: false,
+            high: 0,
+            driven: [false; OUTPUTS.len()],
         }
     }
 
@@ -191,45 +196,48 @@ impl Cdp1861 {
     /// Takes a byte or shifts one along, on the falling edge of the
     /// clock. A zero follows the last bit out, so the picture goes black
     /// of its own accord between one line and the next.
-    fn shift_video(&mut self, i: &Inputs) {
-        if i.tpb && i.dma_cycle && self.enabled {
-            self.shift = i.byte;
-        } else {
-            self.shift <<= 1;
-        }
+    fn shift_video(&mut self, byte: Option<u8>) {
+        self.shift = match byte {
+            Some(byte) if self.enabled => byte,
+            _ => self.shift << 1,
+        };
     }
 
-    fn step(&mut self, i: &Inputs) -> bool {
+    /// What the inputs do to the chip; `dma_byte` reads the byte that the
+    /// processor has on the bus for the picture, if it has one. Whether an
+    /// output may have changed.
+    #[inline(always)]
+    fn step(&mut self, i: &Inputs, dma_byte: impl FnOnce() -> Option<u8>) -> bool {
+        // Also during a reset: what rose in it does not rise again after it.
+        let was_high = std::mem::replace(&mut self.high, i.high);
+        let rose = i.high & !was_high;
         if i.reset {
             self.reset();
             return true;
         }
         // The flip-flop: DISP ON sets it, and a rising edge on DISP OFF
         // clears it when DISP ON is not holding it set.
-        let disp_off_edge = i.disp_off && !std::mem::replace(&mut self.prev_disp_off, i.disp_off);
         if i.disp_on {
             self.enabled = true;
-        } else if disp_off_edge {
+        } else if rose & DISP_OFF_HIGH != 0 {
             self.enabled = false;
         }
 
-        let tpa = std::mem::replace(&mut self.prev_tpa, i.tpa);
-        let clk = std::mem::replace(&mut self.prev_clk, i.clk);
         let mut changed = false;
-        if tpa != Logic::One && i.tpa == Logic::One {
+        if rose & TPA_HIGH != 0 {
             self.count();
             changed = true;
         }
-        if clk == Logic::One && i.clk == Logic::Zero {
-            self.shift_video(i);
+        if was_high & CLK_HIGH != 0 && i.clk_low {
+            self.shift_video(dma_byte());
             changed = true;
         }
         changed
     }
 
     /// The video pin: the top bit of the shift register.
-    fn video(&self) -> u64 {
-        (self.shift >> 7) as u64
+    fn video(&self) -> bool {
+        self.shift & 0x80 != 0
     }
 }
 
@@ -274,25 +282,32 @@ impl Component for Cdp1861 {
 
     fn init(&mut self, ctx: &mut EvalContext<'_>) {
         let i = read_inputs(ctx);
-        self.prev_clk = i.clk;
-        self.prev_tpa = i.tpa;
-        self.prev_disp_off = i.disp_off;
+        self.high = i.high;
         if i.reset {
             self.reset();
         }
-        for (pin, value) in self.outputs(i.reset) {
-            ctx.drive_after(pin, value, 0);
+        self.driven = self.outputs(i.reset);
+        for (pin, high) in OUTPUTS.into_iter().zip(self.driven) {
+            ctx.drive_after(pin, level(pin, high), 0);
         }
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let i = read_inputs(ctx);
-        if !self.step(&i) {
+        if !self.step(&i, || dma_byte(ctx)) {
             return;
         }
-        for (pin, value) in self.outputs(i.reset) {
-            ctx.drive(pin, value);
+        // At most clocks no pin changes.
+        let outputs = self.outputs(i.reset);
+        if outputs == self.driven {
+            return;
         }
+        for (pin, (high, driven)) in OUTPUTS.into_iter().zip(outputs.into_iter().zip(self.driven)) {
+            if high != driven {
+                ctx.drive(pin, level(pin, high));
+            }
+        }
+        self.driven = outputs;
     }
 }
 
@@ -300,9 +315,7 @@ impl BitCode for Cdp1861 {
     #[inline]
     fn init_code(&mut self, io: &mut impl PinBits) {
         let i = read_inputs_bits(io);
-        self.prev_clk = i.clk;
-        self.prev_tpa = i.tpa;
-        self.prev_disp_off = i.disp_off;
+        self.high = i.high;
         if i.reset {
             self.reset();
         }
@@ -312,7 +325,7 @@ impl BitCode for Cdp1861 {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
         let i = read_inputs_bits(io);
-        if !self.step(&i) {
+        if !self.step(&i, || dma_byte_bits(io)) {
             return;
         }
         self.drive_bits(io, i.reset);
@@ -320,68 +333,90 @@ impl BitCode for Cdp1861 {
 }
 
 impl Cdp1861 {
-    /// The pins to drive and what to put on them. `dmao_n` and `int_n`
-    /// are open drain, so they appear only when asserted.
-    fn outputs(&self, reset: bool) -> Vec<(usize, Value)> {
-        let one = |v: bool| Value::from_u64(1, v as u64);
-        let mut out = vec![
+    /// Which of [`OUTPUTS`] are to be high.
+    #[inline(always)]
+    fn outputs(&self, reset: bool) -> [bool; OUTPUTS.len()] {
+        [
             // Reset puts every control output high.
-            (EFX, one(!(self.efx() && !reset))),
-            (COMP_SYNC, one(!(self.comp_sync() && !reset))),
-            (VIDEO, Value::from_u64(1, if reset { 0 } else { self.video() })),
-            (CLEAR, one(!reset)),
-        ];
-        for (pin, low) in [(DMAO, self.dmao()), (INT, self.int())] {
-            out.push((pin, if low && !reset { Value::from_u64(1, 0) } else { Value::z(1) }));
-        }
-        out
+            reset || !self.dmao(),
+            reset || !self.int(),
+            reset || !self.efx(),
+            reset || !self.comp_sync(),
+            !reset && self.video(),
+            !reset,
+        ]
     }
 
     #[inline(always)]
     fn drive_bits(&self, io: &mut impl PinBits, reset: bool) {
-        io.drive(EFX, !(self.efx() && !reset) as u64);
-        io.drive(COMP_SYNC, !(self.comp_sync() && !reset) as u64);
-        io.drive(VIDEO, if reset { 0 } else { self.video() });
-        io.drive(CLEAR, !reset as u64);
-        for (pin, low) in [(DMAO, self.dmao()), (INT, self.int())] {
-            match low && !reset {
-                true => io.drive(pin, 0),
-                false => io.drive_enabled(pin, 0, 0),
+        for (pin, high) in OUTPUTS.into_iter().zip(self.outputs(reset)) {
+            if high && open_drain(pin) {
+                io.drive_enabled(pin, 0, 0);
+            } else {
+                io.drive(pin, high as u64);
             }
         }
     }
 }
 
-fn read_inputs(ctx: &mut EvalContext<'_>) -> Inputs {
-    let d = ctx.input(DI);
-    // Unknown and floating bits read as 1, as on the processor's bus.
-    let known = d.val_words()[0] & !d.mask_words()[0];
+/// The output pins that are let go of where another would be driven high.
+#[inline(always)]
+fn open_drain(pin: usize) -> bool {
+    pin == DMAO || pin == INT
+}
+
+/// What to drive an output pin to.
+fn level(pin: usize, high: bool) -> Value {
+    if high && open_drain(pin) { Value::z(1) } else { Value::from_u64(1, high as u64) }
+}
+
+fn read_inputs(ctx: &EvalContext<'_>) -> Inputs {
+    let level = |pin: usize| ctx.input(pin).get(0);
+    let clk = level(CLK);
     Inputs {
-        clk: ctx.input(CLK).get(0),
-        tpa: ctx.input(TPA).get(0),
-        tpb: ctx.input(TPB).get(0) == Logic::One,
-        dma_cycle: ctx.input(SC).to_u64() == Some(STATE_DMA),
-        byte: (known | d.mask_words()[0]) as u8,
-        disp_on: ctx.input(DISP_ON).get(0) == Logic::One,
-        disp_off: ctx.input(DISP_OFF).get(0) == Logic::One,
+        high: edges(clk == Logic::One, level(TPA) == Logic::One, level(DISP_OFF) == Logic::One),
+        clk_low: clk == Logic::Zero,
+        disp_on: level(DISP_ON) == Logic::One,
         // An unconnected reset reads high, which is not reset.
-        reset: ctx.input(RESET).get(0) == Logic::Zero,
+        reset: level(RESET) == Logic::Zero,
     }
+}
+
+/// The byte on the bus during `TPB` of a DMA cycle.
+fn dma_byte(ctx: &EvalContext<'_>) -> Option<u8> {
+    let dma = ctx.input(TPB).get(0) == Logic::One && ctx.input(SC).to_u64() == Some(STATE_DMA);
+    // Unknown and floating bits read as 1, as on the processor's bus.
+    let d = ctx.input(DI);
+    dma.then(|| (d.val_words()[0] | d.mask_words()[0]) as u8)
+}
+
+#[inline(always)]
+fn high(io: &impl PinBits, pin: usize) -> bool {
+    io.input(pin) & 1 == 1 && io.floating(pin) & 1 == 0
 }
 
 #[inline(always)]
 fn read_inputs_bits(io: &impl PinBits) -> Inputs {
-    let high = |pin: usize| io.input(pin) & 1 == 1 && io.floating(pin) & 1 == 0;
+    let clk = io.input(CLK) & 1 == 1;
     Inputs {
-        clk: Logic::from(io.input(CLK) & 1 == 1),
-        tpa: Logic::from(high(TPA)),
-        tpb: high(TPB),
-        dma_cycle: io.floating(SC) & 3 == 0 && io.input(SC) & 3 == STATE_DMA,
-        byte: (io.input(DI) | io.floating(DI)) as u8,
-        disp_on: high(DISP_ON),
-        disp_off: high(DISP_OFF),
+        high: edges(clk, high(io, TPA), high(io, DISP_OFF)),
+        clk_low: !clk,
+        disp_on: high(io, DISP_ON),
         reset: (io.input(RESET) | io.floating(RESET)) & 1 == 0,
     }
+}
+
+/// [`dma_byte`], from two-state pins.
+#[inline(always)]
+fn dma_byte_bits(io: &impl PinBits) -> Option<u8> {
+    let dma = high(io, TPB) && io.floating(SC) & 3 == 0 && io.input(SC) & 3 == STATE_DMA;
+    dma.then(|| (io.input(DI) | io.floating(DI)) as u8)
+}
+
+/// [`Inputs::high`] of these levels.
+#[inline(always)]
+fn edges(clk: bool, tpa: bool, disp_off: bool) -> u8 {
+    (clk as u8 * CLK_HIGH) | (tpa as u8 * TPA_HIGH) | (disp_off as u8 * DISP_OFF_HIGH)
 }
 
 #[cfg(test)]

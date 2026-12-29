@@ -280,6 +280,20 @@ fn nothing_is_asked_of_the_processor_until_the_display_is_turned_on() {
 }
 
 #[test]
+fn the_display_goes_off_each_time_it_is_turned_off() {
+    let mut r = Raster::new();
+    for time in 1..=3 {
+        r.turn_display_on();
+        assert!(r.part.enabled(), "on, time {time}");
+        r.values[DISP_OFF] = 1;
+        r.idle_cycle();
+        r.values[DISP_OFF] = 0;
+        r.idle_cycle();
+        assert!(!r.part.enabled(), "off, time {time}");
+    }
+}
+
+#[test]
 fn reset_puts_the_control_outputs_high_and_starts_the_field_again() {
     let mut r = Raster::new();
     r.turn_display_on();
@@ -299,6 +313,30 @@ fn reset_puts_the_control_outputs_high_and_starts_the_field_again() {
     r.floating[RESET] = 1;
     r.idle_cycle();
     assert!(r.high(CLEAR));
+}
+
+/// The raster starts with the first `TPA` that rises after a reset, not
+/// with one that rose during it.
+#[test]
+fn a_pulse_that_began_during_a_reset_does_not_count() {
+    let mut r = Raster::new();
+    r.idle_cycle();
+    r.floating[RESET] = 0;
+    r.values[RESET] = 0;
+    r.eval();
+    let start = (0, super::CYCLES_PER_LINE - 1);
+    assert_eq!(r.part.position(), start);
+
+    r.values[TPA] = 1;
+    r.eval();
+    r.values[RESET] = 1;
+    r.eval();
+    assert_eq!(r.part.position(), start, "TPA was high before the reset ended");
+    r.values[TPA] = 0;
+    r.eval();
+    r.values[TPA] = 1;
+    r.eval();
+    assert_eq!(r.part.position().1, 0, "the next pulse counts");
 }
 
 /// The two-state code drives the pins the four-state code does, through

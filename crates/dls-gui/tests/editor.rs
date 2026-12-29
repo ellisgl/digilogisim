@@ -1236,6 +1236,20 @@ fn the_circuit_compiles_to_a_rust_program() {
     let main = std::fs::read_to_string(out.join("src/main.rs")).unwrap();
     assert!(main.contains("clock.ron"), "{main}");
 
+    // Another version's source is refused, and the window helps to get
+    // this one's.
+    assert!(h.query_by_label_contains("Download version").is_none());
+    let older = dir.join("older");
+    std::fs::create_dir_all(older.join("crates/dls-compile")).unwrap();
+    std::fs::write(older.join("Cargo.toml"), "[workspace.package]\nversion = \"0.1.0\"\n").unwrap();
+    h.state_mut().set_compile_source(Some(older));
+    let e = h.state_mut().compile_to(&out).unwrap_err();
+    assert!(e.contains("is version 0.1.0's") && e.ends_with("under \"Digilogisim source\""), "{e}");
+    h.get_by_label("Digilogisim source").click();
+    h.run();
+    h.get_by_label_contains("Download version");
+    h.state_mut().set_compile_source(None);
+
     // Unsaved changes are refused: a program is compiled from the file.
     place(&mut h, "Probe", 16, 16);
     let e = h.state_mut().compile_to(&out).unwrap_err();

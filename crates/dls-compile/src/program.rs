@@ -4,8 +4,8 @@
 //! [`write`] reads a circuit file and writes the program's crate to a
 //! directory: a program to run natively, or ([`Mode::Web`]) one for a
 //! browser, with the page it runs on. The program is built from
-//! Digilogisim's own source, so the source directory must be at hand
-//! ([`source_dir`] is the one this crate was built from).
+//! Digilogisim's own source, so the source directory must be at hand:
+//! [`source`] finds it.
 
 use std::path::{Path, PathBuf};
 
@@ -29,15 +29,54 @@ pub enum Mode {
     Web,
 }
 
-/// The Digilogisim source directory (the one with `crates/`) this crate
-/// was built from. A program the compiler writes is built against it, so
-/// it must still be there, or another copy given.
-pub fn source_dir() -> PathBuf {
-    PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+/// The version of this crate, and of the source it can build with.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Where to download the source of [`VERSION`], as a ZIP file.
+pub const SOURCE_URL: &str =
+    concat!("https://github.com/ellisgl/digilogisim/archive/refs/tags/v", env!("CARGO_PKG_VERSION"), ".zip");
+
+/// The Digilogisim source directory (the one with `crates/`) to build a
+/// program against: the one `given`, or else the one this crate was built
+/// from, which a downloaded Digilogisim does not have. Without the source
+/// of this version, the error says where to get it, and then `give`: what
+/// to do with it.
+pub fn source(given: Option<&Path>, give: &str) -> Result<PathBuf, String> {
+    source_or(given, Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")), give)
+}
+
+/// [`source`], with the directory this crate was built from as `own`.
+fn source_or(given: Option<&Path>, own: &Path, give: &str) -> Result<PathBuf, String> {
+    let wrong = match given.map(check_source) {
+        None => match check_source(own) {
+            Ok(dir) => return Ok(dir),
+            Err(_) => {
+                "a compiled program is built from Digilogisim's source, which did not come with this copy"
+                    .to_string()
+            }
+        },
+        Some(Err(e)) => return Err(format!("{e}; {give}")),
+        Some(Ok(dir)) => match source_version(&dir) {
+            // What is written for one version need not build with another's
+            // source, nor do the same.
+            Some(other) if other != VERSION => {
+                format!("the source in {} is version {other}'s, and this is {VERSION}", dir.display())
+            }
+            _ => return Ok(dir),
+        },
+    };
+    Err(format!("{wrong}. Download version {VERSION}'s from {SOURCE_URL} and unpack it, then {give}"))
+}
+
+/// The version of the source in `dir`, as its workspace has it.
+fn source_version(dir: &Path) -> Option<String> {
+    let manifest = std::fs::read_to_string(dir.join("Cargo.toml")).ok()?;
+    let version = manifest.lines().find_map(|line| line.strip_prefix("version = \"")?.strip_suffix('"'));
+    version.map(str::to_string)
 }
 
 /// `dir` as the Digilogisim source directory, if it is one.
-pub fn check_source(dir: &Path) -> Result<PathBuf, String> {
+fn check_source(dir: &Path) -> Result<PathBuf, String> {
     let dir = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
     if !dir.join("crates/dls-compile").is_dir() {
         return Err(format!("{} has no crates/dls-compile", dir.display()));
@@ -60,7 +99,7 @@ pub struct Written {
 
 /// Compiles the circuit in `file` and writes its program's crate to `out`,
 /// to be built against the Digilogisim source in `source` (see
-/// [`source_dir`]). Files already there are overwritten; others are left.
+/// [`source()`]). Files already there are overwritten; others are left.
 /// The two-state kernel runs it with `timing`, or if that is `None`, with
 /// the timing that it [`needs`].
 pub fn write(
@@ -179,4 +218,38 @@ pub fn build_web(out: &Path) -> Result<PathBuf, String> {
         );
     }
     Ok(out.join("index.html"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The source of another version, or none, is no use: what is said
+    /// then helps.
+    #[test]
+    fn the_source_has_to_be_there_and_of_this_version() {
+        let own = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let (nowhere, give) = (Path::new("no/such/source"), "give it");
+        assert_eq!(source_or(None, own, give).unwrap(), own.canonicalize().unwrap());
+        let e = source_or(None, nowhere, give).unwrap_err();
+        assert!(
+            e.contains("did not come with this copy") && e.contains(SOURCE_URL) && e.ends_with(give),
+            "{e}"
+        );
+
+        let dir = std::env::temp_dir().join(format!("dls-compile-source-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("crates/dls-compile")).unwrap();
+        let has = |version: &str| {
+            let manifest = format!("[workspace]\n\n[workspace.package]\nversion = \"{version}\"\n");
+            std::fs::write(dir.join("Cargo.toml"), manifest).unwrap();
+        };
+        has("0.1.0");
+        let e = source_or(Some(&dir), own, give).unwrap_err();
+        assert!(e.contains("is version 0.1.0's") && e.contains(SOURCE_URL) && e.ends_with(give), "{e}");
+        has(VERSION);
+        assert_eq!(source_or(Some(&dir), nowhere, give).unwrap(), dir.canonicalize().unwrap());
+        let e = source_or(Some(&dir.join("crates")), own, give).unwrap_err();
+        assert!(e.ends_with("has no crates/dls-compile; give it"), "{e}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
