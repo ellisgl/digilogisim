@@ -233,12 +233,7 @@ impl EditorApp {
                                     .auto_shrink([false, false])
                                     .max_height(ui.available_height() - 24.0)
                                     .show(ui, |ui| {
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new(term.screen.text()).monospace(),
-                                            )
-                                            .extend(),
-                                        );
+                                        term.screen.show(ui, ui.visuals().text_color());
                                     });
                             })
                             .response
