@@ -4,8 +4,8 @@
 //! runs it on a thread of its own, in step with the wall clock (or as
 //! close to it as it can get), while the window shows the circuit's
 //! screens, serial terminals and front panel, sends what is typed to its
-//! keyboards or to a terminal, lets its
-//! switches and buttons be used and plays its speakers. Its Machine menu
+//! keyboards or to a terminal, lets its joysticks, mice, switches and
+//! buttons be used and plays its speakers. Its Machine menu
 //! starts the machine again, with other images in its memories if asked.
 //! What its saved memories hold is kept from one run to the next.
 //!
@@ -14,6 +14,7 @@
 //! a time between the window's pictures instead.
 
 mod memories;
+mod pads;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -43,6 +44,7 @@ use dls_gui::theme::ThemeChoice;
 use dls_parts::io::{Deck, Keypad, MidiOut, SerialPort, Speaker};
 use eframe::egui::{self, Rect};
 use memories::{Asked, Memories};
+use pads::Pads;
 use parking_lot::Mutex;
 #[cfg(not(target_arch = "wasm32"))]
 use parking_lot::MutexGuard;
@@ -571,6 +573,16 @@ impl Drop for Runner {
     }
 }
 
+/// What the keyboard works. A click on a terminal, a screen or the pad of
+/// a joystick moves it there.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum KeysTo {
+    /// The circuit's keyboards, if it has any.
+    Keyboards,
+    Terminal(usize),
+    Joystick(usize),
+}
+
 struct Window<C: Code + Send + 'static> {
     shared: Arc<Mutex<Shared<C>>>,
     runner: Runner,
@@ -584,9 +596,9 @@ struct Window<C: Code + Send + 'static> {
     panel: Option<Panel>,
     keyboards: Vec<String>,
     terminals: Vec<Terminal>,
-    /// The terminal typing goes to; `None` for the keyboards. A click on
-    /// a terminal or a screen moves it.
-    typing_to: Option<usize>,
+    /// The pads of its joysticks and mice.
+    pads: Pads,
+    keys_to: KeysTo,
     /// The cassette decks, by name.
     decks: Vec<String>,
     speakers: Vec<String>,
@@ -631,7 +643,16 @@ impl<C: Code + Send + 'static> Window<C> {
                 status: None,
             })
             .collect();
-        let typing_to = (keyboards.is_empty() && !terminals.is_empty()).then_some(0);
+        let pads = Pads::new(&kernel);
+        let keys_to = if !keyboards.is_empty() {
+            KeysTo::Keyboards
+        } else if !terminals.is_empty() {
+            KeysTo::Terminal(0)
+        } else if pads.has_joystick() {
+            KeysTo::Joystick(0)
+        } else {
+            KeysTo::Keyboards
+        };
         let decks = kernel.parts_of_type("cassette");
         let speakers = kernel.parts_of_type("speaker");
         let synths = kernel.parts_of_type("midi_out");
@@ -648,7 +669,8 @@ impl<C: Code + Send + 'static> Window<C> {
             build,
             keyboards,
             terminals,
-            typing_to,
+            pads,
+            keys_to,
             decks,
             speakers,
             synths,
@@ -711,6 +733,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 panel.power_on(&mut s);
             }
         }
+        self.pads.power_on();
         for screen in &mut self.screens {
             screen.texture = None;
         }
@@ -871,7 +894,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 actions.extend(asked.into_iter().map(|a| (i, a)));
                 cell.min.y = top.min_rect().bottom() + 4.0;
             }
-            let typing = self.typing_to == Some(i);
+            let typing = self.keys_to == KeysTo::Terminal(i);
             let stroke = if typing {
                 ui.visuals().selection.stroke
             } else {
@@ -881,7 +904,7 @@ impl<C: Code + Send + 'static> Window<C> {
             let response =
                 ui.interact(cell, egui::Id::unique(("terminal", &terminal.name)), egui::Sense::click());
             if response.clicked() {
-                self.typing_to = Some(i);
+                self.keys_to = KeysTo::Terminal(i);
             }
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(cell.shrink(6.0)));
             egui::ScrollArea::vertical()
@@ -987,7 +1010,12 @@ impl<C: Code + Send + 'static> Window<C> {
         let ctx = ui.ctx().clone();
         let chosen = egui::Panel::top("menu")
             .show(ui, |ui| {
-                egui::MenuBar::new().ui(ui, |ui| self.memories.menu(ui, &self.file, &self.saves)).inner
+                let bar = egui::MenuBar::new().ui(ui, |ui| {
+                    let asked = self.memories.menu(ui, &self.file, &self.saves);
+                    self.pads.menu(ui);
+                    asked
+                });
+                bar.inner
             })
             .inner;
         if let Some(asked) = chosen.or_else(|| self.memories.take(&ctx, &self.saves)) {
@@ -1007,15 +1035,19 @@ impl<C: Code + Send + 'static> Window<C> {
             let mut s = shared.lock();
             self.runner.frame(&mut s);
             if !pasted.is_empty() {
-                match self.typing_to {
-                    Some(i) => self.port_action(&mut s, i, |port| PortAction::Text(pasted).apply(port)),
-                    None => typed.extend(pasted),
+                match self.keys_to {
+                    KeysTo::Terminal(i) => {
+                        self.port_action(&mut s, i, |port| PortAction::Text(pasted).apply(port));
+                    }
+                    KeysTo::Keyboards => typed.extend(pasted),
+                    KeysTo::Joystick(_) => {}
                 }
             }
             if !typed.is_empty() {
-                match self.typing_to {
-                    Some(i) => self.type_to_terminal(&mut s, i, &typed),
-                    None => self.type_keys(&mut s, &typed),
+                match self.keys_to {
+                    KeysTo::Terminal(i) => self.type_to_terminal(&mut s, i, &typed),
+                    KeysTo::Keyboards => self.type_keys(&mut s, &typed),
+                    KeysTo::Joystick(_) => {}
                 }
             }
             self.update_screens(&ctx, &mut s);
@@ -1034,8 +1066,14 @@ impl<C: Code + Send + 'static> Window<C> {
                 let problems = [&error, &self.memories.error, &self.saves.error, &self.audio_error];
                 if let Some(e) = problems.into_iter().flatten().next() {
                     ui.colored_label(ui.visuals().error_fg_color, e);
-                } else if let Some(t) = self.typing_to.and_then(|i| self.terminals.get(i)) {
+                } else if let KeysTo::Terminal(i) = self.keys_to
+                    && let Some(t) = self.terminals.get(i)
+                {
                     ui.weak(format!("Typing goes to serial port {}.", t.name));
+                } else if let KeysTo::Joystick(i) = self.keys_to
+                    && let Some(hint) = self.pads.hint(i)
+                {
+                    ui.weak(hint);
                 } else if !self.keyboards.is_empty() {
                     ui.weak("Typing goes to the circuit's keyboard.");
                 } else if self.panel.is_some() {
@@ -1043,6 +1081,13 @@ impl<C: Code + Send + 'static> Window<C> {
                 }
             });
         });
+        let playing = match self.keys_to {
+            KeysTo::Joystick(i) => Some(i),
+            _ => None,
+        };
+        if let Some(i) = self.pads.show(ui, &self.shared, playing) {
+            self.keys_to = KeysTo::Joystick(i);
+        }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(egui::Color32::BLACK)).show(ui, |ui| {
             let area = ui.max_rect();
             let shows = self.screens.len() + self.terminals.len();
@@ -1080,7 +1125,7 @@ impl<C: Code + Send + 'static> Window<C> {
                         ui.interact(r, egui::Id::unique(("picture", i)), egui::Sense::click()).clicked()
                     })
                 {
-                    self.typing_to = None;
+                    self.keys_to = KeysTo::Keyboards;
                 }
             }
             if let Some(rect) = panel {
@@ -1136,7 +1181,7 @@ mod tests {
         let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
         let mut window = Window::new(kernel, file, Kernel::new, None);
         assert_eq!(window.terminals.len(), 1);
-        assert_eq!(window.typing_to, Some(0), "with no keyboard, typing goes to the terminal");
+        assert_eq!(window.keys_to, KeysTo::Terminal(0), "with no keyboard, typing goes to the terminal");
         let shared = Arc::clone(&window.shared);
         window.type_to_terminal(&mut shared.lock(), 0, b"hi\r");
         let start = Instant::now();
@@ -1145,6 +1190,111 @@ mod tests {
             window.update_terminals(&mut shared.lock());
         }
         assert_eq!(window.terminals[0].screen.text(), "hi\n");
+    }
+
+    /// The keyboard plays the joystick without a click first, also with its
+    /// pad put away, until typing goes to a terminal; a click on the pad
+    /// takes it back. The machine started again hears of keys still held.
+    #[test]
+    fn a_joystick_is_played_from_the_keyboard_and_its_pad() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let file = |port: &str| {
+            CircuitFile::from_ron(&format!(
+                r#"Circuit(format_version: 5, name: "stick", nets: {{ "left": 1, "fire": 1, "line": 1 }}, parts: {{
+                    "stick": (kind: Chip(name: "joystick"), pins: {{ "left": "left", "fire": "fire" }}),
+                    {port}
+                }})"#,
+            ))
+            .unwrap()
+        };
+        let start = |file: CircuitFile| {
+            let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+            let mut harness = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+                |ui, window: &mut Window<_>| window.show(ui),
+                Window::new(kernel, file, Kernel::new, None),
+            );
+            harness.run_steps(3);
+            harness
+        };
+        // The lines are low while pressed.
+        let lines = |harness: &mut Harness<Window<_>>| {
+            harness.run_steps(3);
+            let mut s = harness.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            ["left", "fire"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        let mut h = start(file(""));
+        assert_eq!(lines(&mut h), [1, 1]);
+        h.key_down(egui::Key::ArrowLeft);
+        assert_eq!(lines(&mut h), [0, 1]);
+        h.state_mut().machine(Asked::Restart);
+        assert_eq!(lines(&mut h), [0, 1]);
+        h.key_up(egui::Key::ArrowLeft);
+        h.key_down(egui::Key::Z);
+        assert_eq!(lines(&mut h), [1, 0]);
+        h.get_by_label("Joystick").click();
+        assert_eq!(lines(&mut h), [1, 0], "with its pad put away");
+        assert!(h.query_by_label("Arrows steer; Z fires.").is_none());
+        // A window left forgets its keys.
+        h.event(egui::Event::WindowFocused(false));
+        assert_eq!(lines(&mut h), [1, 1]);
+
+        let port = r#""port": (kind: Chip(name: "serial"), pins: { "rx": "line", "tx": "line" }),"#;
+        let mut h = start(file(port));
+        h.key_down(egui::Key::ArrowLeft);
+        assert_eq!(lines(&mut h), [1, 1], "typing goes to the terminal");
+        let hint = h.get_by_label("Click the controls, or click here to play from the keyboard.").rect();
+        // The pad's fire button, 285 in and 60 down its 300 x 120 area.
+        let fire = hint.left_top() + egui::vec2(285.0, -64.0);
+        let button = |pressed| egui::Event::PointerButton {
+            pos: fire,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.event(egui::Event::PointerMoved(fire));
+        h.event(button(true));
+        assert_eq!(lines(&mut h), [0, 0]);
+        h.event(button(false));
+        assert_eq!(lines(&mut h), [0, 1]);
+        assert_eq!(h.state().keys_to, KeysTo::Joystick(0));
+    }
+
+    /// The pointer over a mouse's pad moves it, and its buttons are the
+    /// mouse's.
+    #[test]
+    fn a_mouse_is_moved_on_its_pad() {
+        use egui_kittest::Harness;
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/controls.ron");
+        let file = CircuitFile::load(path).unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut h = Harness::builder().with_size([1000.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        h.run_steps(3);
+        let nets = |h: &mut Harness<Window<_>>| {
+            h.run_steps(3);
+            let mut s = h.state().shared.lock();
+            let until = s.kernel.now() + 20 * MS;
+            s.kernel.run_until(until).unwrap();
+            ["x", "y", "left"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        // Right of the two joysticks, above the status line.
+        let at = egui::pos2(780.0, 440.0);
+        h.event(egui::Event::PointerMoved(at));
+        assert_eq!(nets(&mut h), [0x80, 0x80, 0]);
+        // The circuit counts one step in four.
+        h.event(egui::Event::PointerMoved(at + egui::vec2(40.0, -20.0)));
+        assert_eq!(nets(&mut h), [0x8a, 0x7b, 0]);
+        h.event(egui::Event::PointerButton {
+            pos: at + egui::vec2(40.0, -20.0),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers::NONE,
+        });
+        assert_eq!(nets(&mut h), [0x8a, 0x7b, 1]);
     }
 
     /// Loading an image starts the machine again with it, the switches as
