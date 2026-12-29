@@ -28,6 +28,9 @@ pub struct Interpreted {
     /// The other edges that changed nothing, since each part was last
     /// computed (see [`Component::idle_edges`]).
     idled: Vec<IdleEdges>,
+    /// The inputs that matter to each part until it is next computed (see
+    /// [`Reader::care`]).
+    care: Vec<u64>,
     /// Drives made in a step, applied at its end.
     pending: Vec<Drive>,
     /// Sequential parts' drives, waiting for the gates to settle, by
@@ -51,6 +54,7 @@ impl Interpreted {
             in_queue: vec![false; parts],
             seen: vec![0; parts],
             idled: vec![IdleEdges::default(); parts],
+            care: vec![ALWAYS; parts],
             pending: Vec::new(),
             later: BTreeMap::new(),
             timing,
@@ -138,7 +142,7 @@ impl Interpreted {
         self.values[n] = v;
         self.floating[n] = f;
         let (s, e) = host.reader_ranges[n];
-        for &Reader { code, bits } in &host.net_readers[s as usize..e as usize] {
+        for &Reader { code, bits, care } in &host.net_readers[s as usize..e as usize] {
             // Only the parts reading the bits that changed.
             if changed & bits == 0 {
                 continue;
@@ -147,7 +151,11 @@ impl Interpreted {
             let (p, high) = ((code & INDEX) as usize, v & bits != 0);
             // An edge that changes nothing is only noted.
             match code & (IDLE_FALL | IDLE_RISE) {
-                _ if clock == 0 => self.wake_code(code),
+                _ if clock == 0 => {
+                    if care == ALWAYS || self.care[host.part_of(code) as usize] & care != 0 {
+                        self.wake_code(code);
+                    }
+                }
                 0 if !high => self.seen[p] &= !(1 << clock),
                 IDLE_FALL if !high && f & bits == 0 => self.idled[p].falls |= 1 << (clock - 1),
                 IDLE_RISE if high => self.idled[p].rises |= 1 << (clock - 1),
@@ -207,6 +215,9 @@ impl Interpreted {
                 driver_enable: &self.driver_enable,
             };
             let driven = host.compute(p, init, rose, nets, &mut self.pending);
+            if self.timing == Timing::Delays {
+                self.care[pi] = host.cares();
+            }
             if !hold {
                 self.drain(host, from);
             }
@@ -276,7 +287,11 @@ impl Interpreted {
                     x |= (input(pin) | if *ttl { float(pin) } else { 0 }) << bit;
                     risen |= (rose >> pin & 1) << bit;
                 }
-                let (v, en) = (code.eval)(x, risen, registers);
+                let mut care = ALWAYS;
+                let (v, en) = (code.step)(x, risen, registers, &mut care);
+                if self.timing == Timing::Delays {
+                    self.care[pi] = care;
+                }
                 // Open-collector outputs let go when high.
                 let en = en & !(v & *open_collector);
                 let changed = (v ^ *out) | (en ^ *enabled);

@@ -105,7 +105,7 @@ impl Bus {
     /// Two-state: an unconnected control reads high.
     #[inline(always)]
     fn of_bits(io: &impl PinBits, has_we: bool) -> Bus {
-        let low = |pin| (io.input(pin) | io.floating(pin)) & 1 == 0;
+        let low = |pin| low(io, pin);
         let (ce, we) = (low(CE), has_we && low(WE));
         Bus {
             read: Logic::from(ce && !we && low(OE)),
@@ -113,6 +113,28 @@ impl Bus {
             addr: Some(io.input(A) as usize),
             data: Some(io.input(D)),
         }
+    }
+}
+
+/// Whether control `pin` is low, two-state.
+#[inline(always)]
+fn low(io: &impl PinBits, pin: usize) -> bool {
+    (io.input(pin) | io.floating(pin)) & 1 == 0
+}
+
+/// The pins that do not matter at times (see [`care`]).
+const IGNORED: u64 = 1 << A | 1 << D | 1 << OE | 1 << WE;
+
+/// The pins that matter to a memory that is at rest but for what `bus` asks
+/// of it now: not selected, it waits for `ce_n` alone.
+#[inline(always)]
+fn care(io: &impl PinBits, bus: &Bus) -> u64 {
+    let controls = 1 << CE | 1 << OE | 1 << WE;
+    match () {
+        _ if bus.write == Logic::One => !0,
+        _ if bus.read == Logic::One => controls | 1 << A,
+        _ if low(io, CE) => controls,
+        _ => 1 << CE,
     }
 }
 
@@ -226,6 +248,10 @@ impl Component for BusRam {
         true
     }
 
+    fn may_ignore(&self) -> u64 {
+        IGNORED
+    }
+
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let off = idle(ctx, true);
         if std::mem::replace(&mut self.off, off) && off {
@@ -243,6 +269,7 @@ impl BitCode for BusRam {
         let bus = Bus::of_bits(io, true);
         self.write(&bus);
         read_bits(&self.cells, &bus, io);
+        io.care(care(io, &bus));
     }
 }
 
@@ -469,6 +496,10 @@ impl Component for BusRom {
         self.write_time.is_some()
     }
 
+    fn may_ignore(&self) -> u64 {
+        IGNORED
+    }
+
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
         let has_we = self.writes;
         let off = idle(ctx, has_we) && self.phase == Phase::Idle;
@@ -488,13 +519,17 @@ impl BitCode for BusRom {
     fn eval_code(&mut self, io: &mut impl PinBits) {
         let bus = Bus::of_bits(io, self.writes);
         let Some(write_time) = self.write_time else {
-            return read_bits(&self.cells, &bus, io);
+            read_bits(&self.cells, &bus, io);
+            return io.care(care(io, &bus));
         };
         let (out, wake) = self.step_eeprom(io.now(), &bus, write_time);
         match out {
             Read::Off => io.drive_enabled(D, 0, 0),
             Read::Unknown => io.drive(D, 0),
             Read::Word(v) => io.drive(D, v),
+        }
+        if !self.busy() && self.pulse.is_none() {
+            io.care(care(io, &bus));
         }
         if let Some(t) = wake {
             io.wake_after(t);
@@ -712,5 +747,66 @@ mod tests {
             seen.push(out[D]);
         }
         assert_eq!(seen, [(0, 0), (0, 0), (0, 0), (0x33, !0), (9, !0), (0, 0)]);
+    }
+
+    /// Runs `memory` with made-up levels on its pins, and each time tries
+    /// what it would do if those changed that it says do not matter: drive,
+    /// and hold, what it does. `held` is all that it holds.
+    fn spares_pins<M: Component + Clone, H: PartialEq + std::fmt::Debug>(
+        mut memory: M,
+        held: impl Fn(&M) -> H,
+    ) {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut random = move |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let widths: Vec<u32> = memory.pins().iter().map(|pin| pin.width).collect();
+        let pins = (1 << widths.len()) - 1;
+        let mut level = |width: u32| {
+            let floating = if random(8) == 0 { (1 << width) - 1 } else { 0 };
+            (random(1 << width) & !floating, floating)
+        };
+        let mut levels: Vec<(u64, u64)> = vec![(0, 0); widths.len()];
+        let run = |memory: &mut M, now: Time, levels: &[(u64, u64)]| {
+            let (values, floating): (Vec<u64>, Vec<u64>) = levels.iter().copied().unzip();
+            let mut out = vec![(0, 0); levels.len()];
+            let mut io = BitIo::new(now, false, &values, &floating, &mut out);
+            memory.eval_bits(&mut io);
+            let matter = io.cares();
+            (out, matter)
+        };
+        let mut spared = 0;
+        for step in 0..4000 {
+            let now = step * 100 * US;
+            for (pin, &width) in widths.iter().enumerate() {
+                levels[pin] = level(width);
+            }
+            let (out, matter) = run(&mut memory, now, &levels);
+            assert_eq!(pins & !matter & !memory.may_ignore(), 0, "it says that they may not matter");
+            for (pin, &width) in widths.iter().enumerate().filter(|(pin, _)| matter >> pin & 1 == 0) {
+                levels[pin] = level(width);
+                spared += 1;
+            }
+            let mut after = memory.clone();
+            assert_eq!(run(&mut after, now, &levels).0, out, "{levels:x?}, {matter:#b} matter");
+            assert_eq!(held(&after), held(&memory), "{levels:x?}, {matter:#b} matter");
+        }
+        assert!(spared > 1000, "{spared}");
+    }
+
+    #[test]
+    fn pins_that_a_memory_does_not_care_for_change_nothing() {
+        let image: Vec<u64> = (0..16).map(|i| i * 37 % 256).collect();
+        let words = |cells: &Cells| (0..cells.len()).map(|a| cells.known(a)).collect::<Vec<_>>();
+        spares_pins(BusRam::new(4, 8, &image).unwrap(), |ram| words(&ram.cells));
+        for write_time in [None, Some(0), Some(MS)] {
+            spares_pins(BusRom::new(4, 8, &image, write_time).unwrap(), |rom| {
+                let writing = (rom.phase, rom.page.clone(), rom.pulse);
+                (words(&rom.cells), writing, rom.last, rom.toggle, rom.reading)
+            });
+        }
     }
 }

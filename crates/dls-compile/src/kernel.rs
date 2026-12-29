@@ -309,7 +309,16 @@ struct Reader {
     code: u32,
     /// The bits of the net that do.
     bits: u64,
+    /// Those of the part's inputs that read them, by pin, or for a DIP chip
+    /// by the bit of the word its code reads: with [`Timing::Delays`] they
+    /// wake it only while it says that one of these matters
+    /// ([`PinBits::care`](dls_core::PinBits::care)). [`ALWAYS`] if they
+    /// always do.
+    care: u64,
 }
+
+/// See [`Reader::care`].
+const ALWAYS: u64 = !0;
 
 /// A drive: (driver, value, enabled bits).
 pub type Drive = (u32, u64, u64);
@@ -440,6 +449,9 @@ pub struct Host {
     /// computed, asked for each of its drives, `None` for its own.
     delayed: Delayed,
     asked: Vec<Option<Time>>,
+    /// The inputs that matter to the part that was last computed with
+    /// two-state code of its own (see [`Reader::care`]).
+    care: u64,
     /// Parts computed so far.
     evaluations: u64,
 }
@@ -822,6 +834,32 @@ impl<C: Code> Kernel<C> {
     }
 }
 
+/// With no more inputs than this a DIP chip, such as a gate, is computed as
+/// soon as it is asked whether they matter.
+const GATE_INPUTS: usize = 2;
+
+/// When each input of a chip matters ([`ChipStep`](dls_parts::dip::bits::ChipStep)),
+/// by the bit of the word its code reads: a bit for each of 64 times that it
+/// is run, with made-up inputs.
+fn when_inputs_matter(code: &ChipCode) -> [u64; 64] {
+    let (mut when, mut seed, mut registers) = ([0; 64], 0x9e37_79b9_7f4a_7c15u64, 0);
+    let mut random = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let inputs = mask(code.inputs.len() as u32);
+    for time in 0..64 {
+        let (x, mut care) = (random() & inputs, 0);
+        (code.step)(x, random() & code.clocks & x, &mut registers, &mut care);
+        for (bit, when) in when.iter_mut().enumerate() {
+            *when |= (care >> bit & 1) << time;
+        }
+    }
+    when
+}
+
 /// What part `p` is to the kernel: itself, or if it is a DIP chip with
 /// sections that work apart, such as the gates of a 7400, a part for each
 /// of them. Those that drive bits of the same word stay together, to drive
@@ -1065,8 +1103,24 @@ impl Host {
                 pins.iter().take(64).enumerate().fold(0, |m, (i, s)| m | (a_clock(s) as u64) << i);
             idle.falls &= clock_pins & !rising;
             idle.rises &= clock_pins & !idle.falls;
-            // Its pins that wake it, by net.
-            let mut waking: Vec<(u32, Reader)> = Vec::new();
+            // When each input matters: the bit of it that its code says that
+            // by, and a word that is the same for those that matter together.
+            let waking = pins.iter().filter(|s| s.is_input() && !s.sampled).count();
+            let when = dip.and_then(|chip| Some((chip, chip.bit_code()?))).filter(|_| waking > GATE_INPUTS);
+            let when = when.map(|(chip, code)| (chip, code, when_inputs_matter(code)));
+            let ignored = if p.component.has_bits() { p.component.may_ignore() } else { 0 };
+            let when = |pin: usize| match when {
+                Some((chip, code, when)) => {
+                    let number = chip.package_pins()[pin].number;
+                    let bit =
+                        code.inputs.iter().position(|&n| n == number).expect("the code has all its pins");
+                    if when[bit] == ALWAYS { (ALWAYS, ALWAYS) } else { (1 << bit, when[bit]) }
+                }
+                None if pin < 64 && ignored >> pin & 1 == 1 => (1 << pin, 1 << pin),
+                None => (ALWAYS, ALWAYS),
+            };
+            // Its pins that wake it: (net, when they matter, reader).
+            let mut waking: Vec<(u32, u64, Reader)> = Vec::new();
             for (pin, spec) in pins.iter().enumerate() {
                 if spec.width > 64 {
                     return Err(err(format!("{}: pin {} is wider than 64 bits", p.name, spec.name)));
@@ -1140,14 +1194,18 @@ impl Host {
                     if clock != 0 && spec.width != 1 {
                         return Err(err(format!("{}: clock pin {} is not one bit wide", p.name, spec.name)));
                     }
-                    let code = parts.len() as u32 | clock;
-                    match waking.iter_mut().find(|w| (w.0, w.1.code) == (net, code)) {
-                        Some((_, reader)) if clock == 0 => reader.bits |= bits,
-                        _ => waking.push((net, Reader { code, bits })),
+                    let (code, (care, when)) = (parts.len() as u32 | clock, when(pin));
+                    let same = |w: &&mut (u32, u64, Reader)| (w.0, w.1, w.2.code) == (net, when, code);
+                    match waking.iter_mut().find(same) {
+                        Some((_, _, reader)) if clock == 0 => {
+                            reader.bits |= bits;
+                            reader.care |= care;
+                        }
+                        _ => waking.push((net, when, Reader { code, bits, care })),
                     }
                 }
             }
-            wakes.extend(waking);
+            wakes.extend(waking.into_iter().map(|(net, _, reader)| (net, reader)));
             let sequential = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => true,
                 Some(_) => false,
@@ -1386,8 +1444,15 @@ impl Host {
             next: Time::MAX,
             delayed: Delayed::new(std::iter::empty()),
             asked: Vec::new(),
+            care: ALWAYS,
             evaluations: 0,
         })
+    }
+
+    /// The part with wake code `code`.
+    fn part_of(&self, code: u32) -> u32 {
+        let index = code & INDEX;
+        if code & SEQUENTIAL == 0 { self.order[index as usize] & !HELD } else { index }
     }
 
     /// The time parts are computed at.
@@ -1466,6 +1531,13 @@ impl Host {
         }
     }
 
+    /// Which inputs matter to the part that [`Host::compute`] computed last,
+    /// if it runs two-state code of its own, by pin.
+    #[inline]
+    pub fn cares(&self) -> u64 {
+        self.care
+    }
+
     /// Computes part `p`, which runs its own code or is a bus tap, from
     /// `nets`, and adds its drives to `drives`, changed or not. `rose` are
     /// its clocks that have risen since it was last computed, by pin. False
@@ -1479,6 +1551,7 @@ impl Host {
         drives: &mut Vec<Drive>,
     ) -> bool {
         let before = drives.len();
+        self.care = ALWAYS;
         let part = &mut self.parts[p as usize];
         let slots = &self.slots;
         let (widths, shifts, drivers) = (&part.widths, &part.shifts, &part.drivers);
@@ -1502,6 +1575,7 @@ impl Host {
                     component.eval_bits(&mut io);
                 }
                 let (wake, driven) = (io.wake_at(), io.driven());
+                self.care = io.cares();
                 // Pins that share a driver are driven together.
                 let from = drives.len();
                 for (pin, &(v, en)) in out.iter().enumerate() {

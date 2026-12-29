@@ -317,6 +317,14 @@ pub trait Component: std::any::Any + Send {
         self.eval_bits(io);
     }
 
+    /// Input pins (a bit for each, in [`Component::pins`] order) that do not
+    /// matter at times, as the part's two-state code says with
+    /// [`PinBits::care`]: a memory's address while it is not selected.
+    /// Compiled simulation need not compute the part for them then.
+    fn may_ignore(&self) -> u64 {
+        0
+    }
+
     /// For compiled simulation of a part with two-state code
     /// ([`Component::has_bits`]): its type, as the compiled program can
     /// name it, so the program calls [`Component::eval_bits`] directly,
@@ -522,6 +530,14 @@ pub trait PinBits {
     /// [`PinBits::is_wakeup`] true. Of several asked for in one evaluation,
     /// only the first in time is sure to come: ask for the rest then.
     fn wake_after(&mut self, delay: Time);
+
+    /// Says that only the input pins `pins` (a bit for each) matter until the
+    /// part is computed again: while others change, to whatever levels, it
+    /// would drive and hold just what it does now. It need not be computed
+    /// for them then, though it may be. Those it leaves out must be among
+    /// its [`Component::may_ignore`]. All matter if it says nothing.
+    #[inline(always)]
+    fn care(&mut self, _pins: u64) {}
 }
 
 /// A part's pins as two-state words, for [`Component::eval_bits`]. Pins
@@ -536,6 +552,7 @@ pub struct BitIo<'a> {
     out: &'a mut [(u64, u64)],
     driven: bool,
     wake_at: Option<Time>,
+    care: u64,
 }
 
 impl<'a> BitIo<'a> {
@@ -549,7 +566,7 @@ impl<'a> BitIo<'a> {
         floating: &'a [u64],
         out: &'a mut [(u64, u64)],
     ) -> BitIo<'a> {
-        BitIo { now, wakeup, rose: 0, values, floating, out, driven: false, wake_at: None }
+        BitIo { now, wakeup, rose: 0, values, floating, out, driven: false, wake_at: None, care: !0 }
     }
 
     /// The same, told which of the part's [`Component::rising_clocks`]
@@ -620,6 +637,12 @@ impl<'a> BitIo<'a> {
     pub fn wake_at(&self) -> Option<Time> {
         self.wake_at
     }
+
+    /// The input pins that matter until the part is computed again. See
+    /// [`PinBits::care`].
+    pub fn cares(&self) -> u64 {
+        self.care
+    }
 }
 
 impl PinBits for BitIo<'_> {
@@ -656,6 +679,11 @@ impl PinBits for BitIo<'_> {
     #[inline]
     fn wake_after(&mut self, delay: Time) {
         BitIo::wake_after(self, delay);
+    }
+
+    #[inline]
+    fn care(&mut self, pins: u64) {
+        self.care = pins;
     }
 }
 
