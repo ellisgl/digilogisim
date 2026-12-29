@@ -13,6 +13,7 @@ mod desktop_files;
 mod drawings;
 mod edit;
 mod import;
+mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
 mod midi;
@@ -92,6 +93,7 @@ pub struct EditorApp {
     frame_began: Option<std::time::Instant>,
     midi: midi::MidiWindows,
     controls: controls::Controls,
+    keys: keys::PanelKeys,
     /// Sound output, opened when a running circuit has a speaker.
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
@@ -190,6 +192,7 @@ impl EditorApp {
             frame_began: None,
             midi: midi::MidiWindows::default(),
             controls: controls::Controls::new(crate::gamepads::GamePads::plugged_in()),
+            keys: Default::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -261,6 +264,7 @@ impl EditorApp {
             frame_began: None,
             midi: midi::MidiWindows::default(),
             controls: controls::Controls::default(),
+            keys: Default::default(),
             audio: None,
             audio_failed: false,
             canvas_rect: egui::Rect::NOTHING,
@@ -932,6 +936,7 @@ impl EditorApp {
         self.take_exported_picture();
         self.take_loaded_plugin();
         self.take_picked_subcircuit();
+        self.panel_keys(&ctx);
         self.handle_shortcuts(&ctx);
         self.edit_shortcuts(&ctx);
         self.simulation_keys(&ctx);

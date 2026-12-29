@@ -62,6 +62,7 @@ impl Program {
     /// system, for `Path` there to take them apart.
     fn new(
         netlist: Netlist,
+        circuit: &Path,
         read: &dls_format::files::Recorded,
         workspace: &Path,
         browser: bool,
@@ -69,10 +70,10 @@ impl Program {
         let name = crate_name(&netlist.name);
         let title = netlist.name.clone();
         let plugins = crate::plugins_used(&netlist);
-        let has_joystick = netlist
-            .parts
-            .iter()
-            .any(|p| matches!(&p.kind, Some(PartKind::Chip { name, .. }) if name == "joystick"));
+        let is_joystick = |kind: &PartKind| matches!(kind, PartKind::Chip { name, .. } if name == "joystick");
+        let takes_pads = netlist.parts.iter().filter_map(|p| p.kind.as_ref()).any(is_joystick)
+            || dls_format::CircuitFile::load(circuit)
+                .is_ok_and(|file| file.panel.is_some_and(|p| p.parts.values().any(|p| p.pad.is_some())));
         let code = emit_code(netlist)?;
         let files: String = read
             .files
@@ -89,10 +90,10 @@ impl Program {
         // Game pads need libudev on Linux: only for a circuit they can play.
         let runtime =
             format!("dls-runtime = {{ path = {:?}, default-features = false }}\n", path("dls-runtime"));
-        let features = match has_joystick {
+        let features = match takes_pads {
             true => {
                 "[features]\ndefault = [\"gamepad\"]\n\
-                 # Game pads play the joystick. On Linux this needs libudev's headers\n\
+                 # Game pads work the circuit. On Linux this needs libudev's headers\n\
                  # (libudev-dev) to build; --no-default-features leaves it out.\n\
                  gamepad = [\"dls-runtime/gamepad\"]\n\n"
             }
@@ -132,7 +133,7 @@ pub fn emit_program(
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
     let Program { name, title, features, dependencies, installs, code, files, canonical } =
-        Program::new(netlist, read, workspace, false)?;
+        Program::new(netlist, circuit, read, workspace, false)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          {features}[dependencies]\n{dependencies}\n# Not part of any workspace around it.\n[workspace]\n\n\
@@ -266,7 +267,7 @@ pub fn emit_web_program(
     workspace: &Path,
 ) -> Result<Vec<(String, String)>, KernelError> {
     let Program { name, title, features, dependencies, installs, code, files, canonical } =
-        Program::new(netlist, read, workspace, true)?;
+        Program::new(netlist, circuit, read, workspace, true)?;
     let cargo = format!(
         "[package]\nname = {name:?}\nversion = \"0.1.0\"\nedition = \"2024\"\npublish = false\n\n\
          {features}[lib]\ncrate-type = [\"cdylib\"]\n\n\

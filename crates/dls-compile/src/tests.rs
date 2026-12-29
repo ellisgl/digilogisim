@@ -1055,6 +1055,22 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
         cargo.contains("default = [\"gamepad\"]")
     };
     assert!(!gamepads(&files));
+    // Nor does one with keys only, until a button has one of a pad.
+    let folder = std::env::temp_dir().join(format!("dls-pads-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let circuit = folder.join("button.ron");
+    for (bound, takes_pads) in [(r#"key: "R""#, false), ("pad: Start", true)] {
+        let text = format!(
+            r#"Circuit(format_version: 5, name: "button", nets: {{ "b": 1 }},
+                parts: {{ "b": (kind: Button, pins: {{ "out": "b" }}) }},
+                panel: (parts: {{ "b": (pos: (0, 0), {bound}) }}))"#
+        );
+        std::fs::write(&circuit, text).unwrap();
+        let netlist = CircuitFile::load(&circuit).unwrap().netlist().unwrap();
+        let files = kernel::emit_program(netlist, &circuit, &recorded, &workspace).unwrap();
+        assert_eq!(gamepads(&files), takes_pads);
+    }
+    std::fs::remove_dir_all(folder).unwrap();
     let controls = example("controls.ron");
     let circuit = workspace.join("examples/controls.ron");
     for emit in [kernel::emit_program, kernel::emit_web_program] {

@@ -421,10 +421,9 @@ impl Document {
             for name in names {
                 let size = symbol_of(&self.file.parts[name]).size;
                 let panel = self.file.panel.get_or_insert_default();
-                panel.parts.insert(
-                    name.clone(),
-                    dls_format::PanelPart { pos: (x, bottom), label: None, label_at: Default::default() },
-                );
+                panel
+                    .parts
+                    .insert(name.clone(), dls_format::PanelPart { pos: (x, bottom), ..Default::default() });
                 x += size.x + 3;
             }
         } else if let Some(panel) = self.file.panel.as_mut() {
@@ -438,29 +437,50 @@ impl Document {
         self.changed();
     }
 
-    /// Sets the text under a part on the front panel: `None` for its
-    /// name, empty for none.
-    pub fn set_panel_label(&mut self, name: &str, label: Option<String>) {
-        let current = self.file.panel.as_ref().and_then(|p| p.parts.get(name)).map(|at| at.label.clone());
-        if current.is_none_or(|c| c == label) {
+    /// Changes a part's entry on the front panel, if that changes anything.
+    fn set_panel_part(&mut self, name: &str, change: impl FnOnce(&mut dls_format::PanelPart)) {
+        let Some(current) = self.file.panel.as_ref().and_then(|p| p.parts.get(name)) else { return };
+        let mut next = current.clone();
+        change(&mut next);
+        if next == *current {
             return;
         }
         self.checkpoint();
-        if let Some(at) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
-            at.label = label;
+        if let Some(part) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
+            *part = next;
         }
         self.changed();
     }
 
+    /// Sets the text under a part on the front panel: `None` for its
+    /// name, empty for none.
+    pub fn set_panel_label(&mut self, name: &str, label: Option<String>) {
+        self.set_panel_part(name, |part| part.label = label);
+    }
+
     /// Sets which side of a part on the front panel its label is on.
     pub fn set_panel_label_at(&mut self, name: &str, at: dls_format::LabelAt) {
-        let current = self.file.panel.as_ref().and_then(|p| p.parts.get(name)).map(|p| p.label_at);
-        if current.is_none_or(|c| c == at) {
+        self.set_panel_part(name, |part| part.label_at = at);
+    }
+
+    /// Sets the key that works a part on the front panel, by its name.
+    pub fn set_panel_key(&mut self, name: &str, key: Option<String>) {
+        self.set_panel_part(name, |part| part.key = key);
+    }
+
+    /// Sets the game pad button that works a part on the front panel.
+    pub fn set_panel_pad(&mut self, name: &str, pad: Option<dls_format::PadButton>) {
+        self.set_panel_part(name, |part| part.pad = pad);
+    }
+
+    /// Sets whether the front panel shows the keys of its parts.
+    pub fn set_show_keys(&mut self, show: bool) {
+        if self.file.panel.as_ref().is_none_or(|p| p.show_keys == show) {
             return;
         }
         self.checkpoint();
-        if let Some(p) = self.file.panel.as_mut().and_then(|p| p.parts.get_mut(name)) {
-            p.label_at = at;
+        if let Some(panel) = &mut self.file.panel {
+            panel.show_keys = show;
         }
         self.changed();
     }

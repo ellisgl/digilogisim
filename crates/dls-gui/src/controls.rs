@@ -159,8 +159,19 @@ impl MousePad {
     }
 }
 
-/// Shows the pad of a joystick of kind `kind`, and gives what is pressed,
-/// and whether the pointer is pressed on the pad. The keyboard plays it
+/// What is done with the pad of a joystick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Played {
+    /// What is held, all told.
+    pub state: PadState,
+    /// The pointer is pressed on the pad.
+    pub pressed: bool,
+    /// The keyboard plays it.
+    pub focused: bool,
+}
+
+/// Shows the pad of a joystick of kind `kind`, and gives what is done
+/// with it. The keyboard plays it
 /// too, while the pad has the focus, which a click gives it, or as
 /// `keyboard` says, and `gamepad` is what is held on the game pad that
 /// plays it, if one does.
@@ -169,7 +180,7 @@ pub fn joystick_pad(
     kind: Kind,
     keyboard: Option<bool>,
     gamepad: Option<PadState>,
-) -> (PadState, bool) {
+) -> Played {
     let (rect, response) = ui.allocate_exact_size(vec2(300.0, 120.0), Sense::click_and_drag());
     let pressed = response.is_pointer_button_down_on();
     if pressed && !response.has_focus() {
@@ -235,5 +246,5 @@ pub fn joystick_pad(
     } else {
         ui.weak("Click the controls, or click here to play from the keyboard.");
     }
-    (state, pressed)
+    Played { state, pressed, focused }
 }

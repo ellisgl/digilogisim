@@ -337,6 +337,65 @@ impl EditorApp {
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
     }
 
+    /// The rows for the key and the game pad button that work the button
+    /// or switch `name` on the front panel.
+    fn key_properties(&mut self, ui: &mut egui::Ui, name: &str) {
+        let Some(panel) = &self.doc.file().panel else { return };
+        let Some(part) = panel.parts.get(name) else { return };
+        let (key, was, shown) = (part.key.clone(), part.pad, panel.show_keys);
+
+        ui.label("Key");
+        ui.horizontal(|ui| {
+            let setting = self.keys.setting.as_deref() == Some(name);
+            let text = match &key {
+                _ if setting => "Press a key...".to_string(),
+                Some(key) => key.clone(),
+                None => "Set...".to_string(),
+            };
+            let button = ui.button(text).on_hover_text(
+                "The key that works it while the circuit runs. Click, then press the key, or a \
+                 button of a game pad (Esc: leave it as it is)",
+            );
+            if button.clicked() {
+                self.set_key(ui.ctx(), name.to_string());
+            }
+            if key.is_some() && ui.button("No key").on_hover_text("Take its key away").clicked() {
+                self.doc.set_panel_key(name, None);
+            }
+        });
+        ui.end_row();
+
+        let label = ui.label("Pad button");
+        let mut pad = was;
+        egui::ComboBox::from_id_salt("panel_pad")
+            .selected_text(pad.map_or("None", |b| b.name()))
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut pad, None, "None");
+                for button in dls_format::PadButton::ALL {
+                    ui.selectable_value(&mut pad, Some(button), button.name());
+                }
+            })
+            .response
+            .labelled_by(label.id)
+            .on_hover_text("The game pad button that works it while the circuit runs");
+        ui.end_row();
+        if pad != was {
+            self.doc.set_panel_pad(name, pad);
+        }
+
+        let label = ui.label("Keys");
+        let mut show = shown;
+        let changed = ui
+            .checkbox(&mut show, "Shown on the panel")
+            .labelled_by(label.id)
+            .on_hover_text("Show the key of every button and switch beside its label")
+            .changed();
+        ui.end_row();
+        if changed {
+            self.doc.set_show_keys(show);
+        }
+    }
+
     /// The selected wire's properties: how it is drawn.
     fn wire_properties(&mut self, ui: &mut egui::Ui, sink: &crate::model::PinRef) {
         use dls_format::Corners;
@@ -1041,6 +1100,9 @@ impl EditorApp {
                 ui.end_row();
                 if at != was {
                     self.doc.set_panel_label_at(&name, at);
+                }
+                if crate::bindings::bindable(&entry) {
+                    self.key_properties(ui, &name);
                 }
             }
         });

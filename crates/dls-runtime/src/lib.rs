@@ -29,6 +29,7 @@ use dls_compile::kernel::{Code, Kernel, KernelError};
 use dls_core::{SEC, Time, Value};
 use dls_format::{CircuitFile, ImageFile, Netlist, PartKind, PortDir, storage};
 use dls_gui::audio::{AudioOut, mix};
+use dls_gui::bindings::{self, Bindings};
 use dls_gui::canvas::{Face, Scene, View, WireLook, panel_bounds};
 use dls_gui::deck::{self, DeckStatus};
 use dls_gui::devices::{ScreenTexture, TextScreen, face, typed_and_pasted};
@@ -291,6 +292,8 @@ struct Panel {
     deck: Option<(String, deck::Asked)>,
     /// The ROM or card slot that was clicked, for the window to open its own.
     socket: Option<String>,
+    /// The keys and game pad buttons that work its parts.
+    keys: Bindings,
 }
 
 impl Panel {
@@ -305,6 +308,7 @@ impl Panel {
             faces: BTreeMap::new(),
             deck: None,
             socket: None,
+            keys: Bindings::default(),
         }
     }
 
@@ -370,6 +374,20 @@ impl Panel {
         self.release_next = false;
         for (name, value) in self.inputs.clone() {
             self.set(s, &name, value);
+        }
+    }
+
+    /// The key of button or switch `name` went down, or up.
+    fn key<C: Code>(&mut self, s: &mut Shared<C>, name: &str, down: bool) {
+        let Some(kind) = self.doc.part(name).map(|e| e.kind.clone()) else { return };
+        let next = match (momentary(&kind), down) {
+            (true, true) => Some(held_input(&kind)),
+            (true, false) => Some(initial_input(&kind)),
+            (false, true) => self.value(name).and_then(|current| poked(&kind, &current)),
+            (false, false) => None,
+        };
+        if let Some(next) = next {
+            self.set(s, name, next);
         }
     }
 
@@ -577,13 +595,16 @@ impl Drop for Runner {
 }
 
 /// What the keyboard works. A click on a terminal, a screen or the pad of
-/// a joystick moves it there.
+/// a joystick moves it there. The keys of the front panel's parts work
+/// too, unless there is something typing goes to.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum KeysTo {
     /// The circuit's keyboards, if it has any.
     Keyboards,
     Terminal(usize),
     Joystick(usize),
+    /// Only the front panel's parts.
+    Panel,
 }
 
 struct Window<C: Code + Send + 'static> {
@@ -1028,6 +1049,21 @@ impl<C: Code + Send + 'static> Window<C> {
         } else {
             ctx.input(|i| typed_and_pasted(&i.events, i.modifiers))
         };
+        let bound = self.panel.as_ref().is_some_and(|p| bindings::has_pads(&p.doc));
+        if bound || self.pads.has_joystick() {
+            self.pads.gamepads.read(&ctx);
+        }
+        let changes = match &mut self.panel {
+            Some(panel) => {
+                let typing = match self.keys_to {
+                    KeysTo::Keyboards => !self.keyboards.is_empty(),
+                    KeysTo::Terminal(_) => true,
+                    KeysTo::Joystick(_) | KeysTo::Panel => false,
+                };
+                panel.keys.changes(&panel.doc, &ctx, !typing, self.pads.gamepads.any())
+            }
+            None => Vec::new(),
+        };
         let (now, error) = {
             let shared = Arc::clone(&self.shared);
             let mut s = shared.lock();
@@ -1038,14 +1074,19 @@ impl<C: Code + Send + 'static> Window<C> {
                         self.port_action(&mut s, i, |port| PortAction::Text(pasted).apply(port));
                     }
                     KeysTo::Keyboards => typed.extend(pasted),
-                    KeysTo::Joystick(_) => {}
+                    KeysTo::Joystick(_) | KeysTo::Panel => {}
                 }
             }
             if !typed.is_empty() {
                 match self.keys_to {
                     KeysTo::Terminal(i) => self.type_to_terminal(&mut s, i, &typed),
                     KeysTo::Keyboards => self.type_keys(&mut s, &typed),
-                    KeysTo::Joystick(_) => {}
+                    KeysTo::Joystick(_) | KeysTo::Panel => {}
+                }
+            }
+            if let Some(panel) = &mut self.panel {
+                for (name, down) in changes {
+                    panel.key(&mut s, &name, down);
                 }
             }
             self.update_screens(&ctx, &mut s);
@@ -1058,6 +1099,10 @@ impl<C: Code + Send + 'static> Window<C> {
         };
         let frames = self.screens.first().map_or(0, |s| s.texture.frames());
         self.rate.measure(Instant::now(), now, if frames == u64::MAX { 0 } else { frames });
+        let beside = match self.panel.as_ref().is_some_and(|p| bindings::has_keys(&p.doc)) {
+            true => " Click beside the panel's buttons to use their keys.",
+            false => "",
+        };
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.label(format!("{:.1} s: {}", now as f64 / SEC as f64, self.rate.text()));
@@ -1067,13 +1112,15 @@ impl<C: Code + Send + 'static> Window<C> {
                 } else if let KeysTo::Terminal(i) = self.keys_to
                     && let Some(t) = self.terminals.get(i)
                 {
-                    ui.weak(format!("Typing goes to serial port {}.", t.name));
+                    ui.weak(format!("Typing goes to serial port {}.{beside}", t.name));
                 } else if let KeysTo::Joystick(i) = self.keys_to
                     && let Some(hint) = self.pads.hint(i)
                 {
                     ui.weak(hint);
+                } else if self.keys_to == KeysTo::Panel {
+                    ui.weak("The keys of the front panel's buttons and switches work them.");
                 } else if !self.keyboards.is_empty() {
-                    ui.weak("Typing goes to the circuit's keyboard.");
+                    ui.weak(format!("Typing goes to the circuit's keyboard.{beside}"));
                 } else if self.panel.is_some() {
                     ui.weak("Click the switches and buttons to use them.");
                 }
@@ -1133,6 +1180,14 @@ impl<C: Code + Send + 'static> Window<C> {
                     ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_released()));
                 let at = response.hover_pos().filter(|_| pressed && response.hovered());
                 if let Some(panel) = &mut self.panel {
+                    // A click beside its parts gives it the keyboard, if
+                    // typing has it and the parts have keys.
+                    if at.is_some_and(|at| part_at(&panel.doc, &panel.view, rect, at).is_none())
+                        && matches!(self.keys_to, KeysTo::Keyboards | KeysTo::Terminal(_))
+                        && bindings::has_keys(&panel.doc)
+                    {
+                        self.keys_to = KeysTo::Panel;
+                    }
                     if panel.busy(at, released) {
                         panel.pointer(&mut self.shared.lock(), rect, at, released);
                     }
@@ -1293,6 +1348,78 @@ mod tests {
         h.get_by_label("Joystick").click();
         assert_eq!(nets(&mut h, vec![pushed]), [255, 0, 1], "with its pad put away");
         assert_eq!(nets(&mut h, vec![]), [128, 128, 0], "the game pad is taken away");
+    }
+
+    /// Keys and game pad buttons work the front panel's parts: a button
+    /// while held, a switch when pressed. Typing to a terminal keeps the
+    /// keys until a click beside the parts.
+    #[test]
+    fn keys_work_the_front_panels_buttons_and_switches() {
+        use dls_parts::io::joystick::PadState;
+        use egui_kittest::Harness;
+        let file = |port: &str| {
+            CircuitFile::from_ron(&format!(
+                r#"Circuit(format_version: 5, name: "keys", nets: {{ "b": 1, "s": 1, "line": 1 }}, parts: {{
+                    "b": (kind: Button(active_low: true), pins: {{ "out": "b" }}),
+                    "s": (kind: Input(), pins: {{ "out": "s" }}),
+                    {port}
+                }}, panel: (parts: {{
+                    "b": (pos: (0, 0), key: "R", pad: Start), "s": (pos: (8, 0), key: "1"),
+                }}))"#
+            ))
+            .unwrap()
+        };
+        let start = |file: CircuitFile| {
+            let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+            Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+                |ui, window: &mut Window<_>| window.show(ui),
+                Window::new(kernel, file, Kernel::new, None),
+            )
+        };
+        let nets = |h: &mut Harness<Window<_>>| {
+            h.run_steps(3);
+            let mut s = h.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            ["b", "s"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        let mut h = start(file(""));
+        assert_eq!(nets(&mut h), [1, 0]);
+        h.key_down(egui::Key::R);
+        h.key_down(egui::Key::Num1);
+        assert_eq!(nets(&mut h), [0, 1]);
+        h.state_mut().machine(Asked::Restart);
+        assert_eq!(nets(&mut h), [0, 1]);
+        h.key_up(egui::Key::R);
+        h.key_up(egui::Key::Num1);
+        assert_eq!(nets(&mut h), [1, 1], "a switch stays");
+        h.key_down(egui::Key::Num1);
+        assert_eq!(nets(&mut h), [1, 0]);
+        let held = PadState { start: true, ..PadState::default() };
+        h.state_mut().pads.gamepads = GamePads::holding(vec![PadState::default(), held]);
+        assert_eq!(nets(&mut h), [0, 0]);
+        h.state_mut().pads.gamepads = GamePads::default();
+        assert_eq!(nets(&mut h), [1, 0]);
+
+        let mut h =
+            start(file(r#""port": (kind: Chip(name: "serial"), pins: { "rx": "line", "tx": "line" }),"#));
+        h.key_down(egui::Key::R);
+        assert_eq!(nets(&mut h), [1, 0], "typing goes to the terminal");
+        h.key_up(egui::Key::R);
+        let corner = egui::pos2(810.0, 520.0);
+        for pressed in [true, false] {
+            h.event(egui::Event::PointerMoved(corner));
+            h.event(egui::Event::PointerButton {
+                pos: corner,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        h.run_steps(3);
+        assert_eq!(h.state().keys_to, KeysTo::Panel);
+        h.key_down(egui::Key::R);
+        assert_eq!(nets(&mut h), [0, 0]);
     }
 
     /// The pointer over a mouse's pad moves it, and its buttons are the

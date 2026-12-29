@@ -352,9 +352,12 @@ impl Scene<'_> {
         self.draw_drawings(painter, &panel.drawings, text);
         for (name, placed) in &parts {
             self.draw_part(painter, name, placed, &self.doc.file().parts[name].kind);
-            let caption = match panel.parts.get(name).and_then(|at| at.label.as_deref()) {
-                None => name.as_str(),
-                Some(label) => label,
+            let part = panel.parts.get(name);
+            let label = part.and_then(|at| at.label.as_deref()).unwrap_or(name);
+            let key = part.filter(|_| panel.show_keys).and_then(crate::bindings::shown);
+            let caption = match key {
+                Some(key) => format!("{label} ({key})").trim_start().to_string(),
+                None => label.to_string(),
             };
             if !caption.is_empty() {
                 let at = panel.parts.get(name).map(|p| p.label_at).unwrap_or_default();
@@ -371,7 +374,7 @@ impl Scene<'_> {
                     LabelAt::Right => (x0 + w + 0.3, y0 + h / 2.0, Align2::LEFT_CENTER),
                 };
                 let at = self.view.to_screen(self.canvas, x, y);
-                self.caption(painter, at, caption, align, 0.75, text);
+                self.caption(painter, at, &caption, align, 0.75, text);
             }
         }
     }

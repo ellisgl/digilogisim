@@ -136,6 +136,9 @@ pub struct Panel {
     /// Text and shapes on the panel, under its parts.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<Drawing>,
+    /// Show beside each part's label the key that works it.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub show_keys: bool,
 }
 
 /// Text or a shape on the schematic or a front panel, for whoever reads
@@ -243,7 +246,7 @@ fn is_default<T: Default + PartialEq>(v: &T) -> bool {
 }
 
 /// A part's place on a front panel.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PanelPart {
     /// Top-left corner, in grid units.
@@ -255,6 +258,55 @@ pub struct PanelPart {
     /// Which side of the part the label is on.
     #[serde(default, skip_serializing_if = "is_default")]
     pub label_at: LabelAt,
+    /// The key that works a button or switch while the circuit runs, by
+    /// its name: `"R"`, `"5"`, `"Space"`, `"Left"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The game pad button that works it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pad: Option<PadButton>,
+}
+
+/// A button of a game pad, by its place on an Xbox one; the left stick is
+/// also `Up`, `Down`, `Left` and `Right`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PadButton {
+    Up,
+    Down,
+    Left,
+    Right,
+    A,
+    B,
+    X,
+    Y,
+    L,
+    R,
+    Start,
+    Select,
+}
+
+impl PadButton {
+    pub const ALL: [PadButton; 12] = {
+        use PadButton::*;
+        [Up, Down, Left, Right, A, B, X, Y, L, R, Start, Select]
+    };
+
+    pub fn name(self) -> &'static str {
+        match self {
+            PadButton::Up => "Up",
+            PadButton::Down => "Down",
+            PadButton::Left => "Left",
+            PadButton::Right => "Right",
+            PadButton::A => "A",
+            PadButton::B => "B",
+            PadButton::X => "X",
+            PadButton::Y => "Y",
+            PadButton::L => "L",
+            PadButton::R => "R",
+            PadButton::Start => "Start",
+            PadButton::Select => "Select",
+        }
+    }
 }
 
 /// Where a part's label sits on a front panel.

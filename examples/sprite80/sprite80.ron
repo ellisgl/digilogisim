@@ -195,11 +195,12 @@ Circuit(
             "left_key": (pos: (3, 6), label: "LEFT"),
             "right_key": (pos: (9, 6), label: "RIGHT"),
             "fire_key": (pos: (18, 6), label: "FIRE"),
-            "reset_key": (pos: (28, 6), label: "RESET"),
+            "reset_key": (pos: (28, 6), label: "RESET", key: "R", pad: Start),
         },
         drawings: [
             (shape: Text(text: "SPRITE-80", size: 2.2), pos: (3, 1), color: "#f0c040"),
         ],
+        show_keys: true,
     ),
     tests: [
         Script(
