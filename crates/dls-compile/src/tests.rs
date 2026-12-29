@@ -594,6 +594,35 @@ fn the_kernel_runs_parts_on_crossed_wires_as_the_simulator() {
     compare_kernel_at("parts on crossed wires", file, &times, |_| true);
 }
 
+/// Gates that make two pulses of each rise of the clock, on the clock of a
+/// chip that the kernel hosts, which counts from 1. In steps it is computed
+/// for both before it drives anything: its lowest bit is then high as it
+/// was, and is not to clock the counter that is on it.
+const TWICE: &str = r#"Circuit(format_version: 5, name: "twice", nets: {
+    "clk": 1, "nclk": 1, "first": 1, "late": 1, "later": 1, "nlater": 1, "second": 1, "pulses": 1,
+    "low": 1, "high": 1, "load": 1, "load_n": 1, "qa": 1, "qb": 1, "qc": 1, "qd": 1,
+    "seen": 4, "counted": 4,
+}, parts: {
+    "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+    "not1": (kind: Not(), pins: { "in": "clk", "out": "nclk" }, delay: "5ns"),
+    "and1": (kind: And(), pins: { "in0": "clk", "in1": "nclk", "out": "first" }, delay: "1ns"),
+    "buffer1": (kind: Buffer(), pins: { "in": "clk", "out": "late" }, delay: "5ns"),
+    "buffer2": (kind: Buffer(), pins: { "in": "late", "out": "later" }, delay: "5ns"),
+    "not2": (kind: Not(), pins: { "in": "later", "out": "nlater" }, delay: "5ns"),
+    "and2": (kind: And(), pins: { "in0": "later", "in1": "nlater", "out": "second" }, delay: "1ns"),
+    "or": (kind: Or(), pins: { "in0": "first", "in1": "second", "out": "pulses" }, delay: "1ns"),
+    "low": (kind: Constant(value: "0"), pins: { "out": "low" }),
+    "high": (kind: Constant(value: "1"), pins: { "out": "high" }),
+    "start": (kind: DFlipFlop(initial: "0"),
+        pins: { "d": "high", "clk": "nclk", "q": "load_n", "nq": "load" }),
+    "chip": (kind: Chip(name: "74191"), delay: "50ns", pins: {
+        "CLK": "pulses", "~CTEN": "low", "D/~U": "low", "~LOAD": "load_n",
+        "A": "high", "B": "low", "C": "low", "D": "low", "QA": "qa", "QB": "qb", "QC": "qc", "QD": "qd",
+    }),
+    "seen": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "qa", "clr": "load", "q": "seen" }),
+    "counted": (kind: Counter(width: 4, initial: "0"), pins: { "clk": "qb", "q": "counted" }),
+})"#;
+
 /// Parts whose pins nothing drives yet when the circuit starts, and nets
 /// that are pulled up until then: a decoder and a ROM that keep themselves
 /// enabled, as a floating enable reads high; a RAM and a full counter that
@@ -925,10 +954,11 @@ fn generated_kernel_code_runs_as_the_kernel() {
         ("numbers", numbers_text()),
         ("crossed_parts", crossed_parts_text()),
         ("large", large_text()),
-        // One that tries how a circuit starts, one with pulses shorter than
-        // some of its delays, and one with nothing to compute.
+        // One that tries how a circuit starts, some with short pulses, and
+        // one with nothing to compute.
         ("starting", starting_text()),
         ("pulses", delays::PULSES.to_string()),
+        ("twice", TWICE.to_string()),
         ("clock", clock.to_string()),
         // And ones that stop at a loop that oscillates.
         (UNSETTLED[0].0, UNSETTLED[0].1.to_string()),
@@ -991,6 +1021,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         let code = kernel::emit_code(CircuitFile::load(path).unwrap().netlist().unwrap(), *timing).unwrap();
         let by_words = code.contains("fn all_g0");
         assert_eq!(by_words, *timing == Steps && path.ends_with("large.ron"), "{}", path.display());
+        assert!(!path.ends_with("twice.ron") || code.contains("host.compute("), "the chip is hosted");
         code
     });
     let mut runs = String::new();

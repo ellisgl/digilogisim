@@ -1316,8 +1316,16 @@ impl State {{
         writeln!(o, "            _ => {{}}\n        }}\n    }}\n")?;
         for list in ["pending", "later"] {
             writeln!(o, "    #[inline(never)]\n    fn drive_{list}(&mut self, mut w: Wake) -> Wake {{")?;
+            let mut drive = format!("self.drive(&mut w, self.{list}[i]);");
+            if list == "later" {
+                // A part that was computed again before it drove anything
+                // drives what it came to: no net has a value in between.
+                writeln!(o, "        self.later.sort_by_key(|drive| drive.0);")?;
+                let last = "self.later.get(i + 1).is_none_or(|next| next.0 != self.later[i].0)";
+                drive = format!("if {last} {{\n                {drive}\n            }}");
+            }
             writeln!(o, "        let mut i = 0;\n        while i < self.{list}.len() {{")?;
-            writeln!(o, "            self.drive(&mut w, self.{list}[i]);\n            i += 1;\n        }}")?;
+            writeln!(o, "            {drive}\n            i += 1;\n        }}")?;
             writeln!(o, "        self.{list}.clear();\n        w\n    }}\n")?;
         }
         Ok(())
