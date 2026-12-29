@@ -11,6 +11,8 @@
 use dls_parts::io::joystick::PadState;
 use eframe::egui;
 
+use crate::controls::both;
+
 /// How far from the middle a stick must be, of 1, to count: at rest none
 /// is quite there.
 const DEAD: f32 = 0.2;
@@ -87,6 +89,11 @@ impl GamePads {
         }
         #[cfg(not(feature = "gamepad"))]
         let _ = ctx;
+    }
+
+    /// What is held on any of them.
+    pub fn any(&self) -> PadState {
+        self.held.iter().fold(PadState::default(), |all, &pad| both(all, pad))
     }
 
     /// What is held on the pad that plays joystick `i`, if one does: the

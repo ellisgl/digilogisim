@@ -1370,6 +1370,70 @@ fn a_front_panel_shows_its_parts_to_play_and_arrange() {
     assert!(!h.state().showing_panel());
 }
 
+/// A key set in the properties holds a button down while the circuit runs,
+/// and does nothing else then; the editor's shortcut is back once paused.
+#[test]
+fn a_key_works_a_button_on_the_front_panel() {
+    let mut h = harness();
+    let path = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/tutorial/counter_panel.ron"
+    ));
+    h.state_mut().open_path(&path);
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    let name = h
+        .state()
+        .document()
+        .file()
+        .parts
+        .iter()
+        .find(|(_, e)| matches!(e.kind, dls_format::PartKind::Button { .. }))
+        .map(|(name, _)| name.clone())
+        .unwrap();
+    let net = h.state().document().part(&name).unwrap().pins["out"].clone();
+    let placed = h.state().document().placed_in(&name, true).unwrap();
+    let at =
+        h.state().screen_pos(placed.pos + GridPos::new(placed.symbol.size.x / 2, placed.symbol.size.y / 2));
+    click(&mut h, at);
+    h.run();
+    let panel = |h: &Harness<'_, EditorApp>| h.state().document().file().panel.clone().unwrap();
+    // Escape leaves it without one.
+    h.get_by_label("Set...").click();
+    h.run_steps(3);
+    h.key_press(Key::Escape);
+    h.run_steps(3);
+    assert_eq!(panel(&h).parts[&name].key, None);
+    // P shows the schematic, unless it is the key being set.
+    h.get_by_label("Set...").click();
+    h.run_steps(3);
+    h.key_press(Key::P);
+    h.run_steps(3);
+    assert_eq!(panel(&h).parts[&name].key.as_deref(), Some("P"));
+    assert!(h.state().showing_panel());
+    h.get_by_label("Keys").click();
+    h.run_steps(3);
+    assert!(panel(&h).show_keys);
+
+    let value = |h: &Harness<'_, EditorApp>| h.state().net_value(&net).and_then(|v| v.to_u64());
+    let rest = value(&h).unwrap();
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.key_down(Key::P);
+    h.run_steps(3);
+    assert_eq!(value(&h), Some(1 - rest));
+    assert!(h.state().showing_panel(), "the key does nothing else");
+    h.key_up(Key::P);
+    h.run_steps(3);
+    assert_eq!(value(&h), Some(rest));
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.key_press(Key::P);
+    h.run_steps(3);
+    assert!(!h.state().showing_panel());
+}
+
 /// A part's label on the panel sits under it, until it is put on
 /// another side.
 #[test]

@@ -63,7 +63,22 @@ To change a drawing later, click it: on its outline, or anywhere on text or a fi
 2. Press **Space** to run. The count goes up twice a second.
 3. Hold the **RESET** button down with the mouse. The count goes to 0, and stays there until you let go.
 
-Save the circuit. The finished file is [`examples/tutorial/counter_panel.ron`](../../examples/tutorial/counter_panel.ron). [`examples/front_panel.ron`](../../examples/front_panel.ron) is a bigger panel, in the style of a 1970s minicomputer.
+## Give a button a key
+
+A button or switch on the panel can have a key that works it.
+
+1. Pause with **Space**, and pick the **Edit** tool.
+2. Select the button on the panel. In its Properties, beside **Key**, click **Set...** and press **R**.
+3. Tick **Shown on the panel**, and the label becomes `RESET (R)`.
+4. Run the circuit again, and hold **R** down.
+
+A push button is held as long as its key is, and a switch flips when its key is pressed. **Pad button** does the same for a button of a game pad, or press that button in place of the key at step 2.
+
+The keys work while the circuit runs, in the editor and in the compiled program. In the editor, such a key then does nothing else: if you give a button the Space key, pause with the toolbar instead. They stop working while you type to the circuit's keyboard or a terminal. In the compiled program, click an empty part of the panel to use them again. A row of switches cannot have keys: use a switch for each bit.
+
+Versions of Digilogisim before 0.26.0 cannot open a circuit that has such keys.
+
+Save the circuit. The finished file, without the key, is [`examples/tutorial/counter_panel.ron`](../../examples/tutorial/counter_panel.ron). [`examples/front_panel.ron`](../../examples/front_panel.ron) is a bigger panel, in the style of a 1970s minicomputer.
 
 ## Compile it into a program
 

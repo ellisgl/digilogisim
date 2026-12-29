@@ -100,9 +100,6 @@ impl Pads {
         if self.mice.is_empty() && self.sticks.is_empty() {
             return None;
         }
-        if !self.sticks.is_empty() {
-            self.gamepads.read(ui.ctx());
-        }
         self.chosen = playing.unwrap_or(self.chosen);
         let mut clicked = None;
         let mut moved = Vec::new();
@@ -125,10 +122,10 @@ impl Pads {
                                         ui.strong(&stick.name);
                                     }
                                     let gamepad = self.gamepads.playing(i, self.chosen);
-                                    let (state, pressed) =
+                                    let played =
                                         joystick_pad(ui, stick.kind, Some(playing == Some(i)), gamepad);
-                                    stick.state = state;
-                                    if pressed {
+                                    stick.state = played.state;
+                                    if played.pressed {
                                         clicked = Some(i);
                                     }
                                 });
