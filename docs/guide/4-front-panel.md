@@ -83,6 +83,8 @@ Above a terminal's text, here and in the editor, are its controls:
 * **Send file…** types a text file, such as a BASIC program, to the circuit. It waits for each character to come back before it sends the next, so that the circuit has time to deal with each line; a circuit that sends nothing back gets a pause after each character and line instead. Pasted text goes the same way.
 * **Capture** keeps what the circuit sends from then on, and **Save…** puts it in a file. To save a BASIC program, press Capture, type `LIST`, then save.
 
+If your circuit has a joystick or a mouse, the program's window has a pad for it at the bottom, as the editor's windows for them do. The keyboard plays the joystick: the arrow keys steer and **Z** fires, and the pad says which other keys a game controller has. If the circuit has a keyboard or a serial terminal too, typing goes there until you click the joystick's pad; click the screen or the terminal to type again. **Joystick** in the menu bar puts the pads away, and the keys still work.
+
 If your circuit has a ROM, the program can start it with another image without being compiled again. In the window's **Machine** menu, open the memory and pick **Load image…**, or drop the file on the window (not on Linux under Wayland, where windows do not take dropped files yet). The machine starts again with it, its switches as they were; **Back to** returns to the image it was compiled with, and **Restart** starts the machine again as it is. From the command line, `--rom` does it:
 
 ```sh

@@ -6,7 +6,7 @@ A small home computer of our own, as many were around 1980: a Z80, a TMS9918A fo
 2. Click in the joystick's window. The arrow keys move the ship, and **Z** fires; the game starts with it too.
 3. Shoot the rocks or get out of their way. You have three ships. The tune gets faster with each rock you hit, and later some rocks do too.
 
-The editor runs this machine below its real speed. For full speed, [compile it](../../docs/guide/4-front-panel.md#compile-it-into-a-program). The front panel (P) has buttons that do the same as the joystick, for the Interact tool (I).
+The editor runs this machine below its real speed. For full speed, [compile it](../../docs/guide/4-front-panel.md#compile-it-into-a-program): the arrow keys and **Z** play the compiled game straight away. The front panel (P) has buttons that do the same as the joystick, for the Interact tool (I).
 
 ## The machine
 
