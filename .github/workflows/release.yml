@@ -67,6 +67,11 @@ jobs:
           built=target/pgo/${{ matrix.target }}/release
           cp "$built/dls$exe" "$built/digilogisim$exe" "$name"/
           cp -r README.md LICENSE docs examples "$name"/
+          # What a compiled circuit is built from: dls and the editor look
+          # for it beside themselves.
+          mkdir -p "$name/source/examples"
+          cp -r Cargo.toml Cargo.lock LICENSE crates "$name/source"/
+          cp -r examples/plugins "$name/source/examples"/
           if [[ -n "$exe" ]]; then
             7z a "$name.zip" "$name" > /dev/null
             echo "ASSET=$name.zip" >> "$GITHUB_ENV"
@@ -74,6 +79,21 @@ jobs:
             tar czf "$name.tar.gz" "$name"
             echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
           fi
+      - name: Compile a circuit with what is in the package
+        shell: bash
+        run: |
+          mkdir try
+          cd try
+          if [[ "$ASSET" == *.zip ]]; then
+            7z x "../$ASSET" > /dev/null
+          else
+            tar xzf "../$ASSET"
+          fi
+          cd digilogisim-*
+          ./dls compile examples/counter.ron --out counter
+          grep 'source.*dls-runtime' counter/Cargo.toml
+          cd counter
+          cargo run -- 1ms --verify
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}

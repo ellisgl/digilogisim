@@ -92,7 +92,7 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
-The program is built from Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the [releases page](https://github.com/ellisgl/digilogisim/releases), download **Source code** of the same version there too, unpack it, and add `--crates` followed by its folder. In the editor, choose the folder under "Digilogisim source" in the Compile window; it is remembered, so choose the new one after an update.
+The program is built from Digilogisim's source code, which a download has in its `source` folder: keep that folder beside `dls` and the editor. If you built Digilogisim yourself, it uses the source you built it from. To use the source in another folder, which must be of the same version, add `--crates` and the folder, or choose it under "Digilogisim source" in the editor's Compile window. Building a program again needs the source where it was when you compiled the circuit; if you have moved or deleted it since, as after an update, compile the circuit again.
 
 The program treats every gate and chip as equally quick, which is what makes it fast, and is right for most circuits. Some depend on one part being quicker than another, or on a gate swallowing a short pulse. `dls compile` tries your circuit for a moment before it writes the program, and if it goes wrong without its parts' own delays, the program has them. It then says so, and runs about half as fast. It cannot try what only happens later, or once you press a button. If a program behaves differently from the editor, check it with `cargo run --release -- --verify`, or compile it again with `--timing delays`.
 
