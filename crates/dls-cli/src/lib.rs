@@ -101,7 +101,8 @@ struct CompileArgs {
     web: bool,
 
     /// The Digilogisim source directory (with `crates/`) the program
-    /// builds against. Default: the one `dls` was built from.
+    /// builds against, of the same version. Default: the one `dls` was
+    /// built from, which a downloaded `dls` does not have.
     #[arg(long, value_name = "DIR")]
     crates: Option<PathBuf>,
 }
@@ -374,11 +375,8 @@ fn run(args: RunArgs) -> Result<ExitCode, String> {
 }
 
 fn compile(args: CompileArgs) -> Result<ExitCode, String> {
-    let source = match args.crates {
-        Some(dir) => dls_compile::program::check_source(&dir)
-            .map_err(|e| format!("{e}; give the source directory with --crates"))?,
-        None => dls_compile::program::source_dir(),
-    };
+    let source =
+        dls_compile::program::source(args.crates.as_deref(), "give the source directory with --crates")?;
     let mode = match (args.four_state, args.web) {
         (true, _) => dls_compile::Mode::FourState,
         (_, true) => dls_compile::Mode::Web,

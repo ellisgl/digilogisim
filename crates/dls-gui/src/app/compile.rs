@@ -10,8 +10,8 @@
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
 
-use dls_compile::Mode;
 use dls_compile::kernel::Timing;
+use dls_compile::{Mode, program};
 use eframe::egui;
 
 use super::EditorApp;
@@ -40,8 +40,8 @@ pub(super) struct CompileDialog {
 
 impl CompileDialog {
     /// The source directory to use: the chosen one, or the editor's own.
-    fn source(&self) -> PathBuf {
-        self.source.clone().unwrap_or_else(dls_compile::program::source_dir)
+    fn source(&self) -> Result<PathBuf, String> {
+        program::source(self.source.as_deref(), "choose the source folder under \"Digilogisim source\"")
     }
 }
 
@@ -51,6 +51,12 @@ impl EditorApp {
     pub fn compile_to(&mut self, out: &std::path::Path) -> Result<String, String> {
         self.compile.out = Some(out.to_path_buf());
         self.compile_now()
+    }
+
+    /// Chooses the Digilogisim source to compile against (for tests and
+    /// automation).
+    pub fn set_compile_source(&mut self, dir: Option<PathBuf>) {
+        self.compile.source = dir;
     }
 
     /// The compile window, while open.
@@ -131,10 +137,23 @@ impl EditorApp {
             }
             let builder = if settings.mode == Mode::Web { "wasm-pack" } else { "cargo" };
             ui.checkbox(&mut settings.build, format!("Build it with {builder} too (minutes)"));
-            ui.collapsing("Digilogisim source", |ui| {
+            // Open from the start if there is something to do in it.
+            let source = settings.source();
+            let section = egui::CollapsingHeader::new("Digilogisim source").default_open(source.is_err());
+            section.show(ui, |ui| {
                 ui.label("The program is built from Digilogisim's own source.");
+                if source.is_err() {
+                    ui.horizontal(|ui| {
+                        ui.hyperlink_to(
+                            format!("Download version {}'s", program::VERSION),
+                            program::SOURCE_URL,
+                        );
+                        ui.label("and unpack it, then choose its folder.");
+                    });
+                }
                 ui.horizontal(|ui| {
-                    ui.label(settings.source().display().to_string());
+                    let shown = settings.source.clone().or(source.ok()).map(|p| p.display().to_string());
+                    ui.label(shown.unwrap_or_else(|| "no folder chosen".into()));
                     if ui.button("Choose...").clicked() {
                         pick_folder(
                             "The Digilogisim source (the folder with crates/)",
@@ -180,9 +199,9 @@ impl EditorApp {
             return Err("Save the circuit first: a program is compiled from the file".into());
         }
         let out = self.compile.out.clone().ok_or("Choose a folder to write the program to")?;
-        let source = self.compile.source();
+        let source = self.compile.source()?;
         let (mode, timing) = (self.compile.mode, self.compile.timing);
-        let written = dls_compile::program::write(&path, &out, &source, mode, timing)?;
+        let written = program::write(&path, &out, &source, mode, timing)?;
         for warning in &written.warnings {
             self.set_status(format!("Compiled with a warning: {warning}"));
         }
@@ -196,8 +215,7 @@ impl EditorApp {
         }
         let (send, receive) = channel();
         std::thread::spawn(move || {
-            let built =
-                if web { dls_compile::program::build_web(&out) } else { dls_compile::program::build(&out) };
+            let built = if web { program::build_web(&out) } else { program::build(&out) };
             let _ = send.send(built);
         });
         self.compile.building = Some(receive);

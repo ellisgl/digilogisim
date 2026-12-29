@@ -92,6 +92,8 @@ cargo run --release
 
 The first build takes a few minutes. The program can then be copied and run anywhere, with no other files.
 
+The program is built from Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the [releases page](https://github.com/ellisgl/digilogisim/releases), download **Source code** of the same version there too, unpack it, and add `--crates` followed by its folder. In the editor, choose the folder under "Digilogisim source" in the Compile window; it is remembered, so choose the new one after an update.
+
 The program treats every gate and chip as equally quick, which is what makes it fast, and is right for most circuits. Some depend on one part being quicker than another, or on a gate swallowing a short pulse. `dls compile` tries your circuit for a moment before it writes the program, and if it goes wrong without its parts' own delays, the program has them. It then says so, and runs about half as fast. It cannot try what only happens later, or once you press a button. If a program behaves differently from the editor, check it with `cargo run --release -- --verify`, or compile it again with `--timing delays`.
 
 Above a terminal's text, here and in the editor, are its controls:
@@ -213,7 +215,5 @@ dls compile counter_panel.ron --out counter-web --web --build
 ```
 
 The `counter-web` folder is then a small website: `index.html` and the program in `pkg/`. Put it on any web server, or try it on your own computer with `python3 -m http.server` in the folder and <http://localhost:8000>. A browser will not run it opened as a file. The page shows the front panel, screens and terminals as the program's window does, and keeps to real time where the browser is fast enough. In the editor, pick **Web** under **How** in **File > Compile...**.
-
-`dls compile` builds the program against Digilogisim's source code. If you built `dls` yourself, it finds the source on its own. If you use a `dls` from the releases page, download the source too, and add `--crates` followed by the folder you put it in (in the editor, under "Digilogisim source" in the Compile window; it is remembered).
 
 Run the program with a time, such as `cargo run --release -- 10s`, and it runs that much of the circuit as fast as it can, with no window, and reports how many times faster than real time that was.

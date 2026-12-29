@@ -144,6 +144,18 @@ fn compile_writes_a_crate() {
     }
 }
 
+/// A folder that has not got the source is refused, and `--crates` named.
+#[test]
+fn compile_needs_the_source() {
+    let out = dls(&["compile", "examples/counter.ron", "--out", "unused", "--crates", "examples"]);
+    let (_, stderr) = text(&out);
+    assert!(!out.status.success());
+    assert!(
+        stderr.contains("has no crates/dls-compile; give the source directory with --crates"),
+        "{stderr}"
+    );
+}
+
 /// A compiled circuit has the timing it needs, or the one asked for.
 #[test]
 fn compile_gives_a_circuit_the_timing_it_needs() {
