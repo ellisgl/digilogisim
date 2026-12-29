@@ -43,15 +43,19 @@ build "-Cprofile-generate=$profiles/raw"
 echo "== Running the example computers"
 bin=$out/$target/release
 export LLVM_PROFILE_FILE="$profiles/raw/%p-%m.profraw"
-# The Altair waits for its RUN switch: here it is held.
-mkdir "$profiles/altair8800"
-cp examples/altair8800/memory.bin "$profiles/altair8800/"
-sed 's/"run_key": (kind: Button,/"run_key": (kind: Input(width: 1, initial: "1"),/' \
-    examples/altair8800/altair8800.ron > "$profiles/altair8800/altair8800.ron"
-grep -q '"run_key": (kind: Input' "$profiles/altair8800/altair8800.ron"
+# running MACHINE PART KIND: a copy of a machine that waits for its RUN
+# switch, with a part of another kind in the switch's place.
+running() {
+    cp -r "examples/$1" "$profiles/"
+    sed "s/\"$2\": (kind: [A-Za-z]*\(()\)*,/\"$2\": (kind: $3,/" "examples/$1/$1.ron" > "$profiles/$1/$1.ron"
+    grep -qF "\"$2\": (kind: $3," "$profiles/$1/$1.ron"
+}
+running altair8800 run_key 'Input(width: 1, initial: "1")'
+# The processor needs a moment in reset first.
+running cosmac_elf run_switch 'Clock(period: "100s", duty: 0.99, phase: "20us")'
 for machine in sap1 ttl8 eprommint micro6502 BE-6502-LCD BE-6502-SER egl80 cosmac_elf i8008 mcs4 altair8800; do
-    file=examples/$machine/$machine.ron
-    [[ $machine == altair8800 ]] && file=$profiles/altair8800/altair8800.ron
+    file=$profiles/$machine/$machine.ron
+    [[ -f $file ]] || file=examples/$machine/$machine.ron
     echo "$machine"
     quietly "$bin/dls$exe" run --until 50ms "$file"
     # Waveforms, and compiling, are a small part of the work.
