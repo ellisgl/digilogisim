@@ -319,8 +319,9 @@ pub struct BusRom {
     pulse: Option<(usize, Option<u64>)>,
     /// The last word written, for data polling.
     last: u64,
-    /// Data polling's toggle bit.
+    /// Data polling's toggle bit; starts over with the first word of a page.
     toggle: bool,
+    /// It was read when it was last computed with something to write.
     reading: bool,
     /// It was [`idle`] when it was last evaluated, and not busy, so it has
     /// let go of `d`.
@@ -418,11 +419,21 @@ impl BusRom {
         }
     }
 
+    /// The write time, if it matters now: for an EEPROM that `bus` writes to
+    /// or that still has something to write. At rest it only reads, as a
+    /// ROM does.
+    #[inline(always)]
+    fn write_time_now(&self, bus: &Bus) -> Option<Time> {
+        let time = self.write_time?;
+        let rests = bus.write != Logic::One && self.pulse.is_none() && !self.busy();
+        (!rests).then_some(time)
+    }
+
     /// Takes in the pins at `now`: what to put on `d`, and when to be
     /// woken.
     #[inline]
     fn step(&mut self, now: Time, bus: &Bus) -> (Read, Option<Time>) {
-        match self.write_time {
+        match self.write_time_now(bus) {
             Some(write_time) => self.step_eeprom(now, bus, write_time),
             None => (read(&self.cells, bus), None),
         }
@@ -440,6 +451,9 @@ impl BusRom {
             && let Some((a, data)) = self.pulse.take()
             && let Some(v) = data
         {
+            if !self.busy() {
+                self.toggle = false;
+            }
             self.page.retain(|&(b, _)| b != a);
             self.page.push((a, v));
             self.last = v;
@@ -518,7 +532,7 @@ impl BitCode for BusRom {
     #[inline(always)]
     fn eval_code(&mut self, io: &mut impl PinBits) {
         let bus = Bus::of_bits(io, self.writes);
-        let Some(write_time) = self.write_time else {
+        let Some(write_time) = self.write_time_now(&bus) else {
             read_bits(&self.cells, &bus, io);
             return io.care(care(io, &bus));
         };
@@ -527,9 +541,6 @@ impl BitCode for BusRom {
             Read::Off => io.drive_enabled(D, 0, 0),
             Read::Unknown => io.drive(D, 0),
             Read::Word(v) => io.drive(D, v),
-        }
-        if !self.busy() && self.pulse.is_none() {
-            io.care(care(io, &bus));
         }
         if let Some(t) = wake {
             io.wake_after(t);
@@ -703,6 +714,19 @@ mod tests {
         r.run(3 * MS);
         assert_eq!(r.read(0x200), byte(0x12));
         assert_eq!(r.read(0x201), byte(0), "written while busy");
+    }
+
+    #[test]
+    fn an_eeprom_polls_the_same_however_often_it_was_read_before() {
+        let polled = |reads: usize| {
+            let mut r = Rig::new(BusRom::new(15, 8, &[0xea], Some(2 * MS)).unwrap());
+            for _ in 0..reads {
+                r.read(0);
+            }
+            r.write(0x100, 0x5a);
+            [r.read(0x100), r.read(0x100)]
+        };
+        assert_eq!(polled(1), polled(0));
     }
 
     #[test]
