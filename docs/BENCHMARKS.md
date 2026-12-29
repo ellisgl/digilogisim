@@ -20,7 +20,7 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.26.1. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms, and for EPROMMINT and SLICE-16 over 700 ms and 1 s.
+Version 0.26.1. Interactive: `dls run --until 100ms` (the SAP-1 400 ms, the COSMAC ELF 200 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms, and for EPROMMINT and SLICE-16 over 700 ms and 1 s.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
@@ -33,7 +33,7 @@ Version 0.26.1. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compile
 | [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.93x | 14.9x | yes |
 | [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.73x | 13.1x | yes |
 | [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 1.02x | 21.6x | yes |
-| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 1.02x | 10.5x | yes |
+| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 0.86x | 7.65x | but for one machine cycle (below) |
 | [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.251x | 4.62x | yes |
 | [Altair 8800 with floppy disks](../examples/altair_cpm): the same with 64K and two drives, starting CP/M | 2 MHz | 0.226x | 3.93x | yes |
 | [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.185x | 2.33x | yes |
@@ -43,11 +43,13 @@ Version 0.26.1. Interactive: `dls run --until 100ms` (the SAP-1 400 ms). Compile
 
 TTL-8, EPROMMINT and the SAP-1 build their CPUs from parts: 7400-series chips and EPROMs, or the editor's registers, counters and ROMs. The others have a CPU written in Rust, with chips around it.
 
-The Altairs are measured with the RUN switch held, as they otherwise wait for someone at the front panel; the one with floppy disks also has a jump to its boot ROM at address 0, and reads CP/M from its disk meanwhile. SLICE-16, the Z80 stopwatch, the EGL80 and EPROMMINT are the slowest machines when compiled. The EGL80's shift register runs from an 8 MHz dot clock, and its processor draws the picture, so that hardly any of the circuit is ever at rest.
+The Altairs are measured with the RUN switch held, and the COSMAC ELF with RUN up, as they otherwise wait for someone at the front panel; the Altair with floppy disks also has a jump to its boot ROM at address 0, and reads CP/M from its disk meanwhile. SLICE-16, the Z80 stopwatch, the EGL80 and EPROMMINT are the slowest machines when compiled. The EGL80's shift register runs from an 8 MHz dot clock, and its processor draws the picture, so that hardly any of the circuit is ever at rest.
 
 EPROMMINT needs its parts' own delays, and `dls compile` finds that out by itself. At the 21.5 µs clock edge its address register latches the data bus while the splash ROM's address changes: the ROM takes its 100 ns access time, so the register catches the old byte. Without the delays (`--timing steps`), as in every version before 0.26.1, all gates and chips take the same time and the new byte comes first. The program then runs at 7.20x and goes its own way from 22.5 µs. With them it is alike through the whole splash. Up to 0.12.0 the compiled engine delayed the ROM's address by a step through a bus tap it ran as a part, and the first race was the one at 24.5 µs, between an address decoder's enable and its select lines ([#9](https://github.com/ellisgl/digilogisim/issues/9#issuecomment-7971456352)).
 
 SLICE-16 waits for its RUN key, so a 4 kHz clock presses it. With its parts' own delays, its program is alike at all 1,004,000 edges of a second. Without them it runs at 1.66x, and is alike at 2223 clock edges, until a bit of its serial line changes within 50 ns of one: a program without delays counts in gate delays and not in nanoseconds, so the bit comes just after the edge in one and just before it in the other. The machine's test of its own processor still runs alike from start to end, in the project's tests. `dls compile` notices the difference only because the key is pressed here: for the example as it comes, ask for `--timing delays`.
+
+**The COSMAC ELF was measured in reset** until 0.26.1 was out, as nobody had put its RUN switch up. That goes for its figures in the [history](#history) and in the sections [by version](#changes-by-version), unless they say that RUN was up. Its processor stood still, and only the clock and the video chip had something to do; with RUN up, 1.4 times as many parts are computed. It also hid that the compiled program is one machine cycle off: as RUN goes up, the simulator's video chip counts a pulse that the program's does not, so that the picture begins a machine cycle apart, which cannot be seen. After 0.26.1 neither counts it, and the two are alike at all 1,760,642 clock edges of a second.
 
 Speeds differ from day to day: 0.26.0's programs, measured beside these, ran up to 13% below the figures that stood here before. Compare versions in the sections [below](#changes-by-version), where both ran on the same day, and not with older figures.
 
@@ -136,14 +138,15 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.24.0** adds the Am2900 chips and SLICE-16, and simulates as fast as 0.23.0 ([below](#0240)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.23.0. That one ran up to 10% above its own row that day, so compare the two in [0.24.0](#0240).
 * **0.25.0** adds parts and two computers with a Z80, and simulates as fast as 0.24.0 ([below](#0250)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.24.0. That one ran within 3% of its own row that day.
 * **0.26.0** adds game pads and keys for front panels, and simulates as fast as 0.25.0 ([below](#0260)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.25.0. That one ran within 3% of its own row that day.
-* **0.26.1** gives compiled programs their parts' own delays where they need them, which this table does not show, and simulates as fast as 0.26.0 but for the COSMAC ELF ([below](#0261)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.26.0. That one ran within 3% of its own row that day.
+* **0.26.1** gives compiled programs their parts' own delays where they need them, which this table does not show, and simulates as fast as 0.26.0 ([below](#0261)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.26.0. That one ran within 3% of its own row that day.
+* The COSMAC ELF's column is of a machine in reset ([above](#example-machines)). With RUN up, 0.26.0 runs it at 0.85x and 0.26.1 at 0.86x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
 
 ### 0.26.1
 
-A compiled program now has its parts' own delays if its circuit depends on them ([#171](https://github.com/ellisgl/digilogisim/pull/171)): EPROMMINT's and SLICE-16's do what the simulator does. Such a program is slower than one without. The BE-6502 machines' programs run faster than before. The interactive simulator runs as before, but for the COSMAC ELF with `dls run`. Measured against 0.26.0 on the same day, the two run alternately, five runs each, the highest and lowest dropped and the middle three averaged.
+A compiled program now has its parts' own delays if its circuit depends on them ([#171](https://github.com/ellisgl/digilogisim/pull/171)): EPROMMINT's and SLICE-16's do what the simulator does. Such a program is slower than one without. The BE-6502 machines' programs run faster than before. The interactive simulator runs as before. Measured against 0.26.0 on the same day, the two run alternately, five runs each, the highest and lowest dropped and the middle three averaged.
 
 Compiled programs, run for 1 s:
 
@@ -194,7 +197,7 @@ The interactive simulator, both versions built guided by a profile. The editor i
 | Z80 stopwatch | 0.438x | 0.439x | 1.00 | 0 | 0.380x | 0.369x | 0.97 |
 
 * **All but the COSMAC ELF** run as fast as before: with `dls run` they average 0.1% slower, and in the editor all average 1.5% faster, with the same instructions.
-* **The COSMAC ELF** runs 10% slower with `dls run`, with 6% more instructions, although nothing it uses has changed. Its video chip, the CDP1861, asks for memory each time it drives its pins, and what that costs depends on how the program's memory happens to lie. With room for more free blocks (`GLIBC_TUNABLES=glibc.malloc.tcache_count=65535`) the two differ by 1%. The editor does not show it.
+* **The COSMAC ELF** was in reset for these tables ([above](#example-machines)). There it runs 10% slower with `dls run`, with 6% more instructions, although nothing it uses has changed. Its video chip, the CDP1861, asks for memory each time it drives its pins, which in reset is all the time, and what that costs depends on how the program's memory happens to lie: the downloads of the two versions differ by 1%. With RUN up, 0.26.1 runs as fast as 0.26.0: 0.86x and 0.85x with `dls run`, 0.76x and 0.77x in the editor, 7.65x and 7.69x compiled.
 
 ### 0.26.0
 
@@ -599,6 +602,8 @@ target/release/dls run --until 100ms --watch clock_out examples/ttl8/ttl8.ron
 ```
 
 `--watch` names any one net, so that the run does not end by printing every net.
+
+**Machines that wait.** The Altairs, the COSMAC ELF and SLICE-16 do nothing until someone works their front panel, and measured as they come they show little more than the speed of their clock. Measure a copy in which something else holds the switch: the Altairs' `run_key` is an input that starts at 1, SLICE-16's a 4 kHz clock, and the ELF's `run_switch` is `Clock(period: "100s", duty: 0.99, phase: "20us")`, which leaves the processor in reset for 20 µs and then puts RUN up. If in doubt whether a machine is running, `dls run --vcd` writes a file that shows which of its nets move.
 
 **Compiled program.** Write the program's crate, then run it for a stretch of simulated time:
 
