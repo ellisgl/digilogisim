@@ -450,6 +450,9 @@ impl BusRom {
         } else if bus.write != Logic::One
             && let Some((a, data)) = self.pulse.take()
             && let Some(v) = data
+            // Compiled, a circuit settles at time 0, and may seem to write
+            // on the way. In the simulator, such data is still unknown.
+            && now > 0
         {
             if !self.busy() {
                 self.toggle = false;
@@ -727,6 +730,21 @@ mod tests {
             [r.read(0x100), r.read(0x100)]
         };
         assert_eq!(polled(1), polled(0));
+    }
+
+    #[test]
+    fn an_eeprom_takes_no_write_while_a_compiled_circuit_settles() {
+        let busy = |now: Time| {
+            let mut rom = BusRom::new(4, 8, &[], Some(MS)).unwrap();
+            for we_n in [0, 1] {
+                // a, d, ce_n, oe_n, we_n
+                let pins = [1, 0x33, 0, 1, we_n];
+                rom.eval_bits(&mut BitIo::new(now, false, &pins, &[0; 5], &mut [(0, 0); 5]));
+            }
+            rom.busy()
+        };
+        assert!(!busy(0));
+        assert!(busy(1));
     }
 
     #[test]
