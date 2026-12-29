@@ -1112,6 +1112,28 @@ fn run_reopens_closed_device_windows() {
     h.get_by_label("Serial: port");
 }
 
+/// A long line goes on in the next row, and does not widen the window.
+#[test]
+fn a_serial_terminal_wraps_long_lines() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    // Numbers in columns, as SLICE-16 prints its primes.
+    let line: String = (100..160).map(|n| format!("{n:5}")).collect();
+    h.event(Event::Text(line.clone()));
+    h.run();
+    h.state_mut().run_for(400 * dls_core::MS).unwrap();
+    h.run_steps(10);
+    assert_eq!(h.state().terminal_text("port").as_deref(), Some(&line[..]), "the text itself has one line");
+    let text = h.get_by_label(&line).rect();
+    assert!(text.width() <= 480.0, "{text}");
+    assert!(text.height() > 50.0, "{text}");
+}
+
 #[test]
 fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     let mut h = harness();

@@ -942,10 +942,7 @@ impl<C: Code + Send + 'static> Window<C> {
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(&mut inner, |ui| {
-                    let text = egui::RichText::new(terminal.screen.text())
-                        .monospace()
-                        .color(egui::Color32::from_rgb(0x9f, 0xef, 0x9f));
-                    ui.add(egui::Label::new(text).extend());
+                    terminal.screen.show(ui, egui::Color32::from_rgb(0x9f, 0xef, 0x9f));
                 });
         }
         for (i, action) in actions {

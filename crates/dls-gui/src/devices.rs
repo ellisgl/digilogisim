@@ -250,6 +250,15 @@ impl TextScreen {
     pub fn text(&self) -> String {
         self.lines.join("\n")
     }
+
+    /// Draws the text in `color`. As on a terminal, a line too long for
+    /// the width there is goes on in the next row, wherever that cuts it.
+    pub fn show(&self, ui: &mut egui::Ui, color: egui::Color32) -> egui::Response {
+        let font = egui::TextStyle::Monospace.resolve(ui.style());
+        let mut job = egui::text::LayoutJob::simple(self.text(), font, color, ui.available_width());
+        job.wrap.break_anywhere = true;
+        ui.add(egui::Label::new(job))
+    }
 }
 
 #[cfg(test)]
