@@ -32,6 +32,25 @@ pub fn keys_held(input: &egui::InputState) -> PadState {
     }
 }
 
+/// What is held on `a` or `b`, the place of a stick from `a` first.
+pub fn both(a: PadState, b: PadState) -> PadState {
+    PadState {
+        up: a.up || b.up,
+        down: a.down || b.down,
+        left: a.left || b.left,
+        right: a.right || b.right,
+        a: a.a || b.a,
+        b: a.b || b.b,
+        x: a.x || b.x,
+        y: a.y || b.y,
+        l: a.l || b.l,
+        r: a.r || b.r,
+        select: a.select || b.select,
+        start: a.start || b.start,
+        stick: a.stick.or(b.stick),
+    }
+}
+
 /// On-screen controls of a pad: name, place (relative to a 300 x 120
 /// area), and which field they press.
 type Field = fn(&mut PadState) -> &mut bool;
@@ -143,8 +162,14 @@ impl MousePad {
 /// Shows the pad of a joystick of kind `kind`, and gives what is pressed,
 /// and whether the pointer is pressed on the pad. The keyboard plays it
 /// too, while the pad has the focus, which a click gives it, or as
-/// `keyboard` says.
-pub fn joystick_pad(ui: &mut egui::Ui, kind: Kind, keyboard: Option<bool>) -> (PadState, bool) {
+/// `keyboard` says, and `gamepad` is what is held on the game pad that
+/// plays it, if one does.
+pub fn joystick_pad(
+    ui: &mut egui::Ui,
+    kind: Kind,
+    keyboard: Option<bool>,
+    gamepad: Option<PadState>,
+) -> (PadState, bool) {
     let (rect, response) = ui.allocate_exact_size(vec2(300.0, 120.0), Sense::click_and_drag());
     let pressed = response.is_pointer_button_down_on();
     if pressed && !response.has_focus() {
@@ -156,7 +181,10 @@ pub fn joystick_pad(ui: &mut egui::Ui, kind: Kind, keyboard: Option<bool>) -> (P
         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
     }
     let focused = keyboard.unwrap_or(response.has_focus());
-    let mut state = if focused { ui.input(keys_held) } else { PadState::default() };
+    let mut state = gamepad.unwrap_or_default();
+    if focused {
+        state = both(state, ui.input(keys_held));
+    }
     let pointer = response.interact_pointer_pos().filter(|_| pressed);
     let painter = ui.painter();
     let visuals = ui.visuals();
@@ -202,6 +230,8 @@ pub fn joystick_pad(ui: &mut egui::Ui, kind: Kind, keyboard: Option<bool>) -> (P
     if focused {
         painter.rect_stroke(rect, 0.0, visuals.selection.stroke, egui::StrokeKind::Outside);
         ui.weak(keys_hint(kind));
+    } else if gamepad.is_some() {
+        ui.weak("Play it with the game pad, or click here for the keyboard.");
     } else {
         ui.weak("Click the controls, or click here to play from the keyboard.");
     }

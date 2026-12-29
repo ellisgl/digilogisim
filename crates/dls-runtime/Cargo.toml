@@ -5,6 +5,11 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["gamepad"]
+# Game pads play the circuit's joysticks: see dls-gui.
+gamepad = ["dls-gui/gamepad"]
+
 [dependencies]
 dls-core.workspace = true
 dls-parts.workspace = true

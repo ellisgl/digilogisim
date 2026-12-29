@@ -2,7 +2,8 @@
 //! and front panel.
 
 use dls_compile::kernel::{Code, Kernel};
-use dls_gui::controls::{MousePad, joystick_pad, keys_held, keys_hint};
+use dls_gui::controls::{MousePad, both, joystick_pad, keys_held, keys_hint};
+use dls_gui::gamepads::GamePads;
 use dls_parts::io::joystick::{Kind, PadState};
 use dls_parts::io::{Joystick, Mouse};
 use eframe::egui;
@@ -23,6 +24,10 @@ pub struct Pads {
     sticks: Vec<Stick>,
     /// The user put the pads away. The keyboard still plays a joystick.
     hidden: bool,
+    pub gamepads: GamePads,
+    /// The joystick the keyboard plays, or last did, which the first game
+    /// pad plays.
+    chosen: usize,
 }
 
 impl Pads {
@@ -33,7 +38,13 @@ impl Pads {
             let kind = part.and_then(|p| p.downcast_ref::<Joystick>())?.kind();
             Some(Stick { name, kind, state: PadState::default(), sent: None })
         });
-        Pads { mice: mice.collect(), sticks: sticks.collect(), hidden: false }
+        Pads {
+            mice: mice.collect(),
+            sticks: sticks.collect(),
+            hidden: false,
+            gamepads: GamePads::default(),
+            chosen: 0,
+        }
     }
 
     pub fn has_joystick(&self) -> bool {
@@ -89,11 +100,18 @@ impl Pads {
         if self.mice.is_empty() && self.sticks.is_empty() {
             return None;
         }
+        if !self.sticks.is_empty() {
+            self.gamepads.read(ui.ctx());
+        }
+        self.chosen = playing.unwrap_or(self.chosen);
         let mut clicked = None;
         let mut moved = Vec::new();
         if self.hidden {
             for (i, stick) in self.sticks.iter_mut().enumerate() {
-                stick.state = if playing == Some(i) { ui.input(keys_held) } else { PadState::default() };
+                stick.state = self.gamepads.playing(i, self.chosen).unwrap_or_default();
+                if playing == Some(i) {
+                    stick.state = both(stick.state, ui.input(keys_held));
+                }
             }
         } else {
             egui::Panel::bottom("pads").show(ui, |ui| {
@@ -106,8 +124,9 @@ impl Pads {
                                     if named {
                                         ui.strong(&stick.name);
                                     }
+                                    let gamepad = self.gamepads.playing(i, self.chosen);
                                     let (state, pressed) =
-                                        joystick_pad(ui, stick.kind, Some(playing == Some(i)));
+                                        joystick_pad(ui, stick.kind, Some(playing == Some(i)), gamepad);
                                     stick.state = state;
                                     if pressed {
                                         clicked = Some(i);
