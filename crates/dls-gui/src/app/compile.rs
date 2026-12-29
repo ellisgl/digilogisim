@@ -4,8 +4,9 @@
 //!
 //! The crate is written here and now; building it with cargo takes
 //! minutes, so that runs on a thread of its own and the window says how it
-//! went. A compiled program is built from Digilogisim's own source, so the
-//! source directory must be at hand: it is remembered between sessions.
+//! went. A compiled program is built from Digilogisim's own source, which a
+//! download has beside the editor; another source that was chosen is
+//! remembered between sessions.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, channel};
@@ -23,8 +24,8 @@ pub(super) struct CompileDialog {
     pub open: bool,
     /// Where to write the crate.
     pub out: Option<PathBuf>,
-    /// The Digilogisim source to build it against; the one the editor was
-    /// built from until another is chosen.
+    /// The Digilogisim source to build it against; the editor's own until
+    /// another is chosen.
     pub source: Option<PathBuf>,
     pub mode: Mode,
     /// The timing of a two-state program, or none for the one that the
@@ -42,6 +43,12 @@ impl CompileDialog {
     /// The source directory to use: the chosen one, or the editor's own.
     fn source(&self) -> Result<PathBuf, String> {
         program::source(self.source.as_deref(), "choose the source folder under \"Digilogisim source\"")
+    }
+
+    /// Chooses the source of an earlier session again, unless it is no
+    /// longer of use: gone, or another version's after an update.
+    pub fn remember_source(&mut self, dir: Option<PathBuf>) {
+        self.source = dir.filter(|dir| program::source(Some(dir), "").is_ok());
     }
 }
 
@@ -236,5 +243,27 @@ fn timing_label(timing: Option<Timing>) -> &'static str {
         None => "Automatic: the one it needs",
         Some(Timing::Steps) => "In steps: fastest",
         Some(Timing::Delays) => "Each part's own delay, as in the editor",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// After an update, the source that was chosen for the version before
+    /// is not insisted on.
+    #[test]
+    fn only_a_source_of_this_version_is_remembered() {
+        let this = PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."));
+        let older = std::env::temp_dir().join(format!("dls-editor-source-{}", std::process::id()));
+        std::fs::create_dir_all(older.join("crates/dls-compile")).unwrap();
+        std::fs::write(older.join("Cargo.toml"), "[workspace.package]\nversion = \"0.1.0\"\n").unwrap();
+        let mut dialog = CompileDialog::default();
+        for (dir, kept) in [(this, true), (older.clone(), false), (older.join("gone"), false)] {
+            dialog.remember_source(Some(dir.clone()));
+            assert_eq!(dialog.source, kept.then_some(dir));
+            assert!(dialog.source().is_ok(), "the editor's own is used instead");
+        }
+        std::fs::remove_dir_all(&older).ok();
     }
 }

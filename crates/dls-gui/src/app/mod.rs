@@ -213,7 +213,7 @@ impl EditorApp {
             cc.storage.and_then(|s| eframe::get_value(s, SETTINGS_KEY)).unwrap_or_default();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            app.compile.source = settings.compile_source.clone();
+            app.compile.remember_source(settings.compile_source.clone());
         }
         app.theme = settings.theme;
         app.session.speed = settings.speed;
