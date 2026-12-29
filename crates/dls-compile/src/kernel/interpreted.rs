@@ -464,6 +464,41 @@ impl Interpreted {
     }
 }
 
+/// How a circuit's nets and their drivers stand once it has started.
+pub struct Started {
+    /// Each net's value, and its bits that nothing drives.
+    pub values: Vec<u64>,
+    pub floating: Vec<u64>,
+    /// Each driver's value and enabled bits.
+    pub driver_value: Vec<u64>,
+    pub driver_enable: Vec<u64>,
+    /// The inputs that matter to each part, as it says.
+    pub care: Vec<u64>,
+}
+
+impl Host {
+    /// For generated code with [`Timing::Delays`]: starts every part at time
+    /// 0 and settles the circuit, before the code takes any part. The clocks
+    /// are the code's to run from then on.
+    pub fn start(&mut self) -> Result<Started, u32> {
+        let mut code = Interpreted::new(self, Timing::Delays);
+        code.start(self)?;
+        for (p, idled) in code.idled.iter().enumerate().filter(|(_, idled)| **idled != IdleEdges::default()) {
+            self.clocks_moved(p as u32, idled.falls, idled.rises);
+        }
+        let parts = &self.parts;
+        self.timers.retain(|Reverse((_, p))| !matches!(parts[*p as usize].body, Body::Clock { .. }));
+        self.next = self.timers.peek().map_or(Time::MAX, |&Reverse((t, _))| t);
+        Ok(Started {
+            values: code.values,
+            floating: code.floating,
+            driver_value: code.driver_value,
+            driver_enable: code.driver_enable,
+            care: code.care,
+        })
+    }
+}
+
 impl Code for Interpreted {
     const FINGERPRINT: Option<u64> = None;
 

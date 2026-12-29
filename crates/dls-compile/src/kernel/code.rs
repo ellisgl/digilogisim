@@ -34,6 +34,8 @@ use std::fmt::Write;
 use super::profile::{Event, Profile};
 use super::*;
 
+mod delays;
+
 /// How many parts a word of `Wake` has bits for.
 const WORD: usize = 64;
 
@@ -115,14 +117,17 @@ fn enable(p: &Part) -> Option<usize> {
 }
 
 impl Host {
-    /// The hash of the code generated for this circuit, but for what is
-    /// written out in it because it is done often.
-    pub(super) fn fingerprint(&self) -> u64 {
-        super::emit::hash(&self.code_text(None))
+    /// The hash of the code generated for this circuit with `timing`, but
+    /// for what is written out in it because it is done often.
+    pub(super) fn fingerprint(&self, timing: Timing) -> u64 {
+        super::emit::hash(&match timing {
+            Timing::Steps => self.code_text(None),
+            Timing::Delays => self.delays_text(),
+        })
     }
 
-    /// The generated code, but for its fingerprint, with what `profile` says
-    /// is done often written out.
+    /// The generated code for [`Timing::Steps`], but for its fingerprint,
+    /// with what `profile` says is done often written out.
     pub(super) fn code_text(&self, profile: Option<&Profile>) -> String {
         let mut o = String::new();
         Writer::new(self, profile).write(&mut o).expect("writing to a string");
@@ -163,6 +168,53 @@ struct Writer<'a> {
     large: bool,
     /// The values words of `q`, `g` and `h` often have, in a large circuit.
     usual_values: HashMap<String, Vec<u64>>,
+    /// For [`Timing::Delays`].
+    turns: Option<Turns>,
+}
+
+/// How parts are woken with [`Timing::Delays`], which computes all that it
+/// has woken in one go.
+struct Turns {
+    /// Each part's bit of `g`, whether it is combinational or not.
+    bits: Vec<u32>,
+    /// The words `h` of the state. Each has bits of a word of `g`, those of
+    /// the parts for which some bits of a net now matter: (net, its bits, the
+    /// word of `g`).
+    heard: Vec<(usize, u64, usize)>,
+    /// What each part has to say there: (word, bit, those of its inputs that
+    /// read the bits, one of which must matter; see [`Reader::care`]).
+    hears: Vec<Vec<(usize, u64, u64)>>,
+}
+
+impl Turns {
+    /// With each part computed at its bit of `g`.
+    fn new(h: &Host, bits: Vec<u32>) -> Turns {
+        let mut heard = Vec::new();
+        let mut hears: Vec<Vec<(usize, u64, u64)>> = vec![Vec::new(); bits.len()];
+        for (n, &(s, e)) in h.reader_ranges.iter().enumerate() {
+            for reader in h.net_readers[s as usize..e as usize].iter().filter(|r| r.care != ALWAYS) {
+                let part = h.part_of(reader.code) as usize;
+                let (word, bit) = (bits[part] as usize / WORD, 1 << (bits[part] as usize % WORD));
+                let key = (n, reader.bits, word);
+                let at = heard.iter().position(|&of| of == key).unwrap_or_else(|| {
+                    heard.push(key);
+                    heard.len() - 1
+                });
+                // Two of its pins can be on the same wire.
+                match hears[part].iter_mut().find(|own| own.0 == at) {
+                    Some(own) => own.2 |= reader.care,
+                    None => hears[part].push((at, bit, reader.care)),
+                }
+            }
+        }
+        Turns { bits, heard, hears }
+    }
+
+    /// The word that says for which parts of a word of `g` the bits `bits` of
+    /// net `n` matter, if they do not for all that read them.
+    fn heard(&self, n: usize, bits: u64, word: usize) -> Option<String> {
+        self.heard.iter().position(|&of| of == (n, bits, word)).map(|at| format!("self.h{at}"))
+    }
 }
 
 /// The parts that wait in words of one kind, by their bit.
@@ -274,6 +326,7 @@ impl<'a> Writer<'a> {
             profile,
             large: false,
             usual_values: HashMap::new(),
+            turns: None,
         };
         writer.large = writer.words().iter().map(|w| w.1).sum::<usize>() > LARGE;
         writer.usual_values = writer.usual_values();
@@ -1273,7 +1326,18 @@ impl State {{
     /// The bit that has the part with wake code `code` computed.
     fn wakes(&self, code: u32) -> (String, u64) {
         let index = code & INDEX;
-        if code & SEQUENTIAL == 0 { bit('g', index) } else { bit('q', self.place[index as usize]) }
+        match &self.turns {
+            Some(turns) => bit('g', turns.bits[self.h.part_of(code) as usize]),
+            None if code & SEQUENTIAL == 0 => bit('g', index),
+            None => bit('q', self.place[index as usize]),
+        }
+    }
+
+    /// Bit `at` of those that note an edge that changes nothing. They wait
+    /// until the part is next computed, for [`Timing::Delays`] in the state.
+    fn notes(&self, at: u32) -> (String, u64) {
+        let (word, bit) = bit('i', at);
+        (if self.turns.is_some() { word.replace("w.", "self.") } else { word }, bit)
     }
 
     /// The word of net `n`, and its floating bits.
@@ -1748,13 +1812,18 @@ impl State {{
         writeln!(o, "    /// {path} {name}: the pins it drives\n    #[inline(never)]")?;
         writeln!(o, "    fn e{i}(&mut self, host: &mut Host, rose: u64) -> u64 {{")?;
         writeln!(o, "        let wakeup = std::mem::take(&mut self.u{i});")?;
+        let cares = self.turns.is_some() && p.cares;
         if bit_code {
+            let care = if cares { ", care: !0" } else { "" };
             writeln!(
                 o,
-                "        let mut io = P{i} {{ now: host.now(), wakeup, rose, v: &self.v, f: &self.f, out: &mut self.o{i}, driven: 0, wake_at: Time::MAX }};"
+                "        let mut io = P{i} {{ now: host.now(), wakeup, rose, v: &self.v, f: &self.f, out: &mut self.o{i}, driven: 0, wake_at: Time::MAX{care} }};"
             )?;
             writeln!(o, "        self.b{i}.eval_code(&mut io);")?;
             writeln!(o, "        let (driven, wake_at) = (io.driven, io.wake_at);")?;
+            if cares {
+                writeln!(o, "        let care = io.care;")?;
+            }
         } else {
             writeln!(o, "{words}")?;
             writeln!(
@@ -1764,12 +1833,28 @@ impl State {{
             writeln!(o, "        self.b{i}.eval_bits(&mut io);")?;
             writeln!(o, "        let driven = if io.driven() {{ !0 }} else {{ 0 }};")?;
             writeln!(o, "        let wake_at = io.wake_at().unwrap_or(Time::MAX);")?;
+            if cares {
+                writeln!(o, "        let care = io.cares();")?;
+            }
         }
+        self.write_care(o, i)?;
         writeln!(
             o,
             "        if wake_at != Time::MAX {{\n            host.wake_at(wake_at, {i});\n        }}"
         )?;
         writeln!(o, "        driven\n    }}\n")
+    }
+
+    /// Has the nets that part `i` reads know which of its inputs matter until
+    /// it is next computed: those in `care`, if it says.
+    fn write_care(&self, o: &mut String, i: usize) -> std::fmt::Result {
+        let Some(turns) = self.turns.as_ref().filter(|_| self.h.parts[i].cares) else { return Ok(()) };
+        writeln!(o, "        if care != self.k{i} {{\n            self.k{i} = care;")?;
+        for (word, bit, of) in &turns.hears[i] {
+            let matters = format!("((care & {of:#x} != 0) as u64) << {}", bit.trailing_zeros());
+            writeln!(o, "            self.h{word} = self.h{word} & !{bit:#x} | {matters};")?;
+        }
+        writeln!(o, "        }}")
     }
 
     /// Tells part `i`, which runs its own code, of the edges that changed
@@ -1782,7 +1867,7 @@ impl State {{
         let (mut falls, mut rises, mut bits) = (Vec::new(), Vec::new(), Vec::<(String, u64)>::new());
         for pin in 0..64 {
             let Some(&at) = self.idles.get(&(i as u32, pin)) else { continue };
-            let (word, bit) = bit('i', at);
+            let (word, bit) = self.notes(at);
             let list = if p.idle.falls >> pin & 1 == 1 { &mut falls } else { &mut rises };
             list.push(moved(&word, !0, &[(at % 64, pin)]));
             match bits.iter_mut().find(|b| b.0 == word) {
@@ -1844,6 +1929,13 @@ impl State {{
         let arms = |f: &dyn Fn(usize) -> String| -> String {
             (0..pins).map(|pin| format!("            {pin} => {},\n", f(pin))).collect()
         };
+        let (field, function) = match self.turns.is_some() && p.cares {
+            true => (
+                "    care: u64,\n",
+                "\n    #[inline(always)]\n    fn care(&mut self, pins: u64) {\n        self.care = pins;\n    }\n",
+            ),
+            false => ("", ""),
+        };
         write!(
             o,
             r#"
@@ -1857,7 +1949,7 @@ struct P{i}<'a> {{
     out: &'a mut [(u64, u64); {pins}],
     driven: u64,
     wake_at: Time,
-}}
+{field}}}
 
 impl PinBits for P{i}<'_> {{
     #[inline(always)]
@@ -1899,7 +1991,7 @@ impl PinBits for P{i}<'_> {{
     fn wake_after(&mut self, delay: Time) {{
         self.wake_at = self.wake_at.min(self.now + delay);
     }}
-}}
+{function}}}
 "#,
             name = comment(&p.name),
             values = arms(&|pin| self.value(p, pin)),
@@ -2270,7 +2362,7 @@ impl PinBits for P{i}<'_> {{
         }
         let mut wakes: Vec<(u64, Wakes)> = Vec::new();
         let (s, e) = h.reader_ranges[n];
-        for &Reader { code, bits: read, .. } in &h.net_readers[s as usize..e as usize] {
+        for &Reader { code, bits: read, care } in &h.net_readers[s as usize..e as usize] {
             let at = match wakes.iter().position(|(of, _)| *of == read) {
                 Some(at) => at,
                 None => {
@@ -2282,7 +2374,8 @@ impl PinBits for P{i}<'_> {{
             let (index, wake) = (code & INDEX, self.wakes(code));
             let clock = (code >> CLOCK_SHIFT) & 0x7f;
             if code & SEQUENTIAL == 0 || clock == 0 {
-                add(&mut to.change, wake);
+                let always = self.turns.is_none() || care == ALWAYS;
+                add(&mut to.change, if always { wake } else { (wake.0, 0) });
                 continue;
             }
             // An edge that changes nothing is noted without computing the
@@ -2290,18 +2383,21 @@ impl PinBits for P{i}<'_> {{
             match code & (IDLE_FALL | IDLE_RISE) {
                 IDLE_FALL => {
                     add(&mut to.rise, wake.clone());
-                    add(&mut to.idle_fall, bit('i', self.idles[&(index, clock - 1)]));
+                    add(&mut to.idle_fall, self.notes(self.idles[&(index, clock - 1)]));
                     add(&mut to.let_go, wake);
                 }
                 IDLE_RISE => {
                     add(&mut to.fall, wake);
-                    add(&mut to.rise, bit('i', self.idles[&(index, clock - 1)]));
+                    add(&mut to.rise, self.notes(self.idles[&(index, clock - 1)]));
                 }
                 _ => {
                     let risen = bit('r', self.rises[&(index, clock - 1)]);
                     add(&mut to.rise, wake);
                     add(&mut to.rise, risen.clone());
-                    add(&mut to.forget, risen);
+                    // With delays, a rise is seen to at once.
+                    if self.turns.is_none() {
+                        add(&mut to.forget, risen);
+                    }
                 }
             }
         }
@@ -2311,7 +2407,16 @@ impl PinBits for P{i}<'_> {{
                 writeln!(o, "        if new & {read:#x} != 0 {{")?;
             }
             for (word, bits) in &to.change {
-                writeln!(o, "{pad}{word} |= {bits:#x};")?;
+                // Those that read it, and those for which it now matters.
+                let heard = self
+                    .turns
+                    .as_ref()
+                    .and_then(|turns| turns.heard(n, read, word.strip_prefix("w.g")?.parse().ok()?));
+                match heard {
+                    Some(heard) if *bits == 0 => writeln!(o, "{pad}{word} |= {heard};")?,
+                    Some(heard) => writeln!(o, "{pad}{word} |= {bits:#x} | {heard};")?,
+                    None => writeln!(o, "{pad}{word} |= {bits:#x};")?,
+                }
             }
             if !to.rise.is_empty() {
                 writeln!(o, "{pad}if v & {read:#x} != 0 {{")?;

@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 
 use dls_format::CircuitFile;
 
+use crate::kernel::Timing;
+
 /// How a circuit is compiled.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
@@ -77,9 +79,9 @@ pub fn write(file: &Path, out: &Path, source: &Path, mode: Mode) -> Result<Writt
     }
     let mut warnings = Vec::new();
     let files = match mode {
-        Mode::Kernel => crate::kernel::emit_program(netlist, &circuit, &read, &source)
+        Mode::Kernel => crate::kernel::emit_program(netlist, Timing::Steps, &circuit, &read, &source)
             .map_err(|e| format!("{}: {e}", circuit.display()))?,
-        Mode::Web => crate::kernel::emit_web_program(netlist, &circuit, &read, &source)
+        Mode::Web => crate::kernel::emit_web_program(netlist, Timing::Steps, &circuit, &read, &source)
             .map_err(|e| format!("{}: {e}", circuit.display()))?,
         Mode::FourState => {
             let plan = crate::plan(netlist).map_err(|e| format!("{}: {e}", circuit.display()))?;

@@ -885,12 +885,17 @@ fn several_at_once<T: Sync, R: Send>(items: &[T], work: impl Fn(usize, &T) -> R 
     done.into_iter().map(|(_, result)| result).collect()
 }
 
-/// Writes kernel code for the examples, and the circuits with two-way bus
-/// taps, into a crate, builds it with cargo, runs each and compares
-/// every net, and how many parts were computed, with the kernel's own run.
+/// Writes kernel code for the examples, for circuits of all kinds and for
+/// some made up at random into a crate, for both timings, builds it with
+/// cargo, runs each, doing things to it from outside, and compares every
+/// net, and how many parts were computed, with the kernel's own run.
 #[test]
 fn generated_kernel_code_runs_as_the_kernel() {
+    use kernel::{Kernel, Timing::*};
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("src")).unwrap();
+    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
     let examples = [
         "ttl8/ttl8.ron",
         "sap1/sap1.ron",
@@ -902,55 +907,53 @@ fn generated_kernel_code_runs_as_the_kernel() {
         "mcs4/mcs4.ron",
         "altair8800/altair8800.ron",
         "slice16/slice16.ron",
+        // It depends on its parts' delays.
+        "eprommint/eprommint.ron",
     ];
-    let dir = std::env::temp_dir().join(format!("dls-kernel-code-{}", std::process::id()));
-    std::fs::create_dir_all(dir.join("src")).unwrap();
-    // And the 6502 computer with two-way bus taps, beside its ROM image,
-    // and the buses joined by crossed ones.
-    std::fs::write(dir.join("taps.ron"), micro6502_with_taps_text()).unwrap();
-    std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
-    std::fs::write(dir.join("crossed.ron"), crossed_taps_text()).unwrap();
-    // And buses with one wire in common, splitters and mergers, parts that
-    // work with numbers, and parts on crossed wires.
-    std::fs::write(dir.join("shared.ron"), shared_wire_text()).unwrap();
-    std::fs::write(dir.join("wiring.ron"), wiring_text()).unwrap();
-    std::fs::write(dir.join("numbers.ron"), numbers_text()).unwrap();
-    std::fs::write(dir.join("crossed_parts.ron"), crossed_parts_text()).unwrap();
-    std::fs::write(dir.join("large.ron"), large_text()).unwrap();
-    // And one that tries how a circuit starts, and one with nothing to
-    // compute.
-    std::fs::write(dir.join("starting.ron"), starting_text()).unwrap();
     let clock = r#"Circuit(format_version: 2, name: "clock", nets: { "clk": 1 }, parts: {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
     })"#;
-    std::fs::write(dir.join("clock.ron"), clock).unwrap();
-    // And ones that stop at a loop that oscillates.
-    let unsettled = UNSETTLED.map(|(name, text)| {
+    let texts = [
+        // The 6502 computer with two-way bus taps, beside its ROM image,
+        // and the buses joined by crossed ones.
+        ("taps", micro6502_with_taps_text()),
+        ("crossed", crossed_taps_text()),
+        // Buses with one wire in common, splitters and mergers, parts that
+        // work with numbers, and parts on crossed wires.
+        ("shared", shared_wire_text()),
+        ("wiring", wiring_text()),
+        ("numbers", numbers_text()),
+        ("crossed_parts", crossed_parts_text()),
+        ("large", large_text()),
+        // One that tries how a circuit starts, one with pulses shorter than
+        // some of its delays, and one with nothing to compute.
+        ("starting", starting_text()),
+        ("pulses", delays::PULSES.to_string()),
+        ("clock", clock.to_string()),
+        // And ones that stop at a loop that oscillates.
+        (UNSETTLED[0].0, UNSETTLED[0].1.to_string()),
+        (UNSETTLED[1].0, UNSETTLED[1].1.to_string()),
+    ];
+    std::fs::copy(workspace.join("examples/micro6502/rom.bin"), dir.join("rom.bin")).unwrap();
+    // Each circuit, the timing it is run with, and for how long. Steps do for
+    // the made-up ones what they do for the others.
+    let mut circuits: Vec<(std::path::PathBuf, Timing, Time)> = Vec::new();
+    let both =
+        |path: std::path::PathBuf| [Steps, Delays].map(|timing| (path.clone(), timing, 2 * dls_core::MS));
+    circuits.extend(examples.iter().flat_map(|path| both(workspace.join("examples").join(path))));
+    for (name, text) in texts {
         let path = dir.join(format!("{name}.ron"));
         std::fs::write(&path, text).unwrap();
-        path
-    });
-    let paths: Vec<std::path::PathBuf> = examples
-        .iter()
-        .map(|path| workspace.join("examples").join(path))
-        .chain(
-            [
-                "taps.ron",
-                "crossed.ron",
-                "shared.ron",
-                "wiring.ron",
-                "numbers.ron",
-                "crossed_parts.ron",
-                "large.ron",
-                "starting.ron",
-                "clock.ron",
-            ]
-            .map(|name| dir.join(name)),
-        )
-        .chain(unsettled.clone())
-        .collect();
-    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
-    let load = |path: &std::path::Path| CircuitFile::load(path).unwrap();
+        circuits.extend(both(path));
+    }
+    let chips = random::chips(|_| true);
+    for seed in 0..12 {
+        let text = random::circuit(seed, 40, if seed % 3 == 0 { &[] } else { &chips });
+        let path = dir.join(format!("random{seed}.ron"));
+        std::fs::write(&path, &text).unwrap();
+        circuits.push((path, Delays, 20 * dls_core::US));
+    }
+
     let dep = |name: &str| {
         format!("{name} = {{ path = {:?} }}\n", workspace.join("crates").join(name).display().to_string())
     };
@@ -964,48 +967,42 @@ fn generated_kernel_code_runs_as_the_kernel() {
         dep("dls-compile")
     );
     std::fs::write(dir.join("Cargo.toml"), cargo_toml).unwrap();
-    // Runs a circuit with its code, then prints every net, or with
-    // `verify`, compares it with the simulator.
+    std::fs::write(dir.join("src/random.rs"), include_str!("tests/random.rs")).unwrap();
+    // Plays a circuit with its code, then compares it with the simulator.
     let mut main = String::from(
-        "use dls_compile::kernel::{Code, Kernel};\n\n\
-         fn run<C: Code>(file: dls_format::CircuitFile, code: C, until: dls_core::Time, verify: bool) {\n\
-         \x20   let mut k = match Kernel::with_code(file.netlist().unwrap(), code) {\n\
+        "use dls_compile::kernel::{self, Code, Kernel};\n\n\
+         #[allow(dead_code)]\nmod random;\n\n\
+         fn run<C: Code>(file: dls_format::CircuitFile, code: fn() -> C, until: dls_core::Time) {\n\
+         \x20   let mut k = match Kernel::with_code(file.netlist().unwrap(), code()) {\n\
          \x20       Ok(k) => k,\n\
          \x20       Err(e) => return println!(\"{e}\"),\n\
          \x20   };\n\
-         \x20   if verify {\n\
-         \x20       println!(\"{}\", dls_compile::verify(&file, &mut k, until).unwrap());\n\
-         \x20       return;\n\
+         \x20   print!(\"{}\", random::play(&mut k, &file, 40, until));\n\
+         \x20   let mut k = Kernel::with_code(file.netlist().unwrap(), code()).unwrap();\n\
+         \x20   match dls_compile::verify(&file, &mut k, until / 2) {\n\
+         \x20       Ok(verified) => println!(\"{verified}\"),\n\
+         \x20       Err(e) => println!(\"{e}\"),\n\
          \x20   }\n\
-         \x20   if let Err(e) = k.run_until(until) {\n\
-         \x20       return println!(\"{e}\");\n\
-         \x20   }\n\
-         \x20   for (n, name) in k.net_names().iter().enumerate() {\n\
-         \x20       println!(\"{name} {:#x}\", k.value(n as u32));\n\
-         \x20   }\n\
-         \x20   println!(\"evaluations {}\", k.evaluations());\n\
          }\n\n",
     );
-    // Each circuit is first run to see what it does often: a few seconds,
-    // when this is not optimised.
-    let codes = several_at_once(&paths, |_, path| {
-        let code = kernel::emit_code(load(path).netlist().unwrap()).unwrap();
-        assert_eq!(code.contains("fn all_g0"), path.ends_with("large.ron"), "{}", path.display());
+    // For steps, the circuit is first run to see what it does often: a few
+    // seconds each, when this is not optimised.
+    let codes = several_at_once(&circuits, |_, (path, timing, _)| {
+        let code = kernel::emit_code(CircuitFile::load(path).unwrap().netlist().unwrap(), *timing).unwrap();
+        let by_words = code.contains("fn all_g0");
+        assert_eq!(by_words, *timing == Steps && path.ends_with("large.ron"), "{}", path.display());
         code
     });
-    for (i, code) in codes.iter().enumerate() {
-        main += &format!("mod c{i};\n");
+    let mut runs = String::new();
+    for (i, (code, (_, _, until))) in codes.iter().zip(&circuits).enumerate() {
         std::fs::write(dir.join(format!("src/c{i}.rs")), code).unwrap();
+        main += &format!("mod c{i};\n");
+        runs += &format!("        \"{i}\" => run(file, c{i}::Code::default, {until}),\n");
     }
     main += "\nfn main() {\n    let args: Vec<String> = std::env::args().collect();\n";
     main += "    dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();\n";
     main += "    let file = dls_format::CircuitFile::load(std::path::Path::new(&args[2])).unwrap();\n";
-    main += "    let (until, verify) = (dls_core::parse_time(&args[3]).unwrap(), args.len() > 4);\n";
-    main += "    match args[1].as_str() {\n";
-    for i in 0..paths.len() {
-        main += &format!("        \"{i}\" => run(file, c{i}::Code::default(), until, verify),\n");
-    }
-    main += "        _ => unreachable!(),\n    }\n}\n";
+    main += &format!("    match args[1].as_str() {{\n{runs}        _ => unreachable!(),\n    }}\n}}\n");
     std::fs::write(dir.join("src/main.rs"), main).unwrap();
     // The workspace's lock and target directory, so nothing is fetched and
     // the Digilogisim crates are not built again.
@@ -1021,29 +1018,28 @@ fn generated_kernel_code_runs_as_the_kernel() {
     let exe = workspace
         .join("target/compiled/debug")
         .join(format!("kernel-code-test{}", std::env::consts::EXE_SUFFIX));
-    several_at_once(&paths, |i, circuit| {
-        let path = circuit.display();
-        let out = std::process::Command::new(&exe)
-            .args([&i.to_string(), circuit.to_str().unwrap(), "2ms"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
-        let (ran, dump) = (String::from_utf8(out.stdout).unwrap(), kernel_run(&load(circuit)));
-        let differ: Vec<_> = ran.lines().zip(dump.lines()).filter(|(a, b)| a != b).collect();
-        assert!(ran == dump, "{path}: (generated, interpreted) {differ:?}");
-        let stops = dump.contains("does not settle");
-        assert_eq!(stops, unsettled.contains(circuit), "{path}: {dump}");
-        if stops {
-            return;
-        }
-        // And as the simulator does, at every clock edge.
-        let out = std::process::Command::new(&exe)
-            .args([&i.to_string(), circuit.to_str().unwrap(), "1ms", "verify"])
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{path}: {}", String::from_utf8_lossy(&out.stderr));
-        let verified = String::from_utf8(out.stdout).unwrap();
-        assert!(verified.trim_end().ends_with(": alike"), "{path}: {verified}");
+    several_at_once(&circuits, |i, &(ref path, timing, until)| {
+        let run = format!("{} ({timing:?})", path.display());
+        let out = std::process::Command::new(&exe).arg(i.to_string()).arg(path).output().unwrap();
+        assert!(out.status.success(), "{run}: {}", String::from_utf8_lossy(&out.stderr));
+        let ran = String::from_utf8(out.stdout).unwrap();
+        let file = CircuitFile::load(path).unwrap();
+        let own = match Kernel::with_timing(file.netlist().unwrap(), timing) {
+            Ok(mut k) => random::play(&mut k, &file, 40, until),
+            Err(e) => format!("{e}\n"),
+        };
+        let first = ran.lines().zip(own.lines()).find(|(ran, own)| ran != own);
+        assert!(ran.starts_with(&own), "{run}: (generated, interpreted) {first:?}");
+        // And as the simulator does, at every clock edge, but for the made-up
+        // ones, whose nets it does not all know, and those that stop.
+        let (verified, stops) = (ran[own.len()..].trim_end(), own.contains("does not settle"));
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        // The gate's loop takes time to go round, if that is its own.
+        assert_eq!(stops, name == "flip" || name == "gate" && timing == Steps, "{run}: {own}");
+        let depends = ["eprommint", "pulses"].contains(&name);
+        let alike = verified.ends_with(": alike");
+        let made_up = name.starts_with("random");
+        assert!(alike != (depends && timing == Steps) || made_up || stops, "{run}: {verified}");
     });
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -1063,7 +1059,10 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
     assert_eq!(used.len(), 1);
     assert!(std::ptr::eq(used[0], &lfsr_noise::PLUGIN));
     let recorded = dls_format::files::Recorded::default();
-    let kernel = kernel::emit_program(noise.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap();
+    let emit = |file: &CircuitFile, circuit: &std::path::Path| {
+        kernel::emit_program(file.netlist().unwrap(), Timing::Steps, circuit, &recorded, &workspace).unwrap()
+    };
+    let kernel = emit(&noise, &circuit);
     let four_state = emit_crate(&plan(noise.netlist().unwrap()).unwrap(), &circuit, &workspace);
     for files in [kernel, four_state] {
         let file = |name: &str| &files.iter().find(|(path, _)| path == name).unwrap().1;
@@ -1076,7 +1075,7 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
     let counter = example("counter.ron");
     assert!(crate::plugins_used(&counter.netlist().unwrap()).is_empty());
     let circuit = workspace.join("examples/counter.ron");
-    let files = kernel::emit_program(counter.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap();
+    let files = emit(&counter, &circuit);
     assert!(!files.iter().any(|(_, text)| text.contains("lfsr") || text.contains("library::install")));
     // One with no joystick does without game pads, and what they need.
     let gamepads = |files: &[(String, String)]| {
@@ -1096,15 +1095,15 @@ fn a_program_builds_in_the_plugins_its_circuit_uses() {
                 panel: (parts: {{ "b": (pos: (0, 0), {bound}) }}))"#
         );
         std::fs::write(&circuit, text).unwrap();
-        let netlist = CircuitFile::load(&circuit).unwrap().netlist().unwrap();
-        let files = kernel::emit_program(netlist, &circuit, &recorded, &workspace).unwrap();
+        let files = emit(&CircuitFile::load(&circuit).unwrap(), &circuit);
         assert_eq!(gamepads(&files), takes_pads);
     }
     std::fs::remove_dir_all(folder).unwrap();
     let controls = example("controls.ron");
     let circuit = workspace.join("examples/controls.ron");
     for emit in [kernel::emit_program, kernel::emit_web_program] {
-        assert!(gamepads(&emit(controls.netlist().unwrap(), &circuit, &recorded, &workspace).unwrap()));
+        let netlist = controls.netlist().unwrap();
+        assert!(gamepads(&emit(netlist, Timing::Steps, &circuit, &recorded, &workspace).unwrap()));
     }
 }
 
@@ -1150,6 +1149,7 @@ fn a_pages_title_escapes_the_circuits_name() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let files = kernel::emit_web_program(
         file.netlist().unwrap(),
+        Timing::Steps,
         std::path::Path::new("/c/a.ron"),
         &dls_format::files::Recorded::default(),
         &workspace,
@@ -1164,7 +1164,7 @@ fn a_pages_title_escapes_the_circuits_name() {
 /// it does any part with two-state code.
 #[test]
 fn generated_code_calls_a_few_parts_by_their_type() {
-    let code = |n: usize| {
+    let code = |n: usize, timing: Timing| {
         let nets: String = (0..n).map(|i| format!("\"q{i}\": 15, ")).collect();
         let parts: String = (0..n)
             .map(|i| {
@@ -1178,29 +1178,32 @@ fn generated_code_calls_a_few_parts_by_their_type() {
              \"clock\": (kind: Clock(frequency: \"1MHz\"), pins: {{ \"out\": \"clk\" }}), {parts} }})"
         );
         dls_parts::library::install(&lfsr_noise::PLUGIN).unwrap();
-        kernel::emit_code(CircuitFile::from_ron(&text).unwrap().netlist().unwrap()).unwrap()
+        kernel::emit_code(CircuitFile::from_ron(&text).unwrap().netlist().unwrap(), timing).unwrap()
     };
     let called = |code: &str| code.matches(": lfsr_noise::Lfsr,").count();
-    assert_eq!(called(&code(kernel::CODEGEN_PARTS)), kernel::CODEGEN_PARTS);
-    assert_eq!(called(&code(kernel::CODEGEN_PARTS + 1)), 0);
-    assert_eq!(
-        called(&kernel::emit_code(example("plugins/lfsr-noise/noise.ron").netlist().unwrap()).unwrap()),
-        1
-    );
+    for timing in [Timing::Steps, Timing::Delays] {
+        assert_eq!(called(&code(kernel::CODEGEN_PARTS, timing)), kernel::CODEGEN_PARTS);
+        assert_eq!(called(&code(kernel::CODEGEN_PARTS + 1, timing)), 0);
+        let noise = example("plugins/lfsr-noise/noise.ron").netlist().unwrap();
+        assert_eq!(called(&kernel::emit_code(noise, timing).unwrap()), 1);
+    }
 }
 
 /// Code generated for a circuit runs it whatever its memories start with:
 /// they only change which of its ways through the circuit are quick.
 #[test]
 fn kernel_code_does_not_depend_on_what_memories_hold() {
-    let fingerprint = |file: &CircuitFile| {
-        let code = kernel::emit_code(file.netlist().unwrap()).unwrap();
-        code.lines().find(|l| l.starts_with("pub const FINGERPRINT")).unwrap().to_string()
+    let fingerprints = |file: &CircuitFile| {
+        [Timing::Steps, Timing::Delays].map(|timing| {
+            let code = kernel::emit_code(file.netlist().unwrap(), timing).unwrap();
+            code.lines().find(|l| l.starts_with("pub const FINGERPRINT")).unwrap().to_string()
+        })
     };
     for path in ["micro6502/micro6502.ron", "egl80/egl80.ron", "BE-6502-SER/BE-6502-SER.ron", "sap1/sap1.ron"]
     {
         let mut file = example(path);
-        let own = fingerprint(&file);
+        let own = fingerprints(&file);
+        assert_ne!(own[0], own[1], "{path}: each timing has code of its own");
         let memories = file.memories().unwrap();
         assert!(!memories.is_empty(), "{path}");
         for memory in memories {
@@ -1212,7 +1215,7 @@ fn kernel_code_does_not_depend_on_what_memories_hold() {
             };
             file.set_image(&memory.name, Some(image)).unwrap();
         }
-        assert_eq!(fingerprint(&file), own, "{path}");
+        assert_eq!(fingerprints(&file), own, "{path}");
     }
 }
 

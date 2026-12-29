@@ -68,7 +68,7 @@ mod profile;
 
 use delayed::Delayed;
 pub use emit::{WEB_BUILD, WEB_MODULE, emit_code, emit_program, emit_web_program};
-pub use interpreted::Interpreted;
+pub use interpreted::{Interpreted, Started};
 
 const NONE: u32 = u32::MAX;
 
@@ -286,6 +286,9 @@ struct Part {
     /// True for a combinational part whose drives wait for the end of each
     /// step: one in a loop, read by a part computed after it in the step.
     held: bool,
+    /// Whether some of its inputs matter only at times (see
+    /// [`Reader::care`]).
+    cares: bool,
 }
 
 /// Where a net is kept.
@@ -641,7 +644,7 @@ impl<C: Code> Kernel<C> {
     /// for it by [`emit_code`], and starts it at time 0.
     pub fn with_code(netlist: Netlist, code: C) -> Result<Kernel<C>, KernelError> {
         let host = Host::build(netlist)?;
-        if C::FINGERPRINT.is_some_and(|f| f != host.fingerprint()) {
+        if C::FINGERPRINT.is_some_and(|f| f != host.fingerprint(code.timing())) {
             return Err(KernelError::Build(CHANGED.into()));
         }
         Kernel::start(code, host)
@@ -1205,6 +1208,7 @@ impl Host {
                     }
                 }
             }
+            let cares = waking.iter().any(|w| w.2.care != ALWAYS);
             wakes.extend(waking.into_iter().map(|(net, _, reader)| (net, reader)));
             let sequential = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => true,
@@ -1292,6 +1296,7 @@ impl Host {
                 sequential,
                 rank: NONE,
                 held: false,
+                cares,
             });
         }
         // Generated code calls a part's own code by its type only for a
@@ -1514,6 +1519,23 @@ impl Host {
             Err(_) => {
                 panic!("{}: its code names {}, which it is not", part.name, std::any::type_name::<T>())
             }
+        }
+    }
+
+    /// For generated code: what part `p`, which it is about to take, last
+    /// drove on each of its `N` pins.
+    pub fn outputs<const N: usize>(&self, p: u32) -> [(u64, u64); N] {
+        match &self.parts[p as usize].body {
+            Body::Bits { out, .. } => out.as_slice().try_into().expect("a drive for each pin"),
+            _ => unreachable!("{} has no two-state code to take", self.parts[p as usize].name),
+        }
+    }
+
+    /// For generated code: the registers of DIP chip `p`.
+    pub fn registers(&self, p: u32) -> u64 {
+        match &self.parts[p as usize].body {
+            Body::Dip { registers, .. } => *registers,
+            _ => unreachable!("{} is not a chip with registers", self.parts[p as usize].name),
         }
     }
 

@@ -1,5 +1,6 @@
-//! Circuits made up at random, their parts' delays too, for two ways to run
-//! one to be compared.
+//! Circuits made up at random, their parts' delays too, and what is done to
+//! a circuit as it runs, for two ways to run one to be compared. The tests
+//! use this, and so does the crate of generated code that they build.
 
 use std::collections::BTreeMap;
 use std::fmt::Write;
@@ -7,6 +8,8 @@ use std::fmt::Write;
 use dls_core::{NS, PinDir, Time, US};
 use dls_format::{CircuitFile, PartKind};
 use dls_parts::library::{self, ChipInfo, DipPinKind};
+
+use super::kernel::{Code, Kernel};
 
 /// The clocks of a circuit made up here start after this, for it to settle
 /// first.
@@ -266,4 +269,59 @@ pub fn inputs(file: &CircuitFile) -> Vec<(String, u32)> {
         _ => None,
     };
     netlist.parts.iter().filter_map(|p| Some((p.name.clone(), width(p.kind.as_ref()?)?))).collect()
+}
+
+/// Runs `k`, the circuit in `file`, until about `until`, in so many turns,
+/// and after each does something to it from outside: sets an input, changes
+/// a word of a memory, or presses a key. Gives what becomes of it, a line
+/// for each turn: a number for the values of all nets, and how many parts
+/// were computed; and then every net, or why it stopped.
+pub fn play<C: Code>(k: &mut Kernel<C>, file: &CircuitFile, turns: u64, until: Time) -> String {
+    let mut random = Random::new(until);
+    let inputs = inputs(file);
+    let parts: Vec<String> = file.netlist().unwrap().parts.into_iter().map(|p| p.name).collect();
+    let memories: Vec<&String> = parts.iter().filter(|name| k.memory_mut(name).is_some()).collect();
+    let mut takes_keys =
+        |name: &String| k.component_mut(name).and_then(|c| c.device()).is_some_and(|d| d.takes_keys());
+    let keyboards: Vec<&String> = parts.iter().filter(|name| takes_keys(name)).collect();
+    let mut said = String::new();
+    for turn in 0..turns {
+        let at = until / turns * turn + random.next() % (until / turns);
+        if let Err(e) = k.run_until(at) {
+            return said + &format!("{e}\n");
+        }
+        let nets = 0..k.net_names().len() as u32;
+        let all = nets.fold(0u64, |all, n| (all ^ k.value(n)).wrapping_mul(0x0100_0000_01b3).rotate_left(23));
+        writeln!(said, "at {at}: {all:016x}, {} computed", k.evaluations()).unwrap();
+        let (which, value) = (random.next() as usize, random.next());
+        let mut done = Ok(());
+        match value % 3 {
+            0 if !inputs.is_empty() => {
+                let (name, width) = &inputs[which % inputs.len()];
+                done = k.set_input(name, value >> 8 & ((1 << width) - 1));
+            }
+            1 if !memories.is_empty() => {
+                let name = memories[which % memories.len()];
+                let words = k.memory_mut(name).expect("a memory");
+                words[(value >> 8) as usize % words.len()] ^= 1;
+                done = k.wake_part(name);
+            }
+            2 if !keyboards.is_empty() => {
+                let name = keyboards[which % keyboards.len()];
+                k.component_mut(name)
+                    .and_then(|c| c.device())
+                    .expect("a keyboard")
+                    .key(b'a' + value as u8 % 26);
+                done = k.wake_part(name);
+            }
+            _ => {}
+        }
+        if let Err(e) = done {
+            return said + &format!("{e}\n");
+        }
+    }
+    for (n, name) in k.net_names().iter().enumerate() {
+        writeln!(said, "{name} {:#x}", k.value(n as u32)).unwrap();
+    }
+    said
 }
