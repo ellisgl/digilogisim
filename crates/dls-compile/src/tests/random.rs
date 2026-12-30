@@ -209,6 +209,44 @@ impl Maker {
         net
     }
 
+    /// Open-drain lines, each pulled low now and then.
+    fn lines(&mut self, width: u32, count: usize) -> Vec<String> {
+        // What pulls them is there before: none is let go of by itself, in a
+        // loop that takes no time to go round.
+        let enables: Vec<String> = (0..count).map(|_| self.some(1)).collect();
+        let line = |enable| {
+            let net = self.open(width);
+            let pins = [("in", self.low(width)), ("en", enable), ("out", net.clone())];
+            let pins = pins.map(|(pin, net)| (pin.to_string(), net));
+            self.part(&format!("TriState(width: {width})"), &pins, true);
+            net
+        };
+        enables.into_iter().map(line).collect()
+    }
+
+    /// A chip of analog switches: each picks one of its signals, sends one
+    /// to one of several nets, or joins open-drain lines.
+    fn analog(&mut self) {
+        let name = self.random.pick(&["4051", "4052", "4053", "4066"]);
+        let chip = library::chips().into_iter().find(|chip| chip.name == name).expect("a chip");
+        let part = chip.build(&BTreeMap::new()).expect("it takes its defaults");
+        let picks = self.random.below(3);
+        let mut pins = Vec::new();
+        for spec in part.pins() {
+            // The pin that others are joined to, or either of two.
+            let common = spec.name.ends_with("COM") || name == "4066" && spec.name.ends_with('1');
+            let net = match picks {
+                _ if spec.dir == PinDir::In => self.some(1),
+                0 if common => self.open(1),
+                1 if !common => self.open(1),
+                2 => self.lines(1, 1).remove(0),
+                _ => self.some(1),
+            };
+            pins.push((spec.name.to_string(), net));
+        }
+        self.part(&format!("Chip(name: \"{name}\")"), &pins, true);
+    }
+
     /// A switch with contacts: each of its poles picks one of two signals,
     /// sends one to either of two nets, or joins open-drain lines, each
     /// pulled low from its own side. Its nets are there for other switches, so
@@ -222,16 +260,8 @@ impl Maker {
                 0 => [self.open(width), self.some(width), self.some(width)],
                 1 => [self.some(width), self.open(width), self.open(width)],
                 _ => {
-                    // What turns them on is there before: none is turned off
-                    // by itself, in a loop that takes no time to go round.
-                    let enables = [self.some(1), self.some(1), self.some(1)];
-                    let nets = [self.open(width), self.open(width), self.open(width)];
-                    for (net, enable) in nets.iter().zip(enables) {
-                        let pins = [("in", self.low(width)), ("en", enable), ("out", net.clone())];
-                        let pins = pins.map(|(pin, net)| (pin.to_string(), net));
-                        self.part(&format!("TriState(width: {width})"), &pins, true);
-                    }
-                    nets
+                    let lines = self.lines(width, 3);
+                    lines.try_into().expect("three lines")
                 }
             };
             let name = |pin: &str| if poles == 1 { pin.to_string() } else { format!("{pin}{pole}") };
@@ -264,7 +294,8 @@ impl Maker {
 }
 
 /// The chips of the library that `wanted` picks, for [`circuit`] to use, but
-/// for those with switch contacts, which the kernel does not run.
+/// for those with switch contacts, whose pins cannot be wired to any net
+/// (see [`Maker::analog`]).
 pub fn chips(wanted: impl Fn(&ChipInfo) -> bool) -> Vec<&'static ChipInfo> {
     let runs = |chip: &ChipInfo| {
         let part = chip.build(&BTreeMap::new());
@@ -303,7 +334,7 @@ pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo], contacts: bo
     }
     while m.count < size {
         if contacts && m.random.below(4) == 0 {
-            m.contacts();
+            if m.random.below(3) == 0 { m.analog() } else { m.contacts() }
         }
         match m.random.below(20) {
             0..10 if !chips.is_empty() => m.chip(chips),

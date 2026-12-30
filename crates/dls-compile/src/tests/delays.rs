@@ -278,3 +278,64 @@ fn switches_with_contacts_run_as_in_the_simulator() {
         }
     }
 }
+
+/// Each chip of analog switches, with every level of its controls, passing
+/// signals on from its common pins, and to them.
+#[test]
+fn analog_switches_run_as_in_the_simulator() {
+    use dls_core::PinDir;
+    for (chip, controls) in [("4051", 4), ("4052", 3), ("4053", 4), ("4066", 4)] {
+        let info = dls_parts::library::chips().into_iter().find(|c| c.name == chip).unwrap();
+        let pins = info.build(&Default::default()).unwrap().pins();
+        for (from_common, timing) in
+            [(false, Timing::Steps), (true, Timing::Steps), (false, Timing::Delays), (true, Timing::Delays)]
+        {
+            let (mut nets, mut parts, mut wires) = (String::new(), String::new(), String::new());
+            let mut inputs = Vec::new();
+            for spec in &pins {
+                let pin = &spec.name;
+                let common = pin.ends_with("COM") || chip == "4066" && pin.ends_with('1');
+                nets += &format!("\"{pin}\": 1, ");
+                wires += &format!("\"{pin}\": \"{pin}\", ");
+                let kind = if spec.dir == PinDir::In || common == from_common {
+                    inputs.push(format!("in {pin}"));
+                    "Input()"
+                } else {
+                    "PullUp()"
+                };
+                parts += &format!("\"in {pin}\": (kind: {kind}, pins: {{ \"out\": \"{pin}\" }}),\n");
+            }
+            let text = format!(
+                "Circuit(format_version: 5, name: \"analog\", nets: {{ {nets} }}, parts: {{ {parts}
+                \"chip\": (kind: Chip(name: \"{chip}\"), pins: {{ {wires} }}) }})"
+            );
+            let file = CircuitFile::from_ron(&text).unwrap();
+            let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+            let mut sim = Simulator::new(file.build().unwrap());
+            let signals = inputs.len() - controls;
+            let mut passed = 0;
+            for turn in 0..(1u64 << controls) * (signals as u64 + 1) {
+                // The controls come first, then the signals: all low, or one
+                // of them high.
+                let (levels, high) = (turn & ((1 << controls) - 1), turn >> controls);
+                let set = levels | (1 << high >> 1) << controls;
+                for (i, name) in inputs.iter().enumerate() {
+                    k.set_input(name, set >> i & 1).unwrap();
+                    sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, set >> i & 1)).unwrap();
+                }
+                let at = (turn + 1) * dls_core::US;
+                k.run_until(at).unwrap();
+                sim.run_until(at, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    let simulated = sim.value(sim.net(name).unwrap()).to_u64();
+                    let how = format!("{chip} {name}, {set:b}, {timing:?}");
+                    assert_eq!(Some(k.value(n as u32)), simulated, "{how}");
+                    let input = pins.iter().any(|p| p.name == *name && p.dir == PinDir::In);
+                    passed += (!input && simulated == Some(0) && set >> controls == 0) as usize;
+                }
+            }
+            // With all signals low, more nets are than those driven so.
+            assert!(passed > signals << controls, "{chip} passes nothing on");
+        }
+    }
+}

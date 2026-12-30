@@ -55,6 +55,7 @@ use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, NetlistPart, PartKind};
+use dls_parts::analog::AnalogSwitch;
 use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
 use dls_parts::storage::Held;
@@ -207,7 +208,10 @@ enum Body {
 
 /// See [`Body::Contacts`].
 struct Contacts {
-    /// What closes them: a lever set from outside.
+    /// The input pins that close them, before all others; if there are
+    /// none, a lever set from outside does.
+    controls: usize,
+    /// The controls' levels, the first in bit 0, or the lever's.
     levels: u64,
     contacts: Vec<Contact>,
     /// What comes through to each pin, kept to be used again: as
@@ -230,9 +234,22 @@ impl Contacts {
         let poles = switch.poles() as usize;
         let pole = |c: usize| [(c + 1, 0), (c + 2, 1)].map(|(b, on)| Contact { a: c, b, matter: 1, on });
         Contacts {
+            controls: 0,
             levels: switch.to_b() as u64,
             contacts: (0..poles).flat_map(|k| pole(k * 3)).collect(),
             through: vec![[0; 4]; poles * 3],
+        }
+    }
+
+    /// An analog switch chip's.
+    fn of_chip(chip: &AnalogSwitch, pins: usize) -> Contacts {
+        let (controls, switches) = chip.switches();
+        let contact = |(a, b, matter, on)| Contact { a, b, matter: u64::from(matter), on: u64::from(on) };
+        Contacts {
+            controls,
+            levels: 0,
+            contacts: switches.map(contact).collect(),
+            through: vec![[0; 4]; pins],
         }
     }
 }
@@ -580,6 +597,9 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     if let Some(switch) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Throw>()) {
         return Some(Body::Contacts(Contacts::of_switch(switch)));
     }
+    if let Some(chip) = component.as_any().and_then(|a| a.downcast_ref::<AnalogSwitch>()) {
+        return Some(Body::Contacts(Contacts::of_chip(chip, pins.len())));
+    }
     let inputs = pins.len() - 1;
     Some(match kind? {
         And { .. } => Body::Gate { op: GateOp::And, inputs },
@@ -784,7 +804,7 @@ impl<C: Code> Kernel<C> {
                 *v = value;
                 self.code.set_input(&mut self.host, p, value);
             }
-            Body::Contacts(contacts) => {
+            Body::Contacts(contacts) if contacts.controls == 0 => {
                 contacts.levels = value;
                 self.code.wake(&self.host, p);
             }
@@ -1184,7 +1204,10 @@ impl Host {
             let delay = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => Delay::ZERO,
                 // Contacts take their own time, whatever the circuit says.
-                Some(_) if passes => p.component.default_delay(),
+                Some(_) if passes => {
+                    let own = p.component.default_delay();
+                    Delay { mode: p.delay.map_or(own.mode, |d| d.mode), ..own }
+                }
                 _ => p.delay.unwrap_or_else(|| p.component.default_delay()),
             };
             let undelayed = p.component.undelayed();
@@ -1773,7 +1796,10 @@ impl Host {
                 let to_bus = |k: usize| to_word::<true>(up[k], shifts[0], slots);
                 drives.extend([(d, to_bus(0), to_bus(1)), (d + 1, to_bus(2), to_bus(3))]);
             }
-            Body::Contacts(Contacts { levels, contacts, through }) => {
+            Body::Contacts(Contacts { controls, levels, contacts, through }) => {
+                if *controls > 0 {
+                    *levels = (0..*controls).fold(0, |all, pin| all | input(pin) << pin);
+                }
                 // Each pin carries what the others of the pins its closed
                 // contacts join it to drive.
                 let all = Drivers {
