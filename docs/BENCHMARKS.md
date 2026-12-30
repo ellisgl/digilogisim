@@ -20,26 +20,26 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.26.1. Interactive: `dls run --until 100ms` (the SAP-1 400 ms, the COSMAC ELF 200 ms). Compiled: the program `dls compile` writes, run for 1 s; "matches" is `--verify` over 100 ms, and for EPROMMINT and SLICE-16 over 700 ms and 1 s.
+Version 0.26.2. Interactive: `dls run --until 100ms` (the SAP-1 400 ms, the COSMAC ELF 200 ms). Compiled: the program `dls compile` writes, run for 1 s, as measured with 0.26.1, since when only the COSMAC ELF's has changed; "matches" is `--verify` over 100 ms, for EPROMMINT over 700 ms, and for SLICE-16 and the COSMAC ELF over 1 s.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
-| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 5.81x | 195x | yes |
-| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 1.12x | 13.2x | yes |
-| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.66x | 8.37x | yes |
-| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.375x | 2.37x | yes, with its parts' own delays (below) |
-| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 1.06x | 7.93x | yes |
-| [BE-6502-SD](../examples/BE-6502-SD): the same with an SD card for BASIC's programs | 1 MHz | 1.08x | 7.88x | yes |
-| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.93x | 14.9x | yes |
-| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.73x | 13.1x | yes |
-| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 1.02x | 21.6x | yes |
-| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 0.86x | 7.65x | but for one machine cycle (below) |
-| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.251x | 4.62x | yes |
-| [Altair 8800 with floppy disks](../examples/altair_cpm): the same with 64K and two drives, starting CP/M | 2 MHz | 0.226x | 3.93x | yes |
-| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.185x | 2.33x | yes |
-| [SLICE-16](../examples/slice16): 16-bit computer made of Am2900 bit slices, with its microcode in ROM | 1 MHz | 0.173x | 1.04x | yes, with its parts' own delays (below) |
-| [Sprite-80](../examples/sprite80): Z80 home computer with a TMS9918A and an AY-3-8910, playing a game | 3.58 MHz | 0.388x | 4.06x | yes |
-| [Z80 stopwatch](../examples/z80_stopwatch): Z80 with a CTC, a PIO, an 8254 and an 8255, run by interrupts | 2 MHz | 0.439x | 1.81x | yes |
+| [SAP-1](../examples/sap1): 8-bit microcoded computer with 16 bytes of RAM and a front panel | 100 kHz (FAST) | 5.76x | 195x | yes |
+| [micro6502](../examples/micro6502): 6502 microcomputer with text screen, keyboard and speaker | 1 MHz | 1.15x | 13.2x | yes |
+| [TTL-8](../examples/ttl8): 8-bit computer built from 7400-series chips | 1 MHz | 0.67x | 8.37x | yes |
+| [EPROMMINT](../examples/eprommint): 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables | 1 MHz | 0.371x | 2.37x | yes, with its parts' own delays (below) |
+| [BE-6502-SER](../examples/BE-6502-SER): Ben Eater's 6502 computer with a serial port, running BASIC | 1 MHz | 1.09x | 7.93x | yes |
+| [BE-6502-SD](../examples/BE-6502-SD): the same with an SD card for BASIC's programs | 1 MHz | 1.10x | 7.88x | yes |
+| [BE-6502-LCD](../examples/BE-6502-LCD): Ben Eater's 6502 computer with a character LCD | 1 MHz | 1.88x | 14.9x | yes |
+| [MCS-4](../examples/mcs4): Intel 4004 trainer with ROMs, RAM, a shift register and a hex keypad | 2.96 MHz | 0.74x | 13.1x | yes |
+| [i8008](../examples/i8008): Intel 8008 board with 4 KiB of RAM, switches, LEDs and hex digits | 2 MHz | 1.03x | 21.6x | yes |
+| [COSMAC ELF](../examples/cosmac_elf): CDP1802 with front panel, hex display and CDP1861 graphics | 1.76 MHz | 1.22x | 7.75x | yes |
+| [Altair 8800](../examples/altair8800): Intel 8080 with the front panel's switches and lamps, and a serial terminal | 2 MHz | 0.252x | 4.62x | yes |
+| [Altair 8800 with floppy disks](../examples/altair_cpm): the same with 64K and two drives, starting CP/M | 2 MHz | 0.240x | 3.93x | yes |
+| [EGL80](../examples/egl80): Z80 home computer that draws its own picture, with BASIC | 4 MHz | 0.193x | 2.33x | yes |
+| [SLICE-16](../examples/slice16): 16-bit computer made of Am2900 bit slices, with its microcode in ROM | 1 MHz | 0.176x | 1.04x | yes, with its parts' own delays (below) |
+| [Sprite-80](../examples/sprite80): Z80 home computer with a TMS9918A and an AY-3-8910, playing a game | 3.58 MHz | 0.391x | 4.06x | yes |
+| [Z80 stopwatch](../examples/z80_stopwatch): Z80 with a CTC, a PIO, an 8254 and an 8255, run by interrupts | 2 MHz | 0.437x | 1.81x | yes |
 
 TTL-8, EPROMMINT and the SAP-1 build their CPUs from parts: 7400-series chips and EPROMs, or the editor's registers, counters and ROMs. The others have a CPU written in Rust, with chips around it.
 
@@ -49,7 +49,7 @@ EPROMMINT needs its parts' own delays, and `dls compile` finds that out by itsel
 
 SLICE-16 waits for its RUN key, so a 4 kHz clock presses it. With its parts' own delays, its program is alike at all 1,004,000 edges of a second. Without them it runs at 1.66x, and is alike at 2223 clock edges, until a bit of its serial line changes within 50 ns of one: a program without delays counts in gate delays and not in nanoseconds, so the bit comes just after the edge in one and just before it in the other. The machine's test of its own processor still runs alike from start to end, in the project's tests. `dls compile` notices the difference only because the key is pressed here: for the example as it comes, ask for `--timing delays`.
 
-**The COSMAC ELF was measured in reset** until 0.26.1 was out, as nobody had put its RUN switch up. That goes for its figures in the [history](#history) and in the sections [by version](#changes-by-version), unless they say that RUN was up. Its processor stood still, and only the clock and the video chip had something to do; with RUN up, 1.4 times as many parts are computed. It also hid that the compiled program is one machine cycle off: as RUN goes up, the simulator's video chip counts a pulse that the program's does not, so that the picture begins a machine cycle apart, which cannot be seen. After 0.26.1 neither counts it, and the two are alike at all 1,760,642 clock edges of a second.
+**The COSMAC ELF was measured in reset** up to 0.26.1, as nobody had put its RUN switch up. That goes for its figures in the [history](#history) and in the sections [by version](#changes-by-version), unless they say that RUN was up. Its processor stood still, and only the clock and the video chip had something to do; with RUN up, 1.4 times as many parts are computed. It also hid that the compiled program was one machine cycle off: as RUN goes up, the simulator's video chip counted a pulse that the program's did not, so that the picture began a machine cycle apart, which cannot be seen. In 0.26.2 neither counts it, and the two are alike at all 1,760,642 clock edges of a second.
 
 Speeds differ from day to day: 0.26.0's programs, measured beside these, ran up to 13% below the figures that stood here before. Compare versions in the sections [below](#changes-by-version), where both ran on the same day, and not with older figures.
 
@@ -116,6 +116,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.25.0 | 5.8x | 1.1x | 0.68x | 1.9x | 0.38x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
 | 0.26.0 | 5.8x | 1.1x | 0.67x | 1.9x | 0.38x | 0.73x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
 | 0.26.1 | 5.8x | 1.1x | 0.66x | 1.9x | 0.38x | 0.73x | 1.0x | 1.0x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
+| 0.26.2 | 5.8x | 1.1x | 0.67x | 1.9x | 0.37x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.18x | 0.39x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -139,10 +140,36 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.25.0** adds parts and two computers with a Z80, and simulates as fast as 0.24.0 ([below](#0250)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.24.0. That one ran within 3% of its own row that day.
 * **0.26.0** adds game pads and keys for front panels, and simulates as fast as 0.25.0 ([below](#0260)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.25.0. That one ran within 3% of its own row that day.
 * **0.26.1** gives compiled programs their parts' own delays where they need them, which this table does not show, and simulates as fast as 0.26.0 ([below](#0261)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.26.0. That one ran within 3% of its own row that day.
-* The COSMAC ELF's column is of a machine in reset ([above](#example-machines)). With RUN up, 0.26.0 runs it at 0.85x and 0.26.1 at 0.86x.
+* **0.26.2** speeds up the COSMAC ELF's video chip; the others simulate as fast as in 0.26.1 ([below](#0262)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.26.1. That one ran within 4% of its own row that day.
+* The COSMAC ELF's column is of a machine in reset up to 0.26.1 ([above](#example-machines)), and from 0.26.2 of one with RUN up. So measured, 0.26.0 runs it at 0.85x, 0.26.1 at 0.86x (0.93x on the day of 0.26.2), and 0.26.2 at 1.2x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.26.2
+
+The COSMAC ELF's video chip, the CDP1861, is corrected and faster ([#174](https://github.com/ellisgl/digilogisim/pull/174)), and nothing else that takes time has changed. Both versions built guided by a profile, on the same day, run alternately, five runs each, the highest and lowest dropped and the middle three averaged. The editor is `digilogisim --measure 500ms`.
+
+| Machine | 0.26.1 | 0.26.2 | Ratio | Instructions | Editor, 0.26.1 | Editor, 0.26.2 | Ratio |
+|---|---|---|---|---|---|---|---|
+| SAP-1 | 5.80x | 5.76x | 0.99 | -0.1% | 4.92x | 4.80x | 0.98 |
+| micro6502 | 1.148x | 1.145x | 1.00 | -0.1% | 1.028x | 1.014x | 0.99 |
+| TTL-8 | 0.669x | 0.667x | 1.00 | 0 | 0.500x | 0.488x | 0.98 |
+| EPROMMINT | 0.380x | 0.371x | 0.98 | 0 | 0.255x | 0.255x | 1.00 |
+| BE-6502-SER | 1.074x | 1.094x | 1.02 | 0 | 1.015x | 1.004x | 0.99 |
+| BE-6502-SD | 1.081x | 1.097x | 1.02 | 0 | 1.051x | 1.029x | 0.98 |
+| BE-6502-LCD | 1.867x | 1.878x | 1.01 | 0 | 1.729x | 1.738x | 1.01 |
+| MCS-4 | 0.742x | 0.738x | 1.00 | -0.1% | 0.686x | 0.684x | 1.00 |
+| i8008 | 1.030x | 1.030x | 1.00 | -0.1% | 0.935x | 0.918x | 0.98 |
+| COSMAC ELF | 0.925x | 1.215x | 1.31 | -22.6% | 0.827x | 1.086x | 1.31 |
+| Altair 8800 | 0.248x | 0.252x | 1.02 | -0.1% | 0.205x | 0.203x | 0.99 |
+| EGL80 | 0.188x | 0.193x | 1.03 | -0.1% | 0.162x | 0.161x | 1.00 |
+| SLICE-16 | 0.173x | 0.176x | 1.02 | 0 | 0.138x | 0.138x | 1.00 |
+| Sprite-80 | 0.383x | 0.391x | 1.02 | -0.1% | 0.340x | 0.341x | 1.00 |
+| Z80 stopwatch | 0.444x | 0.437x | 0.98 | -0.1% | 0.375x | 0.376x | 1.00 |
+
+* **The COSMAC ELF** runs 1.31 times as fast, with RUN up for both versions, and takes 23% fewer instructions. Its video chip asked for memory each time it drove its pins; now it drives only those that change and asks for none, as no example machine does while it runs. The profile that guides the build was recorded with RUN up too, for the first time. Compiled, it runs at 7.75x instead of 7.55x, with 6% fewer instructions.
+* **The others** differ by up to 3%, with the same instructions to within 0.1%: the luck of the layout. Their compiled programs were not measured, as they are the same as before.
 
 ### 0.26.1
 

@@ -82,7 +82,7 @@ Save the circuit. The finished file, without the key, is [`examples/tutorial/cou
 
 ## Compile it into a program
 
-`dls compile` turns a circuit into a Rust program that runs it as fast as it can, or in real time, without the editor. The program's window shows the circuit's front panel, its screens, and a terminal for each serial port: click a terminal to type to it. You need [Rust](https://rustup.rs/) installed:
+`dls compile` turns a circuit into a Rust program that runs it as fast as it can, or in real time, without the editor. The program's window shows the circuit's front panel, its screens, and a terminal for each serial port: click a terminal to type to it. You need [Rust](https://rustup.rs/) installed, and on Linux `pkg-config` and the headers for sound too (on Debian and Ubuntu, `sudo apt install pkg-config libasound2-dev`):
 
 ```sh
 dls compile counter_panel.ron --out counter-app --build
