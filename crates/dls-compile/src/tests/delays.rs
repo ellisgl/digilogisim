@@ -392,3 +392,80 @@ fn rings_of_contacts_run_as_in_the_simulator() {
         assert_eq!(k.value(k.net("end").unwrap()), 0, "{timing:?}");
     }
 }
+
+/// Relays: one that holds itself in by a contact beside the button's until
+/// another breaks the circuit, and one worked by an open-drain line, with
+/// contacts that take different times to pull in and to let go.
+pub const RELAYS: &str = r#"Circuit(format_version: 5, name: "relays",
+    nets: {
+        "clk": 1, "high": 1, "low": 1, "fed": 1, "coil": 1,
+        "line": 1, "sink": 1, "left": 4, "right": 4, "either": 4, "on": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "20kHz"), pins: { "out": "clk" }),
+        "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }),
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }),
+        "stop": (kind: Throw(), pins: { "c": "high", "a": "fed" }),
+        "start": (kind: Throw(), pins: { "c": "fed", "b": "coil" }),
+        "hold": (kind: Relay(poles: 2), delay: "5us/3us", pins: {
+            "coil1": "coil", "coil2": "low", "c1": "fed", "b1": "coil", "c2": "clk", "b2": "on",
+        }),
+        "coil pull": (kind: PullDown(), pins: { "out": "coil" }),
+        "on pull": (kind: PullUp(), pins: { "out": "on" }),
+        "pick": (kind: Input(), pins: { "out": "sink" }),
+        "drain": (kind: TriState(), pins: { "in": "low", "en": "sink", "out": "line" }),
+        "swap": (kind: Relay(width: 4), delay: "2us/7us", pins: {
+            "coil1": "high", "coil2": "line", "c": "either", "a": "left", "b": "right",
+        }),
+        "count": (kind: Counter(width: 4), pins: { "clk": "clk", "q": "left" }),
+        "nine": (kind: Input(width: 4, initial: "9"), pins: { "out": "right" }),
+    })"#;
+
+/// Relays run as in the simulator with both timings, and do what they
+/// are wired to.
+#[test]
+fn relays_run_as_in_the_simulator() {
+    let file = CircuitFile::from_ron(RELAYS).unwrap();
+    let us = dls_core::US;
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        let mut at = 0;
+        // Sets an input, and gives the nets after so many microseconds.
+        let mut after = |set: Option<(&str, u64)>, wait: Time, net: &str| {
+            if let Some((name, level)) = set {
+                k.run_until(at - us / 16).unwrap();
+                sim.run_until(at - us / 16, &mut NullObserver).unwrap();
+                k.set_input(name, level).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, level)).unwrap();
+            }
+            for _ in 0..wait * 4 {
+                at += us / 4;
+                // Away from the edges and from what the inputs set off,
+                // which comes some nanoseconds sooner in steps.
+                k.run_until(at - us / 8).unwrap();
+                sim.run_until(at - us / 8, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    if let Some(simulated) = sim.net(name).and_then(|net| sim.value(net).to_u64()) {
+                        assert_eq!(k.value(n as u32), simulated, "{name} at {at} ps, {timing:?}");
+                    }
+                }
+            }
+            k.value(k.net(net).unwrap())
+        };
+        assert_eq!(after(None, 10, "coil"), 0);
+        assert_eq!(after(Some(("start", 1)), 4, "coil"), 1);
+        assert_eq!(after(Some(("start", 0)), 10, "coil"), 0, "too short to pull in");
+        assert_eq!(after(Some(("start", 1)), 6, "coil"), 1);
+        assert_eq!(after(Some(("start", 0)), 60, "coil"), 1, "it holds itself in");
+        assert_eq!(after(Some(("start", 1)), 6, "coil"), 1);
+        assert_eq!(after(Some(("stop", 1)), 2, "coil"), 0, "with both contacts closed");
+        assert_eq!(after(Some(("start", 0)), 6, "coil"), 0);
+        assert_eq!(after(Some(("stop", 0)), 9, "coil"), 0);
+        assert_ne!(after(None, 1, "either"), 9, "the line floats: no current");
+        assert_ne!(after(Some(("pick", 1)), 1, "either"), 9);
+        assert_eq!(after(None, 2, "either"), 9);
+        assert_eq!(after(Some(("pick", 0)), 6, "either"), 9);
+        assert_ne!(after(None, 2, "either"), 9);
+    }
+}

@@ -91,8 +91,13 @@ impl Maker {
 
     /// Adds a part, its delay made up if `delayed`.
     fn part(&mut self, kind: &str, pins: &[(String, String)], delayed: bool) {
-        let pins: Vec<String> = pins.iter().map(|(pin, net)| format!("\"{pin}\": \"{net}\"")).collect();
         let delay = if delayed { self.delay() } else { String::new() };
+        self.part_after(kind, pins, &delay);
+    }
+
+    /// Adds a part with `delay`, as the file has it.
+    fn part_after(&mut self, kind: &str, pins: &[(String, String)], delay: &str) {
+        let pins: Vec<String> = pins.iter().map(|(pin, net)| format!("\"{pin}\": \"{net}\"")).collect();
         let (n, pins) = (self.count, pins.join(", "));
         writeln!(self.parts, "    \"p{n}\": (kind: {kind}, pins: {{ {pins} }}{delay}),").unwrap();
         self.count += 1;
@@ -247,13 +252,16 @@ impl Maker {
         self.part(&format!("Chip(name: \"{name}\")"), &pins, true);
     }
 
-    /// A switch with contacts: each of its poles picks one of two signals,
-    /// sends one to either of two nets, or joins open-drain lines, each
-    /// pulled low from its own side. Its nets are there for other switches, so
-    /// that some are in a row.
+    /// A switch with contacts, or a relay: each of its poles picks one of two
+    /// signals, sends one to either of two nets, or joins open-drain lines,
+    /// each pulled low from its own side. Its nets are there for other
+    /// switches, so that some are in a row.
     fn contacts(&mut self) {
         let width = if self.random.below(3) == 0 { 4 } else { 1 };
         let poles = 1 + self.random.below(3);
+        // A relay's coil is between two nets that are there before, or it
+        // would break its own current, over and over.
+        let coil = (self.random.below(2) == 0).then(|| [self.some(1), self.some(1)]);
         let mut pins = Vec::new();
         for pole in 1..=poles {
             let [c, a, b] = match self.random.below(3) {
@@ -267,28 +275,44 @@ impl Maker {
             let name = |pin: &str| if poles == 1 { pin.to_string() } else { format!("{pin}{pole}") };
             pins.extend([(name("c"), c), (name("a"), a), (name("b"), b)]);
         }
-        self.throw(poles, width, &pins);
+        self.moved(poles, width, coil, pins);
     }
 
     /// Two to four contacts between the same three lines, side by side or
     /// round in a ring, or both, as they are thrown.
     fn ring(&mut self) {
         let width = if self.random.below(3) == 0 { 4 } else { 1 };
+        let coils: Vec<_> = (0..2 + self.random.below(3))
+            .map(|_| (self.random.below(2) == 0).then(|| [self.some(1), self.some(1)]))
+            .collect();
         let lines = self.lines(width, 3);
-        for _ in 0..2 + self.random.below(3) {
+        for coil in coils {
             let turn = self.random.below(3);
-            let pin = |(i, pin): (usize, &str)| (pin.to_string(), lines[(i + turn) % 3].clone());
-            let pins: Vec<_> = ["c", "a", "b"].into_iter().enumerate().map(pin).collect();
-            self.throw(1, width, &pins);
+            let pins = [0, 1, 2].map(|pin| lines[(pin + turn) % 3].clone());
+            self.moved(1, width, coil, ["c", "a", "b"].map(String::from).into_iter().zip(pins).collect());
         }
     }
 
-    /// Double-throw contacts with these pins.
-    fn throw(&mut self, poles: usize, width: u32, pins: &[(String, String)]) {
+    /// Double-throw contacts with these pins, moved by a relay's coil
+    /// between two nets, or by hand.
+    fn moved(
+        &mut self,
+        poles: usize,
+        width: u32,
+        coil: Option<[String; 2]>,
+        mut pins: Vec<(String, String)>,
+    ) {
+        if let Some(coil) = coil {
+            pins.extend(["coil1", "coil2"].map(String::from).into_iter().zip(coil));
+            let mut ns = || [2, 5, 10, 20, 50][self.random.below(5)];
+            let (pull_in, let_go) = (ns(), ns());
+            let kind = format!("Relay(poles: {poles}, width: {width})");
+            return self.part_after(&kind, &pins, &format!(", delay: \"{pull_in}ns/{let_go}ns\""));
+        }
         let (to_b, momentary) = (self.random.below(2) == 0, self.random.below(2) == 0);
         let kind = format!("Throw(poles: {poles}, width: {width}, to_b: {to_b}, momentary: {momentary})");
         // Contacts take no time, whatever delay they are given.
-        self.part(&kind, pins, true);
+        self.part(&kind, &pins, true);
     }
 
     /// One of `chips`. What may let go of a net has it pulled up.

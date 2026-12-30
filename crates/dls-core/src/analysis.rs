@@ -25,7 +25,7 @@ pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
     // Whether what `p` drives onto `net`, which `r` reads, goes on through
     // `r`. Switch contacts read and drive the same nets, passing on only
     // what others drive: one is not a loop by itself, nor are several in a
-    // row or side by side. A coil moves its contacts later.
+    // row or side by side. A relay's coil moves its contacts later.
     let leads_on = |p: usize, r: usize, net: u32| {
         let Some((dirs, contacts)) = &passes[r] else { return true };
         if !contacts {

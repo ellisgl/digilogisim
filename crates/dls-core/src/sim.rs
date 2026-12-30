@@ -523,6 +523,12 @@ impl EvalContext<'_> {
         self.sched.now
     }
 
+    /// The part's propagation delay, for one that means something else by
+    /// it than when what it drives changes.
+    pub fn delay(&self) -> Delay {
+        self.delay
+    }
+
     /// True if this evaluation was caused by a wake-up the part requested.
     pub fn is_wakeup(&self) -> bool {
         self.wake

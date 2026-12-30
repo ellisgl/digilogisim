@@ -97,7 +97,7 @@ pub use bus_memory::{BYTE_LOAD, BusRam, BusRom};
 pub use cdp1802::Cdp1802;
 pub use cdp1861::Cdp1861;
 pub use combinational::{Alu, Comparator, Decoder, Encoder, Merge, Mux, Split};
-pub use contact::{BusTap, Throw};
+pub use contact::{BusTap, Relay, Throw};
 pub use flipflop::{FlipFlop, FlipFlopKind, Latch, LatchKind};
 pub use i8008::I8008;
 pub use i8080::I8080;

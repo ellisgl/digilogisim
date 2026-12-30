@@ -228,6 +228,9 @@ enum Closer {
     Lever,
     /// So many input pins, before all others.
     Pins(usize),
+    /// A relay's coil, between the first two pins, and the times that its
+    /// contacts take to move.
+    Coil(Box<dls_parts::Relay>, Delay),
 }
 
 /// Contacts of double-throw poles that could close a ring, as
@@ -266,6 +269,13 @@ impl Contacts {
     /// A switch's: each pole's `c` meets `a`, or `b` with the lever at 1.
     fn of_switch(switch: &dls_parts::Throw) -> Contacts {
         Contacts::of_poles(Closer::Lever, switch.to_b(), 0, switch.poles())
+    }
+
+    /// A relay's, which are moved after `delay`.
+    fn of_relay(relay: &dls_parts::Relay, delay: Delay) -> Contacts {
+        let (pulled_in, poles) = (relay.pulled_in(), relay.poles());
+        let first = dls_parts::Relay::COIL.len();
+        Contacts::of_poles(Closer::Coil(Box::new(relay.clone()), delay), pulled_in, first, poles)
     }
 
     /// Those of `poles` poles, whose pins are from `first` on.
@@ -626,7 +636,12 @@ fn spread(v: u64, runs: &[Run]) -> u64 {
 }
 
 /// A part the kernel computes itself, if it is one.
-fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpec]) -> Option<Body> {
+fn native(
+    kind: Option<&PartKind>,
+    component: &mut dyn Component,
+    delay: Option<Delay>,
+    pins: &[PinSpec],
+) -> Option<Body> {
     use PartKind::*;
     if component.is_clock_source() {
         let clock = component.as_any()?.downcast_ref::<dls_parts::Clock>()?;
@@ -638,6 +653,10 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     }
     if let Some(switch) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Throw>()) {
         return Some(Body::Contacts(Contacts::of_switch(switch)));
+    }
+    if let Some(relay) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Relay>()) {
+        let delay = delay.unwrap_or_else(|| component.default_delay());
+        return Some(Body::Contacts(Contacts::of_relay(relay, delay)));
     }
     if let Some(chip) = component.as_any().and_then(|a| a.downcast_ref::<AnalogSwitch>()) {
         return Some(Body::Contacts(Contacts::of_chip(chip, pins.len())));
@@ -876,6 +895,7 @@ impl<C: Code> Kernel<C> {
     fn part(&self, p: u32) -> Option<&dyn Component> {
         match &self.host.parts[p as usize].body {
             Body::Hosted { component, .. } | Body::Bits { component, .. } => Some(component.as_ref()),
+            Body::Contacts(Contacts { by: Closer::Coil(relay, _), .. }) => Some(relay.as_ref()),
             Body::Taken => self.code.component(p),
             _ => None,
         }
@@ -1239,7 +1259,7 @@ impl Host {
             let mut nets = Vec::with_capacity(pins.len());
             let mut shifts = Vec::with_capacity(pins.len());
             let mut drivers = Vec::with_capacity(pins.len());
-            let body = native(p.kind.as_ref(), p.component.as_mut(), &pins);
+            let body = native(p.kind.as_ref(), p.component.as_mut(), p.delay, &pins);
             let passes = body.as_ref().is_some_and(Body::passes);
             if !passes && pins.iter().any(|s| s.dir == PinDir::Pass) {
                 return Err(err(format!("{}: the kernel does not run this part's switch contacts", p.name)));
@@ -1276,6 +1296,9 @@ impl Host {
             // once.
             let delay = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => Delay::ZERO,
+                // Signals pass through a relay at once: its delay is that
+                // of its contacts.
+                Some(Body::Contacts(Contacts { by: Closer::Coil(..), .. })) => Delay::ZERO,
                 // Contacts take their own time, whatever the circuit says.
                 Some(_) if passes => {
                     let own = p.component.default_delay();
@@ -1933,8 +1956,16 @@ impl Host {
                 drives.extend([(d, to_bus(0), to_bus(1)), (d + 1, to_bus(2), to_bus(3))]);
             }
             Body::Contacts(Contacts { by, levels, contacts, in_rings, through }) => {
-                if let Closer::Pins(n) = by {
-                    *levels = (0..*n).fold(0, |all, pin| all | input(pin) << pin);
+                let mut wake = None;
+                match by {
+                    Closer::Lever => {}
+                    Closer::Pins(n) => *levels = (0..*n).fold(0, |all, pin| all | input(pin) << pin),
+                    Closer::Coil(relay, delay) => {
+                        // With an end that floats, no current flows.
+                        let on = float(0) | float(1) == 0 && input(0) != input(1);
+                        wake = relay.work(self.now, Some(on), *delay).map(|time| self.now + time);
+                        *levels = relay.pulled_in() as u64;
+                    }
                 }
                 // Each pin carries what the others of the pins its closed
                 // contacts join it to drive.
@@ -1991,6 +2022,9 @@ impl Host {
                     let word = |k: usize| to_word::<true>(t[k], shifts[pin], slots);
                     let d = drivers[pin];
                     drives.extend([(d, word(0), word(1)), (d + 1, word(2), word(3))]);
+                }
+                if let Some(at) = wake {
+                    self.wake_at(at, p);
                 }
             }
             _ => unreachable!("{} has no code of its own", part.name),

@@ -1,9 +1,9 @@
 //! Switches with real contacts: a common pin thrown to one of two others,
-//! passing signals either way.
+//! passing signals either way; worked by hand, or by a relay's coil.
 
 use std::borrow::Cow;
 
-use dls_core::{Component, EvalContext, Join, Logic, PinSpec, Resolver, Value};
+use dls_core::{Component, Delay, EvalContext, Join, Logic, MS, PinSpec, Resolver, Time, Value};
 
 /// A single- or multi-pole double-throw switch (SPDT, DPDT, ...).
 ///
@@ -83,6 +83,110 @@ impl Component for Throw {
 /// as [`Component::contacts`] has them.
 fn poles_from(first: usize, poles: u32) -> impl Iterator<Item = [usize; 3]> {
     (0..poles as usize).map(move |pole| [0, 1, 2].map(|k| first + pole * 3 + k))
+}
+
+/// A relay: the contacts of a [`Throw`], moved by a coil.
+///
+/// Pins: the coil's ends `coil1` and `coil2`, then the poles', as a
+/// [`Throw`] has them. The coil is on while one end is high and the other
+/// low, whichever is which; an end that nothing drives carries no current,
+/// and one of unknown level leaves the contacts where they are. Each `c`
+/// rests on `a` and meets `b` with the coil on. The part's delay is the
+/// time the contacts take to move, a rise's to pull in and a fall's to let
+/// go: they stay where they are if the coil changes back before. Signals
+/// pass through them at once.
+#[derive(Clone)]
+pub struct Relay {
+    poles: u32,
+    width: u32,
+    pulled_in: bool,
+    /// When the contacts move, if they are about to.
+    moves: Option<Time>,
+}
+
+impl Relay {
+    /// The pins before those of the poles.
+    pub const COIL: [&'static str; 2] = ["coil1", "coil2"];
+
+    pub fn new(poles: u32, width: u32) -> Relay {
+        Relay { poles: poles.max(1), width, pulled_in: false, moves: None }
+    }
+
+    pub fn poles(&self) -> u32 {
+        self.poles
+    }
+
+    /// True while each `c` meets its `b`.
+    pub fn pulled_in(&self) -> bool {
+        self.pulled_in
+    }
+
+    /// Whether current flows through the coil, if that is known.
+    pub fn current(ends: [Logic; 2]) -> Option<bool> {
+        match ends {
+            [Logic::Z, _] | [_, Logic::Z] => Some(false),
+            [Logic::X, _] | [_, Logic::X] => None,
+            [a, b] => Some(a != b),
+        }
+    }
+
+    /// Moves the contacts if it is time, and has the coil on or off, or as
+    /// it was. The contacts take `delay` to move: gives how long that is
+    /// from now, if it was not known yet.
+    pub fn work(&mut self, now: Time, on: Option<bool>, delay: Delay) -> Option<Time> {
+        if self.moves.is_some_and(|at| at <= now) {
+            self.pulled_in = !self.pulled_in;
+            self.moves = None;
+        }
+        let on = on?;
+        if on == self.pulled_in {
+            self.moves = None;
+        } else if self.moves.is_none() {
+            let time = if on { delay.rise } else { delay.fall };
+            if time > 0 {
+                self.moves = Some(now + time);
+                return Some(time);
+            }
+            self.pulled_in = on;
+        }
+        None
+    }
+}
+
+impl Component for Relay {
+    dls_core::snapshot_by_clone!();
+
+    fn type_name(&self) -> &'static str {
+        "relay"
+    }
+
+    fn pins(&self) -> Vec<PinSpec> {
+        let coil = Relay::COIL.map(|name| PinSpec::input(name, 1));
+        let poles = (0..self.poles)
+            .flat_map(|p| Throw::pole_pins(self.poles, p).map(|name| PinSpec::pass(name, self.width)));
+        coil.into_iter().chain(poles).collect()
+    }
+
+    /// Those of a small relay.
+    fn default_delay(&self) -> Delay {
+        Delay { fall: 3 * MS, ..Delay::uniform(5 * MS) }
+    }
+
+    fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
+        let on = Relay::current([0, 1].map(|pin| ctx.input(pin).get(0)));
+        if let Some(time) = self.work(ctx.now(), on, ctx.delay()) {
+            ctx.wake_after(time);
+        }
+        poles_from(Relay::COIL.len(), self.poles).for_each(|pole| ctx.throw(pole, self.pulled_in));
+    }
+
+    fn contacts(&self) -> Vec<[usize; 3]> {
+        poles_from(Relay::COIL.len(), self.poles).collect()
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
+    }
 }
 
 /// Joins a bus to a net for each of its fields, both ways: what the rest
@@ -673,5 +777,62 @@ mod tests {
         settle(&mut sim);
         assert_eq!(value(&sim, "bus"), "0b0011ZZZZ", "a field drives its bits of the bus");
         assert!(BusTap::with_fields(vec![]).is_err());
+    }
+
+    /// A relay of two poles; its nets by name.
+    fn relay(delay: Option<Delay>) -> Simulator {
+        let mut c = Circuit::new("relay");
+        let names = ["coil1", "coil2", "c1", "a1", "b1", "c2", "a2", "b2"];
+        let nets: Vec<_> = names.iter().map(|n| (*n, c.add_net(*n, 1).unwrap())).collect();
+        for (name, value) in
+            [("coil1", bit(0)), ("coil2", bit(0)), ("c1", bit(1)), ("a2", bit(0)), ("b2", bit(1))]
+        {
+            let net = nets.iter().find(|n| n.0 == name).unwrap().1;
+            c.add_part(format!("in {name}"), Box::new(Input::new(value)), &[("out", net)]).unwrap();
+        }
+        let relay = c.add_part("relay", Box::new(Relay::new(2, 1)), &nets).unwrap();
+        if let Some(delay) = delay {
+            c.set_delay(relay, delay);
+        }
+        Simulator::new(c)
+    }
+
+    /// Sets the relay's coil, runs for `ms`, and gives `a1`, `b1` and `c2`.
+    fn work(sim: &mut Simulator, coil: [Value; 2], ms: u64) -> String {
+        for (name, value) in ["in coil1", "in coil2"].iter().zip(coil) {
+            sim.set_input(sim.part(name).unwrap(), value).unwrap();
+        }
+        sim.run_for(ms * MS, &mut NullObserver).unwrap();
+        ["a1", "b1", "c2"].map(|net| value(sim, net)).concat()
+    }
+
+    #[test]
+    fn a_relay_moves_its_contacts_after_its_time() {
+        let mut sim = relay(None);
+        assert_eq!(work(&mut sim, [bit(0), bit(0)], 10), "1Z0", "at rest");
+        assert_eq!(work(&mut sim, [bit(1), bit(0)], 4), "1Z0");
+        assert_eq!(work(&mut sim, [bit(1), bit(0)], 2), "Z11", "5 ms to pull in");
+        assert_eq!(work(&mut sim, [bit(1), bit(1)], 2), "Z11");
+        assert_eq!(work(&mut sim, [bit(1), bit(1)], 2), "1Z0", "3 ms to let go");
+        assert_eq!(work(&mut sim, [bit(0), bit(1)], 6), "Z11", "the other way round");
+        // A short break is not noticed, and each starts over.
+        for _ in 0..3 {
+            assert_eq!(work(&mut sim, [bit(0), bit(0)], 2), "Z11");
+            assert_eq!(work(&mut sim, [bit(0), bit(1)], 2), "Z11");
+        }
+        assert_eq!(work(&mut sim, [Value::x(1), bit(1)], 9), "Z11", "not known: they stay");
+        assert_eq!(work(&mut sim, [Value::z(1), bit(1)], 9), "1Z0", "no current");
+        assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+    }
+
+    #[test]
+    fn a_relay_takes_the_time_it_is_given() {
+        let mut sim = relay(Some(Delay { fall: MS, ..Delay::uniform(2 * MS) }));
+        assert_eq!(work(&mut sim, [bit(1), bit(0)], 1), "1Z0");
+        assert_eq!(work(&mut sim, [bit(1), bit(0)], 2), "Z11");
+        assert_eq!(work(&mut sim, [bit(0), bit(0)], 2), "1Z0");
+        let mut sim = relay(Some(Delay::ZERO));
+        assert_eq!(work(&mut sim, [bit(1), bit(0)], 1), "Z11");
+        assert_eq!(work(&mut sim, [bit(0), bit(0)], 1), "1Z0");
     }
 }
