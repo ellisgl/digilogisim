@@ -120,9 +120,9 @@ impl dls_core::Observer for Unknown {
 /// them. Gives how many times that was, of how many: none if there is one
 /// that it does not know once the circuit has settled, or if that starts in
 /// another state, as it can with nothing to say in which.
-fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo]) -> (usize, usize) {
+fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo], contacts: bool) -> (usize, usize) {
     let (times, every) = (400, 30 * NS);
-    let file = CircuitFile::from_ron(&random::circuit(seed, 40, chips)).unwrap();
+    let file = CircuitFile::from_ron(&random::circuit(seed, 40, chips, contacts)).unwrap();
     let Ok(mut k) = Kernel::with_timing(file.netlist().unwrap(), Timing::Delays) else { return (0, times) };
     let mut sim = Simulator::new(file.build().unwrap());
     let nets: Vec<(u32, NetId)> =
@@ -166,10 +166,10 @@ fn made_up_circuits_run_with_their_delays_as_in_the_simulator() {
     };
     let gates = random::chips(known);
     assert!(gates.len() > 40);
-    for chips in [&[][..], &gates] {
-        let runs: Vec<_> = (0..120).map(|seed| run_made_up(seed, chips)).collect();
+    for (chips, contacts) in [(&[][..], false), (&gates, false), (&[], true), (&gates, true)] {
+        let runs: Vec<_> = (0..120).map(|seed| run_made_up(seed, chips, contacts)).collect();
         let (compared, all) = runs.iter().fold((0, 0), |sum, run| (sum.0 + run.0, sum.1 + run.1));
-        assert!(compared * 6 > all, "{compared} of {all} times");
+        assert!(compared * 6 > all, "{compared} of {all} times, contacts: {contacts}");
     }
 }
 
@@ -192,7 +192,8 @@ fn verification_compares_what_has_not_settled() {
 #[test]
 fn a_circuit_gets_the_timing_it_needs() {
     let needs = |file: &CircuitFile| needs(file).unwrap();
-    for path in ["counter.ron", "ring_oscillator.ron", "tristate_bus.ron", "adder4.ron"] {
+    for path in ["counter.ron", "ring_oscillator.ron", "tristate_bus.ron", "adder4.ron", "switches_spdt.ron"]
+    {
         let steps = Needs { timing: Timing::Steps, differs: None };
         assert_eq!(needs(&example(path)), steps, "{path}");
     }
@@ -213,9 +214,6 @@ fn a_circuit_gets_the_timing_it_needs() {
     let flip = needs(&CircuitFile::from_ron(UNSETTLED[1].1).unwrap());
     assert_eq!(flip.timing, Timing::Steps);
     assert!(flip.differs.unwrap().contains("does not settle"));
-    // One that the kernel does not run at all.
-    let switches = crate::needs(&example("switches_spdt.ron")).unwrap_err();
-    assert!(switches.to_string().contains("switch contacts"), "{switches}");
 }
 
 /// The program of a circuit that depends on its parts' delays has them,
@@ -241,4 +239,103 @@ fn a_program_has_the_delays_its_circuit_needs() {
     assert!(written.delays.is_none() && written.warnings.len() == 1, "{:?}", written.warnings);
     assert!(written.warnings[0].contains("does not settle"), "{:?}", written.warnings);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The example of switches with contacts, thrown every way, with both
+/// timings: signals picked and sent, a pull-up passed on, lines swapped.
+#[test]
+fn switches_with_contacts_run_as_in_the_simulator() {
+    let file = example("switches_spdt.ron");
+    let switches = ["pick", "pulled", "route", "reverse"];
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        // Every way in turn, one switch thrown at a time; and what the
+        // first nets are with each.
+        let mut at = 0;
+        for turn in 0..32u64 {
+            let thrown = turn ^ turn >> 1;
+            for (i, name) in switches.iter().enumerate() {
+                let to_b = thrown >> i & 1;
+                k.set_input(name, to_b).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, to_b)).unwrap();
+            }
+            for _ in 0..3 {
+                at += 3 * dls_core::US;
+                k.run_until(at).unwrap();
+                sim.run_until(at, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    let simulated = sim.value(sim.net(name).unwrap()).to_u64();
+                    assert_eq!(Some(k.value(n as u32)), simulated, "{name} at {at} ps, {thrown:04b}");
+                }
+                let net = |name: &str| k.value(k.net(name).unwrap());
+                let [pick, pulled, route, reverse] = [0, 1, 2, 3].map(|i| thrown >> i & 1);
+                assert_eq!([net("picked"), net("pulled_out")], [pick, 1 - pulled]);
+                let clk = net("clk");
+                assert_eq!([net("left"), net("right")], [clk * (1 - route), clk * route]);
+                assert_eq!([net("x"), net("y")], [1 - reverse, reverse]);
+            }
+        }
+    }
+}
+
+/// Each chip of analog switches, with every level of its controls, passing
+/// signals on from its common pins, and to them.
+#[test]
+fn analog_switches_run_as_in_the_simulator() {
+    use dls_core::PinDir;
+    for (chip, controls) in [("4051", 4), ("4052", 3), ("4053", 4), ("4066", 4)] {
+        let info = dls_parts::library::chips().into_iter().find(|c| c.name == chip).unwrap();
+        let pins = info.build(&Default::default()).unwrap().pins();
+        for (from_common, timing) in
+            [(false, Timing::Steps), (true, Timing::Steps), (false, Timing::Delays), (true, Timing::Delays)]
+        {
+            let (mut nets, mut parts, mut wires) = (String::new(), String::new(), String::new());
+            let mut inputs = Vec::new();
+            for spec in &pins {
+                let pin = &spec.name;
+                let common = pin.ends_with("COM") || chip == "4066" && pin.ends_with('1');
+                nets += &format!("\"{pin}\": 1, ");
+                wires += &format!("\"{pin}\": \"{pin}\", ");
+                let kind = if spec.dir == PinDir::In || common == from_common {
+                    inputs.push(format!("in {pin}"));
+                    "Input()"
+                } else {
+                    "PullUp()"
+                };
+                parts += &format!("\"in {pin}\": (kind: {kind}, pins: {{ \"out\": \"{pin}\" }}),\n");
+            }
+            let text = format!(
+                "Circuit(format_version: 5, name: \"analog\", nets: {{ {nets} }}, parts: {{ {parts}
+                \"chip\": (kind: Chip(name: \"{chip}\"), pins: {{ {wires} }}) }})"
+            );
+            let file = CircuitFile::from_ron(&text).unwrap();
+            let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+            let mut sim = Simulator::new(file.build().unwrap());
+            let signals = inputs.len() - controls;
+            let mut passed = 0;
+            for turn in 0..(1u64 << controls) * (signals as u64 + 1) {
+                // The controls come first, then the signals: all low, or one
+                // of them high.
+                let (levels, high) = (turn & ((1 << controls) - 1), turn >> controls);
+                let set = levels | (1 << high >> 1) << controls;
+                for (i, name) in inputs.iter().enumerate() {
+                    k.set_input(name, set >> i & 1).unwrap();
+                    sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, set >> i & 1)).unwrap();
+                }
+                let at = (turn + 1) * dls_core::US;
+                k.run_until(at).unwrap();
+                sim.run_until(at, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    let simulated = sim.value(sim.net(name).unwrap()).to_u64();
+                    let how = format!("{chip} {name}, {set:b}, {timing:?}");
+                    assert_eq!(Some(k.value(n as u32)), simulated, "{how}");
+                    let input = pins.iter().any(|p| p.name == *name && p.dir == PinDir::In);
+                    passed += (!input && simulated == Some(0) && set >> controls == 0) as usize;
+                }
+            }
+            // With all signals low, more nets are than those driven so.
+            assert!(passed > signals << controls, "{chip} passes nothing on");
+        }
+    }
 }

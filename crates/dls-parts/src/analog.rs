@@ -116,6 +116,16 @@ impl AnalogSwitch {
         def.controls.iter().copied().chain(sides)
     }
 
+    /// Its control pins, which come first, and its switches: the two pins,
+    /// by their places among [`Component::pins`], and the bits of the
+    /// controls that matter with what they are when it is closed.
+    pub fn switches(&self) -> (usize, impl Iterator<Item = (usize, usize, u8, u8)> + '_) {
+        let index = |pin: u8| self.index[pin as usize];
+        let switches =
+            self.def.switches.iter().map(move |&(a, b, matter, on)| (index(a), index(b), matter, on));
+        (self.def.controls.len(), switches)
+    }
+
     /// Whether a switch is closed; `None` if that is not known.
     fn closed(&self, ctx: &EvalContext<'_>, (_, _, matter, on): Switch) -> Option<bool> {
         let mut closed = Some(true);
@@ -162,6 +172,10 @@ impl Component for AnalogSwitch {
 
     fn default_delay(&self) -> Delay {
         Delay::uniform(self.delay)
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {

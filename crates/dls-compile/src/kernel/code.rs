@@ -1307,7 +1307,7 @@ impl State {{
     fn write_host_drives(&self, o: &mut String) -> std::fmt::Result {
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
         for p in self.h.parts.iter().filter(|p| p.hosted()) {
-            let tap = matches!(p.body, Body::Tap(_));
+            let passes = p.body.passes();
             let mut last = NONE;
             for &d in p.drivers.iter().filter(|&&d| d != NONE) {
                 // Pins that share a driver come together.
@@ -1315,7 +1315,7 @@ impl State {{
                     continue;
                 }
                 last = d;
-                for d in d..=d + tap as u32 {
+                for d in d..=d + passes as u32 {
                     writeln!(o, "            {d} => {{ {} }}", self.drive(d, "v", "en"))?;
                 }
             }
@@ -1779,7 +1779,7 @@ impl State {{
                 }
                 close(o)?;
             }
-            Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) => {
+            Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) | Body::Contacts(_) => {
                 let list = Self::list(p);
                 writeln!(o, "    /// {name}\n    #[inline(never)]")?;
                 writeln!(o, "    fn e{i}(&mut self, host: &mut Host, init: bool, rose: u64) -> bool {{")?;
@@ -2263,7 +2263,7 @@ impl PinBits for P{i}<'_> {{
                 )?;
                 writeln!(o, "        self.dv[{d}] = v;\n        self.de[{d}] = en;")?;
             }
-            // The bus taps on the net, but for the tap's own driver.
+            // The bus taps and contacts on the net, but for their own drivers.
             let (s, e) = h.watcher_ranges[n];
             for &(code, own) in &h.watchers[s as usize..e as usize] {
                 if d as u32 != own && d as u32 != own + 1 {

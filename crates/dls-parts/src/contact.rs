@@ -35,6 +35,10 @@ impl Throw {
         }
     }
 
+    pub fn poles(&self) -> u32 {
+        self.poles
+    }
+
     /// True while thrown to `b`.
     pub fn to_b(&self) -> bool {
         self.to_b
@@ -73,6 +77,10 @@ impl Component for Throw {
             ctx.drive_pass(c, ts, tw, 0);
             ctx.drive_pass(open, z(), z(), 0);
         }
+    }
+
+    fn as_any(&self) -> Option<&dyn std::any::Any> {
+        Some(self)
     }
 }
 

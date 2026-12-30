@@ -1419,6 +1419,74 @@ mod tests {
         assert_eq!(nets(&mut h), [0, 0]);
     }
 
+    /// A key throws a switch with contacts, and holds a push button's, and
+    /// so does a click.
+    #[test]
+    fn switches_with_contacts_are_worked() {
+        use egui_kittest::Harness;
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "contacts", nets: { "low": 1, "high": 1, "x": 1, "y": 1 }, parts: {
+                "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }),
+                "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }),
+                "lever": (kind: Throw(), pins: { "c": "x", "a": "low", "b": "high" }),
+                "push": (kind: Throw(momentary: true, to_b: true), pins: { "c": "y", "a": "low", "b": "high" }),
+            }, panel: (parts: {
+                "lever": (pos: (0, 0), key: "1"), "push": (pos: (12, 0), key: "R"),
+            }))"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut h = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        let nets = |h: &mut Harness<Window<_>>| {
+            h.run_steps(3);
+            let mut s = h.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            ["x", "y"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        assert_eq!(nets(&mut h), [0, 1]);
+        h.key_down(egui::Key::Num1);
+        h.key_down(egui::Key::R);
+        assert_eq!(nets(&mut h), [1, 0]);
+        h.key_up(egui::Key::Num1);
+        h.key_up(egui::Key::R);
+        assert_eq!(nets(&mut h), [1, 1], "a switch stays");
+        h.state_mut().machine(Asked::Restart);
+        assert_eq!(nets(&mut h), [1, 1]);
+        // Clicks all over the panel find each of the two.
+        let mut seen = [false; 2];
+        for spot in 0..41 * 26 {
+            let at = egui::pos2((spot % 41 * 20) as f32, (spot / 41 * 20 + 20) as f32);
+            let before = nets(&mut h);
+            let button = |pressed| egui::Event::PointerButton {
+                pos: at,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            h.event(egui::Event::PointerMoved(at));
+            h.event(button(true));
+            let held = nets(&mut h);
+            h.event(button(false));
+            let after = nets(&mut h);
+            if held[0] != before[0] {
+                assert_eq!(after[0], held[0], "a switch stays");
+                seen[0] = true;
+            }
+            if held[1] != before[1] {
+                assert_eq!((held[1], after[1]), (0, 1), "a button goes back");
+                seen[1] = true;
+            }
+            if seen == [true; 2] {
+                return;
+            }
+        }
+        panic!("not clicked: {seen:?}");
+    }
+
     /// The pointer over a mouse's pad moves it, and its buttons are the
     /// mouse's.
     #[test]

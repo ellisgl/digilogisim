@@ -48,13 +48,14 @@
 //! checked against the other.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, NetlistPart, PartKind};
+use dls_parts::analog::AnalogSwitch;
 use dls_parts::dip::bits::ChipCode;
 use dls_parts::dip::{DipChip, DipPinKind};
 use dls_parts::storage::Held;
@@ -141,6 +142,9 @@ enum Body {
     /// drivers changing (see `watchers`), not by its nets: one driver can
     /// take over from another and leave the net as it was.
     Tap(Vec<u32>),
+    /// Contacts, each joining two pins while it is closed. Their pins drive
+    /// and are woken as a bus tap's are.
+    Contacts(Contacts),
     /// Drives a fixed value once.
     Constant(u64),
     /// Set from outside.
@@ -200,6 +204,54 @@ enum Body {
     },
     /// A part generated code has taken, to call it itself.
     Taken,
+}
+
+/// See [`Body::Contacts`].
+struct Contacts {
+    /// The input pins that close them, before all others; if there are
+    /// none, a lever set from outside does.
+    controls: usize,
+    /// The controls' levels, the first in bit 0, or the lever's.
+    levels: u64,
+    contacts: Vec<Contact>,
+    /// What comes through to each pin, kept to be used again: as
+    /// [`Drivers::others`] has it.
+    through: Vec<[u64; 4]>,
+}
+
+/// Joins pins `a` and `b` while the bits `matter` of what closes its part's
+/// contacts are `on`.
+struct Contact {
+    a: usize,
+    b: usize,
+    matter: u64,
+    on: u64,
+}
+
+impl Contacts {
+    /// A switch's: each pole's `c` meets `a`, or `b` with the lever at 1.
+    fn of_switch(switch: &dls_parts::Throw) -> Contacts {
+        let poles = switch.poles() as usize;
+        let pole = |c: usize| [(c + 1, 0), (c + 2, 1)].map(|(b, on)| Contact { a: c, b, matter: 1, on });
+        Contacts {
+            controls: 0,
+            levels: switch.to_b() as u64,
+            contacts: (0..poles).flat_map(|k| pole(k * 3)).collect(),
+            through: vec![[0; 4]; poles * 3],
+        }
+    }
+
+    /// An analog switch chip's.
+    fn of_chip(chip: &AnalogSwitch, pins: usize) -> Contacts {
+        let (controls, switches) = chip.switches();
+        let contact = |(a, b, matter, on)| Contact { a, b, matter: u64::from(matter), on: u64::from(on) };
+        Contacts {
+            controls,
+            levels: 0,
+            contacts: switches.map(contact).collect(),
+            through: vec![[0; 4]; pins],
+        }
+    }
 }
 
 /// A part simple enough for generated code to have its two-state code
@@ -291,12 +343,23 @@ struct Part {
     cares: bool,
 }
 
+impl Body {
+    /// True for a part whose pins pass on what others drive: each has a
+    /// strong driver and a weak one after it.
+    fn passes(&self) -> bool {
+        matches!(self, Body::Tap(_) | Body::Contacts(_))
+    }
+}
+
 impl Part {
     /// True for a part that the [`Host`] computes for generated code too.
     fn hosted(&self) -> bool {
         matches!(
             self.body,
-            Body::Hosted { .. } | Body::Tap(_) | Body::Bits { inline: None, codegen: None, .. }
+            Body::Hosted { .. }
+                | Body::Tap(_)
+                | Body::Contacts(_)
+                | Body::Bits { inline: None, codegen: None, .. }
         )
     }
 }
@@ -427,7 +490,7 @@ pub struct Host {
     /// Range into `net_readers`: the parts a change of each net wakes.
     reader_ranges: Vec<(u32, u32)>,
     net_readers: Vec<Reader>,
-    /// Range into `watchers`: the bus taps a change of any driver of each
+    /// Range into `watchers`: the bus taps and contacts a change of any driver of each
     /// net wakes, but a change of the tap's own (the driver given, and
     /// its weak twin), as (wake code, driver).
     watcher_ranges: Vec<(u32, u32)>,
@@ -531,6 +594,12 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     if let Some(tap) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) {
         return Some(Body::Tap(tap.fields().to_vec()));
     }
+    if let Some(switch) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Throw>()) {
+        return Some(Body::Contacts(Contacts::of_switch(switch)));
+    }
+    if let Some(chip) = component.as_any().and_then(|a| a.downcast_ref::<AnalogSwitch>()) {
+        return Some(Body::Contacts(Contacts::of_chip(chip, pins.len())));
+    }
     let inputs = pins.len() - 1;
     Some(match kind? {
         And { .. } => Body::Gate { op: GateOp::And, inputs },
@@ -579,6 +648,9 @@ impl Drivers<'_> {
         o
     }
 }
+
+/// A bus tap's (bus net, field net, the field's first bit in the bus).
+type TapJoin = (usize, usize, u32);
 
 /// What a part with one output drives when it starts, two-state.
 fn first_drive(component: &mut dyn Component) -> Option<u64> {
@@ -643,7 +715,7 @@ impl Kernel {
 
     /// The same, with `timing`.
     pub fn with_timing(netlist: Netlist, timing: Timing) -> Result<Kernel, KernelError> {
-        let host = Host::build(netlist)?;
+        let host = Host::build(netlist, timing)?;
         let code = Interpreted::new(&host, timing);
         Kernel::start(code, host)
     }
@@ -653,7 +725,7 @@ impl<C: Code> Kernel<C> {
     /// Builds a kernel for a flattened circuit that runs `code`, generated
     /// for it by [`emit_code`], and starts it at time 0.
     pub fn with_code(netlist: Netlist, code: C) -> Result<Kernel<C>, KernelError> {
-        let host = Host::build(netlist)?;
+        let host = Host::build(netlist, code.timing())?;
         if C::FINGERPRINT.is_some_and(|f| f != host.fingerprint(code.timing())) {
             return Err(KernelError::Build(CHANGED.into()));
         }
@@ -727,11 +799,17 @@ impl<C: Code> Kernel<C> {
     pub fn set_input(&mut self, part: &str, value: u64) -> Result<(), KernelError> {
         let p =
             *self.host.part_index.get(part).ok_or_else(|| KernelError::Build(format!("no part {part}")))?;
-        let Body::Input(v) = &mut self.host.parts[p as usize].body else {
-            return Err(KernelError::Build(format!("{part} is not an input")));
-        };
-        *v = value;
-        self.code.set_input(&mut self.host, p, value);
+        match &mut self.host.parts[p as usize].body {
+            Body::Input(v) => {
+                *v = value;
+                self.code.set_input(&mut self.host, p, value);
+            }
+            Body::Contacts(contacts) if contacts.controls == 0 => {
+                contacts.levels = value;
+                self.code.wake(&self.host, p);
+            }
+            _ => return Err(KernelError::Build(format!("{part} is not an input"))),
+        }
         self.settle()
     }
 
@@ -924,8 +1002,8 @@ fn sections(p: NetlistPart, slots: &[Slot]) -> Vec<NetlistPart> {
 }
 
 impl Host {
-    /// Lays out a flattened circuit.
-    fn build(netlist: Netlist) -> Result<Host, KernelError> {
+    /// Lays out a flattened circuit, to be run with `timing`.
+    fn build(netlist: Netlist, timing: Timing) -> Result<Host, KernelError> {
         let err = |m: String| KernelError::Build(m);
         let mut net_names: Vec<String> = Vec::new();
         let mut net_widths: Vec<u32> = Vec::new();
@@ -948,8 +1026,7 @@ impl Host {
         // The nets a two-way bus tap joins are the same wires, kept in one
         // word, and the tap is left out. One whose nets' wires would make
         // more than 64 bits stays a part.
-        let mut joins = WireGroups::new(&net_widths, Some(64));
-        let mut left_out = vec![false; netlist.parts.len()];
+        let mut taps: Vec<(usize, Vec<TapJoin>)> = Vec::new();
         for (i, p) in netlist.parts.iter().enumerate() {
             let Some(tap) = p.component.as_any().and_then(|a| a.downcast_ref::<dls_parts::BusTap>()) else {
                 continue;
@@ -965,6 +1042,32 @@ impl Host {
                     lo += w;
                 }
             }
+            taps.push((i, fields));
+        }
+        // With the parts' delays, so does one that a contact is on the wires
+        // of, as in the simulator: what it passes on comes after what it is
+        // from, and a part clocked in between takes what was there before.
+        if timing == Timing::Delays {
+            let is_tap = |i: usize| taps.iter().any(|t| t.0 == i);
+            let mut contacts: Vec<usize> = Vec::new();
+            for p in netlist.parts.iter().enumerate().filter(|&(i, _)| !is_tap(i)).map(|(_, p)| p) {
+                let pins = p.component.pins();
+                let pass = |name: &str| pins.iter().any(|s| s.dir == PinDir::Pass && s.name == name);
+                contacts.extend(p.pins.iter().filter(|(name, _)| pass(name)).map(|&(_, net)| net));
+            }
+            if !contacts.is_empty() {
+                let mut all = WireGroups::new(&net_widths, None);
+                taps.iter().for_each(|(_, fields)| _ = all.join_all(fields.iter().copied()));
+                let layout = all.layout();
+                let on: HashSet<usize> = contacts.iter().filter_map(|&net| layout.group(net)).collect();
+                taps.retain(|(_, fields)| {
+                    fields.first().and_then(|f| layout.group(f.0)).is_none_or(|group| !on.contains(&group))
+                });
+            }
+        }
+        let mut joins = WireGroups::new(&net_widths, Some(64));
+        let mut left_out = vec![false; netlist.parts.len()];
+        for (i, fields) in taps {
             left_out[i] = joins.join_all(fields);
         }
         // A part that only routes bits one way with no delay (a splitter
@@ -1064,8 +1167,9 @@ impl Host {
             let mut shifts = Vec::with_capacity(pins.len());
             let mut drivers = Vec::with_capacity(pins.len());
             let body = native(p.kind.as_ref(), p.component.as_mut(), &pins);
-            if !matches!(body, Some(Body::Tap(_))) && pins.iter().any(|s| s.dir == PinDir::Pass) {
-                return Err(err(format!("{}: switch contacts are not in the kernel yet", p.name)));
+            let passes = body.as_ref().is_some_and(Body::passes);
+            if !passes && pins.iter().any(|s| s.dir == PinDir::Pass) {
+                return Err(err(format!("{}: the kernel does not run this part's switch contacts", p.name)));
             }
             let inline = match &body {
                 Some(_) => None,
@@ -1078,7 +1182,7 @@ impl Host {
                 && !p.pins.iter().any(|(n, _)| n == "oe");
             // Whether a pin's driver never lets go of its net.
             let sure = |pin: usize| match &body {
-                Some(Body::TriState | Body::Tap(_)) => false,
+                Some(Body::TriState | Body::Tap(_) | Body::Contacts(_)) => false,
                 Some(_) => true,
                 None => match dip {
                     Some(chip) => chip.package_pins()[pin].kind == DipPinKind::Output,
@@ -1099,6 +1203,11 @@ impl Host {
             // once.
             let delay = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => Delay::ZERO,
+                // Contacts take their own time, whatever the circuit says.
+                Some(_) if passes => {
+                    let own = p.component.default_delay();
+                    Delay { mode: p.delay.map_or(own.mode, |d| d.mode), ..own }
+                }
                 _ => p.delay.unwrap_or_else(|| p.component.default_delay()),
             };
             let undelayed = p.component.undelayed();
@@ -1193,7 +1302,7 @@ impl Host {
                 if spec.is_input() {
                     reads.push((net, (parts.len() as u32, bits)));
                 }
-                if matches!(body, Some(Body::Tap(_))) {
+                if spec.dir == PinDir::Pass {
                     watches.push((net, (parts.len() as u32, drivers[pin])));
                 } else if spec.is_input() && !spec.sampled {
                     let is = |edges: u64| pin < 64 && edges >> pin & 1 == 1;
@@ -1686,6 +1795,37 @@ impl Host {
                 let d = drivers[0];
                 let to_bus = |k: usize| to_word::<true>(up[k], shifts[0], slots);
                 drives.extend([(d, to_bus(0), to_bus(1)), (d + 1, to_bus(2), to_bus(3))]);
+            }
+            Body::Contacts(Contacts { controls, levels, contacts, through }) => {
+                if *controls > 0 {
+                    *levels = (0..*controls).fold(0, |all, pin| all | input(pin) << pin);
+                }
+                // Each pin carries what the others of the pins its closed
+                // contacts join it to drive.
+                let all = Drivers {
+                    value: nets.driver_value,
+                    enable: nets.driver_enable,
+                    mask: &self.driver_mask,
+                    weak: &self.driver_weak,
+                };
+                let rest = |pin: usize| {
+                    let (s, e) = self.driver_ranges[part.nets[pin] as usize];
+                    all.others(drivers[pin], &self.net_drivers[s as usize..e as usize])
+                        .map(|bits| from_word::<true>(bits, shifts[pin], slots) & mask(widths[pin]))
+                };
+                through.fill([0; 4]);
+                for c in contacts.iter().filter(|c| *levels & c.matter == c.on) {
+                    for (from, to) in [(c.a, c.b), (c.b, c.a)] {
+                        for (t, x) in through[to].iter_mut().zip(rest(from)) {
+                            *t |= x;
+                        }
+                    }
+                }
+                for (pin, t) in through.iter().enumerate().filter(|&(pin, _)| drivers[pin] != NONE) {
+                    let word = |k: usize| to_word::<true>(t[k], shifts[pin], slots);
+                    let d = drivers[pin];
+                    drives.extend([(d, word(0), word(1)), (d + 1, word(2), word(3))]);
+                }
             }
             _ => unreachable!("{} has no code of its own", part.name),
         }

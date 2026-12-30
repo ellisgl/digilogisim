@@ -18,7 +18,7 @@ pub(super) fn hash(text: &str) -> u64 {
 /// Code for circuit `netlist`, run with `timing`: a module with a `Code` for
 /// [`Kernel::with_code`].
 pub fn emit_code(netlist: Netlist, timing: Timing) -> Result<String, KernelError> {
-    let host = Host::build(netlist)?;
+    let host = Host::build(netlist, timing)?;
     let fingerprint = host.fingerprint(timing);
     let body = match timing {
         Timing::Steps => {

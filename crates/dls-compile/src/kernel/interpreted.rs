@@ -117,7 +117,7 @@ impl Interpreted {
         }
     }
 
-    /// Sets driver `d`, waking the bus taps that look at it. True if it
+    /// Sets driver `d`, waking the bus taps and contacts that look at it. True if it
     /// changed, and its net may have.
     fn set_driver(&mut self, host: &Host, (d, value, enable): Drive) -> bool {
         let di = d as usize;
@@ -208,7 +208,9 @@ impl Interpreted {
         let rose = if init { 0 } else { (now & !self.seen[pi]) >> 1 };
         self.seen[pi] = now;
         // A part that runs its own code.
-        if let Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) = &host.parts[pi].body {
+        if let Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) | Body::Contacts(_) =
+            &host.parts[pi].body
+        {
             let idled = std::mem::take(&mut self.idled[pi]);
             if !init && idled != IdleEdges::default() {
                 host.clocks_moved(p, idled.falls, idled.rises);
@@ -325,7 +327,7 @@ impl Interpreted {
                 let on = (input(4) | float(4)) & 1 == 1;
                 put(5, if on { words[addr] } else { 0 }, if on { !0 } else { 0 });
             }
-            Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) | Body::Taken => {
+            Body::Bits { .. } | Body::Hosted { .. } | Body::Tap(_) | Body::Contacts(_) | Body::Taken => {
                 unreachable!("the host computes it")
             }
         }

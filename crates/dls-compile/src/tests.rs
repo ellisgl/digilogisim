@@ -985,6 +985,7 @@ fn generated_kernel_code_runs_as_the_kernel() {
         "slice16/slice16.ron",
         // It depends on its parts' delays.
         "eprommint/eprommint.ron",
+        "switches_spdt.ron",
     ];
     let clock = r#"Circuit(format_version: 2, name: "clock", nets: { "clk": 1 }, parts: {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
@@ -1026,8 +1027,8 @@ fn generated_kernel_code_runs_as_the_kernel() {
         circuits.extend(both(path));
     }
     let chips = random::chips(|_| true);
-    for seed in 0..12 {
-        let text = random::circuit(seed, 40, if seed % 3 == 0 { &[] } else { &chips });
+    for seed in 0..18 {
+        let text = random::circuit(seed, 40, if seed % 3 == 0 { &[] } else { &chips }, seed >= 12);
         let path = dir.join(format!("random{seed}.ron"));
         std::fs::write(&path, &text).unwrap();
         // A few in steps: that code takes much longer to write (see below).
