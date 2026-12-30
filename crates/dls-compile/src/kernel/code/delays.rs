@@ -896,11 +896,11 @@ impl State {{
         // What comes from the host.
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
         for (i, p) in h.parts.iter().enumerate().filter(|(i, p)| p.hosted() || self.odd(*i)) {
-            let tap = matches!(p.body, Body::Tap(_));
+            let passes = p.body.passes();
             let drivers: BTreeSet<u32> = p.drivers.iter().copied().filter(|&d| d != NONE).collect();
-            debug_assert!(!tap || self.of[i].is_empty(), "the host computes a tap");
+            debug_assert!(!passes || self.of[i].is_empty(), "the host computes these");
             for d in drivers {
-                for d in d..=d + tap as u32 {
+                for d in d..=d + passes as u32 {
                     writeln!(o, "            {d} => {{ {} }}", self.w.drive(d, "v", "en"))?;
                 }
             }
@@ -1041,6 +1041,7 @@ impl State {{
             Body::Bits { codegen: Some(codegen), .. } => codegen.path.to_string(),
             Body::Bits { .. } | Body::Hosted { .. } => String::new(),
             Body::Tap(_) => "Tap".into(),
+            Body::Contacts(_) => "Contacts".into(),
             Body::Taken => unreachable!("code is written before any part is taken"),
         };
         let hosted = p.hosted();
@@ -1242,7 +1243,8 @@ impl State {{
             | Body::Clock { .. }
             | Body::Bits { .. }
             | Body::Hosted { .. }
-            | Body::Tap(_) => {
+            | Body::Tap(_)
+            | Body::Contacts(_) => {
                 unreachable!("{} is not computed here", p.name)
             }
             Body::Taken => unreachable!("code is written before any part is taken"),

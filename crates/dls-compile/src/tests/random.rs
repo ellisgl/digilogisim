@@ -47,6 +47,8 @@ struct Maker {
     nets: Vec<(String, u32)>,
     parts: String,
     count: usize,
+    /// Whether it has switches with contacts.
+    contacts: bool,
 }
 
 impl Maker {
@@ -186,8 +188,59 @@ impl Maker {
             let pins = pins.map(|(pin, net)| (pin.to_string(), net));
             self.part(&format!("TriState(width: {width})"), &pins, true);
         }
-        let pull = self.random.pick(&["PullUp", "PullDown"]);
+        // A contact would have a pull-down fight the pull-ups it joins it to.
+        let pull = if self.contacts { "PullUp" } else { self.random.pick(&["PullUp", "PullDown"]) };
         self.part(&format!("{pull}(width: {width})"), &[("out".into(), bus)], false);
+    }
+
+    /// A net that is pulled up, for contacts to join to others: one that
+    /// they leave open is known then.
+    fn open(&mut self, width: u32) -> String {
+        let net = self.net(width);
+        self.part(&format!("PullUp(width: {width})"), &[("out".into(), net.clone())], false);
+        net
+    }
+
+    /// A net that is always low.
+    fn low(&mut self, width: u32) -> String {
+        let net = self.net(width);
+        let kind = format!("Constant(width: {width}, value: \"0\")");
+        self.part(&kind, &[("out".into(), net.clone())], false);
+        net
+    }
+
+    /// A switch with contacts: each of its poles picks one of two signals,
+    /// sends one to either of two nets, or joins open-drain lines, each
+    /// pulled low from its own side. Its nets are there for other switches, so
+    /// that some are in a row.
+    fn contacts(&mut self) {
+        let width = if self.random.below(3) == 0 { 4 } else { 1 };
+        let poles = 1 + self.random.below(3);
+        let mut pins = Vec::new();
+        for pole in 1..=poles {
+            let [c, a, b] = match self.random.below(3) {
+                0 => [self.open(width), self.some(width), self.some(width)],
+                1 => [self.some(width), self.open(width), self.open(width)],
+                _ => {
+                    // What turns them on is there before: none is turned off
+                    // by itself, in a loop that takes no time to go round.
+                    let enables = [self.some(1), self.some(1), self.some(1)];
+                    let nets = [self.open(width), self.open(width), self.open(width)];
+                    for (net, enable) in nets.iter().zip(enables) {
+                        let pins = [("in", self.low(width)), ("en", enable), ("out", net.clone())];
+                        let pins = pins.map(|(pin, net)| (pin.to_string(), net));
+                        self.part(&format!("TriState(width: {width})"), &pins, true);
+                    }
+                    nets
+                }
+            };
+            let name = |pin: &str| if poles == 1 { pin.to_string() } else { format!("{pin}{pole}") };
+            pins.extend([(name("c"), c), (name("a"), a), (name("b"), b)]);
+        }
+        let (to_b, momentary) = (self.random.below(2) == 0, self.random.below(2) == 0);
+        let kind = format!("Throw(poles: {poles}, width: {width}, to_b: {to_b}, momentary: {momentary})");
+        // Contacts take no time, whatever delay they are given.
+        self.part(&kind, &pins, true);
     }
 
     /// One of `chips`. What may let go of a net has it pulled up.
@@ -221,9 +274,10 @@ pub fn chips(wanted: impl Fn(&ChipInfo) -> bool) -> Vec<&'static ChipInfo> {
 }
 
 /// The text of a circuit made up from `seed`, of about `size` parts, half of
-/// them `chips` if there are any.
-pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo]) -> String {
-    let mut m = Maker { random: Random::new(seed), nets: Vec::new(), parts: String::new(), count: 0 };
+/// them `chips` if there are any, and some switches with `contacts`.
+pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo], contacts: bool) -> String {
+    let mut m =
+        Maker { random: Random::new(seed), nets: Vec::new(), parts: String::new(), count: 0, contacts };
     // One or two clocks, three inputs, and counters, for much to happen.
     for _ in 0..1 + m.random.below(2) {
         let period = [20, 34, 50, 100, 166, 250, 400][m.random.below(7)];
@@ -248,6 +302,9 @@ pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo]) -> String {
         m.part("Split(fields: [1, 1, 1, 1])", &bits, false);
     }
     while m.count < size {
+        if contacts && m.random.below(4) == 0 {
+            m.contacts();
+        }
         match m.random.below(20) {
             0..10 if !chips.is_empty() => m.chip(chips),
             n if n % 10 < 5 => m.gate(),
@@ -265,7 +322,7 @@ pub fn inputs(file: &CircuitFile) -> Vec<(String, u32)> {
     let netlist = file.netlist().unwrap();
     let width = |kind: &PartKind| match kind {
         PartKind::Input { width, .. } => Some(*width),
-        PartKind::Button { .. } => Some(1),
+        PartKind::Button { .. } | PartKind::Throw { .. } => Some(1),
         _ => None,
     };
     netlist.parts.iter().filter_map(|p| Some((p.name.clone(), width(p.kind.as_ref()?)?))).collect()

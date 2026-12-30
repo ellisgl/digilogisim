@@ -120,9 +120,9 @@ impl dls_core::Observer for Unknown {
 /// them. Gives how many times that was, of how many: none if there is one
 /// that it does not know once the circuit has settled, or if that starts in
 /// another state, as it can with nothing to say in which.
-fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo]) -> (usize, usize) {
+fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo], contacts: bool) -> (usize, usize) {
     let (times, every) = (400, 30 * NS);
-    let file = CircuitFile::from_ron(&random::circuit(seed, 40, chips)).unwrap();
+    let file = CircuitFile::from_ron(&random::circuit(seed, 40, chips, contacts)).unwrap();
     let Ok(mut k) = Kernel::with_timing(file.netlist().unwrap(), Timing::Delays) else { return (0, times) };
     let mut sim = Simulator::new(file.build().unwrap());
     let nets: Vec<(u32, NetId)> =
@@ -166,10 +166,10 @@ fn made_up_circuits_run_with_their_delays_as_in_the_simulator() {
     };
     let gates = random::chips(known);
     assert!(gates.len() > 40);
-    for chips in [&[][..], &gates] {
-        let runs: Vec<_> = (0..120).map(|seed| run_made_up(seed, chips)).collect();
+    for (chips, contacts) in [(&[][..], false), (&gates, false), (&[], true), (&gates, true)] {
+        let runs: Vec<_> = (0..120).map(|seed| run_made_up(seed, chips, contacts)).collect();
         let (compared, all) = runs.iter().fold((0, 0), |sum, run| (sum.0 + run.0, sum.1 + run.1));
-        assert!(compared * 6 > all, "{compared} of {all} times");
+        assert!(compared * 6 > all, "{compared} of {all} times, contacts: {contacts}");
     }
 }
 
@@ -192,7 +192,8 @@ fn verification_compares_what_has_not_settled() {
 #[test]
 fn a_circuit_gets_the_timing_it_needs() {
     let needs = |file: &CircuitFile| needs(file).unwrap();
-    for path in ["counter.ron", "ring_oscillator.ron", "tristate_bus.ron", "adder4.ron"] {
+    for path in ["counter.ron", "ring_oscillator.ron", "tristate_bus.ron", "adder4.ron", "switches_spdt.ron"]
+    {
         let steps = Needs { timing: Timing::Steps, differs: None };
         assert_eq!(needs(&example(path)), steps, "{path}");
     }
@@ -213,9 +214,6 @@ fn a_circuit_gets_the_timing_it_needs() {
     let flip = needs(&CircuitFile::from_ron(UNSETTLED[1].1).unwrap());
     assert_eq!(flip.timing, Timing::Steps);
     assert!(flip.differs.unwrap().contains("does not settle"));
-    // One that the kernel does not run at all.
-    let switches = crate::needs(&example("switches_spdt.ron")).unwrap_err();
-    assert!(switches.to_string().contains("switch contacts"), "{switches}");
 }
 
 /// The program of a circuit that depends on its parts' delays has them,
@@ -241,4 +239,42 @@ fn a_program_has_the_delays_its_circuit_needs() {
     assert!(written.delays.is_none() && written.warnings.len() == 1, "{:?}", written.warnings);
     assert!(written.warnings[0].contains("does not settle"), "{:?}", written.warnings);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The example of switches with contacts, thrown every way, with both
+/// timings: signals picked and sent, a pull-up passed on, lines swapped.
+#[test]
+fn switches_with_contacts_run_as_in_the_simulator() {
+    let file = example("switches_spdt.ron");
+    let switches = ["pick", "pulled", "route", "reverse"];
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        // Every way in turn, one switch thrown at a time; and what the
+        // first nets are with each.
+        let mut at = 0;
+        for turn in 0..32u64 {
+            let thrown = turn ^ turn >> 1;
+            for (i, name) in switches.iter().enumerate() {
+                let to_b = thrown >> i & 1;
+                k.set_input(name, to_b).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, to_b)).unwrap();
+            }
+            for _ in 0..3 {
+                at += 3 * dls_core::US;
+                k.run_until(at).unwrap();
+                sim.run_until(at, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    let simulated = sim.value(sim.net(name).unwrap()).to_u64();
+                    assert_eq!(Some(k.value(n as u32)), simulated, "{name} at {at} ps, {thrown:04b}");
+                }
+                let net = |name: &str| k.value(k.net(name).unwrap());
+                let [pick, pulled, route, reverse] = [0, 1, 2, 3].map(|i| thrown >> i & 1);
+                assert_eq!([net("picked"), net("pulled_out")], [pick, 1 - pulled]);
+                let clk = net("clk");
+                assert_eq!([net("left"), net("right")], [clk * (1 - route), clk * route]);
+                assert_eq!([net("x"), net("y")], [1 - reverse, reverse]);
+            }
+        }
+    }
 }
