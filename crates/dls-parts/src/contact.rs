@@ -67,21 +67,22 @@ impl Component for Throw {
     }
 
     fn evaluate(&mut self, ctx: &mut EvalContext<'_>) {
-        let z = || Value::z(self.width);
-        for pole in 0..self.poles as usize {
-            let (c, a, b) = (pole * 3, pole * 3 + 1, pole * 3 + 2);
-            let (closed, open) = if self.to_b { (b, a) } else { (a, b) };
-            let (cs, cw) = ctx.others(c);
-            let (ts, tw) = ctx.others(closed);
-            ctx.drive_pass(closed, cs, cw, 0);
-            ctx.drive_pass(c, ts, tw, 0);
-            ctx.drive_pass(open, z(), z(), 0);
-        }
+        poles_from(0, self.poles).for_each(|pole| ctx.throw(pole, self.to_b));
+    }
+
+    fn contacts(&self) -> Vec<[usize; 3]> {
+        poles_from(0, self.poles).collect()
     }
 
     fn as_any(&self) -> Option<&dyn std::any::Any> {
         Some(self)
     }
+}
+
+/// The pins of each of `poles` poles, whose pins are from pin `first` on,
+/// as [`Component::contacts`] has them.
+fn poles_from(first: usize, poles: u32) -> impl Iterator<Item = [usize; 3]> {
+    (0..poles as usize).map(move |pole| [0, 1, 2].map(|k| first + pole * 3 + k))
 }
 
 /// Joins a bus to a net for each of its fields, both ways: what the rest
@@ -314,6 +315,84 @@ mod tests {
             (value(&sim, "p"), value(&sim, "y"), value(&sim, "q")),
             ("0".into(), "1".into(), "Z".into())
         );
+    }
+
+    #[test]
+    fn contacts_side_by_side_let_go_of_what_is_gone() {
+        // From `src` by one switch, then by either of two.
+        let mut c = Circuit::new("ring");
+        let n: Vec<_> = ["src", "mid", "end"].iter().map(|n| c.add_net(*n, 1).unwrap()).collect();
+        c.add_part("in", Box::new(Input::new(bit(0))), &[("out", n[0])]).unwrap();
+        c.add_part("stop", Box::new(Throw::new(1, 1, false)), &[("c", n[0]), ("a", n[1])]).unwrap();
+        for name in ["one", "two"] {
+            c.add_part(name, Box::new(Throw::new(1, 1, false)), &[("c", n[1]), ("a", n[2])]).unwrap();
+        }
+        c.add_part("pull", Box::new(Pull::down(1)), &[("out", n[2])]).unwrap();
+        let mut sim = Simulator::new(c);
+        assert!(combinational_loops(&sim).is_empty());
+        settle(&mut sim);
+        let mut set = |part: &str, to: u64| {
+            let part = sim.part(part).unwrap();
+            sim.set_input(part, bit(to)).unwrap();
+            settle(&mut sim);
+            assert!(sim.diagnostics().is_empty(), "{:?}", sim.diagnostics());
+            value(&sim, "mid") + &value(&sim, "end")
+        };
+        assert_eq!(set("in", 1), "11");
+        assert_eq!(set("in", 0), "00");
+        assert_eq!(set("in", 1), "11");
+        assert_eq!(set("stop", 1), "00", "nothing but the pull-down is left");
+        assert_eq!(set("stop", 0), "11");
+        assert_eq!(set("one", 1), "11", "by the other");
+        assert_eq!(set("two", 1), "10");
+    }
+
+    /// Six switches between four nets, thrown every way: each net is what
+    /// drives all that it is joined to.
+    #[test]
+    fn contacts_join_nets_whichever_way_round() {
+        let ways = [[0, 1, 2], [1, 2, 3], [2, 0, 3], [3, 0, 1], [0, 1, 1], [2, 3, 3]];
+        let mut c = Circuit::new("mesh");
+        let n: Vec<_> = (0..4).map(|i| c.add_net(format!("n{i}"), 1).unwrap()).collect();
+        for (i, &net) in n.iter().enumerate() {
+            c.add_part(format!("d{i}"), Box::new(Input::new(Value::z(1))), &[("out", net)]).unwrap();
+        }
+        c.add_part("pull", Box::new(Pull::up(1)), &[("out", n[1])]).unwrap();
+        for (i, way) in ways.iter().enumerate() {
+            let [common, a, b] = way.map(|k: usize| n[k]);
+            let pins = [("c", common), ("a", a), ("b", b)];
+            c.add_part(format!("s{i}"), Box::new(Throw::new(1, 1, false)), &pins).unwrap();
+        }
+        let mut sim = Simulator::new(c);
+        // Each net driven in turn, both ways, then two that may fight.
+        let drives = ["ZZZZ", "0ZZZ", "1ZZZ", "ZZ0Z", "ZZZ1", "Z0ZZ", "0ZZZ", "0ZZ1", "ZZZZ"];
+        for thrown in 0..64u64 {
+            for i in 0..ways.len() {
+                let switch = sim.part(&format!("s{i}")).unwrap();
+                sim.set_input(switch, bit(thrown >> i & 1)).unwrap();
+            }
+            let closed = ways.iter().enumerate().map(|(i, w)| (w[0], w[1 + (thrown >> i & 1) as usize]));
+            let groups = dls_core::rings::joined_nets(4, closed);
+            for drive in drives {
+                let levels: Vec<Value> =
+                    drive.chars().map(|c| Value::bit(Logic::from_char(c).unwrap())).collect();
+                for (i, level) in levels.iter().enumerate() {
+                    let part = sim.part(&format!("d{i}")).unwrap();
+                    sim.set_input(part, level.clone()).unwrap();
+                }
+                settle(&mut sim);
+                for net in 0..4 {
+                    let mut all = Resolver::new(1);
+                    (0..4).filter(|&k| groups[k] == groups[net]).for_each(|k| all.add(&levels[k]));
+                    let mut want = all.finish().0;
+                    if groups[net] == groups[1] {
+                        want.fill_z_from(&bit(1));
+                    }
+                    let is = value(&sim, &format!("n{net}"));
+                    assert_eq!(is, want.to_string(), "n{net}, {thrown:06b}, {drive}");
+                }
+            }
+        }
     }
 
     #[test]

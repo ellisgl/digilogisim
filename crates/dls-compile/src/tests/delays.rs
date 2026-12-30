@@ -339,3 +339,56 @@ fn analog_switches_run_as_in_the_simulator() {
         }
     }
 }
+
+/// Switches side by side and round in rings, on a net with a bus tap,
+/// thrown every way with both timings.
+#[test]
+fn rings_of_contacts_run_as_in_the_simulator() {
+    const RING: &str = r#"Circuit(format_version: 5, name: "ring",
+        nets: { "src": 1, "mid": 1, "end": 1, "far": 1, "bus": 2 },
+        parts: {
+            "in": (kind: Input(), pins: { "out": "src" }),
+            "stop": (kind: Throw(), pins: { "c": "src", "a": "mid" }),
+            "one": (kind: Throw(), pins: { "c": "mid", "a": "end", "b": "far" }),
+            "two": (kind: Throw(poles: 2), pins: { "c1": "mid", "a1": "end", "c2": "far", "b2": "end" }),
+            "tap": (kind: Tap(fields: [1, 1]), pins: { "bus": "bus", "f0": "end" }),
+            "pull bus": (kind: PullDown(width: 2), pins: { "out": "bus" }),
+            "pull": (kind: PullDown(), pins: { "out": "end" }),
+            "pull far": (kind: PullUp(), pins: { "out": "far" }),
+        })"#;
+    let file = CircuitFile::from_ron(RING).unwrap();
+    let inputs = ["in", "stop", "one", "two"];
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        let mut random = random::Random::new(1);
+        let mut at = 0;
+        for turn in 0..200 {
+            let levels = random.next() & 15;
+            for (i, name) in inputs.iter().enumerate() {
+                k.set_input(name, levels >> i & 1).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, levels >> i & 1)).unwrap();
+            }
+            at += dls_core::US;
+            k.run_until(at).unwrap();
+            sim.run_until(at, &mut NullObserver).unwrap();
+            for name in ["src", "mid", "end", "far"] {
+                // A level that is known in the simulator: what floats, or
+                // is fought over, is 0 or 1 to a compiled program.
+                if let Some(simulated) = sim.value(sim.net(name).unwrap()).to_u64() {
+                    let how = format!("{name}, {levels:04b}, turn {turn}, {timing:?}");
+                    assert_eq!(k.value(k.net(name).unwrap()), simulated, "{how}");
+                }
+            }
+        }
+        // Stopped, with both of the others closed: nothing is held.
+        for (name, level) in [("in", 1), ("stop", 0), ("one", 0), ("two", 0)] {
+            k.set_input(name, level).unwrap();
+        }
+        k.run_until(at + dls_core::US).unwrap();
+        assert_eq!(k.value(k.net("end").unwrap()), 1);
+        k.set_input("stop", 1).unwrap();
+        k.run_until(at + 2 * dls_core::US).unwrap();
+        assert_eq!(k.value(k.net("end").unwrap()), 0, "{timing:?}");
+    }
+}

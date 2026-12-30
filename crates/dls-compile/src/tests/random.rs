@@ -267,10 +267,28 @@ impl Maker {
             let name = |pin: &str| if poles == 1 { pin.to_string() } else { format!("{pin}{pole}") };
             pins.extend([(name("c"), c), (name("a"), a), (name("b"), b)]);
         }
+        self.throw(poles, width, &pins);
+    }
+
+    /// Two to four contacts between the same three lines, side by side or
+    /// round in a ring, or both, as they are thrown.
+    fn ring(&mut self) {
+        let width = if self.random.below(3) == 0 { 4 } else { 1 };
+        let lines = self.lines(width, 3);
+        for _ in 0..2 + self.random.below(3) {
+            let turn = self.random.below(3);
+            let pin = |(i, pin): (usize, &str)| (pin.to_string(), lines[(i + turn) % 3].clone());
+            let pins: Vec<_> = ["c", "a", "b"].into_iter().enumerate().map(pin).collect();
+            self.throw(1, width, &pins);
+        }
+    }
+
+    /// Double-throw contacts with these pins.
+    fn throw(&mut self, poles: usize, width: u32, pins: &[(String, String)]) {
         let (to_b, momentary) = (self.random.below(2) == 0, self.random.below(2) == 0);
         let kind = format!("Throw(poles: {poles}, width: {width}, to_b: {to_b}, momentary: {momentary})");
         // Contacts take no time, whatever delay they are given.
-        self.part(&kind, &pins, true);
+        self.part(&kind, pins, true);
     }
 
     /// One of `chips`. What may let go of a net has it pulled up.
@@ -334,7 +352,11 @@ pub fn circuit(seed: u64, size: usize, chips: &[&'static ChipInfo], contacts: bo
     }
     while m.count < size {
         if contacts && m.random.below(4) == 0 {
-            if m.random.below(3) == 0 { m.analog() } else { m.contacts() }
+            match m.random.below(4) {
+                0 => m.analog(),
+                1 => m.ring(),
+                _ => m.contacts(),
+            }
         }
         match m.random.below(20) {
             0..10 if !chips.is_empty() => m.chip(chips),
