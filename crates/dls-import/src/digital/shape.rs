@@ -130,16 +130,19 @@ pub fn pins(e: &Element) -> Option<Vec<At>> {
             pins.extend((0..s.bits() as i32).map(|i| (format!("D{i}"), 1, i * spread)));
             Some(pins)
         }
-        "Switch" | "SwitchDT" => {
-            if e.kind == "SwitchDT" {
-                return None;
-            }
+        "Switch" | "SwitchDT" | "Relay" | "RelayDT" => {
             let poles = s.number("poles", 1).clamp(1, 64) as i32;
-            Some(
-                (0..poles)
-                    .flat_map(|p| [(format!("A{}", p + 1), 0, 2 * p), (format!("B{}", p + 1), 2, 2 * p)])
-                    .collect(),
-            )
+            let mut pins = Vec::new();
+            if e.kind.starts_with("Relay") {
+                pins.extend([("in1".to_string(), 0, -2), ("in2".to_string(), 2, -2)]);
+            }
+            for p in 0..poles {
+                pins.extend([(format!("A{}", p + 1), 0, 2 * p), (format!("B{}", p + 1), 2, 2 * p)]);
+                if e.kind.ends_with("DT") {
+                    pins.push((format!("C{}", p + 1), 2, 2 * p + 1));
+                }
+            }
+            Some(pins)
         }
         "Seven-Seg" => {
             let mut pins: Vec<At> =

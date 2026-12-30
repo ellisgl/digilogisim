@@ -192,17 +192,37 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
             r.add("digit", PartKind::Probe { width: 4 }, &[("in", "d")]);
             notes.push("shows its value as a probe does, without the decimal point".into());
         }
-        "Switch" => {
-            let poles = s.number("poles", 1).clamp(1, 64) as u32;
+        "Switch" | "SwitchDT" | "Relay" | "RelayDT" => {
+            let poles = s.number("poles", 1).max(1) as u32;
+            if poles > 8 {
+                return Made::Missing(Some("one with more than 8 poles"));
+            }
+            let relay = e.kind.starts_with("Relay");
             let mut pins = Vec::new();
+            if relay {
+                for (ours, theirs) in [("coil1", "in1"), ("coil2", "in2")] {
+                    pins.push((ours.to_string(), r.input(theirs, 1)));
+                }
+            }
+            // A meets B while a switch is closed, or a relay's coil is on;
+            // with double throw, it meets C otherwise. Our relays rest on a.
+            let (closed, open) =
+                if relay && !s.is("relayNormallyClosed", false) { ("b", "a") } else { ("a", "b") };
             for p in 1..=poles {
                 let n = if poles == 1 { String::new() } else { p.to_string() };
                 pins.push((format!("c{n}"), r.input(&format!("A{p}"), width)));
-                pins.push((format!("a{n}"), r.output(&format!("B{p}"), width)));
+                pins.push((format!("{closed}{n}"), r.output(&format!("B{p}"), width)));
+                if e.kind.ends_with("DT") {
+                    pins.push((format!("{open}{n}"), r.output(&format!("C{p}"), width)));
+                }
             }
             let pins: Vec<(&str, &str)> = pins.iter().map(|(p, n)| (p.as_str(), n.as_str())).collect();
-            let to_b = !s.is("Closed", false);
-            r.add("switch", PartKind::Throw { poles, width, to_b, momentary: false }, &pins);
+            if relay {
+                r.add("relay", PartKind::Relay { poles, width }, &pins);
+            } else {
+                let to_b = !s.is("Closed", false);
+                r.add("switch", PartKind::Throw { poles, width, to_b, momentary: false }, &pins);
+            }
         }
 
         "Multiplexer" => {

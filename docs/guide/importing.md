@@ -48,7 +48,7 @@ These are missing:
 | From | Parts |
 |---|---|
 | Logisim | TTY, Keyboard, DIP switch, Joystick, RGB LED, LED bar and other special inputs and outputs, PLA, Digital Oscilloscope, the 7400 chips of Logisim-evolution, FSM Entity, dual-ported RAM, parts from Java libraries (`.jar`), VHDL |
-| Digital | FETs, diodes, relays and fuses, bus splitter, graphics cards, Terminal, Keyboard, VGA, MIDI and network parts, dual-ported RAM with asynchronous reading, EEPROM, register file, lookup table, bit counter, Break and Stop, VHDL and Verilog |
+| Digital | FETs, diodes and fuses, bus splitter, graphics cards, Terminal, Keyboard, VGA, MIDI and network parts, dual-ported RAM with asynchronous reading, EEPROM, register file, lookup table, bit counter, Break and Stop, VHDL and Verilog |
 
 Digital's circuits that are made by a program inside them are imported as they were drawn, without running the program.
 
@@ -73,6 +73,7 @@ Digital's circuits that are made by a program inside them are imported as they w
 
 * The tests come along, except those that load a program or set a memory first. Press **Ctrl+T** to see and run them, or use `dls test`.
 * Flip-flops built from gates start unknown, so a test that never resets them fails here.
+* The contacts of a relay take 10ns to move, where Digital's take no time. Change its **Delay** for those of a real one, some 5ms.
 
 ## If it does not work
 
