@@ -571,6 +571,19 @@ impl DipChip {
         self.code
     }
 
+    /// The registers of its two-state code as they are after
+    /// [`Component::evaluate`], with 0 for what is not known; 0 for a chip
+    /// without that code.
+    pub fn held_registers(&self) -> u64 {
+        let [a, b] = [self.state.state[0], self.state.state[1]];
+        match self.held {
+            _ if self.code.is_none() => 0,
+            // Which bits are not known, or 1 if none is: any do then.
+            Held::Value => a & !b,
+            Held::FlipFlops => (a & 1) | (b & 1) << 1,
+        }
+    }
+
     /// The chip with only the pins of some of the sections of its two-state
     /// code, which it must have: these bits of the code's inputs and
     /// outputs (see [`bits::ChipCode::sections`]).

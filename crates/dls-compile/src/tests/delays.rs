@@ -116,10 +116,9 @@ impl dls_core::Observer for Unknown {
 
 /// Runs the circuit made up from `seed` with its delays beside the
 /// simulator, setting its inputs now and then, and compares every net at
-/// times that fall anywhere, until the simulator no longer knows one of
-/// them. Gives how many times that was, of how many: none if there is one
-/// that it does not know once the circuit has settled, or if that starts in
-/// another state, as it can with nothing to say in which.
+/// times that fall anywhere, from the start on and until the simulator no
+/// longer knows one of them. Gives how many times that was, of how many: none
+/// if there is one that it does not know once the circuit has settled.
 fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo], contacts: bool) -> (usize, usize) {
     let (times, every) = (400, 30 * NS);
     let file = CircuitFile::from_ron(&random::circuit(seed, 40, chips, contacts)).unwrap();
@@ -127,11 +126,15 @@ fn run_made_up(seed: u64, chips: &[&'static dls_parts::library::ChipInfo], conta
     let mut sim = Simulator::new(file.build().unwrap());
     let nets: Vec<(u32, NetId)> =
         (0..).zip(k.net_names()).filter_map(|(n, name)| Some((n, sim.net(name)?))).collect();
-    let mut at = random::QUIET - 1;
-    k.run_until(at).unwrap();
+    // It starts at the time at which the simulator has settled.
+    let mut at = k.now();
     sim.run_until(at, &mut NullObserver).unwrap();
-    if nets.iter().any(|&(n, id)| sim.value(id).to_u64() != Some(k.value(n))) {
+    if nets.iter().any(|&(_, id)| sim.value(id).to_u64().is_none()) {
         return (0, times);
+    }
+    for &(n, id) in &nets {
+        let name = &k.net_names()[n as usize];
+        assert_eq!(sim.value(id).to_u64(), Some(k.value(n)), "circuit {seed}: {name} at the start");
     }
     nets.iter().for_each(|&(_, id)| sim.watch(id));
     let mut random = random::Random::new(!seed);
@@ -164,9 +167,10 @@ fn made_up_circuits_run_with_their_delays_as_in_the_simulator() {
     let known = |chip: &dls_parts::library::ChipInfo| {
         chip.dip.is_some() && chip.build(&Default::default()).is_ok_and(|part| !part.is_sequential())
     };
-    let gates = random::chips(known);
+    let (gates, all) = (random::chips(known), random::chips(|_| true));
     assert!(gates.len() > 40);
-    for (chips, contacts) in [(&[][..], false), (&gates, false), (&[], true), (&gates, true)] {
+    let sets = [&[][..], &gates, &all].into_iter().flat_map(|chips| [(chips, false), (chips, true)]);
+    for (chips, contacts) in sets {
         let runs: Vec<_> = (0..120).map(|seed| run_made_up(seed, chips, contacts)).collect();
         let (compared, all) = runs.iter().fold((0, 0), |sum, run| (sum.0 + run.0, sum.1 + run.1));
         assert!(compared * 6 > all, "{compared} of {all} times, contacts: {contacts}");
@@ -467,5 +471,61 @@ fn relays_run_as_in_the_simulator() {
         assert_eq!(after(None, 2, "either"), 9);
         assert_eq!(after(Some(("pick", 0)), 6, "either"), 9);
         assert_ne!(after(None, 2, "either"), 9);
+    }
+}
+
+/// Circuits made up at random start as they stand in the simulator once they
+/// have settled there, whatever the timing and whichever part was quicker.
+#[test]
+fn made_up_circuits_start_as_in_the_simulator() {
+    let all = random::chips(|_| true);
+    let mut alike = 0;
+    for seed in 0..300 {
+        let file = CircuitFile::from_ron(&random::circuit(seed, 40, &all, seed % 2 == 1)).unwrap();
+        for timing in [Timing::Steps, Timing::Delays] {
+            let Ok(k) = Kernel::with_timing(file.netlist().unwrap(), timing) else { continue };
+            let mut sim = Simulator::new(file.build().unwrap());
+            sim.run_until(k.now(), &mut NullObserver).unwrap();
+            let nets = (0..).zip(k.net_names()).filter_map(|(n, name)| Some((n, name, sim.net(name)?)));
+            let nets: Vec<_> = nets.map(|(n, name, id)| (name, k.value(n), sim.value(id).to_u64())).collect();
+            // What follows from something not known is anyone's guess.
+            if nets.iter().any(|(_, _, simulated)| simulated.is_none()) {
+                continue;
+            }
+            for (name, compiled, simulated) in nets {
+                assert_eq!(Some(compiled), simulated, "circuit {seed}, {timing:?}: {name}");
+            }
+            alike += 1;
+        }
+    }
+    assert!(alike > 300, "{alike}");
+}
+
+/// A program starts at the time at which its circuit has settled, with the
+/// wake-ups that parts have asked for by then still to come.
+#[test]
+fn a_program_goes_on_from_where_the_simulator_settled() {
+    let text = r#"Circuit(
+        format_version: 5, name: "start",
+        nets: { "on": 1, "off": 1, "a": 1, "q": 1, "nq": 1 },
+        parts: {
+            "on": (kind: Constant(width: 1, value: "1"), pins: { "out": "on" }),
+            "off": (kind: Constant(width: 1, value: "0"), pins: { "out": "off" }),
+            "relay": (kind: Relay(poles: 1, width: 1), delay: "50ns",
+                pins: { "coil1": "on", "coil2": "off", "c": "a", "a": "off", "b": "on" }),
+            "not": (kind: Not(width: 1), delay: "5ns", pins: { "in": "a", "out": "nq" }),
+            "buffer": (kind: Buffer(width: 1), delay: "7ns", pins: { "in": "nq", "out": "q" }),
+        },
+    )"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let of = |k: &Kernel, name: &str| k.value(k.net(name).unwrap());
+        // The gates have settled, and the relay's contacts are to move.
+        assert_eq!((k.now(), of(&k, "a"), of(&k, "q")), (12 * NS, 0, 1), "{timing:?}");
+        k.run_until(50 * NS - 1).unwrap();
+        assert_eq!((of(&k, "a"), of(&k, "q")), (0, 1), "{timing:?}");
+        k.run_until(62 * NS).unwrap();
+        assert_eq!((of(&k, "a"), of(&k, "q")), (1, 0), "{timing:?}");
     }
 }

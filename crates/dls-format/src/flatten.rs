@@ -93,12 +93,30 @@ pub struct Netlist {
 }
 
 impl Netlist {
+    /// A copy, with each part as it now is; `None` if one of them cannot be
+    /// copied ([`Component::snapshot`]).
+    pub fn copy(&self) -> Option<Netlist> {
+        let part = |p: &NetlistPart| {
+            Some(NetlistPart {
+                name: p.name.clone(),
+                kind: p.kind.clone(),
+                pins: p.pins.clone(),
+                component: p.component.snapshot()?,
+                delay: p.delay,
+                saved: p.saved,
+            })
+        };
+        let parts = self.parts.iter().map(part).collect::<Option<Vec<_>>>()?;
+        Some(Netlist { name: self.name.clone(), nets: self.nets.clone(), parts })
+    }
+
     /// The circuit that simulates it.
     pub fn build(self) -> Result<Circuit, LoadError> {
         build(self)
     }
 }
 
+#[derive(Clone)]
 pub struct NetlistNet {
     pub name: String,
     pub width: u32,

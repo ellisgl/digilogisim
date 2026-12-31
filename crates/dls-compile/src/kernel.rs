@@ -54,7 +54,9 @@ use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
 use dls_core::rings::{contact_rings, joined_nets};
 use dls_core::sim::host::PartHost;
-use dls_core::{BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
+use dls_core::{
+    BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Standing, Strength, Time, Value,
+};
 use dls_format::{Netlist, NetlistPart, PartKind};
 use dls_parts::analog::AnalogSwitch;
 use dls_parts::dip::bits::ChipCode;
@@ -67,6 +69,7 @@ mod delayed;
 mod emit;
 mod interpreted;
 mod profile;
+mod settled;
 
 use delayed::Delayed;
 pub use emit::{WEB_BUILD, WEB_MODULE, emit_code, emit_program, emit_web_program};
@@ -316,26 +319,15 @@ enum Inline {
     Comparator { signed: bool },
     Alu,
     Adder,
-    Register { initial: u64 },
-    Counter { initial: u64 },
-    FlipFlop { kind: FlipFlopKind, initial: u64 },
+    Register,
+    Counter,
+    FlipFlop { kind: FlipFlopKind },
     Latch { kind: LatchKind },
 }
 
 impl Inline {
     /// The two-state code of a part of `kind`, if it is a simple one.
-    fn of(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpec]) -> Option<Inline> {
-        // What the part starts by driving on output `pin`.
-        let initial = |component: &mut dyn Component, pin: usize| {
-            let nothing = vec![0; pins.len()];
-            let mut out = vec![(0, 0); pins.len()];
-            component.init_bits(&mut BitIo::new(0, false, &nothing, &nothing, &mut out));
-            out[pin].0
-        };
-        let flip_flop = |component: &mut dyn Component, kind: FlipFlopKind| Inline::FlipFlop {
-            kind,
-            initial: initial(component, if kind == FlipFlopKind::Jk { 5 } else { 4 }),
-        };
+    fn of(kind: Option<&PartKind>, component: &dyn Component) -> Option<Inline> {
         if !component.has_bits() {
             return None;
         }
@@ -347,14 +339,12 @@ impl Inline {
             PartKind::Comparator { signed, .. } => Inline::Comparator { signed },
             PartKind::Alu { .. } => Inline::Alu,
             PartKind::Adder { .. } => Inline::Adder,
-            PartKind::Register { .. } => Inline::Register { initial: initial(component, 2) },
+            PartKind::Register { .. } => Inline::Register,
             // Its carry is kept above its count.
-            PartKind::Counter { width, .. } if width < 64 => {
-                Inline::Counter { initial: initial(component, 2) }
-            }
-            PartKind::DFlipFlop { .. } => flip_flop(component, FlipFlopKind::D),
-            PartKind::TFlipFlop { .. } => flip_flop(component, FlipFlopKind::T),
-            PartKind::JkFlipFlop { .. } => flip_flop(component, FlipFlopKind::Jk),
+            PartKind::Counter { width, .. } if width < 64 => Inline::Counter,
+            PartKind::DFlipFlop { .. } => Inline::FlipFlop { kind: FlipFlopKind::D },
+            PartKind::TFlipFlop { .. } => Inline::FlipFlop { kind: FlipFlopKind::T },
+            PartKind::JkFlipFlop { .. } => Inline::FlipFlop { kind: FlipFlopKind::Jk },
             PartKind::DLatch => Inline::Latch { kind: LatchKind::D },
             PartKind::SrLatch => Inline::Latch { kind: LatchKind::Sr },
             _ => return None,
@@ -365,6 +355,10 @@ impl Inline {
 /// A part in the kernel.
 struct Part {
     name: String,
+    /// The part of the netlist that it is, or that it is a section of, and
+    /// which of that one's pins its own are, but for its position.
+    origin: usize,
+    pins: Vec<usize>,
     body: Body,
     /// The net of each pin, in [`Component::pins`] order: the word it is
     /// kept in, and where its bits are there (see [`Slot::place`]).
@@ -482,7 +476,8 @@ pub trait Code {
     /// Each net's value.
     fn values(&self) -> &[u64];
 
-    /// Starts every part at time 0 and settles the circuit.
+    /// Starts every part and settles the circuit: from where it settled in
+    /// the simulator, if it did.
     fn start(&mut self, host: &mut Host) -> Result<(), u32>;
 
     /// Settles what has been woken, and then, if `until` is given, runs
@@ -582,6 +577,9 @@ pub struct Host {
     care: u64,
     /// Parts computed so far.
     evaluations: u64,
+    /// How the circuit stood once it had settled in the simulator, for the
+    /// start.
+    standing: Option<Standing>,
 }
 
 /// An error building or running a kernel.
@@ -772,14 +770,16 @@ fn two_state(value: &Value) -> (u64, u64) {
 }
 
 impl Kernel {
-    /// Builds a kernel for a flattened circuit and starts it at time 0.
+    /// Builds a kernel for a flattened circuit and starts it.
     pub fn new(netlist: Netlist) -> Result<Kernel, KernelError> {
         Kernel::with_timing(netlist, Timing::Steps)
     }
 
     /// The same, with `timing`.
     pub fn with_timing(netlist: Netlist, timing: Timing) -> Result<Kernel, KernelError> {
-        let host = Host::build(netlist, timing)?;
+        let standing = settled::standing(&netlist);
+        let mut host = Host::build(netlist, timing)?;
+        host.standing = standing;
         let code = Interpreted::new(&host, timing);
         Kernel::start(code, host)
     }
@@ -787,9 +787,11 @@ impl Kernel {
 
 impl<C: Code> Kernel<C> {
     /// Builds a kernel for a flattened circuit that runs `code`, generated
-    /// for it by [`emit_code`], and starts it at time 0.
+    /// for it by [`emit_code`], and starts it.
     pub fn with_code(netlist: Netlist, code: C) -> Result<Kernel<C>, KernelError> {
-        let host = Host::build(netlist, code.timing())?;
+        let standing = settled::standing(&netlist);
+        let mut host = Host::build(netlist, code.timing())?;
+        host.standing = standing;
         if C::FINGERPRINT.is_some_and(|f| f != host.fingerprint(code.timing())) {
             return Err(KernelError::Build(CHANGED.into()));
         }
@@ -811,8 +813,10 @@ impl<C: Code> Kernel<C> {
         })
     }
 
-    /// Runs until `until`.
+    /// Runs until `until`, or not at all if that has passed: a kernel starts
+    /// at the time at which its circuit has settled.
     pub fn run_until(&mut self, until: Time) -> Result<(), KernelError> {
+        let until = until.max(self.host.now);
         let result = self.code.run(&mut self.host, Some(until));
         self.settled(result)
     }
@@ -1246,11 +1250,15 @@ impl Host {
         // Every bus tap's pin: (net, (part, its driver)).
         let mut watches: Vec<(u32, (u32, u32))> = Vec::new();
         let mut left_out = left_out.into_iter();
-        let kept: Vec<NetlistPart> = (netlist.parts.into_iter())
+        let kept: Vec<(usize, Vec<_>, NetlistPart)> = (netlist.parts.into_iter())
+            .enumerate()
             .filter(|_| !left_out.next().unwrap_or(false))
-            .flat_map(|p| sections(p, &slots))
+            .flat_map(|(origin, p)| {
+                let all: Vec<_> = p.component.pins().into_iter().map(|pin| pin.name).collect();
+                sections(p, &slots).into_iter().map(move |p| (origin, all.clone(), p))
+            })
             .collect();
-        for mut p in kept {
+        for (origin, all_pins, mut p) in kept {
             let mut pins = p.component.pins();
             if in_rings.contains(p.name.as_str()) {
                 pins.push(PinSpec::output(POSITION, 1));
@@ -1266,7 +1274,7 @@ impl Host {
             }
             let inline = match &body {
                 Some(_) => None,
-                None => Inline::of(p.kind.as_ref(), p.component.as_mut(), &pins),
+                None => Inline::of(p.kind.as_ref(), p.component.as_ref()),
             };
             let dip = p.component.as_any().and_then(|a| a.downcast_ref::<DipChip>());
             let dip = dip.filter(|c| c.bit_code().is_some());
@@ -1499,8 +1507,11 @@ impl Host {
                     seen: vec![(!0, !0); pins.len()],
                 },
             };
+            let pins_there = pins.iter().filter_map(|pin| all_pins.iter().position(|n| *n == pin.name));
             parts.push(Part {
                 name: p.name,
+                origin,
+                pins: pins_there.collect(),
                 body,
                 nets,
                 shifts,
@@ -1729,6 +1740,7 @@ impl Host {
             asked: Vec::new(),
             care: ALWAYS,
             evaluations: 0,
+            standing: None,
         })
     }
 
@@ -1814,6 +1826,37 @@ impl Host {
         match &self.parts[p as usize].body {
             Body::Dip { registers, .. } => *registers,
             _ => unreachable!("{} is not a chip with registers", self.parts[p as usize].name),
+        }
+    }
+
+    /// For generated code: what DIP chip `p` drives, by the bits of its
+    /// code's outputs, and which of them it does.
+    pub fn chip_drives(&self, p: u32) -> (u64, u64) {
+        match &self.parts[p as usize].body {
+            Body::Dip { out, enabled, .. } => (*out, *enabled),
+            _ => unreachable!("{} is not a chip", self.parts[p as usize].name),
+        }
+    }
+
+    /// For generated code: what it keeps of part `p`, whose two-state code
+    /// is written out in it: what the part drives, each output at its place
+    /// in one word, below that a flip-flop's or a latch's own state.
+    pub fn inline_state(&self, p: u32) -> u64 {
+        let part = &self.parts[p as usize];
+        let Body::Bits { inline: Some(inline), out, .. } = &part.body else {
+            unreachable!("{} has no code written out", part.name);
+        };
+        let of = |pin: usize| out[pin].0 & mask(part.widths[pin]);
+        // With both outputs alike, set and reset at once, it holds 0.
+        let holds = |q: usize| (of(q) & !of(q + 1)) | of(q) << 1 | of(q + 1) << 2;
+        match inline {
+            Inline::Register => of(2),
+            Inline::Counter => of(2) | of(3) << part.widths[0],
+            Inline::FlipFlop { kind: FlipFlopKind::Jk, .. } => holds(5),
+            Inline::FlipFlop { .. } => holds(4),
+            Inline::Latch { .. } => holds(2),
+            Inline::Decoder => (2..part.nets.len()).fold(0, |all, pin| all | of(pin) << (pin - 2)),
+            _ => unreachable!("{} keeps nothing", part.name),
         }
     }
 
