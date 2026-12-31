@@ -74,9 +74,11 @@ A button or switch on the panel can have a key that works it.
 
 A push button is held as long as its key is, and a switch flips when its key is pressed. **Pad button** does the same for a button of a game pad, or press that button in place of the key at step 2.
 
-The keys work while the circuit runs, in the editor and in the compiled program. In the editor, such a key then does nothing else: if you give a button the Space key, pause with the toolbar instead. They stop working while you type to the circuit's keyboard or a terminal. In the compiled program, click an empty part of the panel to use them again. A row of switches cannot have keys: use a switch for each bit.
+The keys work while the circuit runs, in the editor and in the compiled program. In the editor, such a key then does nothing else: if you give a button the Space key, pause with the toolbar instead. They stop working while you type to the circuit's keyboard or a terminal. In the compiled program, click an empty part of the panel to use them again.
 
-Versions of Digilogisim before 0.26.0 cannot open a circuit that has such keys.
+A row of switches and a keypad have a key for each switch or key. Under **All keys**, click **Set in turn...** and press them one after another, from left to right and top to bottom; Esc leaves the rest as they are. Below it, each can be set on its own. They cannot have game pad buttons. A keypad has one key down at a time: the last you pressed. **Shown on the panel** puts a row's keys after its label, and a keypad's in the corners of its keys.
+
+Versions of Digilogisim before 0.26.0 cannot open a circuit that has keys, and those before 0.27.0 cannot open one with keys for a row of switches or a keypad.
 
 Save the circuit. The finished file, without the key, is [`examples/tutorial/counter_panel.ron`](../../examples/tutorial/counter_panel.ron). [`examples/front_panel.ron`](../../examples/front_panel.ron) is a bigger panel, in the style of a 1970s minicomputer.
 

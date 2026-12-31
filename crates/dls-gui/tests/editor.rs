@@ -1470,6 +1470,79 @@ fn a_key_works_a_button_on_the_front_panel() {
     assert!(!h.state().showing_panel());
 }
 
+/// The switches of a row and the keys of a keypad get a key each, in turn
+/// from the left or one by one, and are worked by them.
+#[test]
+fn keys_work_a_row_of_switches_and_a_keypad() {
+    let folder = std::env::temp_dir().join(format!("dls-keys-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("keys.ron");
+    let text = r#"Circuit(format_version: 5, name: "keys", nets: { "s": 4, "code": 4, "down": 1 }, parts: {
+                "row": (kind: Input(width: 4), style: Toggle, pins: { "out": "s" }),
+                "pad": (kind: Chip(name: "keypad", params: { "wiring": "encoded" }),
+                    pins: { "code": "code", "pressed": "down" }),
+            }, panel: (parts: {
+                "row": (pos: (0, 0), label: ""),
+                "pad": (pos: (0, 10)),
+            }))"#;
+    std::fs::write(&path, text).unwrap();
+    let mut h = harness();
+    h.state_mut().open_path(&path);
+    std::fs::remove_dir_all(folder).unwrap();
+    h.run();
+    h.key_press(Key::P);
+    h.run();
+    let select = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        let (x0, y0, x1, y1) = h.state().document().panel_box(name).unwrap();
+        let at = GridPos::new(((x0 + x1) / 2.0) as i32, ((y0 + y1) / 2.0) as i32);
+        let at = h.state().screen_pos(at);
+        click(h, at);
+        h.run();
+    };
+    let keys = |h: &Harness<'_, EditorApp>, name: &str| {
+        h.state().document().file().panel.as_ref().unwrap().parts[name].keys.clone()
+    };
+    select(&mut h, "row");
+    h.get_by_label("All keys").click();
+    h.run_steps(3);
+    // The last has none left after it: P is the editor's again.
+    for key in [Key::Q, Key::W, Key::E, Key::R, Key::P, Key::P] {
+        h.key_press(key);
+        h.run_steps(3);
+    }
+    assert!(h.state().showing_panel());
+    let turned = [(3, "Q"), (2, "W"), (1, "E"), (0, "R")].map(|(bit, key)| (bit, key.to_string()));
+    assert_eq!(keys(&h, "row"), turned.into());
+    h.get_by_label("Key for Bit 1").click();
+    h.run_steps(3);
+    h.key_press(Key::T);
+    h.run_steps(3);
+    assert_eq!(keys(&h, "row")[&1], "T");
+
+    select(&mut h, "pad");
+    h.get_by_label("Key for 5").click();
+    h.run_steps(3);
+    h.key_press(Key::Num5);
+    h.run_steps(3);
+    // The fifth key, whose code is its place counted from 0.
+    assert_eq!(keys(&h, "pad"), [(4, "5".to_string())].into());
+
+    let nets = |h: &Harness<'_, EditorApp>| {
+        ["s", "code", "down"].map(|net| h.state().net_value(net).and_then(|v| v.to_u64()))
+    };
+    h.key_press(Key::Space);
+    h.run_steps(3);
+    h.key_press(Key::Q);
+    h.key_press(Key::T);
+    h.run_steps(3);
+    h.key_down(Key::Num5);
+    h.run_steps(3);
+    assert_eq!(nets(&h), [Some(0b1010), Some(4), Some(1)]);
+    h.key_up(Key::Num5);
+    h.run_steps(3);
+    assert_eq!(nets(&h), [Some(0b1010), Some(4), Some(0)]);
+}
+
 /// A part's label on the panel sits under it, until it is put on
 /// another side.
 #[test]

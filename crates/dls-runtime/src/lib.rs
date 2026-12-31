@@ -375,14 +375,30 @@ impl Panel {
         for (name, value) in self.inputs.clone() {
             self.set(s, &name, value);
         }
+        // A keypad's key is down as long as the one that works it.
+        for (name, _) in self.doc.layout(true) {
+            if let Some(key) = self.keys.held(&name)
+                && self.doc.part(&name).is_some_and(|e| is_keypad(&e.kind))
+            {
+                hold_key(s, &name, Some(key));
+            }
+        }
     }
 
-    /// The key of button or switch `name` went down, or up.
-    fn key<C: Code>(&mut self, s: &mut Shared<C>, name: &str, down: bool) {
+    /// The key of button or switch `name`, or of its switch or key `place`,
+    /// went down, or up.
+    fn key<C: Code>(&mut self, s: &mut Shared<C>, name: &str, place: Option<u32>, down: bool) {
         let Some(kind) = self.doc.part(name).map(|e| e.kind.clone()) else { return };
+        if is_keypad(&kind) {
+            hold_key(s, name, self.keys.held(name));
+            return;
+        }
         let next = match (momentary(&kind), down) {
             (true, true) => Some(held_input(&kind)),
             (true, false) => Some(initial_input(&kind)),
+            (false, true) if place.is_some() => {
+                self.value(name).zip(place).map(|(current, bit)| flipped(&current, bit))
+            }
             (false, true) => self.value(name).and_then(|current| poked(&kind, &current)),
             (false, false) => None,
         };
@@ -1082,8 +1098,8 @@ impl<C: Code + Send + 'static> Window<C> {
                 }
             }
             if let Some(panel) = &mut self.panel {
-                for (name, down) in changes {
-                    panel.key(&mut s, &name, down);
+                for ((name, place), down) in changes {
+                    panel.key(&mut s, &name, place, down);
                 }
             }
             self.update_screens(&ctx, &mut s);
@@ -1448,6 +1464,54 @@ mod tests {
         assert_eq!(h.state().keys_to, KeysTo::Panel);
         h.key_down(egui::Key::R);
         assert_eq!(nets(&mut h), [0, 0]);
+    }
+
+    /// Each switch of a row has its own key, and so has each key of a
+    /// keypad. Of those only one is down: the last pressed.
+    #[test]
+    fn keys_work_a_row_of_switches_and_a_keypad() {
+        use egui_kittest::Harness;
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "keys", nets: { "s": 4, "code": 4, "down": 1 }, parts: {
+                "row": (kind: Input(width: 4), style: Toggle, pins: { "out": "s" }),
+                "pad": (kind: Chip(name: "keypad", params: { "wiring": "encoded" }),
+                    pins: { "code": "code", "pressed": "down" }),
+            }, panel: (parts: {
+                "row": (pos: (0, 0), keys: { 3: "Q", 0: "R", 9: "Z" }),
+                "pad": (pos: (0, 10), keys: { 0: "1", 5: "W", 77: "X" }),
+            }))"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut h = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        let nets = |h: &mut Harness<Window<_>>| {
+            h.run_steps(3);
+            let mut s = h.state().shared.lock();
+            let until = s.kernel.now() + MS;
+            s.kernel.run_until(until).unwrap();
+            ["s", "code", "down"].map(|net| s.kernel.value(s.kernel.net(net).unwrap()))
+        };
+        assert_eq!(nets(&mut h), [0, 0, 0]);
+        for key in [egui::Key::Q, egui::Key::R, egui::Key::Z, egui::Key::X] {
+            h.key_down(key);
+            h.key_up(key);
+        }
+        assert_eq!(nets(&mut h), [0b1001, 0, 0]);
+        h.key_down(egui::Key::Q);
+        h.key_down(egui::Key::W);
+        assert_eq!(nets(&mut h), [0b0001, 5, 1]);
+        h.key_down(egui::Key::Num1);
+        assert_eq!(nets(&mut h), [0b0001, 0, 1]);
+        h.key_up(egui::Key::Num1);
+        assert_eq!(nets(&mut h), [0b0001, 5, 1], "the one still down");
+        h.state_mut().machine(Asked::Restart);
+        assert_eq!(nets(&mut h), [0b0001, 5, 1]);
+        h.key_up(egui::Key::W);
+        h.key_up(egui::Key::Q);
+        assert_eq!(nets(&mut h), [0b0001, 5, 0]);
     }
 
     /// A key throws a switch with contacts, and holds a push button's, and

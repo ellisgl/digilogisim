@@ -265,6 +265,11 @@ pub struct PanelPart {
     /// The game pad button that works it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pad: Option<PadButton>,
+    /// The keys that work a row of switches, by the bit each switch sets,
+    /// or a keypad, by each of its keys' places, counted from 0 row by row
+    /// from the top left.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub keys: BTreeMap<u32, String>,
 }
 
 /// A button of a game pad, by its place on an Xbox one; the left stick is
