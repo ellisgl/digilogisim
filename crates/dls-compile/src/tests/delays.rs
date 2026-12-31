@@ -339,3 +339,133 @@ fn analog_switches_run_as_in_the_simulator() {
         }
     }
 }
+
+/// Switches side by side and round in rings, on a net with a bus tap,
+/// thrown every way with both timings.
+#[test]
+fn rings_of_contacts_run_as_in_the_simulator() {
+    const RING: &str = r#"Circuit(format_version: 5, name: "ring",
+        nets: { "src": 1, "mid": 1, "end": 1, "far": 1, "bus": 2 },
+        parts: {
+            "in": (kind: Input(), pins: { "out": "src" }),
+            "stop": (kind: Throw(), pins: { "c": "src", "a": "mid" }),
+            "one": (kind: Throw(), pins: { "c": "mid", "a": "end", "b": "far" }),
+            "two": (kind: Throw(poles: 2), pins: { "c1": "mid", "a1": "end", "c2": "far", "b2": "end" }),
+            "tap": (kind: Tap(fields: [1, 1]), pins: { "bus": "bus", "f0": "end" }),
+            "pull bus": (kind: PullDown(width: 2), pins: { "out": "bus" }),
+            "pull": (kind: PullDown(), pins: { "out": "end" }),
+            "pull far": (kind: PullUp(), pins: { "out": "far" }),
+        })"#;
+    let file = CircuitFile::from_ron(RING).unwrap();
+    let inputs = ["in", "stop", "one", "two"];
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        let mut random = random::Random::new(1);
+        let mut at = 0;
+        for turn in 0..200 {
+            let levels = random.next() & 15;
+            for (i, name) in inputs.iter().enumerate() {
+                k.set_input(name, levels >> i & 1).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, levels >> i & 1)).unwrap();
+            }
+            at += dls_core::US;
+            k.run_until(at).unwrap();
+            sim.run_until(at, &mut NullObserver).unwrap();
+            for name in ["src", "mid", "end", "far"] {
+                // A level that is known in the simulator: what floats, or
+                // is fought over, is 0 or 1 to a compiled program.
+                if let Some(simulated) = sim.value(sim.net(name).unwrap()).to_u64() {
+                    let how = format!("{name}, {levels:04b}, turn {turn}, {timing:?}");
+                    assert_eq!(k.value(k.net(name).unwrap()), simulated, "{how}");
+                }
+            }
+        }
+        // Stopped, with both of the others closed: nothing is held.
+        for (name, level) in [("in", 1), ("stop", 0), ("one", 0), ("two", 0)] {
+            k.set_input(name, level).unwrap();
+        }
+        k.run_until(at + dls_core::US).unwrap();
+        assert_eq!(k.value(k.net("end").unwrap()), 1);
+        k.set_input("stop", 1).unwrap();
+        k.run_until(at + 2 * dls_core::US).unwrap();
+        assert_eq!(k.value(k.net("end").unwrap()), 0, "{timing:?}");
+    }
+}
+
+/// Relays: one that holds itself in by a contact beside the button's until
+/// another breaks the circuit, and one worked by an open-drain line, with
+/// contacts that take different times to pull in and to let go.
+pub const RELAYS: &str = r#"Circuit(format_version: 5, name: "relays",
+    nets: {
+        "clk": 1, "high": 1, "low": 1, "fed": 1, "coil": 1,
+        "line": 1, "sink": 1, "left": 4, "right": 4, "either": 4, "on": 1,
+    },
+    parts: {
+        "clock": (kind: Clock(frequency: "20kHz"), pins: { "out": "clk" }),
+        "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }),
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }),
+        "stop": (kind: Throw(), pins: { "c": "high", "a": "fed" }),
+        "start": (kind: Throw(), pins: { "c": "fed", "b": "coil" }),
+        "hold": (kind: Relay(poles: 2), delay: "5us/3us", pins: {
+            "coil1": "coil", "coil2": "low", "c1": "fed", "b1": "coil", "c2": "clk", "b2": "on",
+        }),
+        "coil pull": (kind: PullDown(), pins: { "out": "coil" }),
+        "on pull": (kind: PullUp(), pins: { "out": "on" }),
+        "pick": (kind: Input(), pins: { "out": "sink" }),
+        "drain": (kind: TriState(), pins: { "in": "low", "en": "sink", "out": "line" }),
+        "swap": (kind: Relay(width: 4), delay: "2us/7us", pins: {
+            "coil1": "high", "coil2": "line", "c": "either", "a": "left", "b": "right",
+        }),
+        "count": (kind: Counter(width: 4), pins: { "clk": "clk", "q": "left" }),
+        "nine": (kind: Input(width: 4, initial: "9"), pins: { "out": "right" }),
+    })"#;
+
+/// Relays run as in the simulator with both timings, and do what they
+/// are wired to.
+#[test]
+fn relays_run_as_in_the_simulator() {
+    let file = CircuitFile::from_ron(RELAYS).unwrap();
+    let us = dls_core::US;
+    for timing in [Timing::Steps, Timing::Delays] {
+        let mut k = Kernel::with_timing(file.netlist().unwrap(), timing).unwrap();
+        let mut sim = Simulator::new(file.build().unwrap());
+        let mut at = 0;
+        // Sets an input, and gives the nets after so many microseconds.
+        let mut after = |set: Option<(&str, u64)>, wait: Time, net: &str| {
+            if let Some((name, level)) = set {
+                k.run_until(at - us / 16).unwrap();
+                sim.run_until(at - us / 16, &mut NullObserver).unwrap();
+                k.set_input(name, level).unwrap();
+                sim.set_input(sim.part(name).unwrap(), Value::from_u64(1, level)).unwrap();
+            }
+            for _ in 0..wait * 4 {
+                at += us / 4;
+                // Away from the edges and from what the inputs set off,
+                // which comes some nanoseconds sooner in steps.
+                k.run_until(at - us / 8).unwrap();
+                sim.run_until(at - us / 8, &mut NullObserver).unwrap();
+                for (n, name) in k.net_names().iter().enumerate() {
+                    if let Some(simulated) = sim.net(name).and_then(|net| sim.value(net).to_u64()) {
+                        assert_eq!(k.value(n as u32), simulated, "{name} at {at} ps, {timing:?}");
+                    }
+                }
+            }
+            k.value(k.net(net).unwrap())
+        };
+        assert_eq!(after(None, 10, "coil"), 0);
+        assert_eq!(after(Some(("start", 1)), 4, "coil"), 1);
+        assert_eq!(after(Some(("start", 0)), 10, "coil"), 0, "too short to pull in");
+        assert_eq!(after(Some(("start", 1)), 6, "coil"), 1);
+        assert_eq!(after(Some(("start", 0)), 60, "coil"), 1, "it holds itself in");
+        assert_eq!(after(Some(("start", 1)), 6, "coil"), 1);
+        assert_eq!(after(Some(("stop", 1)), 2, "coil"), 0, "with both contacts closed");
+        assert_eq!(after(Some(("start", 0)), 6, "coil"), 0);
+        assert_eq!(after(Some(("stop", 0)), 9, "coil"), 0);
+        assert_ne!(after(None, 1, "either"), 9, "the line floats: no current");
+        assert_ne!(after(Some(("pick", 1)), 1, "either"), 9);
+        assert_eq!(after(None, 2, "either"), 9);
+        assert_eq!(after(Some(("pick", 0)), 6, "either"), 9);
+        assert_ne!(after(None, 2, "either"), 9);
+    }
+}

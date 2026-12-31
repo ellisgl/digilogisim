@@ -109,6 +109,7 @@ impl PartHost {
                 clocks: Vec::new(),
                 tallies: Vec::new(),
                 words: Default::default(),
+                rings: Default::default(),
             },
             nets,
             net_drivers,

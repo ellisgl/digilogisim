@@ -1007,6 +1007,8 @@ fn generated_kernel_code_runs_as_the_kernel() {
         // compute.
         ("starting", starting_text()),
         ("pulses", delays::PULSES.to_string()),
+        // Relays, one of which has contacts beside a switch's.
+        ("relays", delays::RELAYS.to_string()),
         ("twice", TWICE.to_string()),
         ("handed", HANDED.to_string()),
         ("late", LATE.to_string()),

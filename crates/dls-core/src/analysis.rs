@@ -1,6 +1,7 @@
 //! Static checks on a built circuit.
 
 use crate::circuit::PartId;
+use crate::component::PinDir;
 use crate::sim::Simulator;
 
 /// Finds combinational loops: groups of parts where a signal can travel
@@ -12,19 +13,42 @@ use crate::sim::Simulator;
 /// should report them as warnings.
 pub fn combinational_loops(sim: &Simulator) -> Vec<Vec<PartId>> {
     let n = sim.part_count();
+    // The kinds of pins of the parts with pass pins, and whether those are
+    // contacts, not taps that only join wires.
+    let passes: Vec<Option<(Vec<PinDir>, bool)>> = (0..n)
+        .map(|p| {
+            let component = sim.part_component(p);
+            let dirs: Vec<PinDir> = component.pins().iter().map(|pin| pin.dir).collect();
+            dirs.contains(&PinDir::Pass).then(|| (dirs, component.joins().is_none()))
+        })
+        .collect();
+    // Whether what `p` drives onto `net`, which `r` reads, goes on through
+    // `r`. Switch contacts read and drive the same nets, passing on only
+    // what others drive: one is not a loop by itself, nor are several in a
+    // row or side by side. A relay's coil moves its contacts later.
+    let leads_on = |p: usize, r: usize, net: u32| {
+        let Some((dirs, contacts)) = &passes[r] else { return true };
+        if !contacts {
+            return p != r;
+        }
+        let from_contact = matches!(&passes[p], Some((_, true)));
+        let moves_later = !sim.part_component(r).contacts().is_empty();
+        let mut on_net = dirs.iter().zip(sim.part_pin_nets(r)).filter(|&(_, n)| n == net).peekable();
+        if on_net.peek().is_none() {
+            // It reads a net made of this one's bits.
+            return p != r && !moves_later;
+        }
+        on_net.any(|(&dir, _)| if dir == PinDir::Pass { !from_contact } else { !moves_later && p != r })
+    };
     // Edge p -> r when p's output feeds r's input and p is combinational.
     let adjacency: Vec<Vec<u32>> = (0..n)
         .map(|p| {
             if sim.part_component(p).is_sequential() {
                 return Vec::new();
             }
-            let mut out: Vec<u32> =
-                sim.part_output_nets(p).flat_map(|net| sim.net_readers(net)).collect::<Vec<u32>>();
-            // A switch contact reads and drives the same nets, passing on
-            // only what others drive: not a loop by itself.
-            let component = sim.part_component(p);
-            if component.pins().iter().any(|pin| pin.dir == crate::component::PinDir::Pass) {
-                out.retain(|&r| r as usize != p);
+            let mut out: Vec<u32> = Vec::new();
+            for net in sim.part_output_nets(p) {
+                out.extend(sim.net_readers(net).filter(|&r| leads_on(p, r as usize, net)));
             }
             out.sort_unstable();
             out.dedup();

@@ -1,0 +1,74 @@
+// Relays: contacts moved by a coil. With current through the coil (one end
+// high, the other low), each common pin c meets b; without, it rests on a.
+// The contacts take 5 ms to pull in and 3 ms to let go. In the Interact
+// tool, hold the buttons and click the switches.
+//   - hold: START pulls the relay in, and its own contact then feeds its
+//     coil, so that it stays in until STOP breaks the circuit.
+//   - buzzer: the coil is fed through the relay's own contact at rest, so
+//     it breaks its own circuit, lets go, and starts over, 125 times a
+//     second.
+//   - stairs: either switch turns the lamp on or off: two relays wired as
+//     the switches at the two ends of a staircase.
+Circuit(
+    format_version: 5,
+    name: "relays",
+    nets: {
+        "supply": 1, "fed": 1, "coil": 1, "ground": 1,
+        "supply2": 1, "drive": 1, "tone": 1, "ground2": 1,
+        "supply3": 1, "up": 1, "down": 1, "one": 1, "other": 1, "light": 1, "ground3": 1,
+    },
+    parts: {
+        "vcc": (kind: Constant(value: "1"), pins: { "out": "supply" }, pos: (0, 1)),
+        "stop": (kind: Throw(momentary: true), pins: { "c": "supply", "a": "fed" }, pos: (6, 0)),
+        "start": (kind: Throw(momentary: true), pins: { "c": "fed", "b": "coil" }, pos: (14, -1)),
+        "hold": (kind: Relay(), pins: { "coil1": "coil", "coil2": "ground", "c": "fed", "b": "coil" }, pos: (24, 1)),
+        "gnd": (kind: Constant(value: "0"), pins: { "out": "ground" }, pos: (32, 1), rotation: 180),
+        "coil_pull": (kind: PullDown(), pins: { "out": "coil" }, pos: (30, 8)),
+        "motor": (kind: Led, pins: { "in": "coil" }, pos: (38, 5)),
+
+        "vcc2": (kind: Constant(value: "1"), pins: { "out": "supply2" }, pos: (0, 19)),
+        "buzzer": (kind: Relay(), pins: { "coil1": "drive", "coil2": "ground2", "c": "supply2", "a": "drive", "b": "tone" }, pos: (24, 16)),
+        "gnd2": (kind: Constant(value: "0"), pins: { "out": "ground2" }, pos: (32, 16), rotation: 180),
+        "tone_pull": (kind: PullDown(), pins: { "out": "tone" }, pos: (30, 23)),
+        "tone_led": (kind: Led, pins: { "in": "tone" }, pos: (38, 20)),
+
+        "upstairs": (kind: Input(), pins: { "out": "up" }, pos: (0, 31)),
+        "vcc3": (kind: Constant(value: "1"), pins: { "out": "supply3" }, pos: (0, 34)),
+        "first": (kind: Relay(), pins: { "coil1": "up", "coil2": "ground3", "c": "supply3", "a": "one", "b": "other" }, pos: (6, 31)),
+        "gnd3": (kind: Constant(value: "0"), pins: { "out": "ground3" }, pos: (14, 27), rotation: 90),
+        "second": (kind: Relay(), pins: { "coil2": "ground3", "coil1": "down", "c": "light", "a": "one", "b": "other" }, pos: (20, 31), mirror: true),
+        "downstairs": (kind: Input(), pins: { "out": "down" }, pos: (28, 31), rotation: 180),
+        "light_pull": (kind: PullDown(), pins: { "out": "light" }, pos: (30, 37)),
+        "lamp": (kind: Led, pins: { "in": "light" }, pos: (38, 34)),
+    },
+    tests: [
+        Script(
+            name: "the relay holds itself in until stop",
+            steps: [
+                Expect({ "coil": "0" }),
+                Set({ "start": "1" }), Run("6ms"), Expect({ "coil": "1" }),
+                Set({ "start": "0" }), Run("6ms"), Expect({ "coil": "1" }),
+                Set({ "stop": "1" }), Run("6ms"), Expect({ "coil": "0" }),
+                Set({ "stop": "0" }), Run("6ms"), Expect({ "coil": "0" }),
+            ],
+        ),
+        Script(
+            name: "either switch turns the lamp on or off",
+            steps: [
+                Expect({ "light": "1" }),
+                Set({ "upstairs": "1" }), Run("6ms"), Expect({ "light": "0" }),
+                Set({ "downstairs": "1" }), Run("6ms"), Expect({ "light": "1" }),
+                Set({ "upstairs": "0" }), Run("6ms"), Expect({ "light": "0" }),
+                Set({ "downstairs": "0" }), Run("6ms"), Expect({ "light": "1" }),
+            ],
+        ),
+        Script(
+            name: "the buzzer breaks its own circuit",
+            steps: [
+                Until(name: "tone", value: "1", within: "9ms"),
+                Until(name: "tone", value: "0", within: "4ms"),
+                Until(name: "tone", value: "1", within: "6ms"),
+            ],
+        ),
+    ],
+)

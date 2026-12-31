@@ -199,6 +199,8 @@ pub enum Face {
     Pixels { lit: Vec<bool>, colors: Vec<u32>, back: u32 },
     /// A keypad: the key held down, if any, row by row from the top left.
     Keys { held: Option<usize> },
+    /// A relay: whether its contacts are pulled in.
+    Relay { pulled_in: bool },
     /// A cassette deck, and what the tape in it is called.
     Deck { status: DeckStatus, tape: String },
     /// The socket of a ROM or a card, and what is in it, if anything.
@@ -625,6 +627,35 @@ impl Scene<'_> {
         }
     }
 
+    /// The contacts of `poles` poles from `top` down, with a lever from each
+    /// common pin to its `a` or `b`. Gives the middles of the levers.
+    fn draw_contacts(
+        &self,
+        painter: &egui::Painter,
+        local: &LocalFrame,
+        stroke: Stroke,
+        poles: u32,
+        top: f32,
+        to_b: bool,
+    ) -> Vec<Pos2> {
+        let r = self.px(0.15);
+        let mut levers = Vec::new();
+        for pole in 0..poles {
+            let y = top + 4.0 * pole as f32;
+            let (c, a, b) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
+            painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], stroke);
+            for t in [a, b] {
+                painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], stroke);
+                painter.circle_filled(local.to_screen(t.0, t.1), r, stroke.color);
+            }
+            painter.circle_filled(local.to_screen(c.0, c.1), r, stroke.color);
+            let t = if to_b { b } else { a };
+            painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], stroke);
+            levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
+        }
+        levers
+    }
+
     /// The text / glyphs inside box-shaped parts. `ink` draws the lines
     /// and lettering of the face itself: the text color, except on a
     /// panel, where a part with no body box behind it has to tell
@@ -722,24 +753,9 @@ impl Scene<'_> {
                 );
             }
             PartKind::Throw { poles, to_b: rest, momentary, .. } => {
-                // Contacts, and a lever from each common pin to its throw.
                 let to_b = lit(&value) == Some(Logic::One);
                 let s = Stroke::new(stroke.width, ink);
-                let r = self.px(0.15);
-                let mut levers = Vec::new();
-                for pole in 0..*poles {
-                    let y = 4.0 * pole as f32;
-                    let (c, a, b) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
-                    painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], s);
-                    for t in [a, b] {
-                        painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], s);
-                        painter.circle_filled(local.to_screen(t.0, t.1), r, ink);
-                    }
-                    painter.circle_filled(local.to_screen(c.0, c.1), r, ink);
-                    let t = if to_b { b } else { a };
-                    painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], s);
-                    levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
-                }
+                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, to_b);
                 // Poles thrown together: a dashed link between the levers.
                 if levers.len() > 1 {
                     painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
@@ -753,6 +769,20 @@ impl Scene<'_> {
                     let cap = Stroke::new(stroke.width * 1.6, ink);
                     painter.line_segment([local.to_screen(x - 0.6, y), local.to_screen(x + 0.6, y)], cap);
                 }
+            }
+            PartKind::Relay { poles, .. } => {
+                // The coil above the contacts it moves, linked to them.
+                let pulled_in = matches!((self.part_face)(name), Some(Face::Relay { pulled_in: true }));
+                let s = Stroke::new(stroke.width, ink);
+                let mut link = vec![local.to_screen(local.w / 2.0, 1.5)];
+                link.extend(self.draw_contacts(painter, local, s, *poles, 2.0, pulled_in));
+                painter.extend(Shape::dashed_line(&link, s, self.px(0.3), self.px(0.3)));
+                let (left, right) = (local.w / 2.0 - 1.0, local.w / 2.0 + 1.0);
+                painter.line_segment([local.to_screen(0.0, 1.0), local.to_screen(left, 1.0)], s);
+                painter.line_segment([local.to_screen(right, 1.0), local.to_screen(local.w, 1.0)], s);
+                let coil = Rect::from_two_pos(local.to_screen(left, 0.5), local.to_screen(right, 1.5));
+                let fill = if pulled_in { p.one } else { p.body_fill };
+                painter.rect(coil, 0.0, fill, s, egui::StrokeKind::Middle);
             }
             PartKind::Led => {
                 let entry = self.doc.file().parts.get(name);

@@ -62,6 +62,7 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Throw { momentary: false, .. } => "dpdt",
         PartKind::Throw { poles: 1, .. } => "spdt_button",
         PartKind::Throw { .. } => "dpdt_button",
+        PartKind::Relay { .. } => "relay",
         PartKind::Clock { .. } => "clock",
         PartKind::PullUp { .. } => "pullup",
         PartKind::PullDown { .. } => "pulldown",

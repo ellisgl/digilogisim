@@ -101,6 +101,9 @@ pub fn face(part: &dyn Any, now: Time, window: Time) -> Option<Face> {
     if let Some(k) = part.downcast_ref::<dls_parts::io::Keypad>() {
         return Some(Face::Keys { held: k.held() });
     }
+    if let Some(relay) = part.downcast_ref::<dls_parts::Relay>() {
+        return Some(Face::Relay { pulled_in: relay.pulled_in() });
+    }
     if let Some(deck) = part.downcast_ref::<dls_parts::io::Deck>() {
         return Some(Face::Deck { status: DeckStatus::of(deck, now), tape: String::new() });
     }

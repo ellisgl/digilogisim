@@ -9,6 +9,7 @@ pub mod circuit;
 pub mod component;
 pub mod groups;
 mod queue;
+pub mod rings;
 pub mod sim;
 pub mod time;
 pub mod value;

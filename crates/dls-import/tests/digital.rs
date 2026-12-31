@@ -341,6 +341,44 @@ fn memories() {
 
 /// Its pins keep the order they had, and what it uses is found below the
 /// circuit's directory.
+/// Relays and switches: what A meets, with the coil on or off and with the
+/// switch closed or open.
+#[test]
+fn contacts() {
+    let relay = |kind: &str, settings: &[(&str, &str)]| {
+        Dig::new()
+            .part(kind, (0, 0), settings)
+            .input("P", "1", (0, -2))
+            .input("Q", "1", (2, -2))
+            .input("A", "1", (0, 0))
+            .part("PullDown", (2, 0), &[])
+            .output("B", "1", (2, 0))
+    };
+    let rows = ["0 0 1 | 0", "0 1 1 | 1", "1 0 1 | 1", "1 1 1 | 0", "1 0 0 | 0", "z 1 1 | 0"];
+    let open = clean("relay", &relay("Relay", &[]));
+    table(&open, "P Q A", "B", &rows);
+    assert!(kinds(&open).iter().any(|k| matches!(k, PartKind::Relay { poles: 1, width: 1 })));
+    let closed = clean("relay_closed", &relay("Relay", &[("relayNormallyClosed", "true")]));
+    table(&closed, "P Q A", "B", &["0 0 1 | 1", "0 1 1 | 0", "1 1 1 | 1", "1 1 0 | 0"]);
+
+    // The second pole of two, with double throw.
+    let throws = |kind: &str, settings: &[(&str, &str)]| {
+        Dig::new()
+            .part(kind, (0, 0), settings)
+            .input("A", "4", (0, 2))
+            .part("PullDown", (2, 2), &[("Bits", "4")])
+            .part("PullDown", (2, 3), &[("Bits", "4")])
+            .output("B", "4", (2, 2))
+            .output("C", "4", (2, 3))
+    };
+    let two = [("poles", "2"), ("Bits", "4")];
+    let relay = throws("RelayDT", &two).input("P", "1", (0, -2)).input("Q", "1", (2, -2));
+    table(&clean("relay_dt", &relay), "P Q A", "B C", &["0 0 9 | 0 9", "1 0 9 | 9 0", "1 1 5 | 0 5"]);
+    table(&clean("switch_dt", &throws("SwitchDT", &two)), "A", "B C", &["9 | 0 9"]);
+    let settings = [two[0], two[1], ("Closed", "true")];
+    table(&clean("switch_dt_closed", &throws("SwitchDT", &settings)), "A", "B C", &["9 | 9 0"]);
+}
+
 #[test]
 fn circuits_in_circuits() {
     let inner = Dig::new()

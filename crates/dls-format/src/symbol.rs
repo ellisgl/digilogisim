@@ -422,6 +422,7 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::Tunnel { .. }
             | PartKind::Button { .. }
             | PartKind::Throw { .. }
+            | PartKind::Relay { .. }
             | PartKind::Clock { .. }
             | PartKind::PullUp { .. }
             | PartKind::PullDown { .. }
@@ -494,16 +495,20 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
     }
 
     let mut pins = Vec::with_capacity(specs.len());
-    if let PartKind::Throw { poles, .. } = kind {
-        // Each pole: common pin on the left, between its two throws.
+    if let PartKind::Throw { poles, .. } | PartKind::Relay { poles, .. } = kind {
+        // Each pole: common pin on the left, between its two throws. Above
+        // them, a relay's coil, an end on either side.
+        let coil = specs.len() - 3 * *poles as usize;
+        let top = coil as i32;
         w = w.max(4);
-        h = (4 * *poles as i32).max(min.map_or(0, |m| m.1));
+        h = (top + 4 * *poles as i32).max(min.map_or(0, |m| m.1));
         for (i, s) in specs.iter().enumerate() {
-            let pole = (i / 3) as i32;
-            let (x, y, side) = match i % 3 {
-                0 => (0, 4 * pole + 2, Side::Left),
-                1 => (w, 4 * pole + 1, Side::Right),
-                _ => (w, 4 * pole + 3, Side::Right),
+            let (x, y, side) = match i.checked_sub(coil).map(|i| (top + 4 * (i / 3) as i32, i % 3)) {
+                None if i == 0 => (0, 1, Side::Left),
+                None => (w, 1, Side::Right),
+                Some((y, 0)) => (0, y + 2, Side::Left),
+                Some((y, 1)) => (w, y + 1, Side::Right),
+                Some((y, _)) => (w, y + 3, Side::Right),
             };
             pins.push((s, GridPos::new(x, y), side));
         }
@@ -547,10 +552,10 @@ pub fn symbol_of(entry: &PartEntry) -> Symbol {
     s
 }
 
-/// True for a part the editor mirrors: a switch or button with contacts,
-/// whose common pins may face either way, or a bus tap, whose bus may.
+/// True for a part the editor mirrors: a switch, button or relay, with
+/// contacts whose common pins may face either way, or a bus tap, whose bus may.
 pub fn mirrorable(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Throw { .. } | PartKind::Tap { .. })
+    matches!(kind, PartKind::Throw { .. } | PartKind::Relay { .. } | PartKind::Tap { .. })
 }
 
 /// Mirrors a symbol about the part's own vertical axis, wherever its

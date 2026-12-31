@@ -168,7 +168,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
   * Displays: LEDs, LED matrices, 7-segment and hexadecimal digits, character and graphic LCDs, OLED, text screen, CRT / VGA monitor, the TMS9918A video processor; the TIL311 and MAX7219
   * The DS1307 clock and calendar
   * Speakers / buzzers, and the sound generators SN76489, AY-3-8910, AY-3-8912, AY-3-8913 and YM2149
-  * Buttons and switches (stylable), with SPDT / DPDT contacts, keypads and joysticks
+  * Buttons and switches (stylable), with SPDT / DPDT contacts, relays, keypads and joysticks
 * **Plugins**: custom components written in Rust, built in as crates ([`examples/plugins`](examples/plugins)) or loaded at runtime as sandboxed WASM modules.
 * **File format**: text-based [RON](https://github.com/ron-rs/ron), versioned, readable in git diffs.
 

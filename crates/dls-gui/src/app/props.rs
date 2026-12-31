@@ -116,6 +116,7 @@ fn type_label(kind: &PartKind) -> &'static str {
         Throw { poles: 1, .. } => "SPDT button",
         Throw { poles: 2, .. } => "DPDT button",
         Throw { .. } => "Double-throw button",
+        Relay { .. } => "Relay",
         Clock { .. } => "Clock",
         PullUp { .. } => "Pull-up",
         PullDown { .. } => "Pull-down",
@@ -194,7 +195,7 @@ fn kind_fields(kind: &PartKind) -> &'static [Field] {
         PartKind::Rom { .. } | PartKind::Ram { .. } => &[Field::Contents, Field::Image],
         PartKind::Subcircuit { .. } => &[Field::Path],
         PartKind::Tunnel { .. } => &[Field::Label],
-        PartKind::Throw { .. } => &[Field::Poles],
+        PartKind::Throw { .. } | PartKind::Relay { .. } => &[Field::Poles],
         PartKind::Random { .. } => &[Field::Seed],
         PartKind::Clock { .. } => &[Field::Frequency, Field::Period, Field::Duty, Field::Phase],
         _ => &[],
@@ -229,7 +230,7 @@ fn get_text(kind: &PartKind, field: Field) -> String {
         (PartKind::Rom { write_time, .. }, Field::WriteTime) => opt(write_time),
         (PartKind::Subcircuit { path, .. }, Field::Path) => path.clone(),
         (PartKind::Tunnel { label, .. }, Field::Label) => label.clone(),
-        (PartKind::Throw { poles, .. }, Field::Poles) => poles.to_string(),
+        (PartKind::Throw { poles, .. } | PartKind::Relay { poles, .. }, Field::Poles) => poles.to_string(),
         (PartKind::Random { seed, .. }, Field::Seed) => seed.to_string(),
         _ => String::new(),
     }
@@ -292,7 +293,7 @@ pub(super) fn with_text(kind: &PartKind, field: Field, text: &str) -> Result<Par
             }
             *label = text.to_string();
         }
-        (PartKind::Throw { poles, .. }, Field::Poles) => {
+        (PartKind::Throw { poles, .. } | PartKind::Relay { poles, .. }, Field::Poles) => {
             *poles = match text.parse::<u32>() {
                 Ok(n @ 1..=8) => n,
                 _ => return Err(format!("bad number of poles {text:?}: give 1 to 8")),
@@ -559,7 +560,11 @@ impl EditorApp {
                 let response = ui
                     .add(egui::TextEdit::singleline(buffer).hint_text(f.hint()).desired_width(120.0))
                     .labelled_by(label.id);
-                let response = if f == Field::Delay {
+                let response = if f == Field::Delay && matches!(entry.kind, PartKind::Relay { .. }) {
+                    response.on_hover_text(
+                        "How long the contacts take to move, e.g. 5ms, or to pull in and to let go as 5ms/3ms",
+                    )
+                } else if f == Field::Delay {
                     response.on_hover_text("Propagation delay, e.g. 10ns, or rise/fall as 8ns/12ns")
                 } else {
                     response
@@ -619,9 +624,10 @@ impl EditorApp {
             }
 
             let mut kind = entry.kind.clone();
-            // A double-throw switch switches one bit a pole, as a real one;
-            // files may still give a width.
-            let width = if matches!(kind, PartKind::Throw { .. }) { None } else { kind.width_mut() };
+            // A double-throw switch or a relay switches one bit a pole, as
+            // a real one; files may still give a width.
+            let contacts = matches!(kind, PartKind::Throw { .. } | PartKind::Relay { .. });
+            let width = if contacts { None } else { kind.width_mut() };
             if let Some(width) = width {
                 let label = ui.label("Width");
                 let r = ui.add(egui::DragValue::new(width).range(1..=4096).speed(0.1)).labelled_by(label.id);

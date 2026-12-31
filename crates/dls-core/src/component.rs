@@ -370,6 +370,13 @@ pub trait Component: std::any::Any + Send {
         None
     }
 
+    /// For a part with double-throw contacts, which signals pass through
+    /// with no delay: the pins of each, the common one first, then those it
+    /// meets. The part moves them with [`EvalContext::throw`].
+    fn contacts(&self) -> Vec<[usize; 3]> {
+        Vec::new()
+    }
+
     /// For a part with many one-bit pins that go together, such as a chip:
     /// its pins as the bits of two words, one of its inputs and one of its
     /// outputs. Where it can, the simulator then calls

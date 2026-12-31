@@ -741,6 +741,16 @@ pub enum PartKind {
         #[serde(default, skip_serializing_if = "is_false")]
         momentary: bool,
     },
+    /// A relay: contacts as those of [`PartKind::Throw`], moved by a coil
+    /// between pins `coil1` and `coil2`. It is on while one is high and the
+    /// other low; `c` then meets `b`, and else `a`. The part's `delay` is
+    /// how long the contacts take, to pull in and to let go (`"5ms/3ms"`).
+    Relay {
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        poles: u32,
+        #[serde(default = "one", skip_serializing_if = "is_one")]
+        width: u32,
+    },
     /// Give exactly one of `frequency` (`"1MHz"`) or `period` (`"1us"`).
     Clock {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1404,6 +1414,7 @@ impl PartKind {
             | Constant { width, .. }
             | Input { width, .. }
             | Throw { width, .. }
+            | Relay { width, .. }
             | PullUp { width }
             | PullDown { width }
             | Adder { width }
@@ -1669,6 +1680,12 @@ fn instantiate(
                 return Err(format!("poles: {poles} is not 1 to 8"));
             }
             Box::new(parts::Throw::new(poles, check_width(width)?, to_b))
+        }
+        PartKind::Relay { poles, width } => {
+            if !(1..=8).contains(&poles) {
+                return Err(format!("poles: {poles} is not 1 to 8"));
+            }
+            Box::new(parts::Relay::new(poles, check_width(width)?))
         }
         PartKind::Led => Box::new(parts::Indicator::led()),
         PartKind::Probe { width } => Box::new(parts::Indicator::probe(check_width(width)?)),

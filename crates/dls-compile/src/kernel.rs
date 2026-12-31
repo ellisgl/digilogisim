@@ -48,10 +48,11 @@
 //! checked against the other.
 
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeSet, BinaryHeap, HashMap, HashSet};
 
 use dls_core::analysis::strongly_connected_components;
 use dls_core::groups::{Run, WireGroups};
+use dls_core::rings::{contact_rings, joined_nets};
 use dls_core::sim::host::PartHost;
 use dls_core::{BitIo, Codegen, Component, Delay, IdleEdges, PinDir, PinSpec, Strength, Time, Value};
 use dls_format::{Netlist, NetlistPart, PartKind};
@@ -208,16 +209,52 @@ enum Body {
 
 /// See [`Body::Contacts`].
 struct Contacts {
-    /// The input pins that close them, before all others; if there are
-    /// none, a lever set from outside does.
-    controls: usize,
-    /// The controls' levels, the first in bit 0, or the lever's.
+    by: Closer,
+    /// What closes them: the levels of the input pins that do, the first in
+    /// bit 0, or whether the lever is at `b`.
     levels: u64,
     contacts: Vec<Contact>,
+    /// The poles that could close a ring with others: each one's common pin,
+    /// which its other two come after, its ring, and its number there.
+    in_rings: Vec<(usize, usize, usize)>,
     /// What comes through to each pin, kept to be used again: as
     /// [`Drivers::others`] has it.
     through: Vec<[u64; 4]>,
 }
+
+/// What closes contacts.
+enum Closer {
+    /// A lever set from outside.
+    Lever,
+    /// So many input pins, before all others.
+    Pins(usize),
+    /// A relay's coil, between the first two pins, and the times that its
+    /// contacts take to move.
+    Coil(Box<dls_parts::Relay>, Delay),
+}
+
+/// Contacts of double-throw poles that could close a ring, as
+/// [`contact_rings`] finds them. Each of their pins drives what drives the
+/// nets that closed contacts join its net to, but for the ring's own
+/// contacts, which would hold on to what each other pass on.
+struct Ring {
+    nets: Vec<RingNet>,
+    /// Each pole's nets, among those, and the driver that tells the ring's
+    /// parts where its part has it thrown.
+    poles: Vec<([usize; 3], u32)>,
+}
+
+struct RingNet {
+    word: u32,
+    /// Its place in the word, as a pin's.
+    shift: u32,
+    width: u32,
+    /// Its drivers but the ring's contacts.
+    others: Vec<u32>,
+}
+
+/// The added output of a part with contacts in a ring: where they are.
+const POSITION: &str = "position";
 
 /// Joins pins `a` and `b` while the bits `matter` of what closes its part's
 /// contacts are `on`.
@@ -231,13 +268,26 @@ struct Contact {
 impl Contacts {
     /// A switch's: each pole's `c` meets `a`, or `b` with the lever at 1.
     fn of_switch(switch: &dls_parts::Throw) -> Contacts {
-        let poles = switch.poles() as usize;
+        Contacts::of_poles(Closer::Lever, switch.to_b(), 0, switch.poles())
+    }
+
+    /// A relay's, which are moved after `delay`.
+    fn of_relay(relay: &dls_parts::Relay, delay: Delay) -> Contacts {
+        let (pulled_in, poles) = (relay.pulled_in(), relay.poles());
+        let first = dls_parts::Relay::COIL.len();
+        Contacts::of_poles(Closer::Coil(Box::new(relay.clone()), delay), pulled_in, first, poles)
+    }
+
+    /// Those of `poles` poles, whose pins are from `first` on.
+    fn of_poles(by: Closer, to_b: bool, first: usize, poles: u32) -> Contacts {
+        let poles = poles as usize;
         let pole = |c: usize| [(c + 1, 0), (c + 2, 1)].map(|(b, on)| Contact { a: c, b, matter: 1, on });
         Contacts {
-            controls: 0,
-            levels: switch.to_b() as u64,
-            contacts: (0..poles).flat_map(|k| pole(k * 3)).collect(),
-            through: vec![[0; 4]; poles * 3],
+            by,
+            levels: to_b as u64,
+            contacts: (0..poles).flat_map(|k| pole(first + k * 3)).collect(),
+            in_rings: Vec::new(),
+            through: vec![[0; 4]; first + poles * 3],
         }
     }
 
@@ -246,9 +296,10 @@ impl Contacts {
         let (controls, switches) = chip.switches();
         let contact = |(a, b, matter, on)| Contact { a, b, matter: u64::from(matter), on: u64::from(on) };
         Contacts {
-            controls,
+            by: Closer::Pins(controls),
             levels: 0,
             contacts: switches.map(contact).collect(),
+            in_rings: Vec::new(),
             through: vec![[0; 4]; pins],
         }
     }
@@ -495,6 +546,7 @@ pub struct Host {
     /// its weak twin), as (wake code, driver).
     watcher_ranges: Vec<(u32, u32)>,
     watchers: Vec<(u32, u32)>,
+    rings: Vec<Ring>,
     /// Each part's wake code.
     codes: Vec<u32>,
     /// Each driver's net; true for a weak one; and the bits of the net's
@@ -584,7 +636,12 @@ fn spread(v: u64, runs: &[Run]) -> u64 {
 }
 
 /// A part the kernel computes itself, if it is one.
-fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpec]) -> Option<Body> {
+fn native(
+    kind: Option<&PartKind>,
+    component: &mut dyn Component,
+    delay: Option<Delay>,
+    pins: &[PinSpec],
+) -> Option<Body> {
     use PartKind::*;
     if component.is_clock_source() {
         let clock = component.as_any()?.downcast_ref::<dls_parts::Clock>()?;
@@ -596,6 +653,10 @@ fn native(kind: Option<&PartKind>, component: &mut dyn Component, pins: &[PinSpe
     }
     if let Some(switch) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Throw>()) {
         return Some(Body::Contacts(Contacts::of_switch(switch)));
+    }
+    if let Some(relay) = component.as_any().and_then(|a| a.downcast_ref::<dls_parts::Relay>()) {
+        let delay = delay.unwrap_or_else(|| component.default_delay());
+        return Some(Body::Contacts(Contacts::of_relay(relay, delay)));
     }
     if let Some(chip) = component.as_any().and_then(|a| a.downcast_ref::<AnalogSwitch>()) {
         return Some(Body::Contacts(Contacts::of_chip(chip, pins.len())));
@@ -651,6 +712,9 @@ impl Drivers<'_> {
 
 /// A bus tap's (bus net, field net, the field's first bit in the bus).
 type TapJoin = (usize, usize, u32);
+
+/// Instead of a pass pin's driver, where there is none.
+const NO_DRIVER: u32 = u32::MAX - 1;
 
 /// What a part with one output drives when it starts, two-state.
 fn first_drive(component: &mut dyn Component) -> Option<u64> {
@@ -804,7 +868,7 @@ impl<C: Code> Kernel<C> {
                 *v = value;
                 self.code.set_input(&mut self.host, p, value);
             }
-            Body::Contacts(contacts) if contacts.controls == 0 => {
+            Body::Contacts(contacts) if matches!(contacts.by, Closer::Lever) => {
                 contacts.levels = value;
                 self.code.wake(&self.host, p);
             }
@@ -831,6 +895,7 @@ impl<C: Code> Kernel<C> {
     fn part(&self, p: u32) -> Option<&dyn Component> {
         match &self.host.parts[p as usize].body {
             Body::Hosted { component, .. } | Body::Bits { component, .. } => Some(component.as_ref()),
+            Body::Contacts(Contacts { by: Closer::Coil(relay, _), .. }) => Some(relay.as_ref()),
             Body::Taken => self.code.component(p),
             _ => None,
         }
@@ -1044,16 +1109,40 @@ impl Host {
             }
             taps.push((i, fields));
         }
+        // The double-throw contacts that could close a ring: each one's part
+        // and number in it, with the nets of its pins. An unwired pin has
+        // one of its own.
+        let mut poles: Vec<(String, usize, [usize; 3])> = Vec::new();
+        let mut unwired = net_widths.len()..;
+        for p in &netlist.parts {
+            let contacts = p.component.contacts();
+            let pins = if contacts.is_empty() { Vec::new() } else { p.component.pins() };
+            for (k, pole) in contacts.into_iter().enumerate() {
+                let nets = pole.map(|pin| {
+                    let wired = p.pins.iter().find(|(name, _)| *name == pins[pin].name).map(|&(_, net)| net);
+                    wired.or_else(|| unwired.next()).expect("there is always another")
+                });
+                poles.push((p.name.clone(), k, nets));
+            }
+        }
+        let all: Vec<[u32; 3]> = poles.iter().map(|(_, _, nets)| nets.map(|net| net as u32)).collect();
+        let rings = contact_rings(&all);
+        let in_rings: HashSet<&str> = rings.iter().flatten().map(|&k| poles[k].0.as_str()).collect();
         // With the parts' delays, so does one that a contact is on the wires
         // of, as in the simulator: what it passes on comes after what it is
         // from, and a part clocked in between takes what was there before.
-        if timing == Timing::Delays {
+        // Without them, only one that a ring of contacts is on.
+        if timing == Timing::Delays || !rings.is_empty() {
             let is_tap = |i: usize| taps.iter().any(|t| t.0 == i);
             let mut contacts: Vec<usize> = Vec::new();
             for p in netlist.parts.iter().enumerate().filter(|&(i, _)| !is_tap(i)).map(|(_, p)| p) {
                 let pins = p.component.pins();
                 let pass = |name: &str| pins.iter().any(|s| s.dir == PinDir::Pass && s.name == name);
                 contacts.extend(p.pins.iter().filter(|(name, _)| pass(name)).map(|&(_, net)| net));
+            }
+            if timing != Timing::Delays {
+                let wired = |&net: &usize| net < net_widths.len();
+                contacts = rings.iter().flatten().flat_map(|&k| poles[k].2).filter(wired).collect();
             }
             if !contacts.is_empty() {
                 let mut all = WireGroups::new(&net_widths, None);
@@ -1162,11 +1251,15 @@ impl Host {
             .flat_map(|p| sections(p, &slots))
             .collect();
         for mut p in kept {
-            let pins = p.component.pins();
+            let mut pins = p.component.pins();
+            if in_rings.contains(p.name.as_str()) {
+                pins.push(PinSpec::output(POSITION, 1));
+            }
+            let pins = pins;
             let mut nets = Vec::with_capacity(pins.len());
             let mut shifts = Vec::with_capacity(pins.len());
             let mut drivers = Vec::with_capacity(pins.len());
-            let body = native(p.kind.as_ref(), p.component.as_mut(), &pins);
+            let body = native(p.kind.as_ref(), p.component.as_mut(), p.delay, &pins);
             let passes = body.as_ref().is_some_and(Body::passes);
             if !passes && pins.iter().any(|s| s.dir == PinDir::Pass) {
                 return Err(err(format!("{}: the kernel does not run this part's switch contacts", p.name)));
@@ -1203,6 +1296,9 @@ impl Host {
             // once.
             let delay = match &body {
                 Some(Body::Clock { .. } | Body::Input(_) | Body::Constant(_)) => Delay::ZERO,
+                // Signals pass through a relay at once: its delay is that
+                // of its contacts.
+                Some(Body::Contacts(Contacts { by: Closer::Coil(..), .. })) => Delay::ZERO,
                 // Contacts take their own time, whatever the circuit says.
                 Some(_) if passes => {
                     let own = p.component.default_delay();
@@ -1418,6 +1514,68 @@ impl Host {
                 cares,
             });
         }
+        // The rings of contacts, whose parts look at all of their ring's
+        // nets, and at where each other's contacts are.
+        let part_of: HashMap<&str, usize> =
+            parts.iter().enumerate().map(|(i, p)| (p.name.as_str(), i)).collect();
+        let ring_poles: Vec<Vec<(usize, usize)>> = rings
+            .iter()
+            .map(|ring| ring.iter().map(|&k| (part_of[poles[k].0.as_str()], k)).collect())
+            .collect();
+        let mut laid_rings: Vec<Ring> = Vec::new();
+        for (r, ring) in ring_poles.iter().enumerate() {
+            let mut own: HashSet<u32> = HashSet::new();
+            let mut nets: Vec<RingNet> = Vec::new();
+            let mut index: HashMap<usize, usize> = HashMap::new();
+            let mut laid: Vec<([usize; 3], u32)> = Vec::new();
+            for &(i, k) in ring {
+                let (_, number, pole) = &poles[k];
+                let part = &mut parts[i];
+                let Body::Contacts(contacts) = &mut part.body else {
+                    return Err(err(format!(
+                        "{}: the kernel does not run this part's switch contacts",
+                        part.name
+                    )));
+                };
+                let first = contacts.contacts[number * 2].a;
+                contacts.in_rings.push((first, r, laid.len()));
+                let position = part.nets.len() - 1;
+                let at = [0, 1, 2].map(|n| {
+                    let pin = first + n;
+                    own.extend([part.drivers[pin], part.drivers[pin] + 1]);
+                    *index.entry(pole[n]).or_insert_with(|| {
+                        let (word, shift, width) = (part.nets[pin], part.shifts[pin], part.widths[pin]);
+                        nets.push(RingNet { word, shift, width, others: Vec::new() });
+                        nets.len() - 1
+                    })
+                });
+                laid.push((at, part.drivers[position]));
+            }
+            for net in &mut nets {
+                let bits = to_word::<true>(mask(net.width), net.shift, &slots);
+                net.others = (0..driver_net.len())
+                    .filter(|&d| driver_net[d] == net.word && driver_mask[d] & bits != 0)
+                    .map(|d| d as u32)
+                    .filter(|d| !own.contains(d))
+                    .collect();
+            }
+            let members: BTreeSet<usize> = ring.iter().map(|&(i, _)| i).collect();
+            for &i in &members {
+                let mut watch = |word: u32, bits: u64| {
+                    reads.push((word, (i as u32, bits)));
+                    if !watches.iter().any(|&(net, (part, _))| (net, part) == (word, i as u32)) {
+                        watches.push((word, (i as u32, NO_DRIVER)));
+                    }
+                };
+                for net in &nets {
+                    watch(net.word, to_word::<true>(mask(net.width), net.shift, &slots));
+                }
+                for &m in &members {
+                    watch(*parts[m].nets.last().expect("it has a position"), 1);
+                }
+            }
+            laid_rings.push(Ring { nets, poles: laid });
+        }
         // Generated code calls a part's own code by its type only for a
         // few parts of the type.
         let mut of_type: HashMap<String, usize> = HashMap::new();
@@ -1554,6 +1712,7 @@ impl Host {
             net_readers,
             watcher_ranges,
             watchers,
+            rings: laid_rings,
             codes,
             driver_net,
             driver_weak,
@@ -1796,9 +1955,17 @@ impl Host {
                 let to_bus = |k: usize| to_word::<true>(up[k], shifts[0], slots);
                 drives.extend([(d, to_bus(0), to_bus(1)), (d + 1, to_bus(2), to_bus(3))]);
             }
-            Body::Contacts(Contacts { controls, levels, contacts, through }) => {
-                if *controls > 0 {
-                    *levels = (0..*controls).fold(0, |all, pin| all | input(pin) << pin);
+            Body::Contacts(Contacts { by, levels, contacts, in_rings, through }) => {
+                let mut wake = None;
+                match by {
+                    Closer::Lever => {}
+                    Closer::Pins(n) => *levels = (0..*n).fold(0, |all, pin| all | input(pin) << pin),
+                    Closer::Coil(relay, delay) => {
+                        // With an end that floats, no current flows.
+                        let on = float(0) | float(1) == 0 && input(0) != input(1);
+                        wake = relay.work(self.now, Some(on), *delay).map(|time| self.now + time);
+                        *levels = relay.pulled_in() as u64;
+                    }
                 }
                 // Each pin carries what the others of the pins its closed
                 // contacts join it to drive.
@@ -1821,10 +1988,43 @@ impl Host {
                         }
                     }
                 }
+                // Those in a ring take where they are from what all of its
+                // parts see, as they go by each other's.
+                for &(first, r, own) in in_rings.iter() {
+                    let ring = &self.rings[r];
+                    let to = |position: u32| match nets.driver_enable[position as usize] & 1 {
+                        0 => None,
+                        _ => Some(1 + (nets.driver_value[position as usize] & 1) as usize),
+                    };
+                    let closed = ring.poles.iter().filter_map(|(at, d)| to(*d).map(|to| (at[0], at[to])));
+                    let groups = joined_nets(ring.nets.len(), closed);
+                    let (at, position) = &ring.poles[own];
+                    for k in 0..3 {
+                        let onto = &mut through[first + k];
+                        *onto = [0; 4];
+                        if to(*position).is_none_or(|to| k != 0 && k != to) {
+                            continue;
+                        }
+                        let joined = |&n: &usize| n != at[k] && groups[n] == groups[at[k]];
+                        for net in (0..ring.nets.len()).filter(joined).map(|n| &ring.nets[n]) {
+                            let there = all
+                                .others(NO_DRIVER, &net.others)
+                                .map(|bits| from_word::<true>(bits, net.shift, slots) & mask(net.width));
+                            onto.iter_mut().zip(there).for_each(|(t, x)| *t |= x);
+                        }
+                    }
+                }
+                if !in_rings.is_empty() {
+                    let position = drivers.last().expect("it has a position");
+                    drives.push((*position, *levels & 1, 1));
+                }
                 for (pin, t) in through.iter().enumerate().filter(|&(pin, _)| drivers[pin] != NONE) {
                     let word = |k: usize| to_word::<true>(t[k], shifts[pin], slots);
                     let d = drivers[pin];
                     drives.extend([(d, word(0), word(1)), (d + 1, word(2), word(3))]);
+                }
+                if let Some(at) = wake {
+                    self.wake_at(at, p);
                 }
             }
             _ => unreachable!("{} has no code of its own", part.name),

@@ -610,6 +610,15 @@ An output pin of this circuit when another circuit uses it.
 
 ## Wiring
 
+### Relay
+
+Contacts moved by a coil: c meets a, or b while one end of the coil is high and the other low.
+
+`Relay()`
+
+* Inputs: `coil1` (1), `coil2` (1)
+* Contacts: `c` (1), `a` (1), `b` (1)
+
 ### Tunnel
 
 Tunnels with the same label are connected without a wire.

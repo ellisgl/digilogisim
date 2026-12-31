@@ -248,6 +248,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
         "Wiring",
         &[
             PaletteItem {
+                label: "Relay",
+                kind: || PartKind::Relay { poles: 1, width: 1 },
+                help: "Contacts moved by a coil: c meets a, or b while one end of the coil is high and the other low",
+            },
+            PaletteItem {
                 label: "Tunnel",
                 kind: || PartKind::Tunnel { label: "bus".into(), width: 1 },
                 help: "Tunnels with the same label are connected without a wire",

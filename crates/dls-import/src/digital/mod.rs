@@ -333,6 +333,10 @@ impl Importer {
                 }
                 _ => {}
             }
+            if matches!(entry.kind, PartKind::Relay { .. }) {
+                // Digital's move at once: as quick as a gate, not as a relay.
+                entry.delay = Some("10ns".into());
+            }
             if e.kind == "LED" {
                 entry.color = Some("red".into());
             }

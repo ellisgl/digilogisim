@@ -192,10 +192,12 @@ impl Observer for NullObserver {
 const NONE: u32 = u32::MAX;
 
 mod assembled;
+mod contacts;
 pub mod gates;
 pub mod host;
 mod words;
 use assembled::Assembled;
+use contacts::Rings;
 use gates::{BlockData, BlockLayout, BlockSlot};
 use words::{WordPart, Words};
 
@@ -355,6 +357,8 @@ struct Scheduler {
     tallies: Vec<Tally>,
     /// The parts that take their pins as words.
     words: Words,
+    /// The switch contacts that could close a ring.
+    rings: Box<Rings>,
 }
 
 /// What the strong drivers of a net of up to 64 bits drive, bit by bit: how
@@ -519,6 +523,12 @@ impl EvalContext<'_> {
         self.sched.now
     }
 
+    /// The part's propagation delay, for one that means something else by
+    /// it than when what it drives changes.
+    pub fn delay(&self) -> Delay {
+        self.delay
+    }
+
     /// True if this evaluation was caused by a wake-up the part requested.
     pub fn is_wakeup(&self) -> bool {
         self.wake
@@ -651,6 +661,32 @@ impl EvalContext<'_> {
         }
         self.sched.drive(driver, strong, delay, self.delay.mode);
         self.sched.drive(driver + 1, weak, delay, self.delay.mode);
+    }
+
+    /// Has the common pin of a double-throw contact, `pole[0]`, meet
+    /// `pole[1]`, or `pole[2]` if `to_b`: all three are pass pins, and the
+    /// pole is one of the part's [`Component::contacts`]. Signals pass between
+    /// the two that meet at once: each is driven with what others drive
+    /// onto the other one's net, and the third is let go. To be told at
+    /// every evaluation.
+    pub fn throw(&mut self, pole: [usize; 3], to_b: bool) {
+        let [c, a, b] = pole;
+        if self.capture.is_none()
+            && let Some(moves) = self.sched.rings.throw(self.pin_drivers[c], 1 + to_b as usize)
+        {
+            // The others of its ring take note in the next delta.
+            if moves {
+                self.wake_after(0);
+            }
+            return;
+        }
+        let (closed, open) = if to_b { (b, a) } else { (a, b) };
+        let (cs, cw) = self.others(c);
+        let (ts, tw) = self.others(closed);
+        self.drive_pass(closed, cs, cw, 0);
+        self.drive_pass(c, ts, tw, 0);
+        let z = Value::z(self.input(open).width());
+        self.drive_pass(open, z.clone(), z, 0);
     }
 
     /// Asks to be evaluated again after `delay`, with
@@ -831,6 +867,8 @@ impl Simulator {
         let mut part_names = Vec::with_capacity(part_defs.len());
         let mut wiring_parts: Vec<(u32, Vec<Vec<Wire>>)> = Vec::new();
         let mut pass_pairs: Vec<(u32, u32)> = Vec::new();
+        // The nets and drivers of the pins of each double-throw contact.
+        let mut poles: Vec<[(u32, u32); 3]> = Vec::new();
         let mut word_parts: Vec<WordPart> = Vec::new();
 
         for (pi, def) in part_defs.into_iter().enumerate() {
@@ -911,6 +949,8 @@ impl Simulator {
                     pin_drivers.push(NONE);
                 }
             }
+            let at = |pin: usize| (pin_nets[start as usize + pin], pin_drivers[start as usize + pin]);
+            poles.extend(def.component.contacts().into_iter().map(|pole| pole.map(at)));
             parts.push(PartState {
                 pins: (start, pin_nets.len() as u32),
                 delay: def.delay,
@@ -1020,6 +1060,14 @@ impl Simulator {
             .map(|(i, d)| (d.net, i as u32))
             .collect();
         let (driver_ranges, net_drivers) = group_by_net(net_count, &driver_pairs);
+        let rings = Rings::new(
+            &poles,
+            |net| net_widths[net as usize],
+            |net| {
+                let (s, e) = driver_ranges[net as usize];
+                net_drivers[s as usize..e as usize].to_vec()
+            },
+        );
         let mut derived_nets = wire_up(&mut parts, &pin_nets, &pin_drivers, &driver_ranges, wiring_parts);
         // A joined net comes before the nets wired from it.
         derived_nets.nets.splice(0..0, joined.nets.into_iter().map(|(net, pieces)| (net, JOINED, pieces)));
@@ -1255,6 +1303,7 @@ impl Simulator {
                     .collect(),
                 tallies,
                 words,
+                rings: Box::new(rings),
             },
             config,
             epoch: 1,
@@ -1302,6 +1351,7 @@ impl Simulator {
                 sim.call_part(p as u32, false, true);
             }
         }
+        sim.pass_rings();
         sim.init_words();
         if !out.is_empty() {
             for (driver, value) in out {
@@ -2138,6 +2188,7 @@ impl Simulator {
         }
         queue.clear();
         self.eval_queue = queue;
+        self.pass_rings();
     }
 
     /// Whether `part`, which is settled ([`EvalContext::settle`]) and
@@ -2448,6 +2499,12 @@ impl Simulator {
 
     pub(crate) fn part_component(&self, part: usize) -> &dyn Component {
         self.components[part].as_ref()
+    }
+
+    /// The nets on `part`'s pins.
+    pub(crate) fn part_pin_nets(&self, part: usize) -> impl Iterator<Item = u32> + '_ {
+        let (s, e) = self.parts[part].pins;
+        self.pin_nets[s as usize..e as usize].iter().copied()
     }
 
     /// Nets driven by `part`.

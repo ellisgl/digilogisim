@@ -68,6 +68,7 @@ New to programming? Start with the [EGL80](egl80): its manual begins from nothin
 |---|---|
 | [switches.ron](switches.ron) | Every style of switch and button. |
 | [switches_spdt.ron](switches_spdt.ron) | Double-throw switches with real contacts. |
+| [relays.ron](relays.ron) | Relays: one that holds itself in, a buzzer, and a staircase lamp. |
 | [front_panel.ron](front_panel.ron) | A 12-bit counter behind a panel: press P, set a number, press LOAD, flip RUN. |
 | [controls.ron](controls.ron) | A mouse, a joystick and an NES controller. |
 
