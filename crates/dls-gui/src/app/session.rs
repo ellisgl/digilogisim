@@ -937,8 +937,13 @@ impl EditorApp {
 
     /// Holds key `key` of keypad `name` down, or lets go with `None`.
     pub(super) fn hold_key(&mut self, name: &str, key: Option<usize>) {
-        let Some(id) = self.session.sim().and_then(|sim| sim.part(name)) else { return };
         self.session.held = key.map(|_| name.to_string());
+        self.press_key(name, key);
+    }
+
+    /// [`EditorApp::hold_key`], but not until the pointer lets go.
+    pub(super) fn press_key(&mut self, name: &str, key: Option<usize>) {
+        let Some(id) = self.session.sim().and_then(|sim| sim.part(name)) else { return };
         self.session.operate(id, move |pad: &mut dls_parts::io::Keypad| pad.hold(key));
     }
 

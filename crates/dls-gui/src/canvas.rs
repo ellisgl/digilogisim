@@ -356,7 +356,8 @@ impl Scene<'_> {
             self.draw_part(painter, name, placed, &self.doc.file().parts[name].kind);
             let part = panel.parts.get(name);
             let label = part.and_then(|at| at.label.as_deref()).unwrap_or(name);
-            let key = part.filter(|_| panel.show_keys).and_then(crate::bindings::shown);
+            let entry = &self.doc.file().parts[name];
+            let key = part.filter(|_| panel.show_keys).and_then(|p| crate::bindings::shown(entry, p));
             let caption = match key {
                 Some(key) => format!("{label} ({key})").trim_start().to_string(),
                 None => label.to_string(),
@@ -885,7 +886,9 @@ impl Scene<'_> {
                     Some(Face::Keys { held }) => held,
                     _ => None,
                 };
-                self.draw_keys(painter, local, params, held);
+                let panel = self.doc.file().panel.as_ref().filter(|p| self.panel && p.show_keys);
+                let bound = panel.and_then(|p| p.parts.get(name)).map(|part| &part.keys);
+                self.draw_keys(painter, local, params, held, bound);
             }
             PartKind::Chip { .. } if self.panel && crate::panel::is_deck(kind) => {
                 let (status, tape) = match (self.part_face)(name) {
@@ -994,13 +997,15 @@ impl Scene<'_> {
         painter.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
     }
 
-    /// A keypad's keys, the one `held` pushed in, each with its label.
+    /// A keypad's keys, the one `held` pushed in, each with its label, and
+    /// in its corner the key of the keyboard `bound` to it.
     fn draw_keys(
         &self,
         painter: &egui::Painter,
         local: &LocalFrame,
         params: &BTreeMap<String, String>,
         held: Option<usize>,
+        bound: Option<&BTreeMap<u32, String>>,
     ) {
         let (cols, rows) = crate::symbol::keypad_size(params);
         let pitch = crate::symbol::keypad_pitch(params);
@@ -1031,6 +1036,23 @@ impl Scene<'_> {
                     Stroke::new(self.px(0.08), edge),
                     egui::StrokeKind::Inside,
                 );
+                if let Some(key) = bound.and_then(|keys| keys.get(&(k as u32))) {
+                    // A longer name is smaller, to stay above the label.
+                    let size = match key.chars().count() {
+                        1 => 0.24,
+                        n => 0.16f32.min(1.1 / n as f32),
+                    };
+                    let size = pitch * size;
+                    let corner = rect.left_top() + Vec2::splat(self.px(pitch * 0.05));
+                    self.label(
+                        painter,
+                        corner,
+                        key,
+                        Align2::LEFT_TOP,
+                        size,
+                        Color32::from_rgb(0xff, 0xc8, 0x57),
+                    );
+                }
                 if let Some(text) = labels.get(k) {
                     // A long one goes on a line for each name, sized to fit.
                     let long = text.chars().count() > 2;

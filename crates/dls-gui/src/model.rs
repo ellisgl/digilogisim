@@ -469,6 +469,20 @@ impl Document {
         self.set_panel_part(name, |part| part.key = key);
     }
 
+    /// Sets the key that works switch or key `place` of a part on the front
+    /// panel that has several.
+    pub fn set_panel_key_at(&mut self, name: &str, place: u32, key: Option<String>) {
+        self.set_panel_part(name, |part| match key {
+            Some(key) => _ = part.keys.insert(place, key),
+            None => _ = part.keys.remove(&place),
+        });
+    }
+
+    /// Takes away the keys of a part on the front panel that has several.
+    pub fn clear_panel_keys(&mut self, name: &str) {
+        self.set_panel_part(name, |part| part.keys.clear());
+    }
+
     /// Sets the game pad button that works a part on the front panel.
     pub fn set_panel_pad(&mut self, name: &str, pad: Option<dls_format::PadButton>) {
         self.set_panel_part(name, |part| part.pad = pad);

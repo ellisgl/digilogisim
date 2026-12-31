@@ -6,6 +6,7 @@ use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
 use eframe::egui;
 
 use super::EditorApp;
+use super::keys::Setting;
 use crate::model::PinRef;
 
 /// A text property of a part.
@@ -343,11 +344,11 @@ impl EditorApp {
     fn key_properties(&mut self, ui: &mut egui::Ui, name: &str) {
         let Some(panel) = &self.doc.file().panel else { return };
         let Some(part) = panel.parts.get(name) else { return };
-        let (key, was, shown) = (part.key.clone(), part.pad, panel.show_keys);
+        let (key, was) = (part.key.clone(), part.pad);
 
         ui.label("Key");
         ui.horizontal(|ui| {
-            let setting = self.keys.setting.as_deref() == Some(name);
+            let setting = self.keys.setting.as_ref().is_some_and(|s| s.name == name);
             let text = match &key {
                 _ if setting => "Press a key...".to_string(),
                 Some(key) => key.clone(),
@@ -358,7 +359,7 @@ impl EditorApp {
                  button of a game pad (Esc: leave it as it is)",
             );
             if button.clicked() {
-                self.set_key(ui.ctx(), name.to_string());
+                self.set_key(ui.ctx(), Setting { name: name.to_string(), place: None, in_turn: false });
             }
             if key.is_some() && ui.button("No key").on_hover_text("Take its key away").clicked() {
                 self.doc.set_panel_key(name, None);
@@ -383,13 +384,68 @@ impl EditorApp {
         if pad != was {
             self.doc.set_panel_pad(name, pad);
         }
+        self.show_keys_property(ui);
+    }
 
+    /// The rows for the keys that work the switches or keys `places` of
+    /// `name` on the front panel.
+    fn keys_properties(&mut self, ui: &mut egui::Ui, name: &str, places: &[(u32, String)]) {
+        let Some(part) = self.doc.file().panel.as_ref().and_then(|p| p.parts.get(name)) else { return };
+        let keys = part.keys.clone();
+        let setting = |place, in_turn| Setting { name: name.to_string(), place: Some(place), in_turn };
+
+        let label = ui.label("All keys");
+        ui.horizontal(|ui| {
+            let button = ui.button("Set in turn...").labelled_by(label.id).on_hover_text(
+                "Click, then press the key for each, from the left and the top (Esc: leave the rest as they are)",
+            );
+            if button.clicked() {
+                self.set_key(ui.ctx(), setting(places[0].0, true));
+            }
+            if !keys.is_empty() && ui.button("No keys").on_hover_text("Take all its keys away").clicked() {
+                self.doc.clear_panel_keys(name);
+            }
+        });
+        ui.end_row();
+        for (place, what) in places {
+            let label = ui.label(format!("Key for {what}"));
+            ui.horizontal(|ui| {
+                let key = keys.get(place);
+                let waits = self.keys.setting.as_ref().is_some_and(|s| s.name == name && s.place == Some(*place));
+                let text = match key {
+                    _ if waits => "Press a key...",
+                    Some(key) => key,
+                    None => "Set...",
+                };
+                let button = ui.button(text).labelled_by(label.id).on_hover_text(
+                    "The key that works it while the circuit runs. Click, then press the key (Esc: leave it as \
+                     it is)",
+                );
+                if waits {
+                    button.scroll_to_me(None);
+                }
+                if button.clicked() {
+                    self.set_key(ui.ctx(), setting(*place, false));
+                }
+                if key.is_some() && ui.button("No key").on_hover_text("Take its key away").clicked() {
+                    self.doc.set_panel_key_at(name, *place, None);
+                }
+            });
+            ui.end_row();
+        }
+        self.show_keys_property(ui);
+    }
+
+    /// The row to show the keys of all parts on the front panel.
+    fn show_keys_property(&mut self, ui: &mut egui::Ui) {
         let label = ui.label("Keys");
-        let mut show = shown;
+        let mut show = self.doc.file().panel.as_ref().is_some_and(|p| p.show_keys);
         let changed = ui
             .checkbox(&mut show, "Shown on the panel")
             .labelled_by(label.id)
-            .on_hover_text("Show the key of every button and switch beside its label")
+            .on_hover_text(
+                "Show the key of every button and switch beside its label, and those of a keypad on its keys",
+            )
             .changed();
         ui.end_row();
         if changed {
@@ -1107,7 +1163,10 @@ impl EditorApp {
                 if at != was {
                     self.doc.set_panel_label_at(&name, at);
                 }
-                if crate::bindings::bindable(&entry) {
+                let places = crate::bindings::places(&entry);
+                if !places.is_empty() {
+                    self.keys_properties(ui, &name, &places);
+                } else if crate::bindings::bindable(&entry) {
                     self.key_properties(ui, &name);
                 }
             }

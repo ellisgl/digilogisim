@@ -161,13 +161,19 @@ fn front_panels_round_trip_and_name_real_parts() {
     assert!(ron.contains("label_at: Right"));
     assert_eq!(CircuitFile::from_ron(&ron).unwrap(), moved);
     // So with the keys that work its parts.
-    assert!(!ron.contains("key:") && !ron.contains("pad:") && !ron.contains("show_keys"));
+    assert!(
+        !ron.contains("key:")
+            && !ron.contains("keys:")
+            && !ron.contains("pad:")
+            && !ron.contains("show_keys")
+    );
     let panel = moved.panel.as_mut().unwrap();
     panel.show_keys = true;
     let part = panel.parts.get_mut("lights").unwrap();
     (part.key, part.pad) = (Some("Space".into()), Some(PadButton::Start));
+    part.keys = [(0, "A".into()), (11, "Left".into())].into();
     let ron = moved.to_ron();
-    for text in [r#"key: "Space""#, "pad: Start", "show_keys: true"] {
+    for text in [r#"key: "Space""#, "pad: Start", "keys: {", r#"11: "Left""#, "show_keys: true"] {
         assert!(ron.contains(text), "{text} in {ron}");
     }
     assert_eq!(CircuitFile::from_ron(&ron).unwrap(), moved);
