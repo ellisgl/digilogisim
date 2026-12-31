@@ -397,6 +397,19 @@ impl Body {
 }
 
 impl Part {
+    /// All its drivers, in order: each that a pin has, and the weak one
+    /// after it for a pin that passes on what others drive. The position of
+    /// contacts in a ring (see [`POSITION`]) is a plain output.
+    fn all_drivers(&self) -> Vec<u32> {
+        let passes = self.body.passes();
+        let pins = self.drivers.iter().enumerate().filter(|&(_, &d)| d != NONE);
+        let mut all: Vec<u32> =
+            pins.flat_map(|(pin, &d)| d..=d + (passes && pin < self.pins.len()) as u32).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// True for a part that the [`Host`] computes for generated code too.
     fn hosted(&self) -> bool {
         matches!(
