@@ -30,7 +30,8 @@ The rest of the front panel works as on the [other Altair](../altair8800), which
 | `FORMAT B` | make a blank disk ready |
 
 * **Ctrl-C** at the prompt starts CP/M afresh. **Backspace** takes back a letter.
-* The computer listens only when it waits for you. Letters typed while it prints or reads the disk are lost, and so is most of a text that you paste.
+* The computer listens only when it waits for you. Letters typed while it prints or reads the disk are lost.
+* You can paste several commands at once, or a program into `ED`: each line waits for the prompt. The top of the terminal shows how much is left, with a button to stop it.
 
 ## Write a program
 

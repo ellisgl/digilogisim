@@ -358,47 +358,202 @@ const NO_ECHO: u32 = 3;
 const CHARACTER: Time = 20 * MS;
 const LINE: Time = 500 * MS;
 
+/// How long a circuit is quiet after a prompt, at least, and at least two
+/// characters' time: more than between two that it prints.
+const PAUSE: Time = 20 * MS;
+
+/// After this long without a character, a line that was begun is a prompt,
+/// though not one seen before.
+const NEW_PROMPT: Time = 2 * SEC;
+
+/// How long a circuit that shows prompts may be quiet at the start of a
+/// line, as while it reads a disk, before it is taken to want a line
+/// without having shown one.
+const BUSY: Time = 15 * SEC;
+
+/// Characters of a line kept to know a prompt by.
+const PROMPT: usize = 80;
+
+/// What the text waits for.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+enum Waiting {
+    #[default]
+    Nothing,
+    /// That this character comes back, or this time.
+    Echo(u8, Time),
+    /// The end of what the circuit sends for a control character.
+    Pause,
+    /// That the circuit is done with the last line, and wants the next.
+    Prompt,
+}
+
 /// Text to send a character at a time, each once the circuit has sent the
-/// one before back.
+/// one before back, and each line once it asks for one.
 #[derive(Clone, Debug, Default)]
 struct Text {
     left: VecDeque<u8>,
-    /// The character sent last, until it comes back, and when to go on
-    /// without it.
-    sent: Option<(u8, Time)>,
+    waiting: Waiting,
     /// How many in a row did not come back.
     missed: u32,
+    /// What the circuit has sent since the last line end, and when it sent
+    /// something last.
+    line: Vec<u8>,
+    heard: Time,
+    /// How long it is quiet when it is done.
+    pause: Time,
+    /// Something was typed since the last line end.
+    typed: bool,
+    /// The first character typed on this line, until it comes back, and the
+    /// prompt it was typed at.
+    first: Option<(u8, Vec<u8>)>,
+    /// The prompts lines were typed at, as [`prompt`] has them, the latest
+    /// last.
+    prompts: Vec<Vec<u8>>,
+    /// When the port will be woken to go on.
+    alarm: Option<Time>,
+}
+
+/// Prompts kept.
+const PROMPTS: usize = 16;
+
+/// True if a circuit sends `byte` back for `sent`. Some have only capitals,
+/// and some answer Enter with a line feed.
+fn is_echo(byte: u8, sent: u8) -> bool {
+    byte.eq_ignore_ascii_case(&sent) || (sent == b'\r' && byte == b'\n')
+}
+
+/// True if `byte` may be the start of what a circuit shows for the control
+/// character `sent`: spaces for a tab, `^Z` for Ctrl-Z.
+fn is_shown(byte: u8, sent: u8) -> bool {
+    sent < 0x20 && sent != b'\r' && matches!(byte, b' ' | b'^')
+}
+
+/// `line` with each run of digits and spaces as one `0`, so that a prompt
+/// with a line number in it is always the same.
+fn prompt(line: &[u8]) -> Vec<u8> {
+    let mut out: Vec<u8> =
+        line.iter().map(|&b| if b == b' ' || b.is_ascii_digit() { b'0' } else { b }).collect();
+    out.dedup_by(|a, b| (*a, *b) == (b'0', b'0'));
+    out
 }
 
 impl Text {
-    /// The circuit sent `byte`.
-    fn echo(&mut self, byte: u8) {
-        let Some((sent, _)) = self.sent else { return };
+    fn add(&mut self, text: &[u8]) {
+        // Whoever adds text to none has seen that the circuit is ready.
+        if self.left.is_empty() && self.waiting == Waiting::Prompt {
+            self.waiting = Waiting::Nothing;
+        }
+        self.left.extend(text);
+    }
+
+    fn stop(&mut self) {
+        self.left.clear();
+        (self.waiting, self.missed) = (Waiting::Nothing, 0);
+    }
+
+    /// `byte` goes to the circuit, from the text or from someone typing.
+    fn typed(&mut self, byte: u8) {
+        if !self.typed {
+            self.typed = true;
+            self.first = Some((byte & 0x7f, prompt(&self.line)));
+        }
+    }
+
+    /// The circuit sent `byte`, at `baud`.
+    fn heard(&mut self, byte: u8, now: Time, baud: u32) {
         let byte = byte & 0x7f;
-        // Some machines have only capitals, and some answer Enter with a
-        // line feed.
-        if byte.eq_ignore_ascii_case(&(sent & 0x7f)) || (sent == b'\r' && byte == b'\n') {
-            (self.sent, self.missed) = (None, 0);
+        if let Waiting::Echo(sent, _) = self.waiting {
+            let sent = sent & 0x7f;
+            let shown = is_shown(byte, sent);
+            if shown || is_echo(byte, sent) {
+                self.waiting = match sent {
+                    b'\r' | b'\n' => Waiting::Prompt,
+                    _ if shown => Waiting::Pause,
+                    _ => Waiting::Nothing,
+                };
+                self.missed = 0;
+            }
+        }
+        if let Some((_, prompt)) =
+            self.first.take_if(|(sent, _)| is_echo(byte, *sent) || is_shown(byte, *sent))
+        {
+            self.prompts.retain(|p| *p != prompt);
+            self.prompts.push(prompt);
+            if self.prompts.len() > PROMPTS {
+                self.prompts.remove(0);
+            }
+        }
+        self.heard = now;
+        self.pause = PAUSE.max(20 * SEC / baud as Time);
+        match byte {
+            b'\r' | b'\n' => {
+                self.line.clear();
+                (self.typed, self.first) = (false, None);
+            }
+            0x08 | 0x7f => _ = self.line.pop(),
+            0x20.. if self.line.len() < PROMPT => self.line.push(byte),
+            _ => {}
+        }
+    }
+
+    /// When to go on, if the circuit sends nothing more.
+    fn due(&self) -> Time {
+        match self.waiting {
+            Waiting::Nothing => 0,
+            Waiting::Echo(_, until) => until,
+            Waiting::Pause => self.heard + self.pause,
+            // It answers Enter, but has not sent back what was typed.
+            Waiting::Prompt if self.prompts.is_empty() => self.heard + LINE,
+            Waiting::Prompt => {
+                let prompt = prompt(&self.line);
+                let known = self.prompts.contains(&prompt);
+                let quiet = match (self.line.is_empty(), known) {
+                    // At the start of a line, a circuit is ready if it
+                    // was the last time, with no prompt shown.
+                    (true, _) if self.prompts.last() == Some(&prompt) => self.pause,
+                    (true, false) => BUSY,
+                    (false, true) => self.pause,
+                    (true, true) | (false, false) => NEW_PROMPT,
+                };
+                self.heard + quiet
+            }
         }
     }
 
     /// The character to send at `now`, if it is time for one.
     fn step(&mut self, now: Time) -> Option<u8> {
-        if let Some((_, until)) = self.sent {
-            if now < until {
-                return None;
-            }
-            self.sent = None;
+        if now < self.due() {
+            return None;
+        }
+        if let Waiting::Echo(..) = self.waiting {
             self.missed += 1;
+            self.waiting = Waiting::Nothing;
         }
         let byte = self.left.pop_front()?;
+        self.typed(byte);
         let wait = match (self.missed < NO_ECHO, byte) {
             (true, _) => ECHO,
             (false, b'\r' | b'\n') => LINE,
             (false, _) => CHARACTER,
         };
-        self.sent = Some((byte, now + wait));
+        self.waiting = Waiting::Echo(byte, now + wait);
         Some(byte)
+    }
+
+    /// When to wake the port, `now` being the time and `next` when it is
+    /// woken for something else. Of the wakes asked for at once only the
+    /// first is sure to come, so this is asked for only if it is that.
+    fn wake(&mut self, now: Time, next: Option<Time>) -> Option<Time> {
+        if self.waiting == Waiting::Nothing || (self.left.is_empty() && self.waiting == Waiting::Prompt) {
+            return None;
+        }
+        let due = self.due();
+        let asked = self.alarm.is_some_and(|at| at > now && at <= due);
+        if asked || next.is_some_and(|at| at <= due) {
+            return None;
+        }
+        self.alarm = Some(due);
+        self.alarm
     }
 }
 
@@ -474,12 +629,14 @@ impl SerialPort {
     /// Queues text for the circuit, sent as fast as the circuit takes it:
     /// each character once the one before has come back, as a machine's
     /// monitor or BASIC sends back what is typed. That gives it the time
-    /// it needs, also to deal with a line. For a circuit that sends
+    /// it needs. After a line, the text waits until the circuit is quiet at
+    /// a prompt, as one may lose what comes while it prints or reads a
+    /// disk. For a circuit that sends
     /// nothing back, there is a pause after each character, and a longer
     /// one after each line. Call [`dls_core::Simulator::wake`] for the
     /// part after.
     pub fn send_text(&mut self, text: &[u8]) {
-        self.text.left.extend(text);
+        self.text.add(text);
     }
 
     /// Characters of [`SerialPort::send_text`] not yet sent.
@@ -489,11 +646,11 @@ impl SerialPort {
 
     /// Drops the rest of the text.
     pub fn stop_text(&mut self) {
-        self.text = Text::default();
+        self.text.stop();
     }
 
-    fn receive(&mut self, byte: u8) {
-        self.text.echo(byte);
+    fn receive(&mut self, byte: u8, now: Time) {
+        self.text.heard(byte, now, self.config.baud);
         if self.received.len() >= HOST_BUFFER {
             self.received.pop_front();
         }
@@ -519,13 +676,13 @@ impl SerialPort {
             self.tx.configure(self.config);
             self.rx = replay.rx;
             for byte in replay.received {
-                self.receive(byte);
+                self.receive(byte, now);
             }
             return replay.wake;
         }
         let (byte, wake) = self.rx.step(line, now, woken);
         match byte {
-            Some(Ok(b)) => self.receive(b),
+            Some(Ok(b)) => self.receive(b, now),
             Some(Err(_)) => {
                 self.errors += 1;
                 if self.auto {
@@ -541,6 +698,7 @@ impl SerialPort {
     /// [`dls_core::Simulator::wake`] for the part after.
     pub fn send(&mut self, bytes: &[u8]) {
         for &b in bytes {
+            self.text.typed(b);
             self.tx.push(b);
         }
     }
@@ -589,7 +747,6 @@ impl Component for SerialPort {
         if let Some(byte) = self.text.step(now) {
             self.tx.push(byte);
         }
-        wakes.extend(self.text.sent.map(|(_, until)| until));
         let (level, wake) = self.tx.step(now);
         wakes.extend(wake);
         if let Some(level) = level
@@ -598,6 +755,8 @@ impl Component for SerialPort {
             self.level = Some(level);
             ctx.drive(TX, Value::from_u64(1, level as u64));
         }
+        wakes.retain(|&t| t > now);
+        wakes.extend(self.text.wake(now, wakes.iter().min().copied()));
         for t in wakes {
             if t > now {
                 ctx.wake_after(t - now);
@@ -738,6 +897,134 @@ mod tests {
             assert_eq!(got, text, "echo {echo}");
             assert_eq!(port(&mut sim, "a").text_left(), 0);
         }
+    }
+
+    /// Runs a machine at the other end of `text`, sent to it by `a`, that
+    /// takes in a line, showing it as it comes, does as `answer` says for
+    /// it, which is to wait or to print, and prints the prompt for the
+    /// next. It loses what comes meanwhile. Returns the lines it had and
+    /// how many milliseconds it took for them.
+    fn at_prompts(text: &[u8], answer: impl Fn(&[u8]) -> Vec<Answer>) -> (Vec<String>, u64) {
+        let mut sim = pair(UartConfig::n81(9600), UartConfig::n81(9600));
+        send(&mut sim, "b", b"Ready\r\nA>");
+        sim.run_for(50 * MS, &mut NullObserver).unwrap();
+        port(&mut sim, "a").send_text(text);
+        let id = sim.part("a").unwrap();
+        sim.wake(id);
+        let (mut lines, mut line, mut doing) = (Vec::new(), Vec::new(), VecDeque::new());
+        let (mut busy, mut last) = (0, 0);
+        for ms in 0..60_000 {
+            sim.run_for(MS, &mut NullObserver).unwrap();
+            let got = port(&mut sim, "b").take_received();
+            if ms < busy || port(&mut sim, "b").sending() > 0 {
+                continue;
+            }
+            match doing.pop_front() {
+                Some(Answer::Wait(time)) => busy = ms + time,
+                Some(Answer::Print(text)) => send(&mut sim, "b", text.as_bytes()),
+                None => {
+                    for byte in got {
+                        match byte {
+                            b'\r' => {
+                                send(&mut sim, "b", b"\r\n");
+                                doing.extend(answer(&line));
+                                lines.push(String::from_utf8(std::mem::take(&mut line)).unwrap());
+                                last = ms;
+                            }
+                            b'\t' => send(&mut sim, "b", b"     "),
+                            0x1a => send(&mut sim, "b", b"^Z"),
+                            _ => send(&mut sim, "b", &[byte]),
+                        }
+                        if byte != b'\r' {
+                            line.push(byte);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(port(&mut sim, "a").text_left(), 0);
+        (lines, last)
+    }
+
+    enum Answer {
+        Wait(u64),
+        Print(&'static str),
+    }
+
+    /// As CP/M, a machine loses what comes while it prints or reads a disk:
+    /// the text waits for its prompt, also over long silences. What it
+    /// prints has the letters in it that come next.
+    #[test]
+    fn text_waits_for_the_prompt() {
+        let text = b"DIR\rASM\tT\rDIR\r\x1a\rEND\r";
+        let (lines, took) = at_prompts(text, |line| {
+            let listing = Answer::Print("A: DUMP ASM : DIR ASM\r\nA: END COM\r\n");
+            match line {
+                b"DIR" => vec![Answer::Wait(300), listing, Answer::Print("A>")],
+                b"ASM\tT" => vec![
+                    Answer::Print("ASSEMBLER\r\n"),
+                    Answer::Wait(10_000),
+                    Answer::Print("END\r\n"),
+                    Answer::Wait(500),
+                    Answer::Print("\r\nA>"),
+                ],
+                _ => vec![Answer::Print("A>")],
+            }
+        });
+        assert_eq!(lines, ["DIR", "ASM\tT", "DIR", "\x1a", "END"]);
+        assert!(took < 12_000, "{took} ms: it knows the prompt");
+    }
+
+    /// A prompt not seen before takes a moment, and one that differs only
+    /// in its line number is known.
+    #[test]
+    fn text_learns_new_prompts() {
+        let count = std::cell::Cell::new(0);
+        let prompts = ["    1:  ", "    2:  ", "   10:  ", "  123:  "];
+        let (lines, took) = at_prompts(b"I\rone\rtwo\rten\rlast\r", |_| {
+            let n = count.replace(count.get() + 1);
+            vec![Answer::Wait(50), Answer::Print(prompts[n.min(3)])]
+        });
+        assert_eq!(lines, ["I", "one", "two", "ten", "last"]);
+        assert!((2_000..3_000).contains(&took), "{took} ms: only the first is new");
+    }
+
+    /// Text can begin in the middle of a line, and where a machine shows no
+    /// prompt, as most BASICs, no line waits for one.
+    #[test]
+    fn text_without_prompts_does_not_wait() {
+        let mut sim = pair(UartConfig::n81(9600), UartConfig::n81(9600));
+        send(&mut sim, "a", b"10 PRINT ");
+        let id = sim.part("a").unwrap();
+        for ms in 0..1000 {
+            sim.run_for(MS, &mut NullObserver).unwrap();
+            let got = port(&mut sim, "b").take_received();
+            send(&mut sim, "b", &got);
+            if ms == 50 {
+                port(&mut sim, "a").send_text(b"1\r20 PRINT 2\r30 END\r");
+                sim.wake(id);
+            }
+        }
+        assert_eq!(port(&mut sim, "a").take_received(), b"10 PRINT 1\r20 PRINT 2\r30 END\r");
+    }
+
+    /// A machine that answers Enter, but shows nothing of what is typed.
+    #[test]
+    fn text_goes_on_without_an_echo() {
+        let mut sim = pair(UartConfig::n81(9600), UartConfig::n81(9600));
+        port(&mut sim, "a").send_text(b"ab\rcd\ref\r");
+        let id = sim.part("a").unwrap();
+        sim.wake(id);
+        let mut got = Vec::new();
+        for _ in 0..12_000 {
+            sim.run_for(MS, &mut NullObserver).unwrap();
+            let new = port(&mut sim, "b").take_received();
+            if new.contains(&b'\r') {
+                send(&mut sim, "b", b"\r\n");
+            }
+            got.extend(new);
+        }
+        assert_eq!(got, b"ab\rcd\ref\r");
     }
 
     #[test]

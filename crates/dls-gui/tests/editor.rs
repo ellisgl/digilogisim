@@ -1169,7 +1169,7 @@ fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     h.state_mut().run_for(5 * dls_core::MS).unwrap();
     h.run();
     h.get_by_label_contains("Sending, ");
-    h.state_mut().run_for(20 * dls_core::MS).unwrap();
+    h.state_mut().run_for(40 * dls_core::MS).unwrap();
     h.run();
     assert_eq!(h.state().terminal_text("port").as_deref(), Some("Again\nAnd more"));
     h.get_by_label("Send file…");
