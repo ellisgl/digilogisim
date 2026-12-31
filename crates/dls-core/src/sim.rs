@@ -740,6 +740,28 @@ impl Snapshot {
     }
 }
 
+/// How a circuit's parts stand at some time: see
+/// [`Simulator::into_standing`].
+pub struct Standing {
+    pub now: Time,
+    /// By [`PartId`].
+    pub parts: Vec<PartStanding>,
+    /// The wake-ups that parts have asked for and are still to get.
+    pub wakes: Vec<(Time, PartId)>,
+}
+
+/// See [`Standing`].
+pub struct PartStanding {
+    /// The part, with all that it holds.
+    pub component: Box<dyn Component>,
+    /// What each of its pins drives, in [`Component::pins`] order, and for
+    /// a pass pin what it drives weakly besides. `None` for an input, and
+    /// for the pins of a part that only joins wires.
+    pub drives: Vec<Option<(Value, Option<Value>)>>,
+    /// True if there is an `X` on a net that wakes it.
+    pub unsure: bool,
+}
+
 /// A running simulation of a [`Circuit`].
 pub struct Simulator {
     name: String,
@@ -1761,6 +1783,67 @@ impl Simulator {
         self.dirty_derived.clear();
         self.stale.clear();
         self.eval_queue.clear();
+    }
+
+    /// How every part stands now, for another engine to go on from: see
+    /// [`Standing`]. For a circuit that has settled
+    /// ([`Simulator::is_settled`]), with no compiled block, and no parts that
+    /// take their pins as words ([`SimConfig::word_pins`]).
+    pub fn into_standing(mut self) -> Standing {
+        assert!(self.block.is_none() && self.sched.words.is_empty(), "every pin has a driver of its own");
+        for part in 0..self.parts.len() {
+            if self.parts[part].idle != IdleEdges::default() {
+                self.note_idle_edges(part as u32);
+            }
+        }
+        let wakes = self.sched.queue.timed().filter_map(|(time, event)| match event {
+            EventKind::Wake { part } => Some((time, PartId(*part))),
+            _ => None,
+        });
+        let wakes = wakes.collect();
+        let drives = |part: &PartState| {
+            let pin = |at: usize| {
+                let (driver, net) = (self.pin_drivers[at], &self.nets[self.pin_nets[at] as usize]);
+                if driver == NONE {
+                    return None;
+                }
+                let value = |d: u32| self.sched.drivers[d as usize].value.clone();
+                match (part.wired, self.is_pass(driver)) {
+                    // What it routes there; but what joins wires drives
+                    // nothing.
+                    (true, false) => Some((net.value.clone(), None)),
+                    (true, true) => None,
+                    (false, pass) => Some((value(driver), pass.then(|| value(driver + 1)))),
+                }
+            };
+            (part.pins.0 as usize..part.pins.1 as usize).map(pin).collect()
+        };
+        let drives: Vec<Vec<_>> = self.parts.iter().map(drives).collect();
+        let unsure = |p: usize| {
+            let (start, end) = self.parts[p].pins;
+            let nets = &self.pin_nets[start as usize..end as usize];
+            let unknown = |net: u32| {
+                let planes = self.nets[net as usize].value.to_planes_u64();
+                planes.is_none_or(|(ones, unknown)| ones & unknown != 0)
+            };
+            let mut pins = self.components[p].pins().into_iter().zip(nets);
+            pins.any(|(pin, &net)| pin.is_input() && !pin.sampled && unknown(net))
+        };
+        let unsure: Vec<bool> = (0..self.parts.len()).map(unsure).collect();
+        let parts = self.components.into_iter().zip(drives).zip(unsure);
+        Standing {
+            now: self.sched.now,
+            parts: parts
+                .map(|((component, drives), unsure)| PartStanding { component, drives, unsure })
+                .collect(),
+            wakes,
+        }
+    }
+
+    /// True if driver `d` is the strong driver of a pass pin.
+    fn is_pass(&self, d: u32) -> bool {
+        let next = self.sched.drivers.get(d as usize + 1);
+        next.is_some_and(|weak| weak.pass) && !self.sched.drivers[d as usize].pass
     }
 
     // ---- Stimulus ------------------------------------------------------
