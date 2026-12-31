@@ -1149,17 +1149,8 @@ impl State {{
     fn write_host_drives(&self, o: &mut String) -> std::fmt::Result {
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
         for p in self.h.parts.iter().filter(|p| p.hosted()) {
-            let passes = p.body.passes();
-            let mut last = NONE;
-            for &d in p.drivers.iter().filter(|&&d| d != NONE) {
-                // Pins that share a driver come together.
-                if d == last {
-                    continue;
-                }
-                last = d;
-                for d in d..=d + passes as u32 {
-                    writeln!(o, "            {d} => {{ {} }}", self.drive(d, "v", "en"))?;
-                }
+            for d in p.all_drivers() {
+                writeln!(o, "            {d} => {{ {} }}", self.drive(d, "v", "en"))?;
             }
         }
         writeln!(o, "            _ => {{}}\n        }}\n    }}\n")?;

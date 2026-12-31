@@ -986,6 +986,8 @@ fn generated_kernel_code_runs_as_the_kernel() {
         // It depends on its parts' delays.
         "eprommint/eprommint.ron",
         "switches_spdt.ron",
+        // Contacts in rings, and constants after them.
+        "relays.ron",
     ];
     let clock = r#"Circuit(format_version: 2, name: "clock", nets: { "clk": 1 }, parts: {
         "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),

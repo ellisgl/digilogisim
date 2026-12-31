@@ -896,13 +896,9 @@ impl State {{
         // What comes from the host.
         writeln!(o, "    fn drive(&mut self, w: &mut Wake, (d, v, en): Drive) {{\n        match d {{")?;
         for (i, p) in h.parts.iter().enumerate().filter(|(i, p)| p.hosted() || self.odd(*i)) {
-            let passes = p.body.passes();
-            let drivers: BTreeSet<u32> = p.drivers.iter().copied().filter(|&d| d != NONE).collect();
-            debug_assert!(!passes || self.of[i].is_empty(), "the host computes these");
-            for d in drivers {
-                for d in d..=d + passes as u32 {
-                    writeln!(o, "            {d} => {{ {} }}", self.w.drive(d, "v", "en"))?;
-                }
+            debug_assert!(!p.body.passes() || self.of[i].is_empty(), "the host computes these");
+            for d in p.all_drivers() {
+                writeln!(o, "            {d} => {{ {} }}", self.w.drive(d, "v", "en"))?;
             }
         }
         writeln!(o, "            _ => {{}}\n        }}\n    }}\n")
