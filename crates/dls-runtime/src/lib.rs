@@ -1242,6 +1242,37 @@ mod tests {
         assert_eq!(window.terminals[0].screen.text(), "hi\n");
     }
 
+    /// Pasted text goes to the terminal at the circuit's pace, which shows
+    /// what is left and can stop it.
+    #[test]
+    fn pasted_text_is_sent_at_the_circuits_pace_and_can_be_stopped() {
+        use egui_kittest::{Harness, kittest::Queryable};
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 5, name: "loop", nets: { "line": 1 }, parts: {
+                "port": (kind: Chip(name: "serial"), pins: { "rx": "line", "tx": "line" }),
+            })"#,
+        )
+        .unwrap();
+        let kernel = Kernel::new(file.netlist().unwrap()).unwrap();
+        let mut h = Harness::builder().with_size([820.0, 560.0]).build_ui_state(
+            |ui, window: &mut Window<_>| window.show(ui),
+            Window::new(kernel, file, Kernel::new, None),
+        );
+        h.run_steps(3);
+        // At least 20 ms for each line: far longer than this test.
+        h.event(egui::Event::Paste("one\ntwo\n".repeat(5000)));
+        let start = Instant::now();
+        while !h.state().terminals[0].screen.text().starts_with("one\ntwo\n") {
+            assert!(start.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+            h.step();
+        }
+        h.get_by_label_contains("Sending, ");
+        h.get_by_label("Stop").click();
+        h.run_steps(4);
+        h.get_by_label("Send file…");
+    }
+
     /// The keyboard plays the joystick without a click first, also with its
     /// pad put away, until typing goes to a terminal; a click on the pad
     /// takes it back. The machine started again hears of keys still held.

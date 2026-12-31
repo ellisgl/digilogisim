@@ -2420,7 +2420,7 @@ fn the_kernel_runs_a_floppy_disk_drive_as_the_simulator() {
 }
 
 /// The Altair with floppy disks starts CP/M from drive A with its boot ROM,
-/// and lists the files on the disk.
+/// and lists the files on the disk, twice for a text of two lines.
 #[test]
 #[ignore = "slow without optimization; run with --release"]
 fn the_altair_starts_cpm_from_a_disk() {
@@ -2442,23 +2442,22 @@ fn the_altair_starts_cpm_from_a_disk() {
     let mut converse = |text: &str, most: Time| {
         let end = k.now() + most;
         let mut heard = String::new();
-        let mut typed = text.bytes();
-        while typed.len() > 0 || !heard.ends_with("\nA>") {
+        let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
+        port.downcast_mut::<SerialPort>().unwrap().send_text(text.as_bytes());
+        k.wake_part("terminal").unwrap();
+        let mut left = text.len();
+        while left > 0 || !heard.ends_with("\nA>") {
             assert!(k.now() < end, "no prompt after {text:?} in {heard:?}");
-            let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
-            let port = port.downcast_mut::<SerialPort>().unwrap();
-            port.send(&typed.by_ref().take(1).collect::<Vec<_>>());
-            k.wake_part("terminal").unwrap();
             k.run_until(k.now() + 2 * dls_core::MS).unwrap();
             let port = k.component_mut("terminal").unwrap().as_any_mut().unwrap();
             let port = port.downcast_mut::<SerialPort>().unwrap();
+            left = port.text_left();
             heard.extend(port.take_received().iter().filter(|&&c| c != b'\r').map(|&c| c as char));
         }
         heard
     };
     assert_eq!(converse("", 3 * dls_core::SEC), "\n63K CP/M 2.2 for the Altair 8800\n\nA>");
-    assert_eq!(
-        converse("DIR *.ASM\r", dls_core::SEC),
-        "DIR *.ASM\nA: DUMP     ASM : FORMAT   ASM : HELLO    ASM\nA>"
-    );
+    // CP/M listens only at its prompt: the next line waits for that.
+    let list = "DIR *.ASM\nA: DUMP     ASM : FORMAT   ASM : HELLO    ASM\nA>";
+    assert_eq!(converse("DIR *.ASM\rDIR *.ASM\r", 2 * dls_core::SEC), format!("{list}{list}"));
 }
