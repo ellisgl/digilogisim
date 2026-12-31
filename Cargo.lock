@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "dls-cli"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "clap",
  "dls-compile",
@@ -1206,7 +1206,7 @@ dependencies = [
 
 [[package]]
 name = "dls-compile"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-core",
  "dls-format",
@@ -1217,14 +1217,14 @@ dependencies = [
 
 [[package]]
 name = "dls-core"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "thiserror 2.0.27",
 ]
 
 [[package]]
 name = "dls-format"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-compile",
  "dls-core",
@@ -1236,7 +1236,7 @@ dependencies = [
 
 [[package]]
 name = "dls-gui"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "cpal",
  "dls-compile",
@@ -1263,7 +1263,7 @@ dependencies = [
 
 [[package]]
 name = "dls-import"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-format",
  "roxmltree 0.21.3",
@@ -1272,14 +1272,14 @@ dependencies = [
 
 [[package]]
 name = "dls-parts"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-core",
 ]
 
 [[package]]
 name = "dls-plugin-api"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-core",
  "dls-parts",
@@ -1287,7 +1287,7 @@ dependencies = [
 
 [[package]]
 name = "dls-plugin-host"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-core",
  "dls-format",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "dls-runtime"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-compile",
  "dls-core",
@@ -1322,7 +1322,7 @@ dependencies = [
 
 [[package]]
 name = "dls-web"
-version = "0.27.0"
+version = "0.27.1"
 dependencies = [
  "dls-format",
  "dls-gui",
