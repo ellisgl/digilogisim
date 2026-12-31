@@ -375,27 +375,24 @@ impl<'a> Writer<'a> {
         let (mut parts_ref, mut parts_mut, mut memories) = (String::new(), String::new(), String::new());
         for (i, p) in h.parts.iter().enumerate() {
             let name = comment(&p.name);
-            // What it keeps of an output, to drive it when it changes. One
-            // whose drives are held makes them all at the start.
-            let kept = |d: u32, at: u32| if p.held { 0 } else { self.pulled(d) >> at & 1 };
             match &p.body {
                 Body::Dip { code, outputs, .. } => {
                     let chip = code.chip;
                     if p.sequential {
-                        field(&format!("{chip} {name}: its registers"), format!("s{i}"), "u64", "0");
+                        field(
+                            &format!("{chip} {name}: its registers"),
+                            format!("s{i}"),
+                            "u64",
+                            &format!("host.registers({i})"),
+                        );
                     }
                     if p.sequential || outputs.len() > 1 {
-                        let pins =
-                            outputs.iter().flat_map(|(d, _, pins)| pins.iter().map(move |pin| (*d, pin)));
-                        let v: u64 = pins.map(|(d, &(bit, at))| kept(d, at) << bit).sum();
-                        field(
-                            &format!("What {chip} {name} drives"),
-                            format!("o{i}"),
-                            "u64",
-                            &format!("{v:#x}"),
-                        );
+                        let (v, en) =
+                            (format!("host.chip_drives({i}).0"), format!("host.chip_drives({i}).1"));
+                        let v = if self.sure(p) { v } else { format!("{v} & {en}") };
+                        field(&format!("What {chip} {name} drives"), format!("o{i}"), "u64", &v);
                         if !self.sure(p) {
-                            field("And which outputs it does.", format!("z{i}"), "u64", "0");
+                            field("And which outputs it does.", format!("z{i}"), "u64", &en);
                         }
                     }
                     if p.sequential && outputs.len() > 1 {
@@ -417,32 +414,29 @@ impl<'a> Writer<'a> {
                     field(&name, format!("m{mem}"), &format!("Box<[u64; {len}]>"), &take);
                     writeln!(memories, "            {mem} => &mut self.m{mem}[..],")?;
                     if matches!(p.body, Body::Ram { .. }) {
-                        field("What it drives.", format!("s{i}"), "(u64, u64)", "(0, 0)");
+                        let d = p.drivers[5] as usize;
+                        let v = self.bits_of(p, 5, &format!("start.driver_value[{d}]"));
+                        let on = format!("start.driver_enable[{d}] & {:#x} != 0", h.driver_mask[d]);
+                        let init = format!("if {on} {{ ({v}, !0) }} else {{ (0, 0) }}");
+                        field("What it drives.", format!("s{i}"), "(u64, u64)", &init);
                     }
                 }
                 Body::Bits { inline: Some(inline), .. } => match inline {
-                    Inline::Register { .. }
-                    | Inline::Counter { .. }
+                    Inline::Register
+                    | Inline::Counter
                     | Inline::FlipFlop { .. }
-                    | Inline::Latch { .. } => {
-                        field(&format!("{inline:?} {name}"), format!("s{i}"), "u64", "0");
-                    }
-                    Inline::Decoder => {
-                        let outputs = p.drivers.iter().zip(&p.shifts).skip(2).enumerate();
-                        let s: u64 = outputs.map(|(bit, (&d, &at))| kept(d, at) << bit).sum();
-                        field(&format!("{inline:?} {name}"), format!("s{i}"), "u64", &format!("{s:#x}"));
+                    | Inline::Latch { .. }
+                    | Inline::Decoder => {
+                        let init = format!("host.inline_state({i})");
+                        field(&format!("{inline:?} {name}"), format!("s{i}"), "u64", &init);
                     }
                     _ => {}
                 },
                 Body::Bits { inline: None, codegen: Some(Codegen { path, .. }), .. } => {
                     let pins = p.nets.len();
+                    let of = format!("[(u64, u64); {pins}]");
+                    field("What it drives.", format!("o{i}"), &of, &format!("host.outputs({i})"));
                     field(&name, format!("b{i}"), path, &format!("host.take({i})"));
-                    field(
-                        "What it drives.",
-                        format!("o{i}"),
-                        &format!("[(u64, u64); {pins}]"),
-                        &format!("[(0, 0); {pins}]"),
-                    );
                     field("Whether it is to wake.", format!("u{i}"), "bool", "false");
                     if p.sequential || p.held {
                         field("The pins it has new drives for.", format!("y{i}"), "u64", "0");
@@ -473,7 +467,7 @@ impl<'a> Writer<'a> {
 // Do not edit; generate it again when the circuit changes.
 #![allow(clippy::all, dead_code, non_snake_case, unreachable_code, unreachable_patterns, unused_imports, unused_mut, unused_parens, unused_variables)]
 
-use dls_compile::kernel::{{Drive, Host, Nets, SETTLE_LIMIT}};
+use dls_compile::kernel::{{Drive, Host, Nets, SETTLE_LIMIT, Started, Timing}};
 use dls_core::{{BitCode, BitIo, Component, PinBits, Time}};
 use dls_parts::bits as parts;
 use dls_parts::dip::bits;
@@ -529,8 +523,9 @@ impl dls_compile::kernel::Code for Code {{
     }}
 
     fn start(&mut self, host: &mut Host) -> Result<(), u32> {{
-        let state = State::new(host);
-        self.state.insert(Box::new(state)).start(host)
+        let start = host.start(Timing::Steps)?;
+        self.state = Some(Box::new(State::new(host, &start)));
+        Ok(())
     }}
 
     fn run(&mut self, host: &mut Host, until: Option<Time>) -> Result<(), u32> {{
@@ -561,13 +556,13 @@ impl dls_compile::kernel::Code for Code {{
 }}
 
 impl State {{
-    fn new(host: &mut Host) -> State {{
+    fn new(host: &mut Host, start: &Started) -> State {{
         State {{
             wake: Wake::default(),
-            v: [0; NETS],
-            f: [0; NETS],
-            dv: [0; DRIVERS],
-            de: [0; DRIVERS],
+            v: std::array::from_fn(|n| start.values[n]),
+            f: std::array::from_fn(|n| start.floating[n]),
+            dv: std::array::from_fn(|d| start.driver_value[d]),
+            de: std::array::from_fn(|d| start.driver_enable[d]),
             pending: Vec::new(),
             held: Vec::new(),
             later: Vec::new(),
@@ -605,7 +600,6 @@ impl State {{
         )?;
         self.write_woken(o)?;
         self.write_set_input(o)?;
-        self.write_start(o)?;
         self.write_run(o)?;
         self.write_host_drives(o)?;
         for i in 0..h.parts.len() {
@@ -652,158 +646,6 @@ impl State {{
             }
         }
         writeln!(o, "            _ => {{}}\n        }}\n        self.wake = wake;\n    }}\n")
-    }
-
-    /// What driver `d` stands for at the start, until it drives: the bits
-    /// that something pulls up, if it is one that never lets go of them.
-    fn pulled(&self, d: u32) -> u64 {
-        if d == NONE || self.constant[d as usize].is_some() || !self.h.driver_sure[d as usize] {
-            return 0;
-        }
-        self.initial[self.h.driver_net[d as usize] as usize] & self.h.driver_mask[d as usize]
-    }
-
-    /// `start`: what [`Interpreted`]'s does.
-    fn write_start(&self, o: &mut String) -> std::fmt::Result {
-        let h = self.h;
-        writeln!(o, "    fn start(&mut self, host: &mut Host) -> Result<(), u32> {{")?;
-        writeln!(o, "        // The nets as they are with nothing driven yet but what never")?;
-        writeln!(o, "        // changes: they float until they are.")?;
-        for n in 0..h.masks.len() {
-            if self.initial[n] != 0 {
-                writeln!(o, "        self.v[{n}] = {:#x};", self.initial[n])?;
-            }
-            let (s, e) = h.driver_ranges[n];
-            let driven = h.net_drivers[s as usize..e as usize]
-                .iter()
-                .filter(|&&d| self.constant[d as usize].is_some() || h.driver_early[d as usize])
-                .fold(0, |m, &d| m | h.driver_mask[d as usize]);
-            if h.masks[n] & !driven != 0 {
-                writeln!(o, "        self.f[{n}] = {:#x};", h.masks[n] & !driven)?;
-            }
-        }
-        for d in (0..h.driver_net.len()).filter(|&d| self.kept[d]) {
-            if h.driver_sure[d] && (self.constant[d].is_some() || h.driver_early[d]) {
-                writeln!(o, "        self.de[{d}] = {:#x};", h.driver_mask[d])?;
-            }
-            let v = self.constant[d].unwrap_or_else(|| self.pulled(d as u32));
-            if v != 0 {
-                writeln!(o, "        self.dv[{d}] = {v:#x};")?;
-            }
-        }
-        writeln!(o, "        let w = self.start_sequential(host, Wake::default());")?;
-        writeln!(o, "        let mut w = self.start_gates(host, w);")?;
-        writeln!(o, "        // No level a clock starts at is an edge.")?;
-        for (name, words) in self.words() {
-            for i in 0..words {
-                let v = match name {
-                    'g' => mask((h.order.len() - i * WORD).min(WORD) as u32),
-                    'q' => mask((self.sequential.len() - i * WORD).min(WORD) as u32),
-                    _ => 0,
-                };
-                writeln!(o, "        w.{name}{i} = {v:#x};")?;
-            }
-        }
-        writeln!(o, "        host.count({});", h.parts.len())?;
-        writeln!(o, "        self.wake = w;\n        self.run(host, None)\n    }}\n")?;
-        // The parts that are not combinational, but for the constants.
-        writeln!(o, "    #[cold]\n    #[inline(never)]")?;
-        writeln!(o, "    fn start_sequential(&mut self, host: &mut Host, mut wake: Wake) -> Wake {{")?;
-        writeln!(o, "        let w = &mut wake;")?;
-        for (i, p) in h.parts.iter().enumerate().filter(|(_, p)| p.sequential) {
-            match &p.body {
-                Body::Constant(_) => {}
-                Body::Clock { .. } => writeln!(o, "        {}", self.drive(p.drivers[0], "0", "!0"))?,
-                Body::Input(v) => {
-                    let v = self.at(p, 0, &format!("{:#x}", v & mask(p.widths[0])));
-                    writeln!(o, "        {}", self.drive(p.drivers[0], &v, "!0"))?;
-                }
-                Body::Bits { inline: Some(inline), .. } => {
-                    match inline {
-                        Inline::Register { initial } => writeln!(o, "        self.s{i} = {initial:#x};")?,
-                        Inline::Counter { initial } => {
-                            let full = format!("{:#x}", mask(p.widths[0]));
-                            writeln!(
-                                o,
-                                "        self.s{i} = {initial:#x} | (({} && {initial:#x} == {full}) as u64) << {};",
-                                self.high_or_undriven(p, 5),
-                                p.widths[0],
-                            )?;
-                        }
-                        Inline::FlipFlop { initial, .. } => {
-                            writeln!(o, "        self.s{i} = parts::flip_flop_bits({});", *initial == 1)?;
-                        }
-                        // As it computes it.
-                        _ => writeln!(o, "        self.s{i}(w);")?,
-                    }
-                    writeln!(o, "        self.c{i}(w);")?;
-                }
-                Body::Bits { .. } if !p.hosted() => {
-                    writeln!(o, "        self.i{i}(host);\n        self.c{i}(w);")?;
-                }
-                Body::Dip { inputs, ttl, .. } => {
-                    let x = self.chip_inputs(p, inputs, *ttl, true);
-                    writeln!(o, "        self.x{i}(w, {x}, 0);\n        self.c{i}(w);")?;
-                }
-                Body::Ram { .. } => {
-                    writeln!(o, "        {}", self.rose(i, &|pin| pin).1)?;
-                    writeln!(o, "        self.x{i}(w, {});", self.high_or_undriven(p, 4))?;
-                    writeln!(o, "        self.c{i}(w);")?;
-                }
-                _ => {
-                    writeln!(o, "        self.e{i}(host, true, 0);")?;
-                    writeln!(o, "        *w = self.drive_later(*w);")?;
-                }
-            }
-            self.write_driven(o, p)?;
-        }
-        writeln!(o, "        wake\n    }}\n")?;
-        writeln!(o, "    #[cold]\n    #[inline(never)]")?;
-        writeln!(o, "    fn start_gates(&mut self, host: &mut Host, mut wake: Wake) -> Wake {{")?;
-        writeln!(o, "        let w = &mut wake;")?;
-        for &entry in &h.order {
-            let i = (entry & !HELD) as usize;
-            let p = &h.parts[i];
-            match &p.body {
-                _ if p.hosted() => {
-                    writeln!(o, "        self.e{i}(host, true, 0);")?;
-                    writeln!(o, "        *w = self.drive_{}(*w);", Self::list(p))?;
-                }
-                Body::Bits { inline: None, .. } => {
-                    let new = if p.held { "" } else { ", !0" };
-                    writeln!(o, "        self.i{i}(host);\n        self.k{i}(w{new});")?;
-                }
-                body => {
-                    if let Body::Dip { inputs, ttl, .. } = body {
-                        writeln!(o, "        self.x{i}(w, {}, 0);", self.chip_inputs(p, inputs, *ttl, true))?;
-                    } else if let Some(pin) = enable(p) {
-                        writeln!(o, "        self.x{i}(w, {});", self.high_or_undriven(p, pin))?;
-                    } else {
-                        writeln!(o, "        self.p{i}(w);")?;
-                    }
-                    if p.held {
-                        writeln!(o, "        self.k{i}(w);")?;
-                    }
-                }
-            }
-            self.write_driven(o, p)?;
-        }
-        writeln!(o, "        wake\n    }}\n")
-    }
-
-    /// At the start: the bits part `p` drives, if it never lets go of
-    /// them, do not float any more.
-    fn write_driven(&self, o: &mut String, p: &Part) -> std::fmt::Result {
-        for (d, _) in self.outputs(p) {
-            let (n, d) = (self.h.driver_net[d as usize], d as usize);
-            if self.h.driver_sure[d] && self.constant[d].is_none() {
-                writeln!(o, "        self.f[{n}] &= !{:#x};", self.h.driver_mask[d])?;
-                if self.kept[d] && !self.h.driver_early[d] {
-                    writeln!(o, "        self.de[{d}] = {:#x};", self.h.driver_mask[d])?;
-                }
-            }
-        }
-        Ok(())
     }
 
     /// The parts waiting in each kind of word: those to compute, and those
@@ -1405,13 +1247,6 @@ impl State {{
         format!("(({} | {}) & 1 != 0)", self.value(p, pin), self.floating(p, pin))
     }
 
-    /// The same at the start, when a net floats until it is driven, whether
-    /// it ever does later or not.
-    fn high_or_undriven(&self, p: &Part, pin: usize) -> String {
-        let undriven = self.bits_of(p, pin, &format!("self.f[{}]", p.nets[pin]));
-        format!("(({} | {undriven}) & 1 != 0)", self.value(p, pin))
-    }
-
     /// The bits `x` of pin `pin` of part `p` (and no others) where its
     /// net's word has them.
     fn at(&self, p: &Part, pin: usize, x: &str) -> String {
@@ -1429,10 +1264,8 @@ impl State {{
     }
 
     /// The word that DIP chip `p`'s code reads: `inputs`, each with its bit
-    /// of the word. A floating input of a TTL chip (`ttl`) reads high; at
-    /// the `start`, a net floats until it is driven, whether it ever does
-    /// later or not.
-    fn chip_inputs(&self, p: &Part, inputs: &[(usize, u32)], ttl: bool, start: bool) -> String {
+    /// of the word. A floating input of a TTL chip (`ttl`) reads high.
+    fn chip_inputs(&self, p: &Part, inputs: &[(usize, u32)], ttl: bool) -> String {
         let mut nets: Vec<(usize, Vec<(u32, u32)>)> = Vec::new();
         for &(pin, bit) in inputs {
             let (n, from) = (p.nets[pin] as usize, p.shifts[pin]);
@@ -1444,9 +1277,7 @@ impl State {{
         let terms: Vec<String> = nets
             .iter()
             .map(|(n, moves)| {
-                let word = if ttl && start {
-                    format!("({} | self.f[{n}])", self.word(*n))
-                } else if ttl && self.floats[*n] != 0 {
+                let word = if ttl && self.floats[*n] != 0 {
                     format!("({} | {})", self.word(*n), self.float_word(*n))
                 } else {
                     self.word(*n)
@@ -1518,20 +1349,14 @@ impl State {{
         (or(&terms, 0), forget)
     }
 
-    /// Opens the code of part `i`, which has an [`enable`] pin: a function
-    /// `x` that is told whether the part is enabled, so that the start can
-    /// say so too.
+    /// Opens the code of part `i`, which has an [`enable`] pin, with whether
+    /// it is enabled.
     fn open_enabled(&self, o: &mut String, i: usize, kind: &str) -> std::fmt::Result {
         let p = &self.h.parts[i];
         let (name, f) = (comment(&p.name), if p.sequential { 's' } else { 'p' });
         let on = self.high_or_floating(p, enable(p).expect("a part with an enable pin"));
-        writeln!(
-            o,
-            "    /// {kind} {name}\n    #[inline(always)]\n    fn {f}{i}(&mut self, w: &mut Wake) {{"
-        )?;
-        writeln!(o, "        self.x{i}(w, {on});\n    }}\n")?;
-        writeln!(o, "    /// {kind} {name}, `on` if it is enabled\n    #[inline(always)]")?;
-        writeln!(o, "    fn x{i}(&mut self, w: &mut Wake, on: bool) {{")
+        writeln!(o, "    /// {kind} {name}\n    #[inline(always)]")?;
+        writeln!(o, "    fn {f}{i}(&mut self, w: &mut Wake) {{\n        let on = {on};")
     }
 
     /// Part `i`'s computation.
@@ -1674,14 +1499,8 @@ impl State {{
                 open(o, if p.sequential { 's' } else { 'p' }, code.chip)?;
                 let bit = |pin: u32| inputs.iter().find(|x| x.0 == pin as usize).expect("an input").1;
                 let (rose, forget) = self.rose(i, &bit);
-                writeln!(o, "        let x = {};", self.chip_inputs(p, inputs, *ttl, false))?;
-                writeln!(o, "        let rose = {rose};\n        {forget}\n        self.x{i}(w, x, rose);")?;
-                close(o)?;
-                writeln!(o, "    /// {} {name}: from its inputs, and its clocks that have risen", code.chip)?;
-                writeln!(
-                    o,
-                    "    #[inline(always)]\n    fn x{i}(&mut self, w: &mut Wake, x: u64, rose: u64) {{"
-                )?;
+                writeln!(o, "        let x = {};", self.chip_inputs(p, inputs, *ttl))?;
+                writeln!(o, "        let rose = {rose};\n        {forget}")?;
                 let registers = if p.sequential { format!("&mut self.s{i}") } else { "&mut 0".into() };
                 writeln!(o, "        let (v, en) = bits::{}(x, rose, {registers});", code.function)?;
                 if *open_collector != 0 {
@@ -1738,24 +1557,7 @@ impl State {{
                 self.write_inline(o, i, *inline, &outputs, &join, &open)?;
             }
             Body::Bits { inline: None, codegen: Some(Codegen { path, bit_code }), .. } => {
-                let words = self.pin_words(p);
                 let waits = p.sequential || p.held;
-                writeln!(o, "    /// Starts {path} {name}\n    #[cold]\n    #[inline(never)]")?;
-                writeln!(o, "    fn i{i}(&mut self, host: &mut Host) {{\n{words}")?;
-                writeln!(
-                    o,
-                    "        let mut io = BitIo::new(host.now(), false, &values, &floating, &mut self.o{i});"
-                )?;
-                writeln!(o, "        self.b{i}.init_bits(&mut io);")?;
-                writeln!(
-                    o,
-                    "        if let Some(at) = io.wake_at() {{\n            host.wake_at(at, {i});\n        }}"
-                )?;
-                writeln!(
-                    o,
-                    "{}    }}\n",
-                    if waits { format!("        self.y{i} = !0;\n") } else { String::new() }
-                )?;
                 self.write_call(o, i, path, *bit_code)?;
                 self.write_own(o, i, path)?;
                 let f = if p.sequential { 'c' } else { 'k' };
@@ -1806,16 +1608,14 @@ impl State {{
     }
 
     /// The pins of part `p`, which runs its own code, as words of their own:
-    /// `values` and `floating`. At the start a net floats until it is driven,
-    /// whether it ever does later or not.
+    /// `values` and `floating`.
     fn pin_words(&self, p: &Part) -> String {
         let pins = p.nets.len();
         let list = |f: &dyn Fn(usize) -> String| (0..pins).map(f).collect::<Vec<_>>().join(", ");
-        let floating = |pin: usize| self.bits_of(p, pin, &format!("self.f[{}]", p.nets[pin]));
         format!(
             "        let values: [u64; {pins}] = [{}];\n        let floating: [u64; {pins}] = [{}];",
             list(&|pin| self.value(p, pin)),
-            list(&floating)
+            list(&|pin| self.floating(p, pin))
         )
     }
 
@@ -2086,7 +1886,7 @@ impl PinBits for P{i}<'_> {{
                 drive_new(o, &|pin| pin as u32 - 2)?;
                 writeln!(o, "    }}\n")
             }
-            Inline::Register { .. } => {
+            Inline::Register => {
                 open(o, 's', &kind)?;
                 rose(o)?;
                 self.write_next(o, i, inline, &format!("self.s{i}"))?;
@@ -2096,7 +1896,7 @@ impl PinBits for P{i}<'_> {{
                 drive_new(o, &|_| 0)?;
                 writeln!(o, "    }}\n")
             }
-            Inline::Counter { .. } => {
+            Inline::Counter => {
                 let w = p.widths[0];
                 open(o, 's', &kind)?;
                 rose(o)?;
@@ -2107,7 +1907,7 @@ impl PinBits for P{i}<'_> {{
                 drive_new(o, &|pin| if pin == 2 { 0 } else { w })?;
                 writeln!(o, "    }}\n")
             }
-            Inline::FlipFlop { kind: of, .. } => {
+            Inline::FlipFlop { kind: of } => {
                 let n = if of == FlipFlopKind::Jk { 2 } else { 1 };
                 open(o, 's', &kind)?;
                 rose(o)?;
@@ -2192,7 +1992,7 @@ impl PinBits for P{i}<'_> {{
         let high = |pin: usize| self.high(p, pin);
         match inline {
             Inline::Decoder => writeln!(o, "        let v = if on {{ 1u64 << {} }} else {{ 0 }};", val(0)),
-            Inline::Register { .. } => writeln!(
+            Inline::Register => writeln!(
                 o,
                 "        let v = if {} {{ 0 }} else if rose && {} {{ {} }} else {{ {held} }};",
                 high(4),
@@ -2200,7 +2000,7 @@ impl PinBits for P{i}<'_> {{
                 val(0)
             ),
             // The count, with the carry above it.
-            Inline::Counter { .. } => {
+            Inline::Counter => {
                 let (w, all) = (p.widths[0], mask(p.widths[0]));
                 writeln!(o, "        let en = {};", self.high_or_floating(p, 5))?;
                 writeln!(
@@ -2212,7 +2012,7 @@ impl PinBits for P{i}<'_> {{
                 )?;
                 writeln!(o, "        let v = q | ((en && q == {all:#x}) as u64) << {w};")
             }
-            Inline::FlipFlop { kind: of, .. } => {
+            Inline::FlipFlop { kind: of } => {
                 let n = if of == FlipFlopKind::Jk { 2 } else { 1 };
                 let next = match of {
                     FlipFlopKind::D => high(0),

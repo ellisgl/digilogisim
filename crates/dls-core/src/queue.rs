@@ -106,6 +106,12 @@ impl<E> TimeQueue<E> {
         self.order.iter().flat_map(|&s| &self.slots[s as usize])
     }
 
+    /// Every pending event with its time, in no particular order.
+    pub(crate) fn timed(&self) -> impl Iterator<Item = (Time, &E)> {
+        let slots = self.times.iter().zip(&self.order);
+        slots.flat_map(|(&time, &s)| self.slots[s as usize].iter().map(move |event| (time, event)))
+    }
+
     /// The events pending at `time`.
     pub(crate) fn at(&self, time: Time) -> &[E] {
         let i = self.later(time);

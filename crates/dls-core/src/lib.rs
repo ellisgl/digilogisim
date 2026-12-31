@@ -24,6 +24,7 @@ pub use groups::NetGroups;
 pub use sim::gates;
 pub use sim::{
     Diagnostic, EvalContext, NullObserver, Observer, SimConfig, SimError, SimStats, Simulator, Snapshot,
+    Standing,
 };
 pub use time::{MS, NS, PS, SEC, Time, US, format_time, parse_frequency, parse_time};
 pub use value::{Logic, ParseValueError, Resolver, Value};

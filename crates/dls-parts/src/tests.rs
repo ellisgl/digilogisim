@@ -482,6 +482,34 @@ fn settled_means_no_output_is_on_its_way() {
 }
 
 #[test]
+fn a_standing_has_what_every_part_holds_and_drives() {
+    // A register that a low `en` keeps from its first word, onto a bus
+    // through a tri-state buffer that is off, with a pull-up.
+    let mut c = Circuit::new("standing");
+    let nets = ["d", "off", "clk", "q", "bus"].map(|name| c.add_net(name, 1).unwrap());
+    let [d, off, clk, q, bus] = nets;
+    c.add_part("d", Box::new(Constant::new(bit(true))), &[("out", d)]).unwrap();
+    c.add_part("off", Box::new(Constant::new(bit(false))), &[("out", off)]).unwrap();
+    let clock = Box::new(Clock::new(US, 0.5, US / 2).unwrap());
+    let clock = c.add_part("clock", clock, &[("out", clk)]).unwrap();
+    let register = Box::new(Register::new(1, Some(bit(true))));
+    let wires = [("d", off), ("clk", clk), ("en", off), ("q", q)];
+    let register = c.add_part("register", register, &wires).unwrap();
+    let wires = [("in", d), ("en", off), ("out", bus)];
+    let buffer = c.add_part("buffer", Box::new(TriState::new(1)), &wires).unwrap();
+    let mut sim = Simulator::new(c);
+    sim.run_until(US / 4, &mut NullObserver).unwrap();
+    let standing = sim.into_standing();
+    assert_eq!((standing.now, &standing.wakes[..]), (US / 4, &[(US / 2, clock)][..]));
+    let of = |part: dls_core::PartId| &standing.parts[part.index()];
+    let drives = |part| of(part).drives.iter().flatten().cloned().collect::<Vec<_>>();
+    assert_eq!(drives(register), [(bit(true), None)]);
+    assert_eq!(drives(buffer), [(Value::z(1), None)]);
+    assert!(!of(register).unsure && !of(buffer).unsure);
+    assert_eq!(of(register).component.type_name(), "register");
+}
+
+#[test]
 fn step_clock_stops_after_each_rising_edge() {
     // A 1MHz clock (first rising edge at 500ns) and a counter it drives.
     let mut c = Circuit::new("step");

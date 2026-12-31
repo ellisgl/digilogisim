@@ -569,7 +569,7 @@ impl dls_compile::kernel::Code for Code {{
     }}
 
     fn start(&mut self, host: &mut Host) -> Result<(), u32> {{
-        let start = host.start()?;
+        let start = host.start(Timing::Delays)?;
         let mut state = Box::new(State::new(host, &start));
 {edges}        self.state = Some(state);
         Ok(())
@@ -1176,7 +1176,7 @@ impl State {{
                 Outputs::Pins(vec![(pin, "v".into(), "en".into())])
             }
             Body::Dip { code, inputs, open_collector, ttl, .. } => {
-                writeln!(o, "        let x = {};", w.chip_inputs(p, inputs, *ttl, false))?;
+                writeln!(o, "        let x = {};", w.chip_inputs(p, inputs, *ttl))?;
                 let registers = if p.sequential { format!("&mut self.s{i}") } else { "&mut 0".into() };
                 let rose = if self.is_clocked(p) { "rose" } else { "0" };
                 if p.cares {
@@ -1205,8 +1205,8 @@ impl State {{
                 }
                 let k = self.of[i][0];
                 let held = match inline {
-                    Inline::Register { .. } => format!("self.to{k}"),
-                    Inline::Counter { .. } => format!("(self.to{k} & {:#x})", all(0)),
+                    Inline::Register => format!("self.to{k}"),
+                    Inline::Counter => format!("(self.to{k} & {:#x})", all(0)),
                     // With both outputs as high, or as low, it holds 0.
                     Inline::FlipFlop { .. } | Inline::Latch { .. } => format!("(self.to{k} == 1)"),
                     Inline::Decoder => String::new(),

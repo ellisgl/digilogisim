@@ -410,6 +410,56 @@ impl Interpreted {
 }
 
 impl Interpreted {
+    /// Goes on from where the circuit settled in the simulator (see
+    /// [`settled`]), with every part computed once already.
+    /// Gives which parts need not be computed again.
+    fn take_over(&mut self, host: &mut Host, standing: Standing) -> Vec<bool> {
+        let mut drives = Vec::new();
+        let done = host.take_over(standing, &mut drives);
+        for (d, value, enable) in drives {
+            self.driver_value[d as usize] = value & enable;
+            self.driver_enable[d as usize] = enable;
+        }
+        // Where the contacts of a ring are, it is its parts that say.
+        for part in &host.parts {
+            if let Body::Contacts(Contacts { levels, in_rings, .. }) = &part.body
+                && !in_rings.is_empty()
+            {
+                let position = *part.drivers.last().expect("it has a position") as usize;
+                self.driver_value[position] = levels & 1;
+                self.driver_enable[position] = 1;
+            }
+        }
+        for n in 0..self.values.len() {
+            (self.values[n], self.floating[n]) = self.resolved(host, n);
+        }
+        // What has been woken until now was by what is gone again.
+        self.dirty.fill(0);
+        self.queued.clear();
+        self.in_queue.fill(false);
+        // So was what each part said of its inputs.
+        self.care.fill(ALWAYS);
+        // The parts that the kernel computes itself drive what follows from
+        // what they hold, and the gates what follows from that: where all was
+        // known, what they drive already.
+        for p in 0..host.parts.len() as u32 {
+            let part = &host.parts[p as usize];
+            if part.sequential && matches!(part.body, Body::Dip { .. } | Body::Ram { .. }) {
+                self.compute(host, p, true, false);
+            }
+        }
+        for rank in 0..host.order.len() {
+            let p = host.order[rank] & !HELD;
+            // One with code of its own has started.
+            let own = matches!(host.parts[p as usize].body, Body::Bits { .. } | Body::Hosted { .. });
+            if !own || !done[p as usize] {
+                self.seen[p as usize] = self.clocks(host, p as usize);
+                self.compute(host, p, !own, false);
+            }
+        }
+        done
+    }
+
     /// Makes the changes that come now, and then works out each net they are
     /// on once: a driver that lets go as another takes over is no edge.
     fn arrive(&mut self, host: &mut Host) {
@@ -494,11 +544,10 @@ pub struct Started {
 }
 
 impl Host {
-    /// For generated code with [`Timing::Delays`]: starts every part at time
-    /// 0 and settles the circuit, before the code takes any part. The clocks
-    /// are the code's to run from then on.
-    pub fn start(&mut self) -> Result<Started, u32> {
-        let mut code = Interpreted::new(self, Timing::Delays);
+    /// For generated code: starts every part and settles the circuit, before
+    /// the code takes any part. The clocks are the code's to run from then on.
+    pub fn start(&mut self, timing: Timing) -> Result<Started, u32> {
+        let mut code = Interpreted::new(self, timing);
         code.start(self)?;
         for (p, idled) in code.idled.iter().enumerate().filter(|(_, idled)| **idled != IdleEdges::default()) {
             self.clocks_moved(p as u32, idled.falls, idled.rises);
@@ -555,12 +604,19 @@ impl Code for Interpreted {
         for rank in 0..host.order.len() {
             self.compute(host, host.order[rank] & !HELD, true, false);
         }
+        let done = match host.standing.take() {
+            Some(standing) => self.take_over(host, standing),
+            None => vec![false; host.parts.len()],
+        };
         for p in 0..parts {
             self.seen[p as usize] = self.clocks(host, p as usize);
             self.idled[p as usize] = IdleEdges::default();
             // A part that reads nothing has nothing to look at.
-            if !matches!(host.parts[p as usize].body, Body::Constant(_) | Body::Input(_) | Body::Clock { .. })
-            {
+            let source = matches!(
+                host.parts[p as usize].body,
+                Body::Constant(_) | Body::Input(_) | Body::Clock { .. }
+            );
+            if !source && !done[p as usize] {
                 self.wake(host, p);
             }
         }
