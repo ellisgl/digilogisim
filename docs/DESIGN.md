@@ -328,18 +328,19 @@ In the editor, P (or the toolbar) switches between the schematic and the panel, 
 
 ### Text and shapes
 
-The schematic and the front panel each have their own `drawings`: text, rectangles, ellipses and lines, for notes, titles, frames around groups of parts, and dividers. They are for whoever reads the circuit and take no part in it; only the editor reads them. Sizes and positions are in grid units; `pos` is the top-left corner (a line's start). A color is a name or `#rrggbb`; left out, it is the color of text.
+The schematic and the front panel each have their own `drawings`: text, rectangles, ellipses and lines, for notes, titles, frames around groups of parts, and dividers. They are for whoever reads the circuit and take no part in it; only the editor reads them. Sizes and positions are in grid units; `pos` is the top-left corner (a line's start). A color is a name or `#rrggbb`; left out, it is the color of text. Text with `fixed_width: true` is drawn in a font whose characters are all equally wide, for tables.
 
 ```ron
 drawings: [
     (shape: Text(text: "ALU\nflags", size: 2.0), pos: (1, 2)),
+    (shape: Text(text: "A B | Y\n0 1 | 1", fixed_width: true), pos: (1, 20)),
     (shape: Rect(size: (8, 5)), pos: (0, 0), color: "blue"),
     (shape: Ellipse(size: (6, 4), filled: true), pos: (12, 0)),
     (shape: Line(to: (6, 0)), pos: (0, 8)),
 ],
 ```
 
-In the editor, the palette's Drawing group places them. One is picked on its lines, or anywhere inside text and filled shapes; it moves, copies and deletes with the parts, and Properties edit its text, size, fill and color.
+In the editor, the palette's Drawing group places them. One is picked on its lines, or anywhere inside text and filled shapes; it moves, copies and deletes with the parts, and Properties edit its text, size, font, fill and color.
 
 ### Subcircuits and parameters
 

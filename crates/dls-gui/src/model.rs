@@ -1482,8 +1482,11 @@ mod tests {
     fn drawings_are_added_moved_pasted_and_deleted_on_either_view() {
         use dls_format::Shape;
         let mut d = Document::new("t");
-        let text =
-            Drawing { shape: Shape::Text { text: "ALU".into(), size: None }, pos: (1, 2), color: None };
+        let text = Drawing {
+            shape: Shape::Text { text: "ALU".into(), size: None, fixed_width: false },
+            pos: (1, 2),
+            color: None,
+        };
         assert_eq!(d.add_drawing(false, text.clone()), 0);
         assert!(d.file().panel.is_none(), "the schematic's own");
         let line = Drawing { shape: Shape::Line { to: (4, 0) }, pos: (0, 0), color: None };

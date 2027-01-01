@@ -472,10 +472,11 @@ impl Scene<'_> {
             let (x, y) = (d.pos.0 as f32, d.pos.1 as f32);
             let stroke = Stroke::new(self.line_width(1.5), color);
             match &d.shape {
-                Drawn::Text { text, size } => {
+                Drawn::Text { text, size, fixed_width } => {
                     // A line `size` high: the font is a little smaller.
                     let px = (self.px(size.unwrap_or(1.0)) * 0.85).max(3.0);
-                    painter.text(at(x, y), Align2::LEFT_TOP, text, FontId::proportional(px), color);
+                    let font = if *fixed_width { FontId::monospace(px) } else { FontId::proportional(px) };
+                    painter.text(at(x, y), Align2::LEFT_TOP, text, font, color);
                 }
                 Drawn::Rect { size, filled } => {
                     let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));

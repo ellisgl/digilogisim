@@ -349,8 +349,16 @@ mod tests {
                 egui::FontId::proportional(14.0),
                 Color32::BLACK,
             );
+            p.text(
+                Pos2::new(80.0, 40.0),
+                egui::Align2::LEFT_CENTER,
+                "cd",
+                egui::FontId::monospace(14.0),
+                Color32::BLACK,
+            );
         });
         let svg = svg(&shapes, size);
+        assert!(svg.contains(r#"font-family="sans-serif""#), "{svg}");
         assert!(svg.starts_with("<svg"), "{svg}");
         assert!(
             svg.contains(
@@ -364,6 +372,7 @@ mod tests {
         );
         assert!(svg.contains(r##"<circle cx="20" cy="40" r="5" fill="#ff0000""##), "{svg}");
         assert!(svg.contains("a&lt;b</text>"), "{svg}");
+        assert!(svg.contains(r#"font-family="monospace""#), "{svg}");
 
         let png = png(&svg).unwrap();
         assert_eq!(&png[1..4], b"PNG");

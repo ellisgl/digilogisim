@@ -1851,6 +1851,16 @@ fn a_part_name_moves_below_it() {
 }
 
 #[test]
+fn text_can_have_a_fixed_width() {
+    let mut h = harness();
+    place(&mut h, "Text", 10, 10);
+    h.get_by_label("Fixed width").click();
+    h.run();
+    let shape = h.state().document().file().drawings[0].shape.clone();
+    assert!(matches!(shape, dls_format::Shape::Text { fixed_width: true, .. }), "{shape:?}");
+}
+
+#[test]
 fn a_splitter_picks_its_look_and_bit_order() {
     let mut h = harness();
     place(&mut h, "Bus tap", 10, 10);

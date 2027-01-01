@@ -16,7 +16,10 @@ use crate::symbol::GridPos;
 /// The palette's Drawing group: each shape as it is placed, and its help.
 pub(super) fn shapes() -> [(Shape, &'static str); 4] {
     [
-        (Shape::Text { text: "Text".into(), size: None }, "A note or a title: type it in Properties"),
+        (
+            Shape::Text { text: "Text".into(), size: None, fixed_width: false },
+            "A note or a title: type it in Properties",
+        ),
         (Shape::Rect { size: (8, 5), filled: false }, "A box, to frame or group parts, outlined or filled"),
         (Shape::Ellipse { size: (6, 4), filled: false }, "A circle or ellipse, outlined or filled"),
         (Shape::Line { to: (6, 0) }, "A straight line, such as a divider"),
@@ -202,7 +205,7 @@ impl EditorApp {
         let mut new = d.clone();
         egui::Grid::new("drawing properties").num_columns(2).show(ui, |ui| {
             match &mut new.shape {
-                Shape::Text { text, size } => {
+                Shape::Text { text, size, fixed_width } => {
                     let label = ui.label("Text");
                     ui.add(egui::TextEdit::multiline(text).desired_rows(2).desired_width(150.0))
                         .labelled_by(label.id);
@@ -218,6 +221,10 @@ impl EditorApp {
                     if changed {
                         *size = if (s - 1.0).abs() < f32::EPSILON { None } else { Some(s) };
                     }
+                    ui.label("");
+                    ui.checkbox(fixed_width, "Fixed width")
+                        .on_hover_text("Every character as wide as any other, for tables");
+                    ui.end_row();
                 }
                 Shape::Rect { size, filled } | Shape::Ellipse { size, filled } => {
                     for (name, v) in [("Width", &mut size.0), ("Height", &mut size.1)] {
@@ -283,14 +290,17 @@ mod tests {
         let line = at(Shape::Line { to: (6, 6) });
         assert!(hits(&line, 13.0, 13.1, r));
         assert!(!hits(&line, 13.0, 15.0, r));
-        let text = at(Shape::Text { text: "two\nlines".into(), size: Some(2.0) });
+        let text = at(Shape::Text { text: "two\nlines".into(), size: Some(2.0), fixed_width: false });
         assert!(hits(&text, 12.0, 13.5, r), "within its second line");
         assert!(!hits(&text, 12.0, 15.0, r), "below it");
     }
 
     #[test]
     fn drawings_are_read_out_by_what_they_are() {
-        assert_eq!(words(&at(Shape::Text { text: "ALU\nflags".into(), size: None })), "text \"ALU\"");
+        assert_eq!(
+            words(&at(Shape::Text { text: "ALU\nflags".into(), size: None, fixed_width: false })),
+            "text \"ALU\""
+        );
         assert_eq!(words(&at(Shape::Rect { size: (8, 5), filled: true })), "filled rectangle 8 by 5");
         assert_eq!(words(&at(Shape::Line { to: (6, -2) })), "line 6 across, -2 down");
     }

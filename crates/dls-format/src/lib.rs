@@ -163,6 +163,10 @@ pub enum Shape {
         /// The height of a line; 1 by default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<f32>,
+        /// In a font whose characters are all equally wide, for tables and
+        /// drawings made of characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        fixed_width: bool,
     },
     /// A rectangle, `size` wide and high: its outline, or `filled`.
     Rect {
@@ -199,7 +203,7 @@ impl Drawing {
     pub fn bounds(&self) -> ((f32, f32), (f32, f32)) {
         let (x, y) = (self.pos.0 as f32, self.pos.1 as f32);
         match &self.shape {
-            Shape::Text { text, size } => {
+            Shape::Text { text, size, .. } => {
                 let size = size.unwrap_or(1.0);
                 let lines = text.lines().count().max(1) as f32;
                 let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).max(1) as f32;
@@ -1110,7 +1114,7 @@ impl CircuitFile {
         if let Some(panel) = &mut file.panel {
             for label in std::mem::take(&mut panel.labels) {
                 panel.drawings.push(Drawing {
-                    shape: Shape::Text { text: label.text, size: label.size },
+                    shape: Shape::Text { text: label.text, size: label.size, fixed_width: false },
                     pos: label.pos,
                     color: None,
                 });

@@ -124,12 +124,18 @@ fn drawings_round_trip() {
         (shape: Rect(size: (8, 5), filled: true), pos: (0, 0), color: "#203040"),
         (shape: Ellipse(size: (4, 4)), pos: (10, 0)),
         (shape: Line(to: (6, -2)), pos: (3, 9), color: "red"),
+        (shape: Text(text: "0 1", fixed_width: true), pos: (1, 9)),
     ], panel: (parts: {}, drawings: [(shape: Line(to: (0, 5)), pos: (2, 2))]))"##;
     let file = CircuitFile::from_ron(text).unwrap();
-    assert_eq!(file.drawings.len(), 4);
-    assert_eq!(file.drawings[0].shape, Shape::Text { text: "ALU\nflags".into(), size: Some(2.0) });
+    assert_eq!(file.drawings.len(), 5);
+    assert_eq!(
+        file.drawings[0].shape,
+        Shape::Text { text: "ALU\nflags".into(), size: Some(2.0), fixed_width: false }
+    );
     assert_eq!(file.drawings[0].bounds(), ((1.0, 2.0), (1.0 + 5.0 * 2.0 * 0.6, 6.0)));
     assert_eq!(file.drawings[3].bounds(), ((3.0, 7.0), (9.0, 9.0)));
+    assert!(matches!(file.drawings[4].shape, Shape::Text { fixed_width: true, .. }));
+    assert_eq!(file.to_ron().matches("fixed_width").count(), 1, "only where it is set");
     assert_eq!(file.panel.as_ref().unwrap().drawings[0].shape, Shape::Line { to: (0, 5) });
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
     assert!(!CircuitFile::new("x").to_ron().contains("drawings"), "no drawings, no field");
@@ -145,7 +151,7 @@ fn front_panels_round_trip_and_name_real_parts() {
     assert_eq!(
         panel.drawings[0],
         Drawing {
-            shape: Shape::Text { text: "digilogisim 12".into(), size: Some(1.5) },
+            shape: Shape::Text { text: "digilogisim 12".into(), size: Some(1.5), fixed_width: false },
             pos: (4, 0),
             color: None
         }
