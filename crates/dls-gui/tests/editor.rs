@@ -531,6 +531,35 @@ fn properties_rename_and_parameters() {
     assert_eq!(h.state().document().part("acc").unwrap().delay.as_deref(), Some("3ns"));
 }
 
+/// The editor asks once whether to check for updates, and checks if told
+/// to; it shows a newer version until the user says to skip it.
+#[test]
+fn a_new_version_is_shown_once_the_user_agrees_to_checks() {
+    let mut h = harness();
+    assert!(h.query_by_label("Check for updates?").is_none(), "not in tests");
+    h.state_mut().set_update_source(|| Ok(("999.0.0".into(), "## New\n\n- **Faster** parts".into())));
+    h.run();
+    h.get_by_label("Check for updates?");
+    assert!(h.query_by_label("Digilogisim 999.0.0 is out").is_none(), "not before the user agreed");
+    h.get_by_label("Check once a day").click();
+    for _ in 0..200 {
+        h.step();
+        if h.query_by_label("Digilogisim 999.0.0 is out").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    h.get_by_label("Digilogisim 999.0.0 is out");
+    h.get_by_label("•  Faster parts");
+    assert!(h.query_by_label("Check for updates?").is_none());
+    h.get_by_label("Skip this version").click();
+    h.run();
+    assert!(h.query_by_label("Digilogisim 999.0.0 is out").is_none());
+    let kept = h.state().settings(&h.ctx).updates;
+    assert_eq!((kept.daily, kept.skipped.as_deref()), (Some(true), Some("999.0.0")));
+    assert!(kept.checked > 0);
+}
+
 /// An example says that it is one, and the File menu turns development
 /// mode on, which is kept between sessions.
 #[test]

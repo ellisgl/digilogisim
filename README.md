@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.27.2 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.28.0 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
@@ -40,7 +40,7 @@ New to it? The [user guide](docs/guide/README.md) has tutorials that start from 
 
 Have circuits made with Digital or Logisim already? File > Import brings them over: see [Importing from Digital and Logisim](docs/guide/importing.md).
 
-Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed (from 0.20.0 the binaries are built with [scripts/build-pgo.sh](scripts/build-pgo.sh) instead, which takes longer and makes programs that simulate faster). On Linux it also needs `pkg-config` and the headers for sound and game pads: on Debian and Ubuntu, `sudo apt install pkg-config libasound2-dev libudev-dev`. Then:
+Binaries for Linux, Windows and macOS (Apple silicon and Intel; from 0.6.0) are on the [releases page](https://github.com/ellisgl/digilogisim/releases). From 0.28.0, the editor can look for a new version there once a day, if you let it, or when you pick **Help > Check for updates**. It can install that version too, if it was unpacked from a download: the version before it is kept in the folder `previous`, with any example you had changed. For Debian 13, Ubuntu 24.04 and later (x86_64) there is also a package from 0.28.0: `sudo apt install ./digilogisim_VERSION_amd64.deb` puts `digilogisim` and `dls` on the path and the editor in the applications menu, with the examples in `/usr/share/doc/digilogisim/examples`. For a new version, install its package the same way. The macOS binaries are not signed, so macOS refuses to open them at first: run `xattr -d com.apple.quarantine dls digilogisim` in their folder once. To build from source, with a [Rust toolchain](https://rustup.rs/) installed (from 0.20.0 the binaries are built with [scripts/build-pgo.sh](scripts/build-pgo.sh) instead, which takes longer and makes programs that simulate faster). On Linux it also needs `pkg-config` and the headers for sound and game pads: on Debian and Ubuntu, `sudo apt install pkg-config libasound2-dev libudev-dev`. Then:
 
 ```sh
 cargo build --release

@@ -15,6 +15,8 @@ mod edit;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
 mod import;
+#[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+mod install;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
@@ -29,6 +31,8 @@ mod serial;
 mod session;
 mod sockets;
 mod testing;
+#[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+pub mod updates;
 mod waves_panel;
 #[cfg(target_arch = "wasm32")]
 mod web_save;
@@ -52,6 +56,9 @@ enum Pending {
     New,
     Open(Option<PathBuf>),
     Quit,
+    /// Quit, and start the version that was installed.
+    #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+    Restart,
 }
 
 const SHORTCUT_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
@@ -115,6 +122,9 @@ pub struct EditorApp {
     compile: compile::CompileDialog,
     #[cfg(not(target_arch = "wasm32"))]
     examples: examples::Examples,
+    /// Help > Check for updates.
+    #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+    updates: updates::Updates,
     /// Lines and labels on the canvas, heavier than usual by this much.
     weight: f32,
     /// The modules of the plugins loaded, to load when the editor next
@@ -147,6 +157,19 @@ pub struct Settings {
     pub compile_source: Option<PathBuf>,
     /// The examples are saved in place.
     pub development: bool,
+    pub updates: UpdateSettings,
+}
+
+/// What is kept of Help > Check for updates.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Check once a day. `None` until the user has said so or not.
+    pub daily: Option<bool>,
+    /// When the last check was, in seconds since 1970.
+    pub checked: u64,
+    /// The version the user does not want to hear of.
+    pub skipped: Option<String>,
 }
 
 impl Default for Settings {
@@ -159,6 +182,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             compile_source: None,
             development: false,
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -211,6 +235,8 @@ impl EditorApp {
             compile: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
+            #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+            updates: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -225,6 +251,10 @@ impl EditorApp {
             app.compile.remember_source(settings.compile_source.clone());
             app.examples.development = settings.development;
             app.examples.data = eframe::storage_dir(crate::APP);
+        }
+        #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+        {
+            app.updates = updates::Updates::on_github(settings.updates.clone());
         }
         app.theme = settings.theme;
         app.session.speed = settings.speed;
@@ -287,6 +317,8 @@ impl EditorApp {
             compile: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
+            #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+            updates: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -573,6 +605,11 @@ impl EditorApp {
             Pending::Quit => {
                 self.allow_close = true;
             }
+            #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+            Pending::Restart => {
+                self.updates.restart(self.path.as_deref());
+                self.allow_close = true;
+            }
         }
     }
 
@@ -798,6 +835,8 @@ impl EditorApp {
                 if ui.add(egui::Button::new("Keyboard shortcuts").shortcut_text("F1")).clicked() {
                     self.show_help = true;
                 }
+                #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+                self.updates_menu(ui);
             });
         });
     }
@@ -1025,6 +1064,8 @@ impl EditorApp {
         self.import_window(&ctx);
         #[cfg(not(target_arch = "wasm32"))]
         self.compile_window(&ctx);
+        #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+        self.updates_windows(&ctx);
         self.confirm_dialog(&ctx);
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
@@ -1116,6 +1157,10 @@ impl EditorApp {
             development: self.examples.development,
             #[cfg(target_arch = "wasm32")]
             development: false,
+            #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+            updates: self.updates.settings.clone(),
+            #[cfg(not(all(feature = "updates", not(target_arch = "wasm32"))))]
+            updates: UpdateSettings::default(),
         }
     }
 }
@@ -1129,6 +1174,8 @@ impl eframe::App for EditorApp {
 
     fn on_exit(&mut self) {
         self.session.keep();
+        #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+        self.updates.finish();
     }
 
     #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]

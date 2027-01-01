@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod audio;
+mod bend;
 pub mod bindings;
 pub mod canvas;
 pub mod controls;
@@ -42,5 +43,8 @@ pub fn run(open: Option<std::path::PathBuf>) -> Result<(), String> {
         ..Default::default()
     };
     eframe::run_native(APP, options, Box::new(|cc| Ok(Box::new(app::EditorApp::new(cc, open)))))
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    #[cfg(feature = "updates")]
+    app::updates::restart_if_asked()?;
+    Ok(())
 }

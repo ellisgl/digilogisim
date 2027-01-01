@@ -24,7 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # Not the latest: the programs need the C library of the system
+          # they are built on, or a newer one. This one's is 2.39, which
+          # Debian 13 has too.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           # Both Macs build on the Apple silicon runner; Intel is a cross
           # build, which the macOS SDK supports, and Rosetta runs it for
@@ -61,24 +64,9 @@ jobs:
         shell: bash
         run: |
           name=digilogisim-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}
-          mkdir "$name"
-          exe=""
-          [[ "${{ matrix.target }}" == *windows* ]] && exe=".exe"
           built=target/pgo/${{ matrix.target }}/release
-          cp "$built/dls$exe" "$built/digilogisim$exe" "$name"/
-          cp -r README.md LICENSE docs examples "$name"/
-          # What a compiled circuit is built from: dls and the editor look
-          # for it beside themselves.
-          mkdir -p "$name/source/examples"
-          cp -r Cargo.toml Cargo.lock LICENSE crates "$name/source"/
-          cp -r examples/plugins "$name/source/examples"/
-          if [[ -n "$exe" ]]; then
-            7z a "$name.zip" "$name" > /dev/null
-            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
-          else
-            tar czf "$name.tar.gz" "$name"
-            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
-          fi
+          asset=$(scripts/package.sh ${{ matrix.target }} "$name" "$built" | tail -n 1)
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
       - name: Compile a circuit with what is in the package
         shell: bash
         run: |
@@ -94,10 +82,27 @@ jobs:
           grep 'source.*dls-runtime' counter/Cargo.toml
           cd counter
           cargo run -- 1ms --verify
+      - name: Package for Debian and Ubuntu, and try that too
+        if: runner.os == 'Linux'
+        run: |
+          scripts/build-deb.sh "${ASSET%.tar.gz}"
+          deb=$(ls digilogisim_*_amd64.deb)
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+          dpkg-deb --field "$deb" Depends
+          sudo apt-get install -y "./$deb"
+          cd "$(mktemp -d)"
+          digilogisim --version
+          digilogisim --measure 1ms /usr/share/doc/digilogisim/examples/counter.ron
+          dls compile /usr/share/doc/digilogisim/examples/counter.ron --out counter
+          grep '/usr/lib/digilogisim/source.*dls-runtime' counter/Cargo.toml
+          cd counter
+          cargo run -- 1ms --verify
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.DEB }}
 
   release:
     name: Publish

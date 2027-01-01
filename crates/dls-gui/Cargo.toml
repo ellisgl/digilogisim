@@ -6,10 +6,13 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-default = ["gamepad"]
+default = ["gamepad", "updates"]
 # Game pads play the joysticks. On Linux this needs libudev's headers
 # (libudev-dev) to build.
 gamepad = ["dep:gilrs"]
+# Help > Check for updates, and installing them (not in a browser). For the editor only: a
+# compiled circuit never goes online.
+updates = ["dep:ureq", "dep:rustls", "dep:serde_json", "dep:ring", "dep:tar", "dep:flate2", "dep:zip"]
 
 [dependencies]
 dls-core.workspace = true
@@ -32,6 +35,13 @@ cpal = "0.18"
 dls-compile.workspace = true
 # Waits for a file dialog off the UI thread: see `app::desktop_files`.
 pollster = "1"
+ureq = { version = "3.6", optional = true, default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
+rustls = { version = "0.23", optional = true, default-features = false, features = ["ring", "std", "tls12"] }
+serde_json = { version = "1", optional = true }
+tar = { version = "0.4.47", default-features = false, optional = true }
+flate2 = { version = "1.2.0", default-features = false, features = ["rust_backend"], optional = true }
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"], optional = true }
+ring = { version = "0.17", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = "0.3"
