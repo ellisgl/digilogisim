@@ -531,6 +531,20 @@ fn properties_rename_and_parameters() {
     assert_eq!(h.state().document().part("acc").unwrap().delay.as_deref(), Some("3ns"));
 }
 
+/// VCC and GND are placed like any part, but have nothing to set.
+#[test]
+fn supply_symbols_have_no_settings() {
+    let mut h = harness();
+    for (label, part, level) in [("VCC", "vcc1", 1), ("GND", "gnd1", 0)] {
+        place(&mut h, label, 10, 10 + 10 * level);
+        assert_eq!(h.state().selection().collect::<Vec<_>>(), vec![part]);
+        h.get_by_label(&format!("Always {level}. It has no settings."));
+        for setting in ["Name", "Delay", "Width", "Value", "Name label"] {
+            assert!(h.query_by_label(setting).is_none(), "{label} has {setting}");
+        }
+    }
+}
+
 #[test]
 fn properties_clock_frequency() {
     let mut h = harness();

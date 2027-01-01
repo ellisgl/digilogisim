@@ -573,6 +573,8 @@ impl Scene<'_> {
                     let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
                     self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
                 }
+                // Lines alone, without a body: see `draw_part_face`.
+                PartKind::Vcc | PartKind::Gnd => {}
                 PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
                     let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
                     self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
@@ -711,6 +713,31 @@ impl Scene<'_> {
             }
             PartKind::Constant { value: text, .. } => {
                 self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, ink)
+            }
+            PartKind::Vcc => {
+                // A bar on a stem up from the pin, its name beyond it.
+                let line = |a: (f32, f32), b: (f32, f32)| {
+                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                };
+                line((1.0, 2.0), (1.0, 0.9));
+                line((0.2, 0.9), (1.8, 0.9));
+                let align = match placed.symbol.pins.first().map(|pin| pin.side) {
+                    Some(Side::Left) => Align2::LEFT_CENTER,
+                    Some(Side::Right) => Align2::RIGHT_CENTER,
+                    Some(Side::Top) => Align2::CENTER_TOP,
+                    _ => Align2::CENTER_BOTTOM,
+                };
+                self.label(painter, local.to_screen(1.0, 0.75), "VCC", align, 0.7, ink);
+            }
+            PartKind::Gnd => {
+                // Three bars, each shorter, on a stem down from the pin.
+                let line = |a: (f32, f32), b: (f32, f32)| {
+                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                };
+                line((1.0, 0.0), (1.0, 0.9));
+                for (half, y) in [(0.9, 0.9), (0.55, 1.3), (0.2, 1.7)] {
+                    line((1.0 - half, y), (1.0 + half, y));
+                }
             }
             PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width > 1 => {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));

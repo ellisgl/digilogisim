@@ -407,8 +407,8 @@ pub const RELAYS: &str = r#"Circuit(format_version: 5, name: "relays",
     },
     parts: {
         "clock": (kind: Clock(frequency: "20kHz"), pins: { "out": "clk" }),
-        "vcc": (kind: Constant(value: "1"), pins: { "out": "high" }),
-        "gnd": (kind: Constant(value: "0"), pins: { "out": "low" }),
+        "vcc": (kind: Vcc, pins: { "out": "high" }),
+        "gnd": (kind: Gnd, pins: { "out": "low" }),
         "stop": (kind: Throw(), pins: { "c": "high", "a": "fed" }),
         "start": (kind: Throw(), pins: { "c": "fed", "b": "coil" }),
         "hold": (kind: Relay(poles: 2), delay: "5us/3us", pins: {

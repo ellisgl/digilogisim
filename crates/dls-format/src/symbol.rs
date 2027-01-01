@@ -417,6 +417,8 @@ pub fn has_pin_labels(kind: &PartKind) -> bool {
             | PartKind::Buffer { .. }
             | PartKind::TriState { .. }
             | PartKind::Constant { .. }
+            | PartKind::Vcc
+            | PartKind::Gnd
             | PartKind::Input { .. }
             | PartKind::Port { .. }
             | PartKind::Tunnel { .. }
@@ -517,6 +519,12 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
         left.clear();
         right.clear();
         bottom.clear();
+    }
+    if matches!(kind, PartKind::Vcc | PartKind::Gnd) {
+        // A supply hangs above what it feeds, a ground below.
+        (w, h) = (2, 2);
+        let (y, side) = if matches!(kind, PartKind::Vcc) { (h, Side::Bottom) } else { (0, Side::Top) };
+        pins.extend(right.drain(..).map(|s| (s, GridPos::new(1, y), side)));
     }
     for (group, side, x) in [(&left, Side::Left, 0), (&right, Side::Right, w)] {
         let top = (h - 2 * group.len() as i32) / 2 + 1;
@@ -1042,6 +1050,21 @@ mod tests {
         assert_eq!(pins(&e), [(2, 4, Side::Bottom), (3, 0, Side::Top), (1, 0, Side::Top)]);
         e.rotation = 180;
         assert_eq!(pins(&e), [(0, 2, Side::Left), (4, 3, Side::Right), (4, 1, Side::Right)]);
+    }
+
+    /// VCC has its pin below it and GND above it, and turning them turns
+    /// the pin.
+    #[test]
+    fn supply_symbols_have_their_pin_at_the_end() {
+        let at = |kind: PartKind, rotation| {
+            let s = symbol(&kind, rotation);
+            let p = s.pin("out").unwrap();
+            (s.size, p.offset, p.side)
+        };
+        let size = GridPos::new(2, 2);
+        assert_eq!(at(PartKind::Vcc, 0), (size, GridPos::new(1, 2), Side::Bottom));
+        assert_eq!(at(PartKind::Gnd, 0), (size, GridPos::new(1, 0), Side::Top));
+        assert_eq!(at(PartKind::Gnd, 90), (size, GridPos::new(2, 1), Side::Right));
     }
 
     /// A relay's coil pulls its contacts up, so in every pole `b`, which

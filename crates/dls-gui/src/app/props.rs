@@ -109,6 +109,8 @@ fn type_label(kind: &PartKind) -> &'static str {
         Buffer { .. } => "Buffer",
         TriState { .. } => "Tri-state buffer",
         Constant { .. } => "Constant",
+        Vcc => "VCC",
+        Gnd => "GND",
         Input { .. } => "Switch",
         Button { .. } => "Button",
         Throw { poles: 1, momentary: false, .. } => "SPDT switch",
@@ -587,6 +589,14 @@ impl EditorApp {
         }
 
         ui.label(format!("Type: {}", type_label(&entry.kind)));
+        if let Some(level) = match entry.kind {
+            PartKind::Vcc => Some(1),
+            PartKind::Gnd => Some(0),
+            _ => None,
+        } {
+            ui.weak(format!("Always {level}. It has no settings."));
+            return;
+        }
         let chip = match &entry.kind {
             PartKind::Chip { name, .. } => dls_format::library::chip(name),
             _ => None,
