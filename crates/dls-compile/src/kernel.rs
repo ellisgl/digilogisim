@@ -685,7 +685,9 @@ fn native(
         TriState { .. } => Body::TriState,
         Split { fields } => Body::Split(fields.clone()),
         Merge { fields } => Body::Merge(fields.clone()),
-        Constant { .. } | PullUp { .. } | PullDown { .. } => Body::Constant(first_drive(component)?),
+        Constant { .. } | Vcc | Gnd | PullUp { .. } | PullDown { .. } => {
+            Body::Constant(first_drive(component)?)
+        }
         Input { .. } | Button { .. } => Body::Input(first_drive(component)?),
         _ => return None,
     })

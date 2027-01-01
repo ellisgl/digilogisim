@@ -64,6 +64,8 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                 kind: || PartKind::Constant { width: 1, value: "1".into() },
                 help: "Fixed value",
             },
+            PaletteItem { label: "VCC", kind: || PartKind::Vcc, help: "The supply: always 1" },
+            PaletteItem { label: "GND", kind: || PartKind::Gnd, help: "Ground: always 0" },
         ],
     ),
     (

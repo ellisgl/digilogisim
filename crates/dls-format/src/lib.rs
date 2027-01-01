@@ -543,10 +543,11 @@ impl LabelPlace {
 
     /// Where a part of kind `kind` has its name when its file does not
     /// say: above it, or for a tunnel nowhere, as the tunnel shows its
-    /// label, which is what joins it to the others of its net.
+    /// label, which is what joins it to the others of its net, and a
+    /// supply or ground symbol says all there is to say.
     pub fn default_for(kind: &PartKind) -> LabelPlace {
         match kind {
-            PartKind::Tunnel { .. } => LabelPlace::Hidden,
+            PartKind::Tunnel { .. } | PartKind::Vcc | PartKind::Gnd => LabelPlace::Hidden,
             _ => LabelPlace::Above,
         }
     }
@@ -713,6 +714,12 @@ pub enum PartKind {
         width: u32,
         value: String,
     },
+    /// The supply: a 1-bit constant 1, drawn as a power symbol, with no
+    /// settings.
+    Vcc,
+    /// Ground: a 1-bit constant 0, drawn as a ground symbol, with no
+    /// settings.
+    Gnd,
     /// Set from outside: the CLI's `--set`, or a test bench.
     Input {
         #[serde(default = "one", skip_serializing_if = "is_one")]
@@ -1439,6 +1446,8 @@ impl PartKind {
             | Ram { data_width: width, .. }
             | Probe { width } => Some(width),
             Button { .. }
+            | Vcc
+            | Gnd
             | Clock { .. }
             | Led
             | DFlipFlop { .. }
@@ -1659,6 +1668,8 @@ fn instantiate(
         PartKind::Constant { width, ref value } => {
             Box::new(parts::Constant::new(parse_value(value, check_width(width)?)?))
         }
+        PartKind::Vcc => Box::new(parts::Constant::new(Value::from_u64(1, 1))),
+        PartKind::Gnd => Box::new(parts::Constant::new(Value::from_u64(1, 0))),
         PartKind::Input { width, ref initial } => {
             let width = check_width(width)?;
             let v = match initial {

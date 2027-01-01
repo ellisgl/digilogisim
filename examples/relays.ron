@@ -24,13 +24,13 @@ Circuit(
         "hold": (kind: Relay(), pins: { "coil1": "coil", "coil2": "ground", "c": "fed", "b": "coil" }, pos: (24, 1)),
         "gnd": (kind: Constant(value: "0"), pins: { "out": "ground" }, pos: (32, 1), rotation: 180),
         "coil_pull": (kind: PullDown(), pins: { "out": "coil" }, pos: (30, 8)),
-        "motor": (kind: Led, pins: { "in": "coil" }, pos: (38, 5)),
+        "motor": (kind: Led, pins: { "in": "coil" }, pos: (38, 3)),
 
         "vcc2": (kind: Constant(value: "1"), pins: { "out": "supply2" }, pos: (0, 19)),
         "buzzer": (kind: Relay(), pins: { "coil1": "drive", "coil2": "ground2", "c": "supply2", "a": "drive", "b": "tone" }, pos: (24, 16)),
         "gnd2": (kind: Constant(value: "0"), pins: { "out": "ground2" }, pos: (32, 16), rotation: 180),
         "tone_pull": (kind: PullDown(), pins: { "out": "tone" }, pos: (30, 23)),
-        "tone_led": (kind: Led, pins: { "in": "tone" }, pos: (38, 20)),
+        "tone_led": (kind: Led, pins: { "in": "tone" }, pos: (38, 18)),
 
         "upstairs": (kind: Input(), pins: { "out": "up" }, pos: (0, 31)),
         "vcc3": (kind: Constant(value: "1"), pins: { "out": "supply3" }, pos: (0, 34)),

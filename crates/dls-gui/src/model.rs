@@ -51,6 +51,8 @@ pub fn kind_prefix(kind: &PartKind) -> &'static str {
         PartKind::Buffer { .. } => "buf",
         PartKind::TriState { .. } => "tri",
         PartKind::Constant { .. } => "const",
+        PartKind::Vcc => "vcc",
+        PartKind::Gnd => "gnd",
         PartKind::Input { .. } => "switch",
         PartKind::Port { dir: PortDir::In, .. } => "in",
         PartKind::Port { dir: PortDir::Out, .. } => "out",

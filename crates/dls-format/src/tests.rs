@@ -422,6 +422,22 @@ fn indicator_and_button_parts() {
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
 }
 
+#[test]
+fn supply_symbols_are_a_constant_1_and_0() {
+    let text = r#"Circuit(format_version: 5, name: "t", nets: { "high": 1, "low": 1 }, parts: {
+        "vcc1": (kind: Vcc, pins: { "out": "high" }),
+        "gnd1": (kind: Gnd, pins: { "out": "low" }),
+    })"#;
+    let file = CircuitFile::from_ron(text).unwrap();
+    let mut sim = Simulator::new(file.build().unwrap());
+    sim.run_until(US, &mut NullObserver).unwrap();
+    let level = |net| sim.value(sim.net(net).unwrap()).to_u64();
+    assert_eq!((level("high"), level("low")), (Some(1), Some(0)));
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    assert_eq!(LabelPlace::default_for(&PartKind::Vcc), LabelPlace::Hidden);
+    assert_eq!(LabelPlace::default_for(&PartKind::Gnd), LabelPlace::Hidden);
+}
+
 /// A button written bare, as before format version 3, reads as one with
 /// no fields, wherever the line breaks; text in strings stays as written.
 #[test]

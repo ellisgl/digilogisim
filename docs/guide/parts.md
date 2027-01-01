@@ -78,6 +78,22 @@ Fixed value.
 
 * Outputs: `out` (1)
 
+### VCC
+
+The supply: always 1.
+
+`Vcc`
+
+* Outputs: `out` (1)
+
+### GND
+
+Ground: always 0.
+
+`Gnd`
+
+* Outputs: `out` (1)
+
 ## Gates
 
 ### AND

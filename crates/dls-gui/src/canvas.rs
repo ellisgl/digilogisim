@@ -573,6 +573,8 @@ impl Scene<'_> {
                     let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
                     self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
                 }
+                // Lines alone, without a body: see `draw_part_face`.
+                PartKind::Vcc | PartKind::Gnd => {}
                 PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
                     let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
                     self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
@@ -629,7 +631,8 @@ impl Scene<'_> {
     }
 
     /// The contacts of `poles` poles from `top` down, with a lever from each
-    /// common pin to its `a` or `b`. Gives the middles of the levers.
+    /// common pin to its upper or lower throw. Gives the middles of the
+    /// levers.
     fn draw_contacts(
         &self,
         painter: &egui::Painter,
@@ -637,20 +640,20 @@ impl Scene<'_> {
         stroke: Stroke,
         poles: u32,
         top: f32,
-        to_b: bool,
+        up: bool,
     ) -> Vec<Pos2> {
         let r = self.px(0.15);
         let mut levers = Vec::new();
         for pole in 0..poles {
             let y = top + 4.0 * pole as f32;
-            let (c, a, b) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
+            let (c, upper, lower) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
             painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], stroke);
-            for t in [a, b] {
+            for t in [upper, lower] {
                 painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], stroke);
                 painter.circle_filled(local.to_screen(t.0, t.1), r, stroke.color);
             }
             painter.circle_filled(local.to_screen(c.0, c.1), r, stroke.color);
-            let t = if to_b { b } else { a };
+            let t = if up { upper } else { lower };
             painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], stroke);
             levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
         }
@@ -711,6 +714,31 @@ impl Scene<'_> {
             PartKind::Constant { value: text, .. } => {
                 self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, ink)
             }
+            PartKind::Vcc => {
+                // A bar on a stem up from the pin, its name beyond it.
+                let line = |a: (f32, f32), b: (f32, f32)| {
+                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                };
+                line((1.0, 2.0), (1.0, 0.9));
+                line((0.2, 0.9), (1.8, 0.9));
+                let align = match placed.symbol.pins.first().map(|pin| pin.side) {
+                    Some(Side::Left) => Align2::LEFT_CENTER,
+                    Some(Side::Right) => Align2::RIGHT_CENTER,
+                    Some(Side::Top) => Align2::CENTER_TOP,
+                    _ => Align2::CENTER_BOTTOM,
+                };
+                self.label(painter, local.to_screen(1.0, 0.75), "VCC", align, 0.7, ink);
+            }
+            PartKind::Gnd => {
+                // Three bars, each shorter, on a stem down from the pin.
+                let line = |a: (f32, f32), b: (f32, f32)| {
+                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                };
+                line((1.0, 0.0), (1.0, 0.9));
+                for (half, y) in [(0.9, 0.9), (0.55, 1.3), (0.2, 1.7)] {
+                    line((1.0 - half, y), (1.0 + half, y));
+                }
+            }
             PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width > 1 => {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
@@ -756,7 +784,7 @@ impl Scene<'_> {
             PartKind::Throw { poles, to_b: rest, momentary, .. } => {
                 let to_b = lit(&value) == Some(Logic::One);
                 let s = Stroke::new(stroke.width, ink);
-                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, to_b);
+                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, !to_b);
                 // Poles thrown together: a dashed link between the levers.
                 if levers.len() > 1 {
                     painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
@@ -772,7 +800,8 @@ impl Scene<'_> {
                 }
             }
             PartKind::Relay { poles, .. } => {
-                // The coil above the contacts it moves, linked to them.
+                // The coil above the contacts, linked to them: it pulls them
+                // up to it, to `b`.
                 let pulled_in = matches!((self.part_face)(name), Some(Face::Relay { pulled_in: true }));
                 let s = Stroke::new(stroke.width, ink);
                 let mut link = vec![local.to_screen(local.w / 2.0, 1.5)];
@@ -790,14 +819,7 @@ impl Scene<'_> {
                 let color = entry.and_then(|e| e.color.as_deref());
                 let radius = entry.map_or(0.8, |e| crate::symbol::led_diameter(e) / 2.0);
                 let on = color.and_then(parse_color).map_or(p.one, rgb);
-                let color = match lit(&value) {
-                    Some(Logic::One) => on,
-                    // Off, a lamp on a panel is its own color, dark: a
-                    // lens, where the schematic can leave a plain body.
-                    Some(Logic::Zero) | None if self.panel => on.gamma_multiply(0.3),
-                    Some(Logic::Zero) | None => p.body_fill,
-                    _ => p.unknown,
-                };
+                let color = lamp_color(lit(&value), on, p.unknown);
                 painter.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
@@ -871,9 +893,7 @@ impl Scene<'_> {
                     _ => 0,
                 };
                 let color = if lit == 0 {
-                    // Off, on a panel, it is a dark lens rather than a
-                    // hole where the body box used to be.
-                    if self.panel { Color32::from_rgb(0x38, 0x3a, 0x3e) } else { p.body_fill }
+                    Color32::BLACK
                 } else {
                     let c = |bit: u8| if lit >> bit & 1 == 1 { 0xff } else { 0x30 };
                     Color32::from_rgb(c(0), c(1), c(2))
@@ -1776,6 +1796,16 @@ impl LocalFrame {
     }
 }
 
+/// The color of an LED given `value`: `on` for a 1, and black for a 0 and
+/// for nothing at all. An unknown level is neither, and shows as `unknown`.
+fn lamp_color(value: Option<Logic>, on: Color32, unknown: Color32) -> Color32 {
+    match value {
+        Some(Logic::One) => on,
+        Some(Logic::X) => unknown,
+        Some(Logic::Zero | Logic::Z) | None => Color32::BLACK,
+    }
+}
+
 fn quad_curve(a: (f32, f32), c: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
     (0..=12)
         .map(|i| {
@@ -1880,6 +1910,18 @@ pub fn turn_corners(pts: &[Pos2], corners: dls_format::Corners, r: f32) -> Vec<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An LED that is off or connected to nothing is black in every theme.
+    #[test]
+    fn an_led_without_a_signal_is_black() {
+        let (on, unknown) = (Color32::GREEN, Color32::RED);
+        let color = |value| lamp_color(value, on, unknown);
+        assert_eq!(color(Some(Logic::One)), on);
+        assert_eq!(color(Some(Logic::X)), unknown);
+        for value in [Some(Logic::Zero), Some(Logic::Z), None] {
+            assert_eq!(color(value), Color32::from_rgb(0, 0, 0), "{value:?}");
+        }
+    }
 
     #[test]
     fn corners_are_cut_or_rounded() {
