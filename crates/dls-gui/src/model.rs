@@ -11,6 +11,7 @@ use std::fmt;
 use dls_core::PinDir;
 use dls_format::{CircuitFile, Corners, Drawing, PartEntry, PartKind, PortDir, TapFlow, Wire};
 
+use crate::bend::{drawn_ends, follow};
 use crate::symbol::{GridPos, Placed, symbol_of};
 
 /// A pin of a named part.
@@ -328,28 +329,21 @@ impl Document {
         name
     }
 
-    /// Moves parts by `delta` without recording undo (call
+    /// Moves parts by `delta`, and wires drawn by hand with the pins at
+    /// their ends, without recording undo (call
     /// [`Document::checkpoint`] when the drag starts).
     pub fn move_parts_by(&mut self, names: &BTreeSet<String>, delta: GridPos) {
         if delta == GridPos::default() {
             return;
         }
+        let ends = drawn_ends(&self.file);
         for name in names {
             if let Some(e) = self.file.parts.get_mut(name) {
                 let (x, y) = e.pos.unwrap_or_default();
                 e.pos = Some((x + delta.x, y + delta.y));
             }
         }
-        // A wire drawn by hand moves along when everything it joins does.
-        let moved: Vec<String> =
-            self.file.wires.keys().filter(|key| self.net_within(key, names)).cloned().collect();
-        for key in moved {
-            if let Some(via) = self.file.wires.get_mut(&key).and_then(|w| w.via.as_mut()) {
-                for p in via {
-                    *p = (p.0 + delta.x, p.1 + delta.y);
-                }
-            }
-        }
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -571,8 +565,10 @@ impl Document {
             return;
         }
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.mirror = !e.mirror;
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -581,11 +577,13 @@ impl Document {
         let Some(e) = self.file.parts.get(name) else { return };
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.rotation = (e.rotation + 90) % 360;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -598,12 +596,14 @@ impl Document {
         }
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.fan = fan;
         e.msb_first = msb_first;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -639,6 +639,7 @@ impl Document {
         }
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.package = package;
         let after = symbol_of(e).size;
@@ -648,6 +649,7 @@ impl Document {
         let names: Vec<String> = symbol_of(e).pins.iter().map(|p| p.name.clone()).collect();
         e.pins.retain(|pin, _| names.contains(pin));
         self.prune_nets();
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -659,12 +661,14 @@ impl Document {
         }
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.style = style;
         e.color = color;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -678,12 +682,14 @@ impl Document {
         }
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.spacing = spacing;
         e.group = group;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -696,11 +702,13 @@ impl Document {
         }
         let before = symbol_of(e).size;
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let e = self.file.parts.get_mut(name).unwrap();
         e.size = size;
         let after = symbol_of(e).size;
         let (x, y) = e.pos.unwrap_or_default();
         e.pos = Some((x + (before.x - after.x) / 2, y + (before.y - after.y) / 2));
+        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -792,11 +800,13 @@ impl Document {
         }
         let new_symbol = symbol_of(&PartEntry { kind: kind.clone(), ..entry.clone() });
         self.checkpoint();
+        let ends = drawn_ends(&self.file);
         let entry = self.file.parts.get_mut(name).unwrap();
         entry.kind = kind;
         let nets = &self.file.nets;
         entry.pins.retain(|pin, net| new_symbol.pin(pin).is_some_and(|g| nets.get(net) == Some(&g.width)));
         self.prune_nets();
+        follow(&mut self.file, &ends);
         self.changed();
         Ok(())
     }
@@ -1175,6 +1185,36 @@ mod tests {
         let a = d.add_part(and2(), GridPos::new(0, 0));
         let b = d.add_part(and2(), GridPos::new(10, 0));
         (d, a, b)
+    }
+
+    /// A wire drawn by hand keeps its corners square when one of the parts
+    /// it joins is moved or turned, whatever else is on its net.
+    #[test]
+    fn wires_drawn_by_hand_follow_the_part_that_moves() {
+        let (mut d, a, b) = doc_with_gates();
+        let c = d.add_part(PartKind::Led, GridPos::new(20, 10));
+        let (out, sink) = (PinRef::new(&a, "out"), PinRef::new(&b, "in0"));
+        d.connect(&out, &sink).unwrap();
+        d.connect(&out, &PinRef::new(&c, "in")).unwrap();
+        let at = |d: &Document, p: &PinRef| {
+            let placed = Placed::of(d.part(&p.part).unwrap());
+            placed.pos + placed.symbol.pin(&p.pin).unwrap().offset
+        };
+        let (from, to) = (at(&d, &out), at(&d, &sink));
+        d.set_wire_via(&sink, Some(vec![GridPos::new(6, from.y), GridPos::new(6, to.y)]));
+        let via = |d: &Document| d.wire(&sink).unwrap().via.clone().unwrap();
+        d.move_parts_by(&BTreeSet::from([b.clone()]), GridPos::new(3, 4));
+        assert_eq!(via(&d), [(6, from.y), (6, to.y + 4)]);
+        d.move_parts_by(&BTreeSet::from([a.clone()]), GridPos::new(-1, 2));
+        assert_eq!(via(&d), [(6, from.y + 2), (6, to.y + 4)]);
+        // Both ends, but not the LED on the same net.
+        d.move_parts_by(&BTreeSet::from([a, b.clone()]), GridPos::new(5, 1));
+        assert_eq!(via(&d), [(11, from.y + 3), (11, to.y + 5)]);
+        d.rotate(&b);
+        let mut points = vec![at(&d, &out)];
+        points.extend(via(&d).into_iter().map(GridPos::from));
+        points.push(at(&d, &sink));
+        assert!(points.windows(2).all(|w| w[0].x == w[1].x || w[0].y == w[1].y), "{points:?}");
     }
 
     #[test]

@@ -6,6 +6,7 @@
 
 pub mod app;
 pub mod audio;
+mod bend;
 pub mod bindings;
 pub mod canvas;
 pub mod controls;
