@@ -717,8 +717,11 @@ fn text(c: &Component) -> Option<Drawing> {
     // `SansSerif plain 12`; it is in units of the grid.
     let size = s.text("font").rsplit(' ').next().and_then(|n| n.parse::<f32>().ok()).unwrap_or(12.0);
     let size = (size.clamp(6.0, 200.0) * SCALE * 10.0).round() / 10.0;
-    let mut drawing =
-        Drawing { shape: Shape::Text { text: text.into(), size: Some(size) }, pos: (0, 0), color: None };
+    let mut drawing = Drawing {
+        shape: Shape::Text { text: text.into(), size: Some(size), fixed_width: false },
+        pos: (0, 0),
+        color: None,
+    };
     let ((_, _), (w, h)) = drawing.bounds();
     let x = match s.text_or("halign", "center") {
         "left" => 0.0,

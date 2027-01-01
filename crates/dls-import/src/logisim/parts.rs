@@ -141,7 +141,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
         "Button" => source(&mut r, PartKind::Button { active_low: s.text("press") == "passive" }, 1),
         "Probe" => {
             r.input("pin", width);
-            r.add("probe", PartKind::Probe { width }, &[("in", "pin")]);
+            r.add("probe", PartKind::Probe { width, format: Default::default() }, &[("in", "pin")]);
         }
         "LED" => {
             r.input("pin", 1);
@@ -159,7 +159,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
         }
         "Hex Digit Display" => {
             r.input("d", 4);
-            r.add("digit", PartKind::Probe { width: 4 }, &[("in", "d")]);
+            r.add("digit", PartKind::Probe { width: 4, format: Default::default() }, &[("in", "d")]);
             let point = if around.is_used("dp") { ", without the point" } else { "" };
             notes.push((false, format!("shows its value as a probe does{point}")));
         }
@@ -473,6 +473,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
                 data_width: width,
                 contents: Some(contents(words(s), addr_width, width, 0)),
                 image: None,
+                byte_order: Default::default(),
                 interface: MemoryInterface::Basic,
                 write_time: None,
             };

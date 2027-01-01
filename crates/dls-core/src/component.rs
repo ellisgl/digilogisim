@@ -91,6 +91,12 @@ impl PinSpec {
         PinSpec { name: name.into(), width, dir: PinDir::InOut, strength: Strength::Strong, sampled: false }
     }
 
+    /// An [`inout`](PinSpec::inout) pin that only drives what no strong
+    /// driver does.
+    pub fn weak_inout(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
+        PinSpec { strength: Strength::Weak, ..PinSpec::inout(name, width) }
+    }
+
     /// A switch contact (see [`PinDir::Pass`]).
     pub fn pass(name: impl Into<Cow<'static, str>>, width: u32) -> PinSpec {
         PinSpec { name: name.into(), width, dir: PinDir::Pass, strength: Strength::Strong, sampled: false }

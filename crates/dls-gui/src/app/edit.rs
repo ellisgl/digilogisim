@@ -5,10 +5,11 @@ use std::collections::BTreeSet;
 
 use dls_format::{CircuitFile, PartKind, Shift};
 use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
+use web_time::{Duration, Instant};
 
 use super::EditorApp;
 use crate::canvas::View;
-use crate::model::PinRef;
+use crate::model::{Document, PinRef};
 use crate::route::distance_to_segment;
 use crate::symbol::{GridPos, Placed, new_entry, symbol_of};
 
@@ -164,6 +165,7 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                     data_width: 8,
                     contents: None,
                     image: None,
+                    byte_order: Default::default(),
                     interface: Default::default(),
                     write_time: None,
                 },
@@ -176,6 +178,7 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
                     data_width: 8,
                     contents: None,
                     image: None,
+                    byte_order: Default::default(),
                     interface: Default::default(),
                 },
                 help: "Memory written on the rising clock edge while we is 1, or with the bus interface while ce_n and we_n are low",
@@ -228,7 +231,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
         "Outputs",
         &[
             PaletteItem { label: "LED", kind: || PartKind::Led, help: "1-bit LED" },
-            PaletteItem { label: "Probe", kind: || PartKind::Probe { width: 4 }, help: "Shows a value" },
+            PaletteItem {
+                label: "Probe",
+                kind: || PartKind::Probe { width: 4, format: Default::default() },
+                help: "Shows a value",
+            },
         ],
     ),
     (
@@ -341,6 +348,9 @@ pub(super) enum Drag {
     Bend { sink: PinRef, index: usize },
 }
 
+/// How long the Edit menu waits for the system's clipboard.
+const PASTE_WAIT: Duration = Duration::from_millis(300);
+
 /// Editing state that is not part of the document.
 #[derive(Default)]
 pub(super) struct EditState {
@@ -350,7 +360,10 @@ pub(super) struct EditState {
     pub drag: Drag,
     /// A part kind being placed (follows the pointer until clicked).
     pub placing: Option<PartKind>,
+    /// What was copied or pasted last.
     pub clipboard: Option<CircuitFile>,
+    /// When the Edit menu asked for what the system's clipboard holds.
+    pub paste_asked: Option<Instant>,
     pub hovered_pin: Option<PinRef>,
     /// Text in the palette's search field.
     pub palette_filter: String,
@@ -1089,8 +1102,8 @@ impl EditorApp {
         let mut frag = self.doc.copy(&self.edit.selection);
         let drawings = self.view_drawings();
         frag.drawings = self.edit.drawings.iter().filter_map(|&i| drawings.get(i).cloned()).collect();
-        // Also offer the parts as RON text to other applications.
-        ctx.copy_text(frag.to_ron());
+        // As text, for the editor's other windows and for other programs.
+        ctx.copy_text(Document::fragment_to_text(&frag));
         self.set_status(format!("Copied {}", count(frag.parts.len(), frag.drawings.len())));
         self.edit.clipboard = Some(frag);
         true
@@ -1105,11 +1118,28 @@ impl EditorApp {
         }
     }
 
-    pub(super) fn paste(&mut self) {
-        let Some(frag) = self.edit.clipboard.clone() else { return };
+    /// Pastes `text`, what the system's clipboard holds: parts copied in
+    /// this window or another, or a circuit file's text. Where it holds no
+    /// text, what was copied here last.
+    pub(super) fn paste_text(&mut self, text: &str) {
+        if !text.trim().is_empty() {
+            match Document::fragment_from_text(text) {
+                Ok(frag) => self.edit.clipboard = Some(frag),
+                Err(e @ dls_format::LoadError::TooNew { .. }) => return self.set_error(e.to_string()),
+                Err(_) => return self.set_status("Nothing pasted: the clipboard holds no parts"),
+            }
+        }
+        self.paste();
+    }
+
+    fn paste(&mut self) {
+        let Some(mut frag) = self.edit.clipboard.clone() else {
+            return self.set_status("Nothing to paste");
+        };
         if !self.can_edit() {
             return;
         }
+        let problems = self.doc.adopt_fragment(&mut frag);
         // The copy goes where the pointer is, or in the middle of the
         // view when the pointer is off the canvas (on the Edit menu, say).
         let at = self.edit.pointer_grid.unwrap_or_else(|| view_center(&self.view, self.canvas_rect));
@@ -1118,7 +1148,10 @@ impl EditorApp {
             None => GridPos::new(2, 2),
         };
         let (added, drawn) = self.doc.paste_into(&frag, offset, self.panel);
-        self.set_status(format!("Pasted {}", count(added.len(), drawn.len())));
+        match problems.first() {
+            Some((part, why)) => self.set_error(format!("Pasted, but {part} has no pins: {why}")),
+            None => self.set_status(format!("Pasted {}", count(added.len(), drawn.len()))),
+        }
         self.edit.selection = added;
         self.edit.drawings = drawn;
         self.edit.selected_wire = None;
@@ -1140,12 +1173,12 @@ impl EditorApp {
             let select_all = i.consume_shortcut(&SHORTCUT_SELECT_ALL);
             let mut copy = false;
             let mut cut = false;
-            let mut paste = false;
+            let mut paste = None;
             for e in &i.events {
                 match e {
                     egui::Event::Copy => copy = true,
                     egui::Event::Cut => cut = true,
-                    egui::Event::Paste(_) => paste = true,
+                    egui::Event::Paste(text) => paste = Some(text.clone()),
                     _ => {}
                 }
             }
@@ -1166,8 +1199,19 @@ impl EditorApp {
         if cut {
             self.cut(ctx);
         }
-        if paste {
-            self.paste();
+        // What the Edit menu asked for is in the system's clipboard. Without
+        // an answer in time, that holds no text.
+        let asked = self.edit.paste_asked.map(|at| at.elapsed());
+        if let Some(text) = paste {
+            self.edit.paste_asked = None;
+            self.paste_text(&text);
+        } else if let Some(waited) = asked {
+            if waited < PASTE_WAIT {
+                ctx.request_repaint_after(PASTE_WAIT - waited);
+            } else {
+                self.edit.paste_asked = None;
+                self.paste();
+            }
         }
     }
 
@@ -1210,14 +1254,17 @@ impl EditorApp {
         if ui.add_enabled(has_selection, egui::Button::new("Copy").shortcut_text("Ctrl+C")).clicked() {
             self.copy(&ctx);
         }
-        if ui
-            .add_enabled(
-                editable && self.edit.clipboard.is_some(),
-                egui::Button::new("Paste").shortcut_text("Ctrl+V"),
-            )
-            .clicked()
+        // (A page may read the browser's clipboard only on Ctrl+V.)
+        let can_paste = !cfg!(target_arch = "wasm32") || self.edit.clipboard.is_some();
+        if ui.add_enabled(editable && can_paste, egui::Button::new("Paste").shortcut_text("Ctrl+V")).clicked()
         {
-            self.paste();
+            if cfg!(target_arch = "wasm32") {
+                self.paste();
+            } else {
+                // It arrives as an event some frames later.
+                self.edit.paste_asked = Some(Instant::now());
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
+            }
         }
         if ui
             .add_enabled(

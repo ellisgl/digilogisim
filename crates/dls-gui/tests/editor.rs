@@ -169,6 +169,69 @@ fn box_select_copy_paste() {
     assert_eq!(doc.file().nets.len(), 2, "the pasted pair keeps its own wire");
 }
 
+/// Copies the selection and returns the text the system's clipboard gets.
+fn copied_text(h: &mut Harness<'_, EditorApp>) -> String {
+    h.event(Event::Copy);
+    h.step();
+    let commands = h.output().platform_output.commands.clone();
+    h.run();
+    commands
+        .into_iter()
+        .find_map(|c| match c {
+            eframe::egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+        .expect("the parts are offered as text")
+}
+
+#[test]
+fn parts_are_pasted_from_another_window() {
+    let mut first = harness();
+    place(&mut first, "Switch", 4, 10);
+    place(&mut first, "LED", 14, 10);
+    let (from, to) = (screen(&first, 6, 10), screen(&first, 13, 10));
+    drag(&mut first, from, to);
+    first.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    first.run();
+    let text = copied_text(&mut first);
+
+    let mut second = harness();
+    place(&mut second, "NOT", 10, 10);
+    second.event(Event::Paste(text.replace('\n', "\r\n")));
+    second.run();
+    let file = second.state().document().file();
+    assert_eq!((file.parts.len(), file.nets.len()), (3, 1), "{}", file.to_ron());
+
+    // What is no circuit is left alone, and the next paste is not an old one.
+    second.event(Event::Paste("just some words".into()));
+    second.run();
+    assert_eq!(second.state().document().file().parts.len(), 3);
+    assert!(second.query_by_label_contains("the clipboard holds no parts").is_some());
+
+    // The menu's entry: the system's answer takes a few frames, and is
+    // pasted once.
+    let choose_paste = |h: &mut Harness<'_, EditorApp>| {
+        h.get_all_by_label("Edit").next().unwrap().click();
+        h.run();
+        h.get_by_label_contains("Ctrl+V").click();
+        h.run();
+    };
+    let wait = |h: &mut Harness<'_, EditorApp>| {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        h.run();
+    };
+    choose_paste(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 3);
+    second.event(Event::Paste(text));
+    second.run();
+    wait(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 5);
+    // Without an answer, what was last copied.
+    choose_paste(&mut second);
+    wait(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 7);
+}
+
 /// A paste lands where the pointer is, the copy's middle under it; with
 /// the pointer off the canvas, in the middle of the view.
 #[test]
@@ -896,6 +959,7 @@ fn rom_contents_from_the_properties_panel() {
             data_width: 8,
             contents: Some("de ad 2*be".into()),
             image: None,
+            byte_order: Default::default(),
             interface: Default::default(),
             write_time: None,
         }
@@ -1784,6 +1848,142 @@ fn a_part_name_moves_below_it() {
     h.run();
     let part = h.state().document().part(&name).unwrap();
     assert_eq!(part.label, Some(dls_format::LabelPlace::Below));
+}
+
+/// A window that goes away without closing leaves its unsaved changes for
+/// the next one; the circuit's file is written only on Save.
+#[test]
+fn unsaved_changes_are_recovered_after_a_crash() {
+    let root = std::env::temp_dir().join(format!("dls-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let (kept, mine) = (root.join("recovery"), root.join("mine.ron"));
+    let copies = || {
+        let files = kept.read_dir().into_iter().flatten().flatten().map(|f| f.path());
+        files.filter(|p| p.extension().is_some_and(|e| e == "ron")).count()
+    };
+    let window = || {
+        let mut h = harness();
+        h.state_mut().keep_changes_in(kept.clone());
+        h.run();
+        h
+    };
+
+    let mut h = window();
+    place(&mut h, "Switch", 4, 10);
+    assert_eq!(copies(), 1);
+    h.state_mut().save_to(&mine);
+    h.run();
+    assert_eq!(copies(), 0, "saved");
+    let saved = std::fs::read_to_string(&mine).unwrap();
+    place(&mut h, "LED", 14, 10);
+    assert_eq!(copies(), 1);
+    drop(h);
+
+    let mut h = window();
+    assert!(h.query_by_label_contains("Unsaved changes were found").is_some());
+    h.get_by_label("Recover").click();
+    h.run();
+    assert_eq!(h.state().document().file().parts.len(), 2);
+    assert!(h.state().document().is_dirty());
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), saved);
+    assert_eq!(copies(), 1, "until it is saved");
+    drop(h);
+
+    // Left for later, and then not wanted.
+    let mut h = window();
+    h.get_by_label("Ask again next time").click();
+    h.run();
+    assert!(h.query_by_label("Recover").is_none());
+    drop(h);
+    let mut h = window();
+    h.get_by_label("Delete").click();
+    h.run();
+    assert!(h.query_by_label("Recover").is_none());
+    assert_eq!(copies(), 0);
+    drop(h);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn recent_circuits_are_opened_from_the_file_menu() {
+    let root = std::env::temp_dir().join(format!("dls-recent-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut h = harness();
+    let (one, two) = (root.join("one.ron"), root.join("two.ron"));
+    for path in [&one, &two] {
+        h.state_mut().save_to(path);
+    }
+    assert_eq!(h.state().recent(), [two.clone(), one.clone()]);
+    let pick = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        for label in ["File", "Recent"] {
+            h.get_by_label_contains(label).click();
+            h.run();
+        }
+        h.get_by_label(name).click();
+        h.run();
+    };
+    pick(&mut h, "one.ron");
+    assert!(h.query_by_label_contains("Opened").is_some());
+    assert_eq!(h.state().recent(), [one.clone(), two.clone()]);
+
+    std::fs::remove_file(&two).unwrap();
+    pick(&mut h, "two.ron");
+    assert!(h.query_by_label_contains("is gone, and taken off the list").is_some());
+    assert_eq!(h.state().recent(), [one]);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn a_probe_and_a_waveform_pick_their_number_formats() {
+    let mut h = harness();
+    place(&mut h, "Probe", 10, 10);
+    let pick = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        h.get_by_label("Number format").click();
+        h.run();
+        h.get_by_label(name).click();
+        h.run();
+    };
+    pick(&mut h, "Signed decimal");
+    let kind = h.state().document().part("probe1").unwrap().kind.clone();
+    assert!(matches!(kind, PartKind::Probe { format: dls_format::NumberFormat::Signed, .. }), "{kind:?}");
+
+    // In the Waveforms panel, for each net.
+    let counter = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron");
+    h.state_mut().open_path(std::path::Path::new(counter));
+    h.run();
+    h.key_press(Key::W);
+    h.run();
+    for net in ["count", "clk"] {
+        h.get_by_label("Net").focus();
+        h.run();
+        h.get_by_label("Net").type_text(net);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    }
+    let formats = |h: &Harness<'_, EditorApp>| {
+        h.state().waves().tracks().iter().map(|t| (t.name.clone(), t.format)).collect::<Vec<_>>()
+    };
+    use dls_format::NumberFormat::{Auto, Decimal};
+    assert_eq!(formats(&h), [("count".to_string(), Auto), ("clk".to_string(), Auto)]);
+    // (A net of one bit has no choice.)
+    assert!(h.query_by_label("Number format of clk").is_none());
+    h.get_by_label("Number format of count").click();
+    h.run();
+    h.get_by_label("Decimal").click();
+    h.run();
+    assert_eq!(formats(&h)[0].1, Decimal);
+}
+
+#[test]
+fn text_can_have_a_fixed_width() {
+    let mut h = harness();
+    place(&mut h, "Text", 10, 10);
+    h.get_by_label("Fixed width").click();
+    h.run();
+    let shape = h.state().document().file().drawings[0].shape.clone();
+    assert!(matches!(shape, dls_format::Shape::Text { fixed_width: true, .. }), "{shape:?}");
 }
 
 #[test]

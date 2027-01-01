@@ -163,6 +163,10 @@ pub enum Shape {
         /// The height of a line; 1 by default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         size: Option<f32>,
+        /// In a font whose characters are all equally wide, for tables and
+        /// drawings made of characters.
+        #[serde(default, skip_serializing_if = "is_false")]
+        fixed_width: bool,
     },
     /// A rectangle, `size` wide and high: its outline, or `filled`.
     Rect {
@@ -199,7 +203,7 @@ impl Drawing {
     pub fn bounds(&self) -> ((f32, f32), (f32, f32)) {
         let (x, y) = (self.pos.0 as f32, self.pos.1 as f32);
         match &self.shape {
-            Shape::Text { text, size } => {
+            Shape::Text { text, size, .. } => {
                 let size = size.unwrap_or(1.0);
                 let lines = text.lines().count().max(1) as f32;
                 let widest = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).max(1) as f32;
@@ -398,6 +402,95 @@ pub enum MemoryInterface {
     /// or an EEPROM) write enable `we_n`. Read while `ce_n` and `oe_n` are
     /// low; written while `ce_n` and `we_n` are low.
     Bus,
+}
+
+/// Which byte of a word comes first in an image file of bytes, for a
+/// memory whose words have more than 8 bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ByteOrder {
+    /// The least significant, as the 8086 and the 6502 store words.
+    #[default]
+    LowFirst,
+    /// The most significant, as the 68000 and the 6800 store them.
+    HighFirst,
+}
+
+/// How a value of several bits is written. One with unknown or undriven
+/// bits is always written bit by bit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NumberFormat {
+    /// Binary up to 4 bits, hexadecimal above.
+    #[default]
+    Auto,
+    Binary,
+    Hex,
+    Decimal,
+    /// As two's complement.
+    Signed,
+}
+
+impl NumberFormat {
+    pub const ALL: [NumberFormat; 5] = [
+        NumberFormat::Auto,
+        NumberFormat::Binary,
+        NumberFormat::Hex,
+        NumberFormat::Decimal,
+        NumberFormat::Signed,
+    ];
+
+    /// For people: "Hexadecimal".
+    pub fn name(self) -> &'static str {
+        match self {
+            NumberFormat::Auto => "Automatic",
+            NumberFormat::Binary => "Binary",
+            NumberFormat::Hex => "Hexadecimal",
+            NumberFormat::Decimal => "Decimal",
+            NumberFormat::Signed => "Signed decimal",
+        }
+    }
+
+    /// `value` in this format: `0b1010`, `0xA`, `10` or `-6`. Decimals go
+    /// up to 128 bits, and wider values are written in hexadecimal.
+    pub fn text(self, value: &dls_core::Value) -> String {
+        let width = value.width();
+        if !value.is_known() || width == 1 {
+            return value.to_string();
+        }
+        let bits = value.to_binary_string();
+        let hex = || {
+            let pad = bits.len().next_multiple_of(4);
+            let padded = format!("{bits:0>pad$}");
+            let digits = padded.as_bytes().chunks(4).map(|d| {
+                let nibble = d.iter().fold(0, |n, b| n << 1 | u32::from(b - b'0'));
+                char::from_digit(nibble, 16).expect("four bits are a digit").to_ascii_uppercase()
+            });
+            format!("0x{}", digits.collect::<String>())
+        };
+        let number = u128::from_str_radix(&bits, 2).ok();
+        match (self, number) {
+            (NumberFormat::Binary, _) => format!("0b{bits}"),
+            (NumberFormat::Auto, _) if width <= 4 => format!("0b{bits}"),
+            (NumberFormat::Decimal, Some(n)) => n.to_string(),
+            (NumberFormat::Signed, Some(n)) => {
+                // (The sign bit moved to the top, and the copies shifted in.)
+                let unused = 128 - width;
+                (((n << unused) as i128) >> unused).to_string()
+            }
+            _ => hex(),
+        }
+    }
+
+    /// The most characters a value of `width` bits takes.
+    pub fn longest(self, width: u32) -> usize {
+        let decimal = |bits: u32| (f64::from(bits) * std::f64::consts::LOG10_2).floor() as usize + 1;
+        match self {
+            NumberFormat::Binary => width as usize + 2,
+            NumberFormat::Auto if width <= 4 => width as usize + 2,
+            NumberFormat::Decimal if width <= 128 => decimal(width),
+            NumberFormat::Signed if width <= 128 => decimal(width.saturating_sub(1)) + 1,
+            _ => width.div_ceil(4) as usize + 2,
+        }
+    }
 }
 
 /// Which way a port carries signals, seen from inside the circuit.
@@ -895,6 +988,9 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// Of an image file of bytes.
+        #[serde(default, skip_serializing_if = "is_default")]
+        byte_order: ByteOrder,
         #[serde(default, skip_serializing_if = "is_default")]
         interface: MemoryInterface,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -910,6 +1006,9 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// Of an image file of bytes.
+        #[serde(default, skip_serializing_if = "is_default")]
+        byte_order: ByteOrder,
         #[serde(default, skip_serializing_if = "is_default")]
         interface: MemoryInterface,
     },
@@ -985,6 +1084,9 @@ pub enum PartKind {
     Probe {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         width: u32,
+        /// How the value is written.
+        #[serde(default, skip_serializing_if = "is_default")]
+        format: NumberFormat,
     },
 }
 
@@ -1093,7 +1195,7 @@ impl CircuitFile {
         if let Some(panel) = &mut file.panel {
             for label in std::mem::take(&mut panel.labels) {
                 panel.drawings.push(Drawing {
-                    shape: Shape::Text { text: label.text, size: label.size },
+                    shape: Shape::Text { text: label.text, size: label.size, fixed_width: false },
                     pos: label.pos,
                     color: None,
                 });
@@ -1444,7 +1546,7 @@ impl PartKind {
             | Port { width, .. }
             | Tunnel { width, .. }
             | Ram { data_width: width, .. }
-            | Probe { width } => Some(width),
+            | Probe { width, .. } => Some(width),
             Button { .. }
             | Vcc
             | Gnd
@@ -1569,6 +1671,22 @@ impl PartKind {
         instantiate(self, dir, image)
     }
 
+    /// The file a part names, if it names one: a subcircuit's circuit, or
+    /// a memory's or card's image. Relative to the circuit file.
+    pub fn file_path_mut(&mut self) -> Option<&mut String> {
+        let path = match self {
+            PartKind::Subcircuit { path, .. } => path,
+            PartKind::Rom { image: Some(path), .. } | PartKind::Ram { image: Some(path), .. } => path,
+            PartKind::Chip { name, params } => {
+                let info = dls_parts::library::find(name).ok()?;
+                info.params.iter().find(|p| p.name == "image")?;
+                params.get_mut("image")?
+            }
+            _ => return None,
+        };
+        (!path.trim().is_empty()).then_some(path)
+    }
+
     /// What a part that can start with a memory image does start with;
     /// `None` for any other part.
     pub fn starts_with(&self) -> Option<StartsWith> {
@@ -1623,16 +1741,18 @@ pub enum StartsWith {
 
 /// The initial contents of a memory: inline words or an image file.
 fn memory_image(
-    data_width: u32,
+    layout: image::Layout,
     contents: &Option<String>,
     image: &Option<String>,
     dir: Option<&Path>,
 ) -> Result<Vec<u64>, String> {
     match (contents, image) {
         (Some(_), Some(_)) => Err("give `contents` or `image`, not both".into()),
-        (Some(text), None) => image::parse_text(text, data_width).map_err(|e| format!("contents: {e}")),
+        (Some(text), None) => {
+            image::parse_text(text, layout.data_width).map_err(|e| format!("contents: {e}"))
+        }
         (None, Some(path)) => match dir {
-            Some(dir) => image::load(&dir.join(path), data_width),
+            Some(dir) => image::load(&dir.join(path), layout),
             None => Ok(Vec::new()),
         },
         (None, None) => Ok(Vec::new()),
@@ -1645,9 +1765,9 @@ fn instantiate(
     given_image: Option<&ImageFile>,
 ) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
-    let memory_image = |width, contents: &Option<String>, image: &Option<String>| match given_image {
-        Some(given) => given.words(width),
-        None => memory_image(width, contents, image, dir),
+    let memory_image = |layout, contents: &Option<String>, image: &Option<String>| match given_image {
+        Some(given) => given.words(layout),
+        None => memory_image(layout, contents, image, dir),
     };
     let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
         if inputs == 0 {
@@ -1704,7 +1824,7 @@ fn instantiate(
             Box::new(parts::Relay::new(poles, check_width(width)?))
         }
         PartKind::Led => Box::new(parts::Indicator::led()),
-        PartKind::Probe { width } => Box::new(parts::Indicator::probe(check_width(width)?)),
+        PartKind::Probe { width, .. } => Box::new(parts::Indicator::probe(check_width(width)?)),
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
         PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
         PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),
@@ -1742,8 +1862,17 @@ fn instantiate(
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
-        PartKind::Rom { addr_width, data_width, ref contents, ref image, interface, ref write_time } => {
-            let words = memory_image(data_width, contents, image)?;
+        PartKind::Rom {
+            addr_width,
+            data_width,
+            ref contents,
+            ref image,
+            byte_order,
+            interface,
+            ref write_time,
+        } => {
+            let size = 1usize.checked_shl(addr_width);
+            let words = memory_image(image::Layout { data_width, size, byte_order }, contents, image)?;
             let write_time = write_time.as_deref().map(str::trim).filter(|t| !t.is_empty());
             let write_time =
                 write_time.map(|t| parse_time(t).map_err(|e| format!("write_time: {e}"))).transpose()?;
@@ -1757,8 +1886,9 @@ fn instantiate(
                 }
             }
         }
-        PartKind::Ram { addr_width, data_width, ref contents, ref image, interface } => {
-            let words = memory_image(data_width, contents, image)?;
+        PartKind::Ram { addr_width, data_width, ref contents, ref image, byte_order, interface } => {
+            let size = 1usize.checked_shl(addr_width);
+            let words = memory_image(image::Layout { data_width, size, byte_order }, contents, image)?;
             match interface {
                 MemoryInterface::Basic => Box::new(parts::Ram::new(addr_width, data_width, &words)?),
                 MemoryInterface::Bus => Box::new(parts::BusRam::new(addr_width, data_width, &words)?),
@@ -1776,7 +1906,10 @@ fn instantiate(
             let given =
                 |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
             let (contents, image) = (given("contents"), given("image"));
-            let load = |width| memory_image(width, &contents, &image);
+            let load = |data_width, size| {
+                let layout = image::Layout { data_width, size, byte_order: ByteOrder::LowFirst };
+                memory_image(layout, &contents, &image)
+            };
             let bytes = || match (given_image, &image, dir) {
                 (Some(given), ..) => Ok(Some(given.bytes().clone())),
                 (None, Some(path), Some(dir)) => image::read(&dir.join(path)).map(|b| Some(b.into())),

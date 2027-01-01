@@ -117,7 +117,7 @@ my-computer --rom other.bin
 my-computer --rom monitor=other.bin --rom font=big.bin
 ```
 
-With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as hexadecimal text.
+With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as text: hexadecimal words, or an Intel HEX file as assemblers write them. The addresses in an Intel HEX file may be the computer's: a 32 KB ROM that the computer sees at `8000` takes what the file has there. In a memory with more than 8 bits to a word, bytes are taken low byte first, unless its **Byte order** in the Properties panel says otherwise.
 
 ### A ROM on the front panel
 
@@ -150,7 +150,7 @@ Save files that versions before 0.28.0 put beside an example are copied there wh
 
 #### Use a save file elsewhere
 
-A save file is a plain binary image, so you can also load it as one. If you run the program with `cargo run`, it is in cargo's `target` folder, and `cargo clean` deletes the save files there with it; `--saves` keeps them in a folder you choose:
+A save file is a plain binary image (low byte first, whatever the memory's byte order), so you can also load it as one. If you run the program with `cargo run`, it is in cargo's `target` folder, and `cargo clean` deletes the save files there with it; `--saves` keeps them in a folder you choose:
 
 ```sh
 my-computer --saves ~/my-computer

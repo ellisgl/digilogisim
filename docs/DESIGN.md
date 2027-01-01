@@ -267,6 +267,7 @@ The editor (`dls-gui`) edits the same `CircuitFile` that the CLI runs; there is 
 * **Wires are connections, not drawings.** Dragging from one pin to another joins them in a net (merging nets if needed, and refusing mismatched widths). The file stores nets and pin mappings, plus part `pos` / `rotation`. Wire paths are routed automatically every time the circuit changes: orthogonal, one trunk per net, avoiding part bodies and other nets where it can, and routing feedback wires underneath.
 * **Wires drawn by hand.** Each drawn wire is a branch of its net, from the net's driver to one pin. Dragging a wire bends it at a new corner; its corners then show as handles to drag, and double-clicking one takes it out. From then on the wire goes through its corners, in straight runs at any angle (45 degrees, say), and the file keeps them under `wires`, keyed by the pin the wire ends at: `"and.in0": (via: [(5, 3), (10, 10)], corners: Bevel)`. A wire's corners can be square, cut at 45 degrees (`Bevel`) or `Round`, whether it is drawn by hand or not; Route automatically forgets the drawn corners. Wires drawn by hand are laid first, so the automatic ones go around them. They move with their parts when every part on the net moves, follow a renamed part, are copied and pasted with their parts, and go with their connection. `examples/drawn_wires.ron` has some.
 * **Undo** keeps whole snapshots of the file (up to 200). Edits are small and files are small, so this is simpler and safer than command objects.
+* **After a crash.** On the desktop, unsaved changes are copied to the user's data folder at most every 20 seconds (`app/recovery.rs`), and the copy goes once they are saved or discarded. Each window holds a lock file beside its copy while it runs; a copy whose lock is free was left behind by a window that did not get to close, and the next one to start offers it.
 * **Simulation in the editor** builds a `Simulator` from the document and rebuilds it after every edit, starting again at time 0 but keeping switch settings. Each frame advances simulated time by the chosen speed (simulated time per real second), within a wall-clock budget, so a busy circuit slows down rather than freezing the UI.
 * **Tools**: the Edit tool selects, moves and wires; the Interact tool flips switches and holds buttons. Most actions also have keys (F1 lists them). While the simulation runs, the circuit cannot be edited: the canvas takes the Interact tool, and the palette, the properties and the edit commands wait until it is paused.
 * **Testing**: UI tests drive the real app through simulated mouse and keyboard input with `egui_kittest`, no window or GPU needed. An ignored test renders screenshots for visual review.
@@ -287,7 +288,7 @@ The same editor runs in a browser, built for WebAssembly by `dls-web` (`scripts/
 * Every file starts with a format version. Older files are upgraded by migration code in `dls-format`.
 * Parts and nets are keyed by unique name and stored as sorted maps, so saving is deterministic and git diffs stay small.
 * `Option` fields can be written without `Some(...)`, and unknown fields are errors (typos are caught, not ignored).
-* Memory images (ROM contents) can be inline or referenced as external `.hex` / `.bin` files.
+* Memory images (ROM contents) can be inline or referenced as external files: hex words, Intel HEX or, for a name that ends in `.bin`, raw bytes. Intel HEX files are known by their first line, and an address in one that is beyond the memory goes where the memory's own address lines put it. Words wider than 8 bits take several bytes, least significant first, or most significant first for a ROM or RAM with `byte_order: HighFirst`.
 
 Example (M0 syntax):
 
@@ -328,18 +329,19 @@ In the editor, P (or the toolbar) switches between the schematic and the panel, 
 
 ### Text and shapes
 
-The schematic and the front panel each have their own `drawings`: text, rectangles, ellipses and lines, for notes, titles, frames around groups of parts, and dividers. They are for whoever reads the circuit and take no part in it; only the editor reads them. Sizes and positions are in grid units; `pos` is the top-left corner (a line's start). A color is a name or `#rrggbb`; left out, it is the color of text.
+The schematic and the front panel each have their own `drawings`: text, rectangles, ellipses and lines, for notes, titles, frames around groups of parts, and dividers. They are for whoever reads the circuit and take no part in it; only the editor reads them. Sizes and positions are in grid units; `pos` is the top-left corner (a line's start). A color is a name or `#rrggbb`; left out, it is the color of text. Text with `fixed_width: true` is drawn in a font whose characters are all equally wide, for tables.
 
 ```ron
 drawings: [
     (shape: Text(text: "ALU\nflags", size: 2.0), pos: (1, 2)),
+    (shape: Text(text: "A B | Y\n0 1 | 1", fixed_width: true), pos: (1, 20)),
     (shape: Rect(size: (8, 5)), pos: (0, 0), color: "blue"),
     (shape: Ellipse(size: (6, 4), filled: true), pos: (12, 0)),
     (shape: Line(to: (6, 0)), pos: (0, 8)),
 ],
 ```
 
-In the editor, the palette's Drawing group places them. One is picked on its lines, or anywhere inside text and filled shapes; it moves, copies and deletes with the parts, and Properties edit its text, size, fill and color.
+In the editor, the palette's Drawing group places them. One is picked on its lines, or anywhere inside text and filled shapes; it moves, copies and deletes with the parts, and Properties edit its text, size, font, fill and color.
 
 ### Subcircuits and parameters
 
@@ -369,7 +371,7 @@ behavioral: (kind: Register(width: 8, initial: "0"), pins: { "load": "en" }),
 
 ### Tests
 
-A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. An input of `C` is a clock pulse: 1 and back to 0, once the row's other inputs are set. A `Clock` that a test sets stands still in that test, and is worked by hand. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.
+A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. An input of `C` is a clock pulse: 1 and back to 0, once the row's other inputs are set. A `Clock` that a test sets stands still in that test, and is worked by hand. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. A test that checks no value at all fails, and says so. The editor can record a table of what the circuit does now, for up to 10 input bits.
 
 ```ron
 tests: [

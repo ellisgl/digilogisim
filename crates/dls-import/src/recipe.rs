@@ -253,7 +253,7 @@ pub fn add(r: &mut Recipe, name: &str, kind: PartKind, pins: &[(&str, String)]) 
 pub fn ram(addr_width: u32, data_width: u32, interface: MemoryInterface) -> PartKind {
     // Those of others hold zeros at first.
     let contents = Some(format!("{}*0", 1u64 << addr_width));
-    PartKind::Ram { addr_width, data_width, contents, image: None, interface }
+    PartKind::Ram { addr_width, data_width, contents, image: None, byte_order: Default::default(), interface }
 }
 
 /// What a memory holds, from hex numbers with commas between them, `4*0` for four

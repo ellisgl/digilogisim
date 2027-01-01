@@ -24,6 +24,10 @@ mod midi;
 mod picture;
 mod plugins;
 mod props;
+#[cfg(not(target_arch = "wasm32"))]
+mod recent;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery;
 mod reference;
 mod rewind;
 mod screens;
@@ -122,6 +126,12 @@ pub struct EditorApp {
     compile: compile::CompileDialog,
     #[cfg(not(target_arch = "wasm32"))]
     examples: examples::Examples,
+    /// Unsaved changes, kept in case of a crash.
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery: recovery::Recovery,
+    /// File > Recent.
+    #[cfg(not(target_arch = "wasm32"))]
+    recent: recent::Recent,
     /// Help > Check for updates.
     #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
     updates: updates::Updates,
@@ -157,6 +167,8 @@ pub struct Settings {
     pub compile_source: Option<PathBuf>,
     /// The examples are saved in place.
     pub development: bool,
+    /// The circuits opened or saved last, the latest first.
+    pub recent: Vec<PathBuf>,
     pub updates: UpdateSettings,
 }
 
@@ -182,6 +194,7 @@ impl Default for Settings {
             plugins: Vec::new(),
             compile_source: None,
             development: false,
+            recent: Vec::new(),
             updates: UpdateSettings::default(),
         }
     }
@@ -235,6 +248,10 @@ impl EditorApp {
             compile: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            recent: Default::default(),
             #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
             updates: Default::default(),
             weight: 1.0,
@@ -250,7 +267,11 @@ impl EditorApp {
         {
             app.compile.remember_source(settings.compile_source.clone());
             app.examples.development = settings.development;
+            app.recent = recent::Recent::from_settings(settings.recent);
             app.examples.data = eframe::storage_dir(crate::APP);
+            if let Some(data) = &app.examples.data {
+                app.recovery = recovery::Recovery::in_folder(data.join("recovery"));
+            }
             app.examples.folder = std::env::current_exe().ok().and_then(|p| examples::folder_of(&p));
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
@@ -318,6 +339,10 @@ impl EditorApp {
             compile: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            recent: Default::default(),
             #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
             updates: Default::default(),
             weight: 1.0,
@@ -466,6 +491,10 @@ impl EditorApp {
         self.other_view = None;
         self.set_status(format!("Opened {name}"));
         #[cfg(not(target_arch = "wasm32"))]
+        if let Some(path) = &self.path {
+            self.recent.add(path);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if let Err(e) = self.examples.opened(self.path.as_deref()) {
             self.set_error(e);
         }
@@ -528,6 +557,8 @@ impl EditorApp {
                     self.set_error(e);
                 }
                 self.path = Some(path.to_path_buf());
+                #[cfg(not(target_arch = "wasm32"))]
+                self.recent.add(path);
                 true
             }
             Err(e) => {
@@ -684,6 +715,8 @@ impl EditorApp {
                 {
                     self.request(Pending::Open(None));
                 }
+                #[cfg(not(target_arch = "wasm32"))]
+                self.recent_menu(ui);
                 self.examples_menu(ui);
                 if ui
                     .button("Import...")
@@ -1032,6 +1065,8 @@ impl EditorApp {
         self.take_save_path();
         #[cfg(not(target_arch = "wasm32"))]
         self.take_exported_picture();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_saved_waves();
         self.take_loaded_plugin();
         self.take_picked_subcircuit();
         self.panel_keys(&ctx);
@@ -1078,6 +1113,11 @@ impl EditorApp {
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         self.updates_windows(&ctx);
         self.confirm_dialog(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.recovery_dialog(&ctx);
+            self.keep_changes(&ctx);
+        }
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
         self.update_title(&ctx);
@@ -1168,6 +1208,10 @@ impl EditorApp {
             development: self.examples.development,
             #[cfg(target_arch = "wasm32")]
             development: false,
+            #[cfg(not(target_arch = "wasm32"))]
+            recent: self.recent.paths().to_vec(),
+            #[cfg(target_arch = "wasm32")]
+            recent: Vec::new(),
             #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
             updates: self.updates.settings.clone(),
             #[cfg(not(all(feature = "updates", not(target_arch = "wasm32"))))]
@@ -1185,6 +1229,9 @@ impl eframe::App for EditorApp {
 
     fn on_exit(&mut self) {
         self.session.keep();
+        // The user was asked about unsaved changes before it came to this.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recovery.clear();
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         self.updates.finish();
     }

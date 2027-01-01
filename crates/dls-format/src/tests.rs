@@ -118,18 +118,55 @@ fn hand_drawn_wires_round_trip() {
 }
 
 #[test]
+fn values_are_written_in_any_format() {
+    use dls_core::Value;
+    let texts = |width, n| NumberFormat::ALL.map(|f| f.text(&Value::from_u64(width, n)));
+    assert_eq!(texts(4, 10), ["0b1010", "0b1010", "0xA", "10", "-6"]);
+    assert_eq!(texts(8, 0x80), ["0x80", "0b10000000", "0x80", "128", "-128"]);
+    assert_eq!(texts(5, 7), ["0x07", "0b00111", "0x07", "7", "7"]);
+    assert_eq!(texts(1, 1), ["1"; 5], "one bit has no format");
+    assert_eq!(texts(64, u64::MAX)[3..], ["18446744073709551615", "-1"]);
+    // What is not known is written bit by bit, and what is wide, as far as
+    // it goes.
+    let x = Value::parse("0b1x", 2).unwrap();
+    assert!(NumberFormat::ALL.iter().all(|f| f.text(&x) == x.to_string()));
+    let ones = |width| Value::parse(&format!("0b{}", "1".repeat(width as usize)), width).unwrap();
+    assert_eq!(NumberFormat::Signed.text(&ones(128)), "-1");
+    assert_eq!(NumberFormat::Decimal.text(&ones(132)), format!("0x{}", "F".repeat(33)));
+    // The longest text fits the room a probe has for it.
+    for width in [2, 3, 4, 5, 8, 16, 31, 32, 64, 100, 128, 130] {
+        let sign = Value::parse(&format!("0b1{}", "0".repeat(width as usize - 1)), width).unwrap();
+        for f in NumberFormat::ALL {
+            let longest = f.text(&ones(width)).len().max(f.text(&sign).len());
+            assert_eq!(f.longest(width), longest, "{f:?}, {width} bits");
+        }
+    }
+    let probe = r#"(kind: Probe(width: 8, format: Signed), pins: {})"#;
+    let text = format!(r#"Circuit(format_version: 4, name: "p", nets: {{}}, parts: {{ "p": {probe} }})"#);
+    let file = CircuitFile::from_ron(&text).unwrap();
+    assert!(file.to_ron().contains("format: Signed"));
+    assert!(!file.to_ron().replace("format: Signed", "").contains("format: "));
+}
+
+#[test]
 fn drawings_round_trip() {
     let text = r##"Circuit(format_version: 3, name: "d", nets: {}, parts: {}, drawings: [
         (shape: Text(text: "ALU\nflags", size: 2.0), pos: (1, 2)),
         (shape: Rect(size: (8, 5), filled: true), pos: (0, 0), color: "#203040"),
         (shape: Ellipse(size: (4, 4)), pos: (10, 0)),
         (shape: Line(to: (6, -2)), pos: (3, 9), color: "red"),
+        (shape: Text(text: "0 1", fixed_width: true), pos: (1, 9)),
     ], panel: (parts: {}, drawings: [(shape: Line(to: (0, 5)), pos: (2, 2))]))"##;
     let file = CircuitFile::from_ron(text).unwrap();
-    assert_eq!(file.drawings.len(), 4);
-    assert_eq!(file.drawings[0].shape, Shape::Text { text: "ALU\nflags".into(), size: Some(2.0) });
+    assert_eq!(file.drawings.len(), 5);
+    assert_eq!(
+        file.drawings[0].shape,
+        Shape::Text { text: "ALU\nflags".into(), size: Some(2.0), fixed_width: false }
+    );
     assert_eq!(file.drawings[0].bounds(), ((1.0, 2.0), (1.0 + 5.0 * 2.0 * 0.6, 6.0)));
     assert_eq!(file.drawings[3].bounds(), ((3.0, 7.0), (9.0, 9.0)));
+    assert!(matches!(file.drawings[4].shape, Shape::Text { fixed_width: true, .. }));
+    assert_eq!(file.to_ron().matches("fixed_width").count(), 1, "only where it is set");
     assert_eq!(file.panel.as_ref().unwrap().drawings[0].shape, Shape::Line { to: (0, 5) });
     assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
     assert!(!CircuitFile::new("x").to_ron().contains("drawings"), "no drawings, no field");
@@ -145,7 +182,7 @@ fn front_panels_round_trip_and_name_real_parts() {
     assert_eq!(
         panel.drawings[0],
         Drawing {
-            shape: Shape::Text { text: "digilogisim 12".into(), size: Some(1.5) },
+            shape: Shape::Text { text: "digilogisim 12".into(), size: Some(1.5), fixed_width: false },
             pos: (4, 0),
             color: None
         }
@@ -578,6 +615,7 @@ fn memories_load_inline_contents_and_image_files() {
         data_width: 8,
         contents: None,
         image: Some("missing.hex".into()),
+        byte_order: Default::default(),
         interface: Default::default(),
         write_time: None,
     };
@@ -588,6 +626,7 @@ fn memories_load_inline_contents_and_image_files() {
         data_width: 8,
         contents: Some("1".into()),
         image: Some("x".into()),
+        byte_order: Default::default(),
         interface: Default::default(),
         write_time: None,
     };
@@ -683,6 +722,29 @@ fn a_memory_can_start_with_another_image() {
     file.set_image("rom", None).unwrap();
     assert_eq!(first_words(&file, &nets), [Some(0x11), Some(0x55), Some(0)]);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The byte order is the memory's, so it goes for any image put in it.
+#[test]
+fn a_memory_takes_bytes_high_first_if_it_says_so() {
+    let text = |order: &str| {
+        format!(
+            r#"Circuit(format_version: 4, name: "m", nets: {{ "a": 1, "on": 1, "q": 16 }}, parts: {{
+                "a": (kind: Input(width: 1), pins: {{ "out": "a" }}),
+                "on": (kind: Constant(width: 1, value: "1"), pins: {{ "out": "on" }}),
+                "rom": (kind: Rom(addr_width: 1, data_width: 16{order}), pins: {{ "addr": "a", "oe": "on", "data": "q" }}),
+            }}, tests: [Table(name: "t", inputs: ["a"], outputs: ["q"], rows: ["0 0x1234", "1 0x5678"])])"#
+        )
+    };
+    let mut file = CircuitFile::from_ron(&text(", byte_order: HighFirst")).unwrap();
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    file.set_image("rom", Some(ImageFile::new("a.bin", [0x12, 0x34, 0x56, 0x78]))).unwrap();
+    assert!(file.run_tests()[0].passed(), "{}", file.run_tests()[0]);
+    // Low first is the default, and is not written.
+    let mut file = CircuitFile::from_ron(&text("")).unwrap();
+    assert!(!file.to_ron().contains("byte_order"));
+    file.set_image("rom", Some(ImageFile::new("a.bin", [0x34, 0x12, 0x78, 0x56]))).unwrap();
+    assert!(file.run_tests()[0].passed(), "{}", file.run_tests()[0]);
 }
 
 #[test]
@@ -840,6 +902,29 @@ fn bad_tests_stop_with_a_reason() {
         assert!(!report.passed(), "{test}");
         assert!(report.messages[0].contains(msg), "{test}: {report}");
     }
+}
+
+/// A test that checks no value does not pass, and says so.
+#[test]
+fn tests_that_check_nothing_fail() {
+    let table = "the table has no output value";
+    let script = "the script has no `Expect` or `Until`";
+    let cases = [
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: [])"#, table),
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: [], rows: ["1"])"#, table),
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: ["0 -", "1 -"])"#, table),
+        (r#"Script(name: "t", steps: [])"#, script),
+        (r#"Script(name: "t", steps: [Set({ "in_a": "1" }), Run("1us")])"#, script),
+        (r#"Script(name: "t", steps: [Expect({ "sum": "-" })])"#, script),
+    ];
+    for (test, msg) in cases {
+        let report = with_tests(test).run_tests().remove(0);
+        assert_eq!((report.checks, report.failures), (0, 1), "{test}");
+        assert!(report.messages[0].contains(msg), "{test}: {report}");
+    }
+    // One value is enough.
+    let one = with_tests(r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: ["0 -", "1 1"])"#);
+    assert!(one.run_tests()[0].passed());
 }
 
 #[test]

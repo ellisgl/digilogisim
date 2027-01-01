@@ -301,7 +301,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 
 ### 28C256
 
@@ -315,7 +315,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `10ms` | how long writing a page takes (0: at once). |
 
 ### 24C02
@@ -330,7 +330,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C04
@@ -345,7 +345,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C08
@@ -360,7 +360,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C16
@@ -375,7 +375,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C32
@@ -390,7 +390,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C64
@@ -405,7 +405,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C128
@@ -420,7 +420,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C256
@@ -435,7 +435,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### 24C512
@@ -450,7 +450,7 @@ Memory written on the rising clock edge while we is 1, or with the bus interface
 | Parameter | Default | What it sets |
 |---|---|---|
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 | `write_time` | `5ms` | how long writing a page takes, while it does not answer (0: at once). |
 
 ### sd_card
@@ -496,7 +496,7 @@ Intel 4001 ROM for the 4004: 256 bytes and a 4-line I/O port, picked by its chip
 | `chip` | `0` | chip number, 0 to 15. |
 | `inputs` | `0000` | which port lines are inputs, io3 to io0 (1: input, 0: output). |
 | `contents` | none | hex bytes: 1e 2f 3*0. |
-| `image` | none | image file, relative to the circuit (.bin for raw bytes). |
+| `image` | none | image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX). |
 
 ### i4002
 
@@ -1740,12 +1740,13 @@ Quad 2-input OR gate.
 
 ### 7447
 
-BCD to 7-segment decoder / driver, open-collector active-low outputs.
+BCD to 7-segment decoder / driver, open-collector active-low outputs; ~BI is also the ripple blanking output.
 
 `Chip(name: "7447")`
 
-* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~RBI` (1), `D` (1), `A` (1)
 * Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~BI` (1)
 
 | Parameter | Default | What it sets |
 |---|---|---|
@@ -1753,12 +1754,13 @@ BCD to 7-segment decoder / driver, open-collector active-low outputs.
 
 ### 7448
 
-BCD to 7-segment decoder, active-high outputs.
+BCD to 7-segment decoder, active-high outputs; ~BI is also the ripple blanking output.
 
 `Chip(name: "7448")`
 
-* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~RBI` (1), `D` (1), `A` (1)
 * Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~BI` (1)
 
 | Parameter | Default | What it sets |
 |---|---|---|

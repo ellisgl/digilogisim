@@ -603,7 +603,7 @@ fn guess_pins(elements: &[Element], pins: &mut [Option<Vec<Pin>>], ends: &HashMa
 fn decoration(e: &Element) -> Option<Vec<Decoration>> {
     let at = |x: i32, y: i32| ((x as f32 * SCALE).round() as i32, (y as f32 * SCALE).round() as i32);
     let text = |text: String, pos: (i32, i32), size: Option<f32>| Decoration {
-        shape: Shape::Text { text, size },
+        shape: Shape::Text { text, size, fixed_width: false },
         pos,
         color: None,
     };

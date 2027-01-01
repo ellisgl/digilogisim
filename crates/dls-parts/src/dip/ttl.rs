@@ -149,19 +149,49 @@ const SEGMENTS: [u8; 16] = [
     0b1100111, 0b1011000, 0b1001100, 0b1100010, 0b1101001, 0b1111000, 0b0000000,
 ];
 
+/// The ripple blanking output that shares a pin with the blanking input
+/// (`BI/RBO`), for a decoder that blanks a zero by `ripple` (`None`:
+/// unknown). Low blanks the digit, whichever side pulls it low. The chips
+/// hold the pin high only weakly; here they let go of it, and the next
+/// chip's input reads that as high. They pull it low weakly too, so that it
+/// may be tied high, along with other inputs, by whoever does not need it.
+///
+/// Returns whether the digit is dark.
+fn ripple_blanking(p: &mut Pins, pin: u8, ripple: Option<bool>) -> Option<bool> {
+    p.set(
+        pin,
+        match ripple {
+            Some(true) => Logic::Zero,
+            Some(false) => Logic::Z,
+            None => Logic::X,
+        },
+    );
+    if p.low(pin) || ripple == Some(true) {
+        Some(true)
+    } else if p.high(pin) && ripple == Some(false) {
+        Some(false)
+    } else {
+        None
+    }
+}
+
 /// 7447 / 7448: BCD to 7-segment. `active_low`: the 7447's outputs.
 fn seven_segment(p: &mut Pins, active_low: bool) {
     // B C ~LT ~BI/RBO ~RBI D A GND e d c b a g f VCC
     const SEG_PINS: [u8; 7] = [13, 12, 11, 10, 9, 15, 14];
     let code = p.bus(&[7, 1, 2, 6]);
-    let pattern: Option<u8> = if p.low(4) {
-        Some(0)
-    } else if p.low(3) {
-        Some(0x7f)
-    } else if p.low(5) && code == Some(0) {
-        Some(0)
-    } else {
-        code.map(|c| SEGMENTS[c as usize])
+    let test = p.level(3).map(|lt| !lt);
+    // A zero goes dark while ~RBI is low, but not in a lamp test.
+    let ripple = match (test, p.level(5), code.map(|c| c == 0)) {
+        (Some(true), ..) | (_, Some(true), _) | (.., Some(false)) => Some(false),
+        (Some(false), Some(false), Some(true)) => Some(true),
+        _ => None,
+    };
+    let pattern = match (ripple_blanking(p, 4, ripple), test) {
+        (Some(true), _) => Some(0),
+        (Some(false), Some(true)) => Some(0x7f),
+        (Some(false), Some(false)) => code.map(|c| SEGMENTS[c as usize]),
+        _ => None,
     };
     for (i, &pin) in SEG_PINS.iter().enumerate() {
         let level = match pattern {
@@ -179,10 +209,6 @@ const HEX_SEGMENTS: [u8; 16] = [
 ];
 
 /// 9368: hexadecimal to 7-segment, with a latch.
-///
-/// Its ripple blanking output also blanks it when it is pulled low from
-/// outside. The chip holds it high only weakly; here it lets go of it, and
-/// the next chip's input reads that as high.
 fn hex_segment(p: &mut Pins) {
     // A1 A2 ~LE ~RBO ~RBI A3 A0 GND e d c b a g f VCC
     const A: [u8; 4] = [7, 1, 2, 6];
@@ -200,20 +226,10 @@ fn hex_segment(p: &mut Pins) {
         (Some(false), Some(true)) => Some(true),
         _ => None,
     };
-    p.set(
-        4,
-        match ripple {
-            Some(true) => Logic::Zero,
-            Some(false) => Logic::Z,
-            None => Logic::X,
-        },
-    );
-    let pattern = if p.low(4) || ripple == Some(true) {
-        Some(0)
-    } else if p.high(4) && ripple == Some(false) {
-        code.map(|c| HEX_SEGMENTS[c as usize] as u64)
-    } else {
-        None
+    let pattern = match ripple_blanking(p, 4, ripple) {
+        Some(true) => Some(0),
+        Some(false) => code.map(|c| HEX_SEGMENTS[c as usize] as u64),
+        None => None,
     };
     p.set_bus(&SEG_PINS, pattern);
 }
@@ -623,15 +639,15 @@ pub static TTL: &[DipDef] = &[
     },
     DipDef {
         name: "7447",
-        description: "BCD to 7-segment decoder / driver, open-collector active-low outputs",
-        pinout: "B C ~LT ~BI ~RBI D A GND %e %d %c %b %a %g %f VCC",
+        description: "BCD to 7-segment decoder / driver, open-collector active-low outputs; ~BI is also the ripple blanking output",
+        pinout: "B C ~LT &~BI ~RBI D A GND %e %d %c %b %a %g %f VCC",
         delay_ns: 50,
         eval: |p| seven_segment(p, true),
     },
     DipDef {
         name: "7448",
-        description: "BCD to 7-segment decoder, active-high outputs",
-        pinout: "B C ~LT ~BI ~RBI D A GND >e >d >c >b >a >g >f VCC",
+        description: "BCD to 7-segment decoder, active-high outputs; ~BI is also the ripple blanking output",
+        pinout: "B C ~LT &~BI ~RBI D A GND >e >d >c >b >a >g >f VCC",
         delay_ns: 50,
         eval: |p| seven_segment(p, false),
     },
@@ -1375,7 +1391,7 @@ pub static TTL: &[DipDef] = &[
     DipDef {
         name: "9368",
         description: "Hexadecimal to 7-segment latch / decoder / driver, 0 to F, for common cathode digits",
-        pinout: "A1 A2 ~LE =~RBO ~RBI A3 A0 GND >e >d >c >b >a >g >f VCC",
+        pinout: "A1 A2 ~LE &~RBO ~RBI A3 A0 GND >e >d >c >b >a >g >f VCC",
         delay_ns: 50,
         eval: hex_segment,
     },

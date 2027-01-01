@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::f32::consts::PI;
 
 use dls_core::{Logic, Value};
-use dls_format::{Drawing, LabelAt, PartKind, PortDir, Shape as Drawn, Shift, SwitchStyle};
+use dls_format::{Drawing, LabelAt, NumberFormat, PartKind, PortDir, Shape as Drawn, Shift, SwitchStyle};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::deck::{self, DeckStatus};
@@ -145,11 +145,7 @@ impl WireLook {
 
 /// Compact text for a value: binary up to 4 bits, hexadecimal above.
 pub fn format_value(value: &Value) -> String {
-    let w = value.width() as usize;
-    match value.to_u64() {
-        Some(n) if w > 4 => format!("0x{n:0digits$X}", digits = w.div_ceil(4)),
-        _ => value.to_string(),
-    }
+    NumberFormat::Auto.text(value)
 }
 
 /// Everything needed to draw one frame of the schematic.
@@ -472,10 +468,11 @@ impl Scene<'_> {
             let (x, y) = (d.pos.0 as f32, d.pos.1 as f32);
             let stroke = Stroke::new(self.line_width(1.5), color);
             match &d.shape {
-                Drawn::Text { text, size } => {
+                Drawn::Text { text, size, fixed_width } => {
                     // A line `size` high: the font is a little smaller.
                     let px = (self.px(size.unwrap_or(1.0)) * 0.85).max(3.0);
-                    painter.text(at(x, y), Align2::LEFT_TOP, text, FontId::proportional(px), color);
+                    let font = if *fixed_width { FontId::monospace(px) } else { FontId::proportional(px) };
+                    painter.text(at(x, y), Align2::LEFT_TOP, text, font, color);
                 }
                 Drawn::Rect { size, filled } => {
                     let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));
@@ -823,7 +820,11 @@ impl Scene<'_> {
                 painter.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
-                let text = value.map_or("-".to_string(), |v| format_value(&v));
+                let format = match kind {
+                    PartKind::Probe { format, .. } => *format,
+                    _ => NumberFormat::Auto,
+                };
+                let text = value.map_or("-".to_string(), |v| format.text(&v));
                 self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::PullUp { .. } | PartKind::PullDown { .. } => {

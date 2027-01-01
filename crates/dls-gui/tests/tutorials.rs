@@ -474,7 +474,10 @@ fn tutorial_4_a_front_panel() {
     h.run();
     let drawings = h.state().document().drawings(true).to_vec();
     assert_eq!(drawings.len(), 2);
-    assert_eq!(drawings[1].shape, dls_format::Shape::Text { text: "4-bit counter".into(), size: Some(1.5) });
+    assert_eq!(
+        drawings[1].shape,
+        dls_format::Shape::Text { text: "4-bit counter".into(), size: Some(1.5), fixed_width: false }
+    );
     for (name, placed) in h.state().document().layout(true) {
         let ((x0, y0), (x1, y1)) = drawings[0].bounds();
         let end = placed.pos + placed.symbol.size;

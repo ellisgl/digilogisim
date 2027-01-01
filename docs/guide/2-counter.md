@@ -74,6 +74,8 @@ A waveform plots a net's value over time.
 
 **Zoom in**, **Zoom out** and **Show all** change how much time the panel shows. **Remove** takes a net out of the panel.
 
+**Save as VCD...** writes the nets in the panel to a file that GTKWave and other waveform viewers open, from when each was added up to now.
+
 ## Run it to a breakpoint
 
 So far the counter has moved only when you stepped it. To run it on its own, press **Space** or click **Run**. Simulated time then moves on at the speed chosen in the toolbar: 10us/s, ten microseconds a second, is ten ticks a second. Press Space again to pause.
@@ -95,7 +97,7 @@ The run pauses when the count changes to 9, and the status bar says why: `Stoppe
 A truth table, as in tutorial 1, suits a circuit whose outputs depend only on its inputs. A counter's output depends on how long it has run. For a circuit like that, write a **script**: steps that run the circuit and check values along the way.
 
 1. Press **Ctrl+T** to open the Tests window, and click **New script**.
-2. Open the new test, named `script`. Its definition, in the text box, runs the circuit for 1us and checks nothing.
+2. Open the new test, named `script`. Its definition, in the text box, runs the circuit for 1us and checks nothing. A test that checks nothing fails, so there is something to add.
 3. Replace the definition with:
 
    ```ron

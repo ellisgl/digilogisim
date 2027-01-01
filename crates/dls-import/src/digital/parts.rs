@@ -163,7 +163,11 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
         }
         "LED" => {
             r.input("in", width);
-            let kind = if width == 1 { PartKind::Led } else { PartKind::Probe { width } };
+            let kind = if width == 1 {
+                PartKind::Led
+            } else {
+                PartKind::Probe { width, format: Default::default() }
+            };
             r.add("led", kind, &[("in", "in")]);
         }
         "LightBulb" => {
@@ -175,7 +179,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
         }
         "Probe" => {
             r.input("in", width);
-            r.add("probe", PartKind::Probe { width }, &[("in", "in")]);
+            r.add("probe", PartKind::Probe { width, format: Default::default() }, &[("in", "in")]);
         }
         "Seven-Seg" => {
             if s.is("commonCathode", false) {
@@ -189,7 +193,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
         }
         "Seven-Seg-Hex" => {
             r.input("d", 4);
-            r.add("digit", PartKind::Probe { width: 4 }, &[("in", "d")]);
+            r.add("digit", PartKind::Probe { width: 4, format: Default::default() }, &[("in", "d")]);
             notes.push("shows its value as a probe does, without the decimal point".into());
         }
         "Switch" | "SwitchDT" | "Relay" | "RelayDT" => {
@@ -435,6 +439,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
                 data_width: width,
                 contents: Some(contents),
                 image: None,
+                byte_order: Default::default(),
                 interface: MemoryInterface::Basic,
                 write_time: None,
             };

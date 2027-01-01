@@ -40,29 +40,81 @@ fn vcd_name(name: &str) -> String {
     name.chars().map(|c| if c.is_whitespace() { '_' } else { c }).collect()
 }
 
+/// Writes the header: what each of `nets` (its name and width) is called in
+/// the file, by the index in its identifier code.
+fn write_header<'a>(
+    out: &mut impl Write,
+    circuit: &str,
+    nets: impl Iterator<Item = (&'a str, u32)>,
+) -> io::Result<()> {
+    writeln!(out, "$version digilogisim {} $end", env!("CARGO_PKG_VERSION"))?;
+    writeln!(out, "$timescale 1ps $end")?;
+    writeln!(out, "$scope module {} $end", vcd_name(circuit))?;
+    for (i, (name, width)) in nets.enumerate() {
+        let (id, name) = (id_code(i), vcd_name(name));
+        if width == 1 {
+            writeln!(out, "$var wire 1 {id} {name} $end")?;
+        } else {
+            writeln!(out, "$var wire {width} {id} {name} [{}:0] $end", width - 1)?;
+        }
+    }
+    writeln!(out, "$upscope $end")?;
+    writeln!(out, "$enddefinitions $end")
+}
+
+/// A net's changes, recorded earlier, for [`write_recorded`].
+pub struct Recorded<'a> {
+    pub name: &'a str,
+    /// In order of time; not empty.
+    pub changes: Vec<(Time, &'a Value)>,
+}
+
+/// Writes changes recorded earlier, up to `end`, as a VCD file. A net whose
+/// record starts later than another's is unknown until then.
+pub fn write_recorded(
+    out: &mut impl Write,
+    circuit: &str,
+    nets: &[Recorded<'_>],
+    end: Time,
+) -> io::Result<()> {
+    write_header(out, circuit, nets.iter().map(|n| (n.name, n.changes[0].1.width())))?;
+    let start = nets.iter().map(|n| n.changes[0].0).min().unwrap_or(end);
+    writeln!(out, "#{start}")?;
+    writeln!(out, "$dumpvars")?;
+    for (i, net) in nets.iter().enumerate() {
+        let (time, value) = net.changes[0];
+        let unknown = Value::x(value.width());
+        write_value(out, &id_code(i), if time == start { value } else { &unknown })?;
+    }
+    writeln!(out, "$end")?;
+    let changes = nets.iter().enumerate().flat_map(|(i, n)| n.changes.iter().map(move |&(t, v)| (t, i, v)));
+    let mut changes: Vec<(Time, usize, &Value)> = changes.filter(|&(t, ..)| t > start && t <= end).collect();
+    changes.sort_by_key(|&(t, i, _)| (t, i));
+    let mut last = start;
+    for (time, i, value) in changes {
+        if time != last {
+            writeln!(out, "#{time}")?;
+            last = time;
+        }
+        write_value(out, &id_code(i), value)?;
+    }
+    if end > last {
+        writeln!(out, "#{end}")?;
+    }
+    Ok(())
+}
+
 impl<W: Write> VcdWriter<W> {
     /// Writes the header and the current values of `nets`, and marks those
     /// nets as watched in `sim`.
     pub fn new(mut out: W, sim: &mut Simulator, nets: &[NetId]) -> io::Result<VcdWriter<W>> {
-        writeln!(out, "$version digilogisim {} $end", env!("CARGO_PKG_VERSION"))?;
-        writeln!(out, "$timescale 1ps $end")?;
-        writeln!(out, "$scope module {} $end", vcd_name(sim.name()))?;
+        write_header(&mut out, sim.name(), nets.iter().map(|&n| (sim.net_name(n), sim.net_width(n))))?;
         let max_net = nets.iter().map(|n| n.index() + 1).max().unwrap_or(0);
         let mut ids = vec![None; max_net];
         for (i, &net) in nets.iter().enumerate() {
-            let id = id_code(i);
-            let width = sim.net_width(net);
-            let name = vcd_name(sim.net_name(net));
-            if width == 1 {
-                writeln!(out, "$var wire 1 {id} {name} $end")?;
-            } else {
-                writeln!(out, "$var wire {width} {id} {name} [{}:0] $end", width - 1)?;
-            }
-            ids[net.index()] = Some(id);
+            ids[net.index()] = Some(id_code(i));
             sim.watch(net);
         }
-        writeln!(out, "$upscope $end")?;
-        writeln!(out, "$enddefinitions $end")?;
         let now = sim.now();
         writeln!(out, "#{now}")?;
         writeln!(out, "$dumpvars")?;
@@ -118,6 +170,41 @@ impl<W: Write> Observer for VcdWriter<W> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recorded_changes_are_merged_by_time() {
+        let (zero, one) = (Value::from_u64(1, 0), Value::from_u64(1, 1));
+        let (three, z) = (Value::from_u64(4, 3), Value::z(4));
+        let nets = [
+            Recorded { name: "clk", changes: vec![(0, &zero), (10, &one), (20, &zero), (99, &one)] },
+            Recorded { name: "my bus", changes: vec![(10, &three), (15, &z)] },
+        ];
+        let mut out = Vec::new();
+        write_recorded(&mut out, "two nets", &nets, 30).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let (header, changes) = text.split_once("$enddefinitions $end\n").unwrap();
+        assert!(header.contains("$scope module two_nets $end"), "{header}");
+        assert!(header.contains("$var wire 1 ! clk $end\n$var wire 4 \" my_bus [3:0] $end"), "{header}");
+        let lines: Vec<&str> = changes.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "#0",
+                "$dumpvars",
+                "0!",
+                "bxxxx \"",
+                "$end",
+                "#10",
+                "1!",
+                "b0011 \"",
+                "#15",
+                "bzzzz \"",
+                "#20",
+                "0!",
+                "#30"
+            ]
+        );
+    }
 
     #[test]
     fn id_codes_are_unique() {

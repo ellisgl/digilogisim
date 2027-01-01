@@ -138,8 +138,11 @@ fn body_width(kind: &PartKind) -> i32 {
         | PartKind::PullUp { .. }
         | PartKind::PullDown { .. }
         | PartKind::Led => 3,
-        PartKind::Probe { width } | PartKind::Port { dir: PortDir::Out, width } if *width > 16 => 8,
-        PartKind::Probe { width } | PartKind::Port { dir: PortDir::Out, width } if *width > 4 => 5,
+        PartKind::Probe { width, format } if *format != crate::NumberFormat::Auto => {
+            ((format.longest(*width) as f32 * 0.6 + 1.0).ceil() as i32).max(4)
+        }
+        PartKind::Probe { width, .. } | PartKind::Port { dir: PortDir::Out, width } if *width > 16 => 8,
+        PartKind::Probe { width, .. } | PartKind::Port { dir: PortDir::Out, width } if *width > 4 => 5,
         PartKind::Port { dir: PortDir::Out, .. } => 3,
         _ => 4,
     }
@@ -1122,7 +1125,7 @@ mod tests {
         assert_eq!(look(chip("7seg", &[("digits", "4")])), PanelLook::Bezel);
         assert_eq!(look(chip("char_lcd", &[])), PanelLook::Bezel);
         // A reading and a name need a face to be printed on.
-        assert_eq!(look(PartKind::Probe { width: 8 }), PanelLook::Body);
+        assert_eq!(look(PartKind::Probe { width: 8, format: Default::default() }), PanelLook::Body);
         assert_eq!(look(PartKind::Input { width: 8, initial: None }), PanelLook::Body);
         assert_eq!(look(chip("74138", &[])), PanelLook::Body);
         assert_eq!(look(and2()), PanelLook::Body);
@@ -1269,6 +1272,7 @@ mod tests {
                 data_width: 8,
                 contents: None,
                 image: None,
+                byte_order: Default::default(),
                 interface: Default::default(),
                 write_time: None,
             },

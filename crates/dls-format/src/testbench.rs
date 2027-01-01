@@ -63,6 +63,16 @@ impl TestCase {
         }
     }
 
+    /// Why a run of it that checked no value fails.
+    fn checks_nothing(&self) -> &'static str {
+        match self {
+            TestCase::Table { .. } => "nothing is checked: the table has no output value but `-`",
+            TestCase::Script { .. } => {
+                "nothing is checked: the script has no `Expect` or `Until` with a value"
+            }
+        }
+    }
+
     /// The test in RON, with each step or row on one line.
     pub fn to_ron(&self) -> String {
         let config = ron::ser::PrettyConfig::new().indentor("    ").new_line("\n").depth_limit(2);
@@ -142,8 +152,11 @@ impl CircuitFile {
         let mut report =
             TestReport { name: test.name().to_string(), checks: 0, failures: 0, messages: Vec::new() };
         let file = self.with_clocks_by_hand(test);
-        if let Err(msg) = Bench::new(&file).and_then(|mut bench| bench.run(test, &mut report)) {
-            report.fail(msg);
+        match Bench::new(&file).and_then(|mut bench| bench.run(test, &mut report)) {
+            Err(msg) => report.fail(msg),
+            // Passing would say that something was found to work.
+            Ok(()) if report.checks == 0 => report.fail(test.checks_nothing().into()),
+            Ok(()) => {}
         }
         report
     }
