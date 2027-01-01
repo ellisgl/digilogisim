@@ -117,7 +117,7 @@ my-computer --rom other.bin
 my-computer --rom monitor=other.bin --rom font=big.bin
 ```
 
-With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as hexadecimal text.
+With several memories, say which by the part's name, as in the second line. As in the editor, an image whose name ends in `.bin` is read as bytes, and any other as text: hexadecimal words, or an Intel HEX file as assemblers write them. The addresses in an Intel HEX file may be the computer's: a 32 KB ROM that the computer sees at `8000` takes what the file has there.
 
 ### A ROM on the front panel
 

@@ -287,7 +287,7 @@ The same editor runs in a browser, built for WebAssembly by `dls-web` (`scripts/
 * Every file starts with a format version. Older files are upgraded by migration code in `dls-format`.
 * Parts and nets are keyed by unique name and stored as sorted maps, so saving is deterministic and git diffs stay small.
 * `Option` fields can be written without `Some(...)`, and unknown fields are errors (typos are caught, not ignored).
-* Memory images (ROM contents) can be inline or referenced as external `.hex` / `.bin` files.
+* Memory images (ROM contents) can be inline or referenced as external files: hex words, Intel HEX or, for a name that ends in `.bin`, raw bytes. Intel HEX files are known by their first line, and an address in one that is beyond the memory goes where the memory's own address lines put it.
 
 Example (M0 syntax):
 

@@ -62,7 +62,7 @@ impl ChipInfo {
     /// left out take their defaults. A memory chip starts empty: see
     /// [`ChipInfo::build_with_image`].
     pub fn build(&self, params: &BTreeMap<String, String>) -> Result<Box<dyn Component>, String> {
-        self.build_with_image(params, &|_| Ok(Vec::new()), &|| Ok(None))
+        self.build_with_image(params, &|_, _| Ok(Vec::new()), &|| Ok(None))
     }
 
     /// [`ChipInfo::build`], for a chip that takes a memory image: `image`
@@ -90,8 +90,9 @@ impl ChipInfo {
 }
 
 /// Reads a memory chip's image: the words of the given width that its
-/// `contents` or `image` parameter holds.
-pub type ImageLoader<'a> = dyn Fn(u32) -> Result<Vec<u64>, String> + 'a;
+/// `contents` or `image` parameter holds, for a memory of so many words, if
+/// that is known.
+pub type ImageLoader<'a> = dyn Fn(u32, Option<usize>) -> Result<Vec<u64>, String> + 'a;
 
 /// Reads the file that a card's `image` parameter names, if it names one.
 pub type BytesLoader<'a> = dyn Fn() -> Result<Option<Arc<[u8]>>, String> + 'a;
@@ -150,7 +151,14 @@ impl ChipParams<'_> {
     /// For a memory chip: the words of `width` bits that its `contents`
     /// or `image` parameter gives, or none.
     pub fn image(&self, width: u32) -> Result<Vec<u64>, String> {
-        (self.image)(width)
+        (self.image)(width, None)
+    }
+
+    /// [`ChipParams::image`], for a memory of `size` words: an image with
+    /// addresses may have those of a whole computer, of which the memory
+    /// sees the lower bits.
+    pub fn image_for(&self, width: u32, size: usize) -> Result<Vec<u64>, String> {
+        (self.image)(width, Some(size))
     }
 }
 
@@ -180,7 +188,13 @@ macro_rules! eeprom_24c {
             description: concat!($name, " EEPROM: ", $size, " on an I2C bus, with pull-ups on scl and sda"),
             params: SERIAL_EEPROM_PARAMS,
             dip: Some(&dip::bus::EEPROM24C),
-            build: |p| Ok(Box::new(crate::io::Eeprom24::new($bits, &p.image(8)?, p.time("write_time")?)?)),
+            build: |p| {
+                Ok(Box::new(crate::io::Eeprom24::new(
+                    $bits,
+                    &p.image_for(8, 1 << $bits)?,
+                    p.time("write_time")?,
+                )?))
+            },
         }
     };
 }
@@ -812,7 +826,9 @@ static CHIPS: &[ChipInfo] = &[
         description: "62256 static RAM: 32K by 8, a RAM with the bus interface",
         params: MEMORY_PARAMS,
         dip: Some(&dip::bus::SRAM62256),
-        build: |p| Ok(Box::new(crate::BusRam::new(15, 8, &p.image(8)?)?.with_access(70 * dls_core::NS))),
+        build: |p| {
+            Ok(Box::new(crate::BusRam::new(15, 8, &p.image_for(8, 1 << 15)?)?.with_access(70 * dls_core::NS)))
+        },
     },
     ChipInfo {
         name: "28C256",
@@ -821,7 +837,7 @@ static CHIPS: &[ChipInfo] = &[
         params: EEPROM_PARAMS,
         dip: Some(&dip::bus::EEPROM28C256),
         build: |p| {
-            let rom = crate::BusRom::new(15, 8, &p.image(8)?, Some(p.time("write_time")?))?;
+            let rom = crate::BusRom::new(15, 8, &p.image_for(8, 1 << 15)?, Some(p.time("write_time")?))?;
             Ok(Box::new(rom.with_access(150 * dls_core::NS)))
         },
     },
@@ -927,7 +943,7 @@ static CHIPS: &[ChipInfo] = &[
                 .ok()
                 .filter(|&v| text.len() == 4 && v < 16)
                 .ok_or_else(|| format!("inputs: expected four 0s and 1s, as 1100, got {text:?}"))?;
-            Ok(Box::new(crate::I4001::new(chip, inputs, &p.image(8)?)?))
+            Ok(Box::new(crate::I4001::new(chip, inputs, &p.image_for(8, 256)?)?))
         },
     },
     ChipInfo {
@@ -1530,7 +1546,7 @@ const CONTENTS: ParamInfo =
 const IMAGE: ParamInfo = ParamInfo {
     name: "image",
     default: "",
-    description: "image file, relative to the circuit (.bin for raw bytes)",
+    description: "image file, relative to the circuit (.bin for raw bytes, else hex words or Intel HEX)",
     choices: &[],
 };
 

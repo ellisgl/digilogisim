@@ -1640,6 +1640,7 @@ pub enum StartsWith {
 /// The initial contents of a memory: inline words or an image file.
 fn memory_image(
     data_width: u32,
+    size: Option<usize>,
     contents: &Option<String>,
     image: &Option<String>,
     dir: Option<&Path>,
@@ -1648,7 +1649,7 @@ fn memory_image(
         (Some(_), Some(_)) => Err("give `contents` or `image`, not both".into()),
         (Some(text), None) => image::parse_text(text, data_width).map_err(|e| format!("contents: {e}")),
         (None, Some(path)) => match dir {
-            Some(dir) => image::load(&dir.join(path), data_width),
+            Some(dir) => image::load(&dir.join(path), data_width, size),
             None => Ok(Vec::new()),
         },
         (None, None) => Ok(Vec::new()),
@@ -1661,9 +1662,9 @@ fn instantiate(
     given_image: Option<&ImageFile>,
 ) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
-    let memory_image = |width, contents: &Option<String>, image: &Option<String>| match given_image {
-        Some(given) => given.words(width),
-        None => memory_image(width, contents, image, dir),
+    let memory_image = |width, size, contents: &Option<String>, image: &Option<String>| match given_image {
+        Some(given) => given.words(width, size),
+        None => memory_image(width, size, contents, image, dir),
     };
     let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
         if inputs == 0 {
@@ -1759,7 +1760,7 @@ fn instantiate(
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
         PartKind::Rom { addr_width, data_width, ref contents, ref image, interface, ref write_time } => {
-            let words = memory_image(data_width, contents, image)?;
+            let words = memory_image(data_width, 1usize.checked_shl(addr_width), contents, image)?;
             let write_time = write_time.as_deref().map(str::trim).filter(|t| !t.is_empty());
             let write_time =
                 write_time.map(|t| parse_time(t).map_err(|e| format!("write_time: {e}"))).transpose()?;
@@ -1774,7 +1775,7 @@ fn instantiate(
             }
         }
         PartKind::Ram { addr_width, data_width, ref contents, ref image, interface } => {
-            let words = memory_image(data_width, contents, image)?;
+            let words = memory_image(data_width, 1usize.checked_shl(addr_width), contents, image)?;
             match interface {
                 MemoryInterface::Basic => Box::new(parts::Ram::new(addr_width, data_width, &words)?),
                 MemoryInterface::Bus => Box::new(parts::BusRam::new(addr_width, data_width, &words)?),
@@ -1792,7 +1793,7 @@ fn instantiate(
             let given =
                 |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
             let (contents, image) = (given("contents"), given("image"));
-            let load = |width| memory_image(width, &contents, &image);
+            let load = |width, size| memory_image(width, size, &contents, &image);
             let bytes = || match (given_image, &image, dir) {
                 (Some(given), ..) => Ok(Some(given.bytes().clone())),
                 (None, Some(path), Some(dir)) => image::read(&dir.join(path)).map(|b| Some(b.into())),

@@ -160,7 +160,7 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 * **Accessibility**: scalable UI and large icons / text, high-contrast themes, wire states shown by line style as well as color, keyboard-only editing, screen-reader support, large-print output.
 * **Parts library**:
   * Gates, flip-flops, latches, registers, shift registers, counters, muxes / decoders, adders / ALUs, multipliers / dividers, shifters, random numbers, clocks, constants, power and ground symbols
-  * RAM, ROM, and EEPROM (parallel, and the serial 24C series), with hex / binary image loading; RAM and EEPROM can keep their contents between runs
+  * RAM, ROM, and EEPROM (parallel, and the serial 24C series), with hex, Intel HEX and binary image loading; RAM and EEPROM can keep their contents between runs
   * 7400 series and 4000 series
   * Processors: 6502 / 65C02, Z80, Intel 4004, 8008 and 8080, RCA CDP1802, with supporting chips (6520, 6522, 6532, 6545, 6551, 6821, 6845, 6850, 8253, 8254, 8255, Z80 CTC, Z80 PIO, CDP1861, 4001, 4002, 4003)
   * AMD's Am2900 bit-slice family, to build a processor of your own ([guide](docs/guide/am2900.md)): Am2901 to Am2904, Am2909 to Am2911, Am2914, Am2918, Am2920 to Am2922, Am29705

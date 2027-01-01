@@ -8,6 +8,11 @@
 //!   that starts with `v3.0 hex words` (Logisim-evolution's), a line may
 //!   start with the address of its first word, as in `01f0: 12 34`; what is
 //!   left out before it is 0.
+//! * **Intel HEX** (any extension but `.bin`; the first line starts with a
+//!   colon): bytes with their addresses, as assemblers and EPROM programmers
+//!   write them. An address beyond the memory lands where the chip would put
+//!   it: a 2 KB ROM has no more than 11 address lines, so what is for `F800`
+//!   is its first byte. What is left out is 0.
 //! * **Binary** (`.bin`): raw bytes. Words wider than 8 bits take several
 //!   bytes each, least significant first.
 
@@ -69,6 +74,85 @@ pub fn parse_text(text: &str, data_width: u32) -> Result<Vec<u64>, String> {
     Ok(words)
 }
 
+/// True if `text` is an Intel HEX file: its first record starts with a colon.
+fn is_intel_hex(text: &str) -> bool {
+    text.trim_start().starts_with(':')
+}
+
+/// Parses an Intel HEX file into the bytes of a memory of `size` bytes, if
+/// that is known; else into as many as the addresses go up to.
+pub fn parse_intel_hex(text: &str, size: Option<usize>) -> Result<Vec<u8>, String> {
+    let most = size.unwrap_or(MOST_WORDS).min(8 * MOST_WORDS);
+    let mut bytes: Vec<Option<u8>> = Vec::new();
+    // What extended address records add to the addresses after them.
+    let mut base = 0usize;
+    // Addresses go around within 64 KB after a segment's record.
+    let mut segment = true;
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let at = |why: &str| format!("line {}: {why}", n + 1);
+        let digits =
+            line.strip_prefix(':').ok_or_else(|| at("a record of an Intel HEX file starts with `:`"))?;
+        let record = hex_bytes(digits).ok_or_else(|| at("not pairs of hex digits"))?;
+        let &[count, high, low, kind, ref rest @ ..] = &record[..] else {
+            return Err(at("the record is too short"));
+        };
+        if rest.len() != count as usize + 1 {
+            return Err(at(&format!(
+                "the record says {count} bytes, and has {}",
+                rest.len().saturating_sub(1)
+            )));
+        }
+        if record.iter().fold(0u8, |sum, b| sum.wrapping_add(*b)) != 0 {
+            return Err(at("the checksum is wrong: the file is damaged"));
+        }
+        let data = &rest[..count as usize];
+        let offset = (high as usize) << 8 | low as usize;
+        match (kind, data) {
+            (0, _) => {
+                for (i, &byte) in data.iter().enumerate() {
+                    let address =
+                        if segment { base + ((offset + i) & 0xffff) } else { base.wrapping_add(offset + i) };
+                    let place = size.map_or(address, |size| address % size.max(1));
+                    if place >= most {
+                        return Err(at(&format!("address {address:X}: image too large")));
+                    }
+                    if place >= bytes.len() {
+                        bytes.resize(place + 1, None);
+                    }
+                    if bytes[place].replace(byte).is_some_and(|before| before != byte) {
+                        return Err(at(&match size {
+                            Some(size) if address >= size => {
+                                format!(
+                                    "address {address:X}: the image does not fit in the memory's {size} bytes"
+                                )
+                            }
+                            _ => format!("address {address:X} is given twice"),
+                        }));
+                    }
+                }
+            }
+            (1, _) => return Ok(bytes.into_iter().map(Option::unwrap_or_default).collect()),
+            (2, &[high, low]) => (base, segment) = ((high as usize) << 12 | (low as usize) << 4, true),
+            (4, &[high, low]) => (base, segment) = ((high as usize) << 24 | (low as usize) << 16, false),
+            // Where a program starts, which is the CPU's business.
+            (3 | 5, _) => {}
+            _ => return Err(at(&format!("a record of type {kind:02X} with {count} bytes is unknown"))),
+        }
+    }
+    Err("the last record (`:00000001FF`) is missing: the file is cut off".into())
+}
+
+/// The bytes that pairs of hex digits stand for.
+fn hex_bytes(digits: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    let pairs = digits.as_bytes().chunks(2);
+    pairs.map(|p| Some(digit(p[0])? << 4 | digit(*p.get(1)?)?)).collect()
+}
+
 /// Splits raw bytes into words of `data_width` bits, least significant byte
 /// first.
 pub fn parse_binary(bytes: &[u8], data_width: u32) -> Vec<u64> {
@@ -119,9 +203,10 @@ impl ImageFile {
         &self.bytes
     }
 
-    /// The words of `data_width` bits it holds.
-    pub fn words(&self, data_width: u32) -> Result<Vec<u64>, String> {
-        words(Path::new(&self.name), &self.bytes, data_width)
+    /// The words of `data_width` bits it holds, for a memory of `size`
+    /// words, if that is known.
+    pub fn words(&self, data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
+        words(Path::new(&self.name), &self.bytes, data_width, size)
     }
 }
 
@@ -133,14 +218,20 @@ impl std::fmt::Debug for ImageFile {
 
 /// The words in the image file `path`, which holds `bytes`: binary for
 /// `.bin`, text otherwise.
-fn words(path: &Path, bytes: &[u8], data_width: u32) -> Result<Vec<u64>, String> {
+fn words(path: &Path, bytes: &[u8], data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
     let shown = path.display();
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")) {
         return Ok(parse_binary(bytes, data_width));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| format!("image {shown}: not text (the name of a binary image ends in .bin)"))?;
-    parse_text(text, data_width).map_err(|e| format!("image {shown}: {e}"))
+    let words = if is_intel_hex(text) {
+        let per_word = data_width.div_ceil(8).max(1) as usize;
+        parse_intel_hex(text, size.map(|s| s.saturating_mul(per_word))).map(|b| parse_binary(&b, data_width))
+    } else {
+        parse_text(text, data_width)
+    };
+    words.map_err(|e| format!("image {shown}: {e}"))
 }
 
 /// Reads an image file, whatever is in it.
@@ -148,9 +239,10 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
     crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))
 }
 
-/// Loads an image file: binary for `.bin`, text otherwise.
-pub fn load(path: &Path, data_width: u32) -> Result<Vec<u64>, String> {
-    words(path, &read(path)?, data_width)
+/// Loads an image file, for a memory of `size` words of `data_width` bits:
+/// binary for `.bin`, text otherwise.
+pub fn load(path: &Path, data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
+    words(path, &read(path)?, data_width, size)
 }
 
 #[cfg(test)]
@@ -178,6 +270,62 @@ mod tests {
         assert!(fails("fffffff: 1").contains("too large"));
         assert!(fails("g: 1").contains("not an address"));
         assert!(parse_text("v3.0 hex bytes plain\n0102", 8).unwrap_err().contains("hex words"));
+    }
+
+    /// A record with its length and checksum filled in.
+    fn record(kind: u8, address: u16, data: &[u8]) -> String {
+        let mut bytes = vec![data.len() as u8, (address >> 8) as u8, address as u8, kind];
+        bytes.extend(data);
+        bytes.push(bytes.iter().fold(0u8, |sum, b| sum.wrapping_sub(*b)));
+        format!(":{}\r\n", bytes.iter().map(|b| format!("{b:02X}")).collect::<String>())
+    }
+
+    #[test]
+    fn intel_hex_images() {
+        let end = ":00000001FF\n";
+        let hex = |records: &[String], size| parse_intel_hex(&(records.concat() + end), size);
+        // The example that the format's descriptions use.
+        let known = ":10010000214601360121470136007EFE09D2190140\n:00000001FF\n";
+        let bytes = parse_intel_hex(known, None).unwrap();
+        assert_eq!((bytes.len(), bytes[0xff], bytes[0x100], bytes[0x10f]), (0x110, 0, 0x21, 0x01));
+
+        // Records in any order, with a gap.
+        let two = [record(0, 4, &[5, 6]), record(0, 0, &[1, 2])];
+        assert_eq!(hex(&two, None).unwrap(), [1, 2, 0, 0, 5, 6]);
+        // For a CPU's addresses: the ROM sees only as many of their bits as it has.
+        assert_eq!(hex(&[record(0, 0xf800, &[1, 2])], Some(0x800)).unwrap(), [1, 2]);
+        assert_eq!(hex(&[record(0, 0xfffe, &[1, 2])], Some(4)).unwrap(), [0, 0, 1, 2]);
+        // Extended addresses, by segment and linear; start addresses say nothing.
+        let far = [record(2, 0, &[0x10, 0]), record(0, 1, &[7]), record(3, 0, &[0, 0, 0, 0])];
+        assert_eq!(hex(&far, None).unwrap().len(), 0x10002);
+        let far = [record(4, 0, &[0, 2]), record(0, 1, &[7]), record(5, 0, &[0, 0, 0, 0])];
+        assert_eq!(hex(&far, None).unwrap().len(), 0x20002);
+        assert_eq!(hex(&[record(4, 0, &[0x80, 0]), record(0, 1, &[7])], Some(4)).unwrap(), [0, 7]);
+
+        let fails = |text: &str, size, why: &str| {
+            let error = parse_intel_hex(text, size).unwrap_err();
+            assert!(error.contains(why), "{text}: {error}");
+        };
+        fails(":0100000001FF\n:00000001FF", None, "line 1: the checksum is wrong");
+        fails(":0200000001FD", None, "the record says 2 bytes, and has 1");
+        fails(":010", None, "not pairs of hex digits");
+        fails(":0100", None, "too short");
+        fails(&record(9, 0, &[]), None, "a record of type 09");
+        fails(&record(4, 0, &[1]), None, "a record of type 04 with 1 bytes");
+        fails(&record(0, 0, &[1]), None, "cut off");
+        fails(&(record(0, 0, &[1]) + "12"), None, "line 2: a record of an Intel HEX file starts with `:`");
+        fails(&(record(0, 0, &[1]) + &record(0, 0, &[2])), None, "address 0 is given twice");
+        fails(
+            &record(0, 0, &[1, 2, 3]),
+            Some(2),
+            "address 2: the image does not fit in the memory's 2 bytes",
+        );
+        fails(&(record(4, 0, &[0x80, 0]) + &record(0, 0, &[1])), None, "address 80000000: image too large");
+
+        // Found by what is in the file, and split into words as raw bytes are.
+        let file = ImageFile::new("rom.hex", (record(0, 0, &[0x34, 0x12, 0x78, 0x56]) + end).into_bytes());
+        assert_eq!(file.words(16, Some(8)).unwrap(), [0x1234, 0x5678]);
+        assert!(file.words(16, Some(1)).unwrap_err().contains("rom.hex: line 1: address 2"));
     }
 
     #[test]
