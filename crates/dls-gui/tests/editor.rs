@@ -1850,6 +1850,61 @@ fn a_part_name_moves_below_it() {
     assert_eq!(part.label, Some(dls_format::LabelPlace::Below));
 }
 
+/// A window that goes away without closing leaves its unsaved changes for
+/// the next one; the circuit's file is written only on Save.
+#[test]
+fn unsaved_changes_are_recovered_after_a_crash() {
+    let root = std::env::temp_dir().join(format!("dls-crash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&root);
+    std::fs::create_dir_all(&root).unwrap();
+    let (kept, mine) = (root.join("recovery"), root.join("mine.ron"));
+    let copies = || {
+        let files = kept.read_dir().into_iter().flatten().flatten().map(|f| f.path());
+        files.filter(|p| p.extension().is_some_and(|e| e == "ron")).count()
+    };
+    let window = || {
+        let mut h = harness();
+        h.state_mut().keep_changes_in(kept.clone());
+        h.run();
+        h
+    };
+
+    let mut h = window();
+    place(&mut h, "Switch", 4, 10);
+    assert_eq!(copies(), 1);
+    h.state_mut().save_to(&mine);
+    h.run();
+    assert_eq!(copies(), 0, "saved");
+    let saved = std::fs::read_to_string(&mine).unwrap();
+    place(&mut h, "LED", 14, 10);
+    assert_eq!(copies(), 1);
+    drop(h);
+
+    let mut h = window();
+    assert!(h.query_by_label_contains("Unsaved changes were found").is_some());
+    h.get_by_label("Recover").click();
+    h.run();
+    assert_eq!(h.state().document().file().parts.len(), 2);
+    assert!(h.state().document().is_dirty());
+    assert_eq!(std::fs::read_to_string(&mine).unwrap(), saved);
+    assert_eq!(copies(), 1, "until it is saved");
+    drop(h);
+
+    // Left for later, and then not wanted.
+    let mut h = window();
+    h.get_by_label("Ask again next time").click();
+    h.run();
+    assert!(h.query_by_label("Recover").is_none());
+    drop(h);
+    let mut h = window();
+    h.get_by_label("Delete").click();
+    h.run();
+    assert!(h.query_by_label("Recover").is_none());
+    assert_eq!(copies(), 0);
+    drop(h);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
 #[test]
 fn recent_circuits_are_opened_from_the_file_menu() {
     let root = std::env::temp_dir().join(format!("dls-recent-{}", std::process::id()));

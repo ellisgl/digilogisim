@@ -98,6 +98,8 @@ Press **Ctrl+S** and save the circuit as `half_adder.ron`. In the browser, Save 
 
 **File > Recent** opens it again later, without looking for it (on the desktop).
 
+Until you save, the desktop editor keeps your changes in its own data folder, never in the circuit's file. If the editor or the computer crashes, the editor offers them to you when it next starts.
+
 The circuit takes the name of its file: `half_adder`. A circuit file is plain text, so you can read it, and see how it changed in a version control system such as git. The finished file is [`examples/tutorial/half_adder.ron`](../../examples/tutorial/half_adder.ron).
 
 The command-line program `dls` can run the tests in a circuit file without the editor:

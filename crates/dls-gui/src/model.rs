@@ -166,6 +166,12 @@ impl Document {
         }
     }
 
+    /// The document has changes that its file has not, though none were
+    /// made here.
+    pub fn mark_unsaved(&mut self) {
+        self.saved_revision = next_revision();
+    }
+
     pub fn mark_saved(&mut self) {
         self.saved_revision = self.revision;
     }

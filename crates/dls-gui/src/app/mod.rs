@@ -26,6 +26,8 @@ mod plugins;
 mod props;
 #[cfg(not(target_arch = "wasm32"))]
 mod recent;
+#[cfg(not(target_arch = "wasm32"))]
+mod recovery;
 mod reference;
 mod rewind;
 mod screens;
@@ -124,6 +126,9 @@ pub struct EditorApp {
     compile: compile::CompileDialog,
     #[cfg(not(target_arch = "wasm32"))]
     examples: examples::Examples,
+    /// Unsaved changes, kept in case of a crash.
+    #[cfg(not(target_arch = "wasm32"))]
+    recovery: recovery::Recovery,
     /// File > Recent.
     #[cfg(not(target_arch = "wasm32"))]
     recent: recent::Recent,
@@ -244,6 +249,8 @@ impl EditorApp {
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            recovery: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             recent: Default::default(),
             #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
             updates: Default::default(),
@@ -262,6 +269,9 @@ impl EditorApp {
             app.examples.development = settings.development;
             app.recent = recent::Recent::from_settings(settings.recent);
             app.examples.data = eframe::storage_dir(crate::APP);
+            if let Some(data) = &app.examples.data {
+                app.recovery = recovery::Recovery::in_folder(data.join("recovery"));
+            }
             app.examples.folder = std::env::current_exe().ok().and_then(|p| examples::folder_of(&p));
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
@@ -329,6 +339,8 @@ impl EditorApp {
             compile: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             examples: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            recovery: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             recent: Default::default(),
             #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
@@ -1101,6 +1113,11 @@ impl EditorApp {
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         self.updates_windows(&ctx);
         self.confirm_dialog(&ctx);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.recovery_dialog(&ctx);
+            self.keep_changes(&ctx);
+        }
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
         self.update_title(&ctx);
@@ -1212,6 +1229,9 @@ impl eframe::App for EditorApp {
 
     fn on_exit(&mut self) {
         self.session.keep();
+        // The user was asked about unsaved changes before it came to this.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.recovery.clear();
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         self.updates.finish();
     }
