@@ -31,6 +31,8 @@ const MOST: u64 = 1 << 30;
 pub const TARGET: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))
 {
     Some("x86_64-unknown-linux-gnu")
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64", target_env = "gnu")) {
+    Some("aarch64-unknown-linux-gnu")
 } else if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
     Some("x86_64-pc-windows-msvc")
 } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {

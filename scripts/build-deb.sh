@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Packs a Linux x86_64 download as a Debian package.
+# Packs a Linux download as a Debian package, for the kind of processor this
+# computer has.
 #
 #   scripts/build-deb.sh FOLDER
 #
 # FOLDER is the unpacked download: dls, digilogisim, examples, source and so
 # on. The package is written to the current directory as
-# digilogisim_VERSION_amd64.deb. Needs dpkg-dev.
+# digilogisim_VERSION_ARCHITECTURE.deb (amd64 or arm64). Needs dpkg-dev.
 #
 # The folder goes to /usr/lib/digilogisim as it is, since the programs look
 # beside themselves for the source and the examples; /usr/bin has links to
@@ -15,6 +16,7 @@ from=$(realpath "$1")
 linux=$(realpath "$(dirname "$0")/../packaging/linux")
 version=$("$from/dls" --version | sed 's/^dls //')
 [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "dls gives no version: $version" >&2; exit 1; }
+arch=$(dpkg --print-architecture)
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -45,7 +47,7 @@ loaded="libegl1, libwayland-client0, libwayland-egl1, libx11-6, libx11-xcb1, lib
 cat > "$root/DEBIAN/control" <<END
 Package: digilogisim
 Version: $version
-Architecture: amd64
+Architecture: $arch
 Maintainer: Digilogisim <noreply@github.com>
 Installed-Size: $(du -sk "$root/usr" | cut -f1)
 Depends: $linked, $loaded
@@ -66,4 +68,4 @@ END
 chmod 644 "$root"/DEBIAN/*
 
 # xz, as older versions of Debian cannot read Ubuntu's usual zstd.
-dpkg-deb --root-owner-group -Zxz --build "$root" "digilogisim_${version}_amd64.deb"
+dpkg-deb --root-owner-group -Zxz --build "$root" "digilogisim_${version}_$arch.deb"
