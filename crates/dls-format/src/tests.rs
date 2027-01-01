@@ -578,6 +578,7 @@ fn memories_load_inline_contents_and_image_files() {
         data_width: 8,
         contents: None,
         image: Some("missing.hex".into()),
+        byte_order: Default::default(),
         interface: Default::default(),
         write_time: None,
     };
@@ -588,6 +589,7 @@ fn memories_load_inline_contents_and_image_files() {
         data_width: 8,
         contents: Some("1".into()),
         image: Some("x".into()),
+        byte_order: Default::default(),
         interface: Default::default(),
         write_time: None,
     };
@@ -683,6 +685,29 @@ fn a_memory_can_start_with_another_image() {
     file.set_image("rom", None).unwrap();
     assert_eq!(first_words(&file, &nets), [Some(0x11), Some(0x55), Some(0)]);
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The byte order is the memory's, so it goes for any image put in it.
+#[test]
+fn a_memory_takes_bytes_high_first_if_it_says_so() {
+    let text = |order: &str| {
+        format!(
+            r#"Circuit(format_version: 4, name: "m", nets: {{ "a": 1, "on": 1, "q": 16 }}, parts: {{
+                "a": (kind: Input(width: 1), pins: {{ "out": "a" }}),
+                "on": (kind: Constant(width: 1, value: "1"), pins: {{ "out": "on" }}),
+                "rom": (kind: Rom(addr_width: 1, data_width: 16{order}), pins: {{ "addr": "a", "oe": "on", "data": "q" }}),
+            }}, tests: [Table(name: "t", inputs: ["a"], outputs: ["q"], rows: ["0 0x1234", "1 0x5678"])])"#
+        )
+    };
+    let mut file = CircuitFile::from_ron(&text(", byte_order: HighFirst")).unwrap();
+    assert_eq!(CircuitFile::from_ron(&file.to_ron()).unwrap(), file);
+    file.set_image("rom", Some(ImageFile::new("a.bin", [0x12, 0x34, 0x56, 0x78]))).unwrap();
+    assert!(file.run_tests()[0].passed(), "{}", file.run_tests()[0]);
+    // Low first is the default, and is not written.
+    let mut file = CircuitFile::from_ron(&text("")).unwrap();
+    assert!(!file.to_ron().contains("byte_order"));
+    file.set_image("rom", Some(ImageFile::new("a.bin", [0x34, 0x12, 0x78, 0x56]))).unwrap();
+    assert!(file.run_tests()[0].passed(), "{}", file.run_tests()[0]);
 }
 
 #[test]

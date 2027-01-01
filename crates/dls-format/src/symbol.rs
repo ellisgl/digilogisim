@@ -1269,6 +1269,7 @@ mod tests {
                 data_width: 8,
                 contents: None,
                 image: None,
+                byte_order: Default::default(),
                 interface: Default::default(),
                 write_time: None,
             },

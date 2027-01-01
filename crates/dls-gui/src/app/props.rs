@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
+use dls_format::{ByteOrder, Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
 use eframe::egui;
 
 use super::EditorApp;
@@ -160,6 +160,13 @@ fn interface_label(interface: MemoryInterface) -> &'static str {
     match interface {
         MemoryInterface::Basic => "Basic",
         MemoryInterface::Bus => "Bus (as chips)",
+    }
+}
+
+fn byte_order_label(order: ByteOrder) -> &'static str {
+    match order {
+        ByteOrder::LowFirst => "Low byte first",
+        ByteOrder::HighFirst => "High byte first",
     }
 }
 
@@ -841,6 +848,31 @@ impl EditorApp {
                     );
                 ui.end_row();
                 if *shift != before {
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            // (Of one byte a word, there is nothing to order.)
+            let mut kind = entry.kind.clone();
+            if let PartKind::Rom { data_width: 9.., byte_order, .. }
+            | PartKind::Ram { data_width: 9.., byte_order, .. } = &mut kind
+            {
+                let label = ui.label("Byte order");
+                let before = *byte_order;
+                egui::ComboBox::from_id_salt("memory_byte_order")
+                    .selected_text(byte_order_label(before))
+                    .show_ui(ui, |ui| {
+                        for o in [ByteOrder::LowFirst, ByteOrder::HighFirst] {
+                            ui.selectable_value(byte_order, o, byte_order_label(o));
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "Which byte of a word comes first in an image file of bytes (.bin or Intel HEX)",
+                    );
+                ui.end_row();
+                if *byte_order != before {
                     self.apply_kind(&name, kind);
                 }
             }

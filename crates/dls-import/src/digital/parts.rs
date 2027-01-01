@@ -435,6 +435,7 @@ pub fn make(e: &Element, around: &Around<'_>, notes: &mut Vec<String>) -> Made {
                 data_width: width,
                 contents: Some(contents),
                 image: None,
+                byte_order: Default::default(),
                 interface: MemoryInterface::Basic,
                 write_time: None,
             };

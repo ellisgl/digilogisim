@@ -14,10 +14,46 @@
 //!   it: a 2 KB ROM has no more than 11 address lines, so what is for `F800`
 //!   is its first byte. What is left out is 0.
 //! * **Binary** (`.bin`): raw bytes. Words wider than 8 bits take several
-//!   bytes each, least significant first.
+//!   bytes each, least significant first unless the memory says otherwise
+//!   (its `byte_order`, which goes for Intel HEX too).
 
 use std::path::Path;
 use std::sync::Arc;
+
+use crate::ByteOrder;
+
+/// How a memory takes the words in an image file.
+#[derive(Clone, Copy, Debug)]
+pub struct Layout {
+    /// Bits in a word.
+    pub data_width: u32,
+    /// Words the memory holds, if that is known.
+    pub size: Option<usize>,
+    pub byte_order: ByteOrder,
+}
+
+impl Layout {
+    /// Bytes each word takes in a file of bytes.
+    fn per_word(&self) -> usize {
+        self.data_width.div_ceil(8).max(1) as usize
+    }
+
+    /// The words in `bytes`.
+    fn words(&self, bytes: &[u8]) -> Vec<u64> {
+        match self.byte_order {
+            ByteOrder::LowFirst => parse_binary(bytes, self.data_width),
+            ByteOrder::HighFirst => {
+                let per_word = self.per_word();
+                // (A last word with bytes missing has its first ones.)
+                let whole = bytes.len().next_multiple_of(per_word);
+                let mut turned = bytes.to_vec();
+                turned.resize(whole, 0);
+                turned.chunks_mut(per_word).for_each(<[u8]>::reverse);
+                parse_binary(&turned, self.data_width)
+            }
+        }
+    }
+}
 
 /// The most words a text may stand for.
 const MOST_WORDS: usize = 1 << 24;
@@ -203,10 +239,9 @@ impl ImageFile {
         &self.bytes
     }
 
-    /// The words of `data_width` bits it holds, for a memory of `size`
-    /// words, if that is known.
-    pub fn words(&self, data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
-        words(Path::new(&self.name), &self.bytes, data_width, size)
+    /// The words it holds.
+    pub fn words(&self, layout: Layout) -> Result<Vec<u64>, String> {
+        words(Path::new(&self.name), &self.bytes, layout)
     }
 }
 
@@ -218,18 +253,18 @@ impl std::fmt::Debug for ImageFile {
 
 /// The words in the image file `path`, which holds `bytes`: binary for
 /// `.bin`, text otherwise.
-fn words(path: &Path, bytes: &[u8], data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
+fn words(path: &Path, bytes: &[u8], layout: Layout) -> Result<Vec<u64>, String> {
     let shown = path.display();
     if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("bin")) {
-        return Ok(parse_binary(bytes, data_width));
+        return Ok(layout.words(bytes));
     }
     let text = std::str::from_utf8(bytes)
         .map_err(|_| format!("image {shown}: not text (the name of a binary image ends in .bin)"))?;
     let words = if is_intel_hex(text) {
-        let per_word = data_width.div_ceil(8).max(1) as usize;
-        parse_intel_hex(text, size.map(|s| s.saturating_mul(per_word))).map(|b| parse_binary(&b, data_width))
+        let size = layout.size.map(|s| s.saturating_mul(layout.per_word()));
+        parse_intel_hex(text, size).map(|bytes| layout.words(&bytes))
     } else {
-        parse_text(text, data_width)
+        parse_text(text, layout.data_width)
     };
     words.map_err(|e| format!("image {shown}: {e}"))
 }
@@ -239,10 +274,9 @@ pub(crate) fn read(path: &Path) -> Result<Vec<u8>, String> {
     crate::files::read(path).map_err(|e| format!("cannot read image {}: {e}", path.display()))
 }
 
-/// Loads an image file, for a memory of `size` words of `data_width` bits:
-/// binary for `.bin`, text otherwise.
-pub fn load(path: &Path, data_width: u32, size: Option<usize>) -> Result<Vec<u64>, String> {
-    words(path, &read(path)?, data_width, size)
+/// Loads an image file: binary for `.bin`, text otherwise.
+pub fn load(path: &Path, layout: Layout) -> Result<Vec<u64>, String> {
+    words(path, &read(path)?, layout)
 }
 
 #[cfg(test)]
@@ -324,8 +358,28 @@ mod tests {
 
         // Found by what is in the file, and split into words as raw bytes are.
         let file = ImageFile::new("rom.hex", (record(0, 0, &[0x34, 0x12, 0x78, 0x56]) + end).into_bytes());
-        assert_eq!(file.words(16, Some(8)).unwrap(), [0x1234, 0x5678]);
-        assert!(file.words(16, Some(1)).unwrap_err().contains("rom.hex: line 1: address 2"));
+        let layout = |size, byte_order| Layout { data_width: 16, size: Some(size), byte_order };
+        assert_eq!(file.words(layout(8, ByteOrder::LowFirst)).unwrap(), [0x1234, 0x5678]);
+        assert_eq!(file.words(layout(8, ByteOrder::HighFirst)).unwrap(), [0x3412, 0x7856]);
+        let small = file.words(layout(1, ByteOrder::LowFirst)).unwrap_err();
+        assert!(small.contains("rom.hex: line 1: address 2"), "{small}");
+    }
+
+    #[test]
+    fn bytes_go_into_words_in_either_order() {
+        let words = |name: &str, bytes: &[u8], data_width, byte_order| {
+            ImageFile::new(name, bytes).words(Layout { data_width, size: None, byte_order }).unwrap()
+        };
+        use ByteOrder::*;
+        assert_eq!(words("a.bin", &[1, 2, 3, 4], 16, LowFirst), [0x0201, 0x0403]);
+        assert_eq!(words("a.bin", &[1, 2, 3, 4], 16, HighFirst), [0x0102, 0x0304]);
+        assert_eq!(words("a.bin", &[1, 2, 3, 4], 32, HighFirst), [0x01020304]);
+        // The bits that a word does not have are its highest, and a last
+        // word that is cut off has the bytes that come first.
+        assert_eq!(words("a.bin", &[0xf1, 2, 3], 12, HighFirst), [0x102, 0x300]);
+        // A byte is a byte, and text has its words as they are.
+        assert_eq!(words("a.bin", &[1, 2], 8, HighFirst), [1, 2]);
+        assert_eq!(words("a.hex", b"1234", 16, HighFirst), [0x1234]);
     }
 
     #[test]

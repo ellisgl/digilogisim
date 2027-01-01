@@ -176,6 +176,7 @@ mod tests {
             data_width: 8,
             contents: contents.map(str::to_string),
             image: image.map(str::to_string),
+            byte_order: Default::default(),
             interface: Default::default(),
             write_time: None,
         };

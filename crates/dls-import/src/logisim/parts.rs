@@ -473,6 +473,7 @@ pub fn make(c: &Component, around: &Around<'_>, notes: &mut Remarks) -> Made {
                 data_width: width,
                 contents: Some(contents(words(s), addr_width, width, 0)),
                 image: None,
+                byte_order: Default::default(),
                 interface: MemoryInterface::Basic,
                 write_time: None,
             };

@@ -959,6 +959,7 @@ fn rom_contents_from_the_properties_panel() {
             data_width: 8,
             contents: Some("de ad 2*be".into()),
             image: None,
+            byte_order: Default::default(),
             interface: Default::default(),
             write_time: None,
         }

@@ -400,6 +400,17 @@ pub enum MemoryInterface {
     Bus,
 }
 
+/// Which byte of a word comes first in an image file of bytes, for a
+/// memory whose words have more than 8 bits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ByteOrder {
+    /// The least significant, as the 8086 and the 6502 store words.
+    #[default]
+    LowFirst,
+    /// The most significant, as the 68000 and the 6800 store them.
+    HighFirst,
+}
+
 /// Which way a port carries signals, seen from inside the circuit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PortDir {
@@ -895,6 +906,9 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// Of an image file of bytes.
+        #[serde(default, skip_serializing_if = "is_default")]
+        byte_order: ByteOrder,
         #[serde(default, skip_serializing_if = "is_default")]
         interface: MemoryInterface,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -910,6 +924,9 @@ pub enum PartKind {
         contents: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         image: Option<String>,
+        /// Of an image file of bytes.
+        #[serde(default, skip_serializing_if = "is_default")]
+        byte_order: ByteOrder,
         #[serde(default, skip_serializing_if = "is_default")]
         interface: MemoryInterface,
     },
@@ -1639,17 +1656,18 @@ pub enum StartsWith {
 
 /// The initial contents of a memory: inline words or an image file.
 fn memory_image(
-    data_width: u32,
-    size: Option<usize>,
+    layout: image::Layout,
     contents: &Option<String>,
     image: &Option<String>,
     dir: Option<&Path>,
 ) -> Result<Vec<u64>, String> {
     match (contents, image) {
         (Some(_), Some(_)) => Err("give `contents` or `image`, not both".into()),
-        (Some(text), None) => image::parse_text(text, data_width).map_err(|e| format!("contents: {e}")),
+        (Some(text), None) => {
+            image::parse_text(text, layout.data_width).map_err(|e| format!("contents: {e}"))
+        }
         (None, Some(path)) => match dir {
-            Some(dir) => image::load(&dir.join(path), data_width, size),
+            Some(dir) => image::load(&dir.join(path), layout),
             None => Ok(Vec::new()),
         },
         (None, None) => Ok(Vec::new()),
@@ -1662,9 +1680,9 @@ fn instantiate(
     given_image: Option<&ImageFile>,
 ) -> Result<Box<dyn dls_core::Component>, String> {
     use parts::GateOp::*;
-    let memory_image = |width, size, contents: &Option<String>, image: &Option<String>| match given_image {
-        Some(given) => given.words(width, size),
-        None => memory_image(width, size, contents, image, dir),
+    let memory_image = |layout, contents: &Option<String>, image: &Option<String>| match given_image {
+        Some(given) => given.words(layout),
+        None => memory_image(layout, contents, image, dir),
     };
     let gate = |op, inputs: usize, width: u32| -> Result<Box<dyn dls_core::Component>, String> {
         if inputs == 0 {
@@ -1759,8 +1777,17 @@ fn instantiate(
         PartKind::Split { ref fields } => Box::new(parts::Split::new(fields.clone())?),
         PartKind::Merge { ref fields } => Box::new(parts::Merge::new(fields.clone())?),
         PartKind::Tap { ref fields } => Box::new(parts::BusTap::with_fields(fields.clone())?),
-        PartKind::Rom { addr_width, data_width, ref contents, ref image, interface, ref write_time } => {
-            let words = memory_image(data_width, 1usize.checked_shl(addr_width), contents, image)?;
+        PartKind::Rom {
+            addr_width,
+            data_width,
+            ref contents,
+            ref image,
+            byte_order,
+            interface,
+            ref write_time,
+        } => {
+            let size = 1usize.checked_shl(addr_width);
+            let words = memory_image(image::Layout { data_width, size, byte_order }, contents, image)?;
             let write_time = write_time.as_deref().map(str::trim).filter(|t| !t.is_empty());
             let write_time =
                 write_time.map(|t| parse_time(t).map_err(|e| format!("write_time: {e}"))).transpose()?;
@@ -1774,8 +1801,9 @@ fn instantiate(
                 }
             }
         }
-        PartKind::Ram { addr_width, data_width, ref contents, ref image, interface } => {
-            let words = memory_image(data_width, 1usize.checked_shl(addr_width), contents, image)?;
+        PartKind::Ram { addr_width, data_width, ref contents, ref image, byte_order, interface } => {
+            let size = 1usize.checked_shl(addr_width);
+            let words = memory_image(image::Layout { data_width, size, byte_order }, contents, image)?;
             match interface {
                 MemoryInterface::Basic => Box::new(parts::Ram::new(addr_width, data_width, &words)?),
                 MemoryInterface::Bus => Box::new(parts::BusRam::new(addr_width, data_width, &words)?),
@@ -1793,7 +1821,10 @@ fn instantiate(
             let given =
                 |key: &str| params.get(key).map(|v| v.trim()).filter(|v| !v.is_empty()).map(str::to_string);
             let (contents, image) = (given("contents"), given("image"));
-            let load = |width, size| memory_image(width, size, &contents, &image);
+            let load = |data_width, size| {
+                let layout = image::Layout { data_width, size, byte_order: ByteOrder::LowFirst };
+                memory_image(layout, &contents, &image)
+            };
             let bytes = || match (given_image, &image, dir) {
                 (Some(given), ..) => Ok(Some(given.bytes().clone())),
                 (None, Some(path), Some(dir)) => image::read(&dir.join(path)).map(|b| Some(b.into())),
