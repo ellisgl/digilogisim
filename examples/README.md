@@ -1,10 +1,10 @@
 # Examples
 
-Circuits to open, use and take apart. In the editor, pick **File > Open**; the browser version has them under **File > Examples**. `dls run` and `dls compile` take them too.
+Circuits to open, use and take apart. The editor has them under **File > Examples**. `dls run` and `dls compile` take them too.
 
 To use one:
 
-1. Open its `.ron` file. The computers' folders each have a page that says what to do there.
+1. Pick it from **File > Examples**, or open its `.ron` file. The computers' folders each have a page that says what to do there.
 2. Set the speed next to the Step buttons. **1 s/s (real time)** suits the computers.
 3. Press Space to run it, and Space again to pause.
 4. Press P for its front panel, if it has one, and I for the Interact tool, which works the switches and buttons.

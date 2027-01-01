@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.28.0 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.28.1 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
@@ -110,7 +110,7 @@ See `dls run --help` for all options, and [examples/README.md](examples/README.m
 
 ## Example computers
 
-Each is one circuit to open, run and take apart. The [browser version](https://ellisgl.github.io/digilogisim/) has them all under File > Examples.
+Each is one circuit to open, run and take apart. The editor has them under File > Examples, and so does the [browser version](https://ellisgl.github.io/digilogisim/).
 
 | Example | What it is |
 |---|---|
