@@ -24,7 +24,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, target: x86_64-unknown-linux-gnu }
+          # Not the latest: the programs need the C library of the system
+          # they are built on, or a newer one. This one's is 2.39, which
+          # Debian 13 has too.
+          - { os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
           - { os: windows-latest, target: x86_64-pc-windows-msvc }
           # Both Macs build on the Apple silicon runner; Intel is a cross
           # build, which the macOS SDK supports, and Rosetta runs it for
@@ -85,6 +88,7 @@ jobs:
           scripts/build-deb.sh "${ASSET%.tar.gz}"
           deb=$(ls digilogisim_*_amd64.deb)
           echo "DEB=$deb" >> "$GITHUB_ENV"
+          dpkg-deb --field "$deb" Depends
           sudo apt-get install -y "./$deb"
           cd "$(mktemp -d)"
           digilogisim --version
