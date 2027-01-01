@@ -110,7 +110,7 @@ See `dls run --help` for all options, and [examples/README.md](examples/README.m
 
 ## Example computers
 
-Each is one circuit to open, run and take apart. The [browser version](https://ellisgl.github.io/digilogisim/) has them all under File > Examples.
+Each is one circuit to open, run and take apart. The editor has them under File > Examples, and so does the [browser version](https://ellisgl.github.io/digilogisim/).
 
 | Example | What it is |
 |---|---|

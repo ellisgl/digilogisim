@@ -23,6 +23,11 @@ pub(super) struct Examples {
     /// The user's data folder, for what the memories of examples hold.
     /// Nothing is kept without one.
     pub data: Option<PathBuf>,
+    /// The folder of the examples that came with the program, for File >
+    /// Examples.
+    pub folder: Option<PathBuf>,
+    /// The circuits in `folder`, once asked for.
+    circuits: Option<Vec<PathBuf>>,
     /// The open circuit, if it is an example.
     open: Option<Example>,
     /// Where what the memories of the open circuit hold is kept. Chosen
@@ -35,6 +40,8 @@ impl Examples {
     /// new one was begun. An error if what was kept beside an example
     /// could not be taken over.
     pub fn opened(&mut self, path: Option<&Path>) -> Result<(), String> {
+        // In development mode there may be a new one.
+        self.circuits = None;
         self.open = path.and_then(Example::at);
         self.place = path.map(Place::beside);
         let Some(example) = self.open.as_ref().filter(|_| !self.development) else { return Ok(()) };
@@ -44,6 +51,20 @@ impl Examples {
         let taken = take_over(&example.folder.join(&example.path), &folder);
         self.place = Some(Place::in_folder(folder, &stem(&example.path)));
         taken
+    }
+
+    /// The example circuits that came with the program, in order, but
+    /// those of plugins, which need their plugin loaded.
+    pub fn circuits(&mut self) -> &[PathBuf] {
+        self.circuits.get_or_insert_with(|| {
+            let mut found = Vec::new();
+            if let Some(folder) = &self.folder {
+                find_circuits(folder, &mut found);
+                found.retain(|path| !path.starts_with(folder.join("plugins")));
+            }
+            found.sort();
+            found
+        })
     }
 
     pub fn place(&self) -> Option<&Place> {
@@ -89,6 +110,37 @@ impl Example {
         let folder = parent.ancestors().find(|folder| is_examples(folder))?.to_path_buf();
         let path = parent.strip_prefix(&folder).ok()?.join(path.file_name()?);
         Some(Example { folder, path })
+    }
+}
+
+/// The folder of the examples that came with `program`: beside it, or for
+/// one built from source, in a folder above it. Cargo has a folder of that
+/// name too, without circuits.
+pub(super) fn folder_of(program: &Path) -> Option<PathBuf> {
+    let above = |program: &Path| {
+        program.ancestors().skip(1).map(|above| above.join("examples")).find(|folder| {
+            let mut found = Vec::new();
+            if is_examples(folder) {
+                find_circuits(folder, &mut found);
+            }
+            !found.is_empty()
+        })
+    };
+    // Where a link to it leads only if need be: on Windows, paths get an
+    // unusual form by that.
+    above(program).or_else(|| above(&program.canonicalize().ok()?))
+}
+
+/// Adds the circuit files in `folder` and the folders in it to `found`.
+fn find_circuits(folder: &Path, found: &mut Vec<PathBuf>) {
+    for entry in folder.read_dir().into_iter().flatten().flatten() {
+        let path = entry.path();
+        // (Links to folders are not followed: they could go in circles.)
+        if entry.file_type().is_ok_and(|t| t.is_dir()) {
+            find_circuits(&path, found);
+        } else if path.extension().is_some_and(|e| e == "ron") {
+            found.push(path);
+        }
     }
 }
 
@@ -272,6 +324,57 @@ mod tests {
     }
 
     #[test]
+    fn the_examples_that_came_with_a_program_are_found() {
+        let here = Download::new("came-with");
+        let examples = here.0.join("examples");
+        // As in a download, and as built from source, where Cargo has an
+        // examples folder beside the programs.
+        let dls = format!("dls{}", std::env::consts::EXE_SUFFIX);
+        std::fs::create_dir_all(here.0.join("target/release/examples")).unwrap();
+        for folder in ["", "target/release"] {
+            let folder = here.0.join(folder);
+            std::fs::write(folder.join(&dls), "").unwrap();
+            std::fs::write(folder.join("digilogisim"), "").unwrap();
+            assert_eq!(folder_of(&folder.join("digilogisim")), Some(examples.clone()));
+        }
+        // As the package for Debian has it: started by a link.
+        #[cfg(unix)]
+        {
+            let bin = Download::new("came-with-bin").0.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::os::unix::fs::symlink(here.0.join("digilogisim"), bin.join("digilogisim")).unwrap();
+            let found = folder_of(&bin.join("digilogisim"));
+            std::fs::remove_dir_all(bin.parent().unwrap()).unwrap();
+            assert_eq!(found, Some(examples.canonicalize().unwrap()));
+        }
+        assert_eq!(folder_of(&std::env::temp_dir().join("digilogisim")), None);
+    }
+
+    #[test]
+    fn the_examples_menu_opens_an_example() {
+        use egui_kittest::kittest::Queryable;
+        let here = Download::new("menu");
+        std::fs::create_dir_all(here.0.join("examples/plugins")).unwrap();
+        std::fs::write(here.0.join("examples/plugins/noise.ron"), "").unwrap();
+        let mut app = EditorApp::for_tests();
+        app.examples.folder = Some(here.0.join("examples"));
+        let mut h = egui_kittest::Harness::builder()
+            .with_size([1000.0, 700.0])
+            .build_ui_state(|ui, app: &mut EditorApp| app.frame(ui), app);
+        h.run();
+        h.get_by_label("File").click();
+        h.run();
+        h.get_by_label("Examples").click();
+        h.run();
+        h.get_by_label("computer/parts/inverter.ron");
+        assert!(h.query_by_label("plugins/noise.ron").is_none(), "it needs its plugin");
+        h.get_by_label("computer/computer.ron").click();
+        h.run();
+        assert_eq!(h.state().path, Some(here.example()));
+        assert!(h.state().examples.is_protected());
+    }
+
+    #[test]
     fn an_example_is_not_written_over_but_in_development_mode() {
         let here = Download::new("protected");
         let mut app = here.open();
@@ -309,18 +412,9 @@ mod tests {
     /// Every example can be saved elsewhere, and works there.
     #[test]
     fn every_example_can_be_copied() {
-        fn circuits(folder: &Path, found: &mut Vec<PathBuf>) {
-            for entry in folder.read_dir().unwrap().flatten() {
-                match entry.path() {
-                    path if path.is_dir() => circuits(&path, found),
-                    path if path.extension().is_some_and(|e| e == "ron") => found.push(path),
-                    _ => {}
-                }
-            }
-        }
         let here = Download::new("all");
         let mut found = Vec::new();
-        circuits(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples")), &mut found);
+        find_circuits(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples")), &mut found);
         let mut copied = 0;
         for (i, example) in found.iter().enumerate() {
             let mut app = EditorApp::for_tests();

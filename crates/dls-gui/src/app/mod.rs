@@ -251,6 +251,7 @@ impl EditorApp {
             app.compile.remember_source(settings.compile_source.clone());
             app.examples.development = settings.development;
             app.examples.data = eframe::storage_dir(crate::APP);
+            app.examples.folder = std::env::current_exe().ok().and_then(|p| examples::folder_of(&p));
         }
         #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
         {
@@ -472,12 +473,21 @@ impl EditorApp {
 
     /// File > Examples: the circuits built into the program
     /// ([`dls_format::files::build_in`]), as in the browser, which has no
-    /// files of its own. Nothing if there are none.
+    /// files of its own, or else those in the folder that came with it.
+    /// Nothing if there are none.
     fn examples_menu(&mut self, ui: &mut egui::Ui) {
-        let circuits: Vec<PathBuf> = dls_format::files::built_in()
+        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+        let mut circuits: Vec<PathBuf> = dls_format::files::built_in()
             .into_iter()
             .filter(|p| p.extension().is_some_and(|e| e == "ron"))
             .collect();
+        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+        let mut folder = PathBuf::from("/examples");
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(own) = self.examples.folder.clone().filter(|_| circuits.is_empty()) {
+            circuits = self.examples.circuits().to_vec();
+            folder = own;
+        }
         if circuits.is_empty() {
             return;
         }
@@ -486,8 +496,9 @@ impl EditorApp {
             let room = ui.ctx().content_rect().bottom() - ui.next_widget_position().y - 16.0;
             egui::ScrollArea::vertical().max_height(room.max(100.0)).show(ui, |ui| {
                 for path in circuits {
-                    let label = path.strip_prefix("/examples").unwrap_or(&path).display().to_string();
-                    if ui.button(label.trim_start_matches(['/', '\\'])).clicked() {
+                    let label = path.strip_prefix(&folder).unwrap_or(&path).display().to_string();
+                    // The same on every system.
+                    if ui.button(label.replace('\\', "/").trim_start_matches('/')).clicked() {
                         self.request(Pending::Open(Some(path)));
                     }
                 }
