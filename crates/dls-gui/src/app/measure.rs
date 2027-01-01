@@ -38,7 +38,10 @@ pub fn measure(
     refresh: Option<Duration>,
 ) -> Result<Measured, String> {
     let ctx = egui::Context::default();
-    let mut app = EditorApp::for_tests();
+    // On the heap, as in the window. On the stack, each build would have it
+    // at one distance from the simulator's own variables, and a bad one costs
+    // a few percent; here the distance is another at each start.
+    let mut app = Box::new(EditorApp::for_tests());
     app.audio_failed = true;
     app.theme.apply(&ctx);
     app.open_path(file);
