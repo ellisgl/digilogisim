@@ -15,6 +15,8 @@ mod edit;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
 mod import;
+#[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+mod install;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
@@ -30,7 +32,7 @@ mod session;
 mod sockets;
 mod testing;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
-mod updates;
+pub mod updates;
 mod waves_panel;
 #[cfg(target_arch = "wasm32")]
 mod web_save;
@@ -54,6 +56,9 @@ enum Pending {
     New,
     Open(Option<PathBuf>),
     Quit,
+    /// Quit, and start the version that was installed.
+    #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+    Restart,
 }
 
 const SHORTCUT_NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
@@ -598,6 +603,11 @@ impl EditorApp {
                 }
             }
             Pending::Quit => {
+                self.allow_close = true;
+            }
+            #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+            Pending::Restart => {
+                self.updates.restart(self.path.as_deref());
                 self.allow_close = true;
             }
         }
@@ -1164,6 +1174,8 @@ impl eframe::App for EditorApp {
 
     fn on_exit(&mut self) {
         self.session.keep();
+        #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
+        self.updates.finish();
     }
 
     #[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
