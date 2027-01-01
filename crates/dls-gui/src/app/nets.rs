@@ -134,6 +134,35 @@ impl EditorApp {
         }
     }
 
+    /// The color of a net's wires, on both sides of its tunnels.
+    fn wire_color(&mut self, ui: &mut egui::Ui, net: &str) {
+        let nets = self.doc.joined_nets(net);
+        let was = nets.iter().find_map(|net| self.doc.file().wire_colors.get(net)).cloned();
+        let mut color = was.clone();
+        ui.add_enabled_ui(self.is_editable(), |ui| {
+            ui.horizontal(|ui| {
+                let label = ui.label("Wire color");
+                egui::ComboBox::from_id_salt("wire color")
+                    .selected_text(color.as_deref().unwrap_or("None"))
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut color, None, "None");
+                        for &c in super::drawings::COLORS {
+                            ui.selectable_value(&mut color, Some(c.to_string()), c);
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text(
+                        "A band of this color around the net's wires; the middle still shows the value. In the \
+                         file, any name or #rrggbb",
+                    );
+            });
+        });
+        if color != was {
+            self.doc.set_wire_color(&nets, color.as_deref());
+        }
+    }
+
     /// What is on the highlighted net, under Properties. Also while the
     /// circuit runs.
     pub(super) fn net_section(&mut self, ui: &mut egui::Ui) {
@@ -148,6 +177,9 @@ impl EditorApp {
             && let Some(value) = self.session.net_value(&self.full_name(&net))
         {
             ui.label(format!("Now {value}"));
+        }
+        if self.inside.is_empty() {
+            self.wire_color(ui, &net);
         }
         for label in &labels {
             ui.label(format!("Tunnel {label}"));

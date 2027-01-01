@@ -446,16 +446,36 @@ impl Scene<'_> {
         let look = (self.net_look)(&route.net);
         let (stroke, style) = self.wire_stroke(&look);
         let lit = self.highlight.nets.contains(&route.net);
-        for branch in &route.branches {
-            let corners: Vec<Pos2> =
-                branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
-            let pts = turn_corners(&corners, branch.corners, self.px(0.6));
+        let color = self.doc.file().wire_colors.get(&route.net).and_then(|c| parse_color(c)).map(rgb);
+        let band = stroke.width + 1.5 + self.line_width(4.0);
+        let lines: Vec<Vec<Pos2>> = route
+            .branches
+            .iter()
+            .map(|branch| {
+                let corners: Vec<Pos2> =
+                    branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
+                turn_corners(&corners, branch.corners, self.px(0.6))
+            })
+            .collect();
+        for (branch, pts) in route.branches.iter().zip(&lines) {
             let selected = self.selected_wire == Some(&branch.sink);
             if selected || lit {
                 let strength = if selected { 0.6 } else { 0.35 };
-                let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(strength));
+                let width = if color.is_some() { band } else { stroke.width };
+                let halo = Stroke::new(width + 6.0, self.palette.selection.gamma_multiply(strength));
                 painter.add(Shape::line(pts.clone(), halo));
             }
+        }
+        // The color the user gave the net, as a band around its wires: what
+        // is in the middle still tells the value. All of it goes under the
+        // wires, so that no branch cuts through another.
+        if let Some(color) = color {
+            let gap = Stroke::new(stroke.width + 1.5, self.palette.background);
+            for layer in [Stroke::new(band, color), gap] {
+                painter.extend(lines.iter().map(|pts| Shape::line(pts.clone(), layer)));
+            }
+        }
+        for pts in lines {
             match style {
                 LineStyle::Solid => {
                     painter.add(Shape::line(pts, stroke));

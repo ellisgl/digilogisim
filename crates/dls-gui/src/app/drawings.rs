@@ -26,8 +26,8 @@ pub(super) fn shapes() -> [(Shape, &'static str); 4] {
     ]
 }
 
-/// Colors offered for a drawing, besides the color of text.
-const COLORS: &[&str] = &[
+/// Colors offered for a drawing, besides the color of text, and for wires.
+pub(super) const COLORS: &[&str] = &[
     "red", "orange", "amber", "yellow", "green", "blue", "navy", "purple", "magenta", "brown", "beige",
     "grey", "white", "black",
 ];

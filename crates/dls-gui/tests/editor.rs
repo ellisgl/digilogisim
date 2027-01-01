@@ -2745,3 +2745,42 @@ fn a_subcircuit_is_looked_into_while_it_runs() {
     h.step();
     assert_eq!(inside(&h), [name.as_str()]);
 }
+
+#[test]
+fn a_net_gets_a_color_that_stays_with_it() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 4);
+    place(&mut h, "LED", 20, 4);
+    wire(&mut h, ("switch1", "out"), ("led1", "in"));
+    let on_it = h.state_mut().point_on_wire(&PinRef::new("led1", "in")).unwrap();
+    let at = h.state().screen_pos(on_it);
+    click(&mut h, at);
+    h.get_by_label("Wire color").click();
+    h.run();
+    h.get_by_label("orange").click();
+    h.run();
+    let colors = |h: &Harness<'_, EditorApp>| h.state().document().file().wire_colors.clone();
+    assert_eq!(colors(&h).values().collect::<Vec<_>>(), ["orange"]);
+
+    // It follows a new name, is in the file, and goes with an undo.
+    set_field(&mut h, "Net name", "light");
+    assert_eq!(colors(&h).get("light").map(String::as_str), Some("orange"));
+    let text = h.state().document().file().to_ron();
+    let read = dls_format::CircuitFile::from_ron(&text).unwrap();
+    assert_eq!(read.wire_colors, colors(&h));
+
+    // A copy of both parts has it too.
+    h.key_press(Key::Escape);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.event(Event::Copy);
+    h.run();
+    h.event(Event::Paste(String::new()));
+    h.run();
+    assert_eq!(colors(&h).len(), 2);
+    for _ in 0..3 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+    }
+    assert!(colors(&h).is_empty());
+}

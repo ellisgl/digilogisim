@@ -103,6 +103,10 @@ pub struct CircuitFile {
     /// from `pins`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wires: BTreeMap<String, Wire>,
+    /// Colors of wires, by net: names or `#rrggbb`. Only the editor reads
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wire_colors: BTreeMap<String, String>,
     /// Text and shapes on the schematic, under its parts and wires.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<Drawing>,
@@ -1169,6 +1173,7 @@ impl CircuitFile {
             tests: Vec::new(),
             panel: None,
             wires: BTreeMap::new(),
+            wire_colors: BTreeMap::new(),
             drawings: Vec::new(),
             base_dir: None,
             images: BTreeMap::new(),

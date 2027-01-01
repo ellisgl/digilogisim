@@ -412,6 +412,21 @@ impl Document {
         self.edit_wire(sink, |w| w.corners = corners);
     }
 
+    /// Gives the wires of `nets` a color, or takes it away.
+    pub fn set_wire_color(&mut self, nets: &BTreeSet<String>, color: Option<&str>) {
+        if nets.iter().all(|net| self.file.wire_colors.get(net).map(String::as_str) == color) {
+            return;
+        }
+        self.checkpoint();
+        for net in nets {
+            match color {
+                Some(color) => _ = self.file.wire_colors.insert(net.clone(), color.to_string()),
+                None => _ = self.file.wire_colors.remove(net),
+            }
+        }
+        self.changed();
+    }
+
     fn edit_wire(&mut self, sink: &PinRef, change: impl FnOnce(&mut Wire)) {
         let key = sink.to_string();
         let mut wire = self.file.wires.remove(&key).unwrap_or_default();
@@ -800,6 +815,9 @@ impl Document {
                     self.set_pin(&p, &keep);
                 }
                 self.file.nets.remove(&drop);
+                if let Some(color) = self.file.wire_colors.remove(&drop) {
+                    self.file.wire_colors.entry(keep).or_insert(color);
+                }
             }
         }
         self.changed();
@@ -920,6 +938,9 @@ impl Document {
         self.checkpoint();
         self.file.nets.remove(old);
         self.file.nets.insert(new.to_string(), width);
+        if let Some(color) = self.file.wire_colors.remove(old) {
+            self.file.wire_colors.insert(new.to_string(), color);
+        }
         for entry in self.file.parts.values_mut() {
             for net in entry.pins.values_mut().filter(|n| *n == old) {
                 *net = new.to_string();
@@ -948,6 +969,7 @@ impl Document {
             e.pins.retain(|_, n| keep(n));
         }
         self.file.nets.retain(|n, _| keep(n));
+        self.file.wire_colors.retain(|n, _| keep(n));
         let parts = &self.file.parts;
         self.file.wires.retain(|key, _| {
             PinRef::parse(key)
@@ -975,6 +997,7 @@ impl Document {
         for (n, w) in &self.file.nets {
             frag_doc.file.nets.insert(n.clone(), *w);
         }
+        frag_doc.file.wire_colors = self.file.wire_colors.clone();
         frag_doc.prune_nets();
         frag_doc.file.base_dir = self.file.base_dir.clone();
         frag_doc.file
@@ -1065,6 +1088,9 @@ impl Document {
                 n.clone()
             };
             self.file.nets.insert(name.clone(), w);
+            if let Some(color) = frag.wire_colors.get(n) {
+                self.file.wire_colors.insert(name.clone(), color.clone());
+            }
             net_map.insert(n.clone(), name);
         }
         let mut added = BTreeSet::new();
