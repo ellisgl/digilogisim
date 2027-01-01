@@ -15,6 +15,7 @@ mod drawings;
 mod edit;
 #[cfg(not(target_arch = "wasm32"))]
 mod examples;
+mod find;
 mod import;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 mod install;
@@ -92,6 +93,7 @@ pub struct EditorApp {
     /// Help > About.
     show_about: bool,
     show_breakpoints: bool,
+    find: find::Find,
     /// The egui context, kept for saving settings.
     ctx: Option<egui::Context>,
     props: props::PropsState,
@@ -227,6 +229,7 @@ impl EditorApp {
             show_help: false,
             show_about: false,
             show_breakpoints: false,
+            find: find::Find::default(),
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
@@ -319,6 +322,7 @@ impl EditorApp {
             show_help: false,
             show_about: false,
             show_breakpoints: false,
+            find: find::Find::default(),
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
@@ -683,7 +687,7 @@ impl EditorApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &egui::Context) {
-        let (new, open, save_as, save, tests, breakpoints) = ctx.input_mut(|i| {
+        let (new, open, save_as, save, tests, breakpoints, find) = ctx.input_mut(|i| {
             (
                 i.consume_shortcut(&SHORTCUT_NEW),
                 i.consume_shortcut(&SHORTCUT_OPEN),
@@ -691,8 +695,12 @@ impl EditorApp {
                 i.consume_shortcut(&SHORTCUT_SAVE),
                 i.consume_shortcut(&testing::SHORTCUT_TESTS),
                 i.consume_shortcut(&breakpoints::SHORTCUT_BREAKPOINTS),
+                i.consume_shortcut(&find::SHORTCUT_FIND),
             )
         });
+        if find {
+            self.open_find();
+        }
         if breakpoints {
             self.toggle_breakpoints();
         }
@@ -1126,6 +1134,7 @@ impl EditorApp {
         }
         self.help_window(&ctx);
         self.about_window(&ctx);
+        self.find_window(&ctx);
         self.tests_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
@@ -1172,6 +1181,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"),
             ("Ctrl+X / C / V", "Cut / copy / paste"),
             ("Ctrl+A", "Select all"),
+            ("Ctrl+F", "Find parts, nets, tunnels and text by name"),
         ],
     ),
     (

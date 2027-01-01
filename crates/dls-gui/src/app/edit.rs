@@ -1309,6 +1309,10 @@ impl EditorApp {
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();
         }
+        ui.separator();
+        if ui.add(egui::Button::new("Find...").shortcut_text(sc(&super::find::SHORTCUT_FIND))).clicked() {
+            self.open_find();
+        }
     }
 }
 

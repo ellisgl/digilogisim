@@ -96,7 +96,7 @@ pub(super) struct PropsState {
 }
 
 /// Human-readable part type.
-fn type_label(kind: &PartKind) -> &'static str {
+pub(super) fn type_label(kind: &PartKind) -> &'static str {
     use PartKind::*;
     match kind {
         And { .. } => "AND gate",

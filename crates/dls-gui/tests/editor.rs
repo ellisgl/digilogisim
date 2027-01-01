@@ -490,6 +490,7 @@ fn every_control_has_a_name() {
         ("help", Key::F1, Modifiers::NONE),
         ("tests", Key::T, Modifiers::COMMAND),
         ("breakpoints", Key::B, Modifiers::COMMAND),
+        ("find", Key::F, Modifiers::COMMAND),
         ("waveforms", Key::W, Modifiers::NONE),
     ] {
         h.key_press_modifiers(modifiers, key);
@@ -2620,4 +2621,50 @@ fn about_tells_the_version_and_copies_it() {
     let text = text.expect("copied");
     assert!(text.contains(concat!("Version: ", env!("CARGO_PKG_VERSION"))), "{text}");
     assert!(text.contains(std::env::consts::ARCH), "{text}");
+}
+
+#[test]
+fn parts_nets_and_texts_are_found_by_name() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("sap1/sap1.ron"));
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    let enter = |h: &mut Harness<'_, EditorApp>, modifiers| {
+        h.key_press_modifiers(modifiers, Key::Enter);
+        h.run();
+    };
+    // The cursor is in the field already. The part of that very name comes
+    // first.
+    h.event(Event::Text("IR".into()));
+    h.run();
+    enter(&mut h, Modifiers::NONE);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["ir"]);
+    let (x, y) = pos_of(&h, "ir");
+    let canvas = h.get_by_role(eframe::egui::accesskit::Role::Canvas).rect();
+    assert!(canvas.contains(screen(&h, x, y)), "the view goes there");
+    enter(&mut h, Modifiers::NONE);
+    assert_ne!(h.state().selection().collect::<Vec<_>>(), ["ir"], "the next one");
+    enter(&mut h, Modifiers::SHIFT);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["ir"], "and back");
+
+    // A tunnel's label finds the net it joins.
+    let find = |h: &mut Harness<'_, EditorApp>, text: &str| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(Event::Text(text.into()));
+        h.run();
+    };
+    find(&mut h, "bus");
+    h.get_by_label_contains("BUS (").click();
+    h.run();
+    assert!(h.state().highlighted_nets().len() > 5);
+    assert_eq!(h.state().selection().count(), 0);
+
+    h.get_by_label("Name").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    find(&mut h, "no such thing");
+    h.get_by_label("Nothing has that name.");
 }

@@ -9,7 +9,7 @@ use eframe::egui;
 use super::EditorApp;
 use crate::canvas::Highlight;
 use crate::model::PinRef;
-use crate::symbol::Placed;
+use crate::symbol::{GridPos, Placed};
 
 impl EditorApp {
     /// What to highlight: the net picked, or that of the selected wire or
@@ -117,14 +117,19 @@ impl EditorApp {
     }
 
     /// Moves the view so that `area`, in grid units, is in the middle,
-    /// unless all of it shows already.
+    /// unless all of it shows already. What does not fit is made to.
     pub(super) fn show_area(&mut self, area: egui::Rect) {
         let canvas = self.canvas_rect;
         let shown = egui::Rect::from_min_max(
             self.view.to_screen(canvas, area.min.x, area.min.y),
             self.view.to_screen(canvas, area.max.x, area.max.y),
         );
-        if !canvas.shrink(10.0).contains_rect(shown) {
+        if shown.width() > canvas.width() - 20.0 || shown.height() > canvas.height() - 20.0 {
+            let grid = |p: egui::Pos2| GridPos::new(p.x.round() as i32, p.y.round() as i32);
+            self.view.fit(canvas, grid(area.min), grid(area.max));
+        } else if !canvas.shrink(10.0).contains_rect(shown)
+            || self.find.covers.is_some_and(|window| window.contains(shown.center()))
+        {
             self.view.offset += canvas.center() - shown.center();
         }
     }
