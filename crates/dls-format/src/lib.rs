@@ -415,6 +415,84 @@ pub enum ByteOrder {
     HighFirst,
 }
 
+/// How a value of several bits is written. One with unknown or undriven
+/// bits is always written bit by bit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum NumberFormat {
+    /// Binary up to 4 bits, hexadecimal above.
+    #[default]
+    Auto,
+    Binary,
+    Hex,
+    Decimal,
+    /// As two's complement.
+    Signed,
+}
+
+impl NumberFormat {
+    pub const ALL: [NumberFormat; 5] = [
+        NumberFormat::Auto,
+        NumberFormat::Binary,
+        NumberFormat::Hex,
+        NumberFormat::Decimal,
+        NumberFormat::Signed,
+    ];
+
+    /// For people: "Hexadecimal".
+    pub fn name(self) -> &'static str {
+        match self {
+            NumberFormat::Auto => "Automatic",
+            NumberFormat::Binary => "Binary",
+            NumberFormat::Hex => "Hexadecimal",
+            NumberFormat::Decimal => "Decimal",
+            NumberFormat::Signed => "Signed decimal",
+        }
+    }
+
+    /// `value` in this format: `0b1010`, `0xA`, `10` or `-6`. Decimals go
+    /// up to 128 bits, and wider values are written in hexadecimal.
+    pub fn text(self, value: &dls_core::Value) -> String {
+        let width = value.width();
+        if !value.is_known() || width == 1 {
+            return value.to_string();
+        }
+        let bits = value.to_binary_string();
+        let hex = || {
+            let pad = bits.len().next_multiple_of(4);
+            let padded = format!("{bits:0>pad$}");
+            let digits = padded.as_bytes().chunks(4).map(|d| {
+                let nibble = d.iter().fold(0, |n, b| n << 1 | u32::from(b - b'0'));
+                char::from_digit(nibble, 16).expect("four bits are a digit").to_ascii_uppercase()
+            });
+            format!("0x{}", digits.collect::<String>())
+        };
+        let number = u128::from_str_radix(&bits, 2).ok();
+        match (self, number) {
+            (NumberFormat::Binary, _) => format!("0b{bits}"),
+            (NumberFormat::Auto, _) if width <= 4 => format!("0b{bits}"),
+            (NumberFormat::Decimal, Some(n)) => n.to_string(),
+            (NumberFormat::Signed, Some(n)) => {
+                // (The sign bit moved to the top, and the copies shifted in.)
+                let unused = 128 - width;
+                (((n << unused) as i128) >> unused).to_string()
+            }
+            _ => hex(),
+        }
+    }
+
+    /// The most characters a value of `width` bits takes.
+    pub fn longest(self, width: u32) -> usize {
+        let decimal = |bits: u32| (f64::from(bits) * std::f64::consts::LOG10_2).floor() as usize + 1;
+        match self {
+            NumberFormat::Binary => width as usize + 2,
+            NumberFormat::Auto if width <= 4 => width as usize + 2,
+            NumberFormat::Decimal if width <= 128 => decimal(width),
+            NumberFormat::Signed if width <= 128 => decimal(width.saturating_sub(1)) + 1,
+            _ => width.div_ceil(4) as usize + 2,
+        }
+    }
+}
+
 /// Which way a port carries signals, seen from inside the circuit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PortDir {
@@ -1006,6 +1084,9 @@ pub enum PartKind {
     Probe {
         #[serde(default = "one", skip_serializing_if = "is_one")]
         width: u32,
+        /// How the value is written.
+        #[serde(default, skip_serializing_if = "is_default")]
+        format: NumberFormat,
     },
 }
 
@@ -1465,7 +1546,7 @@ impl PartKind {
             | Port { width, .. }
             | Tunnel { width, .. }
             | Ram { data_width: width, .. }
-            | Probe { width } => Some(width),
+            | Probe { width, .. } => Some(width),
             Button { .. }
             | Vcc
             | Gnd
@@ -1743,7 +1824,7 @@ fn instantiate(
             Box::new(parts::Relay::new(poles, check_width(width)?))
         }
         PartKind::Led => Box::new(parts::Indicator::led()),
-        PartKind::Probe { width } => Box::new(parts::Indicator::probe(check_width(width)?)),
+        PartKind::Probe { width, .. } => Box::new(parts::Indicator::probe(check_width(width)?)),
         PartKind::PullUp { width } => Box::new(parts::Pull::up(check_width(width)?)),
         PartKind::PullDown { width } => Box::new(parts::Pull::down(check_width(width)?)),
         PartKind::Adder { width } => Box::new(parts::Adder::new(check_width(width)?)),

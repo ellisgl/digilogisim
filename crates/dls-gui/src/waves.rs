@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 
 use dls_core::vcd::{Recorded, write_recorded};
 use dls_core::{NetId, Simulator, Time, Value};
+use dls_format::NumberFormat;
 
 /// Changes kept per net; older ones are dropped.
 pub const MAX_CHANGES: usize = 100_000;
@@ -19,6 +20,8 @@ pub struct Track {
     pub name: String,
     /// The net in the current simulator, if it has one by this name.
     pub id: Option<NetId>,
+    /// How its values are written.
+    pub format: NumberFormat,
     /// `(time, value)` from the time of each change.
     pub changes: VecDeque<(Time, Value)>,
 }
@@ -36,6 +39,10 @@ impl Waves {
         &self.tracks
     }
 
+    pub fn set_format(&mut self, index: usize, format: NumberFormat) {
+        self.tracks[index].format = format;
+    }
+
     pub fn contains(&self, name: &str) -> bool {
         self.tracks.iter().any(|t| t.name == name)
     }
@@ -45,7 +52,8 @@ impl Waves {
         if self.contains(name) {
             return;
         }
-        let mut track = Track { name: name.to_string(), id: None, changes: VecDeque::new() };
+        let mut track =
+            Track { name: name.to_string(), id: None, format: NumberFormat::Auto, changes: VecDeque::new() };
         if let Some(sim) = sim {
             bind(&mut track, sim);
         }

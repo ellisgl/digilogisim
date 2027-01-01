@@ -118,6 +118,37 @@ fn hand_drawn_wires_round_trip() {
 }
 
 #[test]
+fn values_are_written_in_any_format() {
+    use dls_core::Value;
+    let texts = |width, n| NumberFormat::ALL.map(|f| f.text(&Value::from_u64(width, n)));
+    assert_eq!(texts(4, 10), ["0b1010", "0b1010", "0xA", "10", "-6"]);
+    assert_eq!(texts(8, 0x80), ["0x80", "0b10000000", "0x80", "128", "-128"]);
+    assert_eq!(texts(5, 7), ["0x07", "0b00111", "0x07", "7", "7"]);
+    assert_eq!(texts(1, 1), ["1"; 5], "one bit has no format");
+    assert_eq!(texts(64, u64::MAX)[3..], ["18446744073709551615", "-1"]);
+    // What is not known is written bit by bit, and what is wide, as far as
+    // it goes.
+    let x = Value::parse("0b1x", 2).unwrap();
+    assert!(NumberFormat::ALL.iter().all(|f| f.text(&x) == x.to_string()));
+    let ones = |width| Value::parse(&format!("0b{}", "1".repeat(width as usize)), width).unwrap();
+    assert_eq!(NumberFormat::Signed.text(&ones(128)), "-1");
+    assert_eq!(NumberFormat::Decimal.text(&ones(132)), format!("0x{}", "F".repeat(33)));
+    // The longest text fits the room a probe has for it.
+    for width in [2, 3, 4, 5, 8, 16, 31, 32, 64, 100, 128, 130] {
+        let sign = Value::parse(&format!("0b1{}", "0".repeat(width as usize - 1)), width).unwrap();
+        for f in NumberFormat::ALL {
+            let longest = f.text(&ones(width)).len().max(f.text(&sign).len());
+            assert_eq!(f.longest(width), longest, "{f:?}, {width} bits");
+        }
+    }
+    let probe = r#"(kind: Probe(width: 8, format: Signed), pins: {})"#;
+    let text = format!(r#"Circuit(format_version: 4, name: "p", nets: {{}}, parts: {{ "p": {probe} }})"#);
+    let file = CircuitFile::from_ron(&text).unwrap();
+    assert!(file.to_ron().contains("format: Signed"));
+    assert!(!file.to_ron().replace("format: Signed", "").contains("format: "));
+}
+
+#[test]
 fn drawings_round_trip() {
     let text = r##"Circuit(format_version: 3, name: "d", nets: {}, parts: {}, drawings: [
         (shape: Text(text: "ALU\nflags", size: 2.0), pos: (1, 2)),

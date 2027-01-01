@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use dls_format::{ByteOrder, Form, LabelAt, MemoryInterface, PartKind, PortDir, Shift};
+use dls_format::{ByteOrder, Form, LabelAt, MemoryInterface, NumberFormat, PartKind, PortDir, Shift};
 use eframe::egui;
 
 use super::EditorApp;
@@ -848,6 +848,27 @@ impl EditorApp {
                     );
                 ui.end_row();
                 if *shift != before {
+                    self.apply_kind(&name, kind);
+                }
+            }
+
+            // (One bit is 0 or 1 in any of them.)
+            let mut kind = entry.kind.clone();
+            if let PartKind::Probe { width: 2.., format } = &mut kind {
+                let label = ui.label("Number format");
+                let before = *format;
+                egui::ComboBox::from_id_salt("probe_format")
+                    .selected_text(before.name())
+                    .show_ui(ui, |ui| {
+                        for f in NumberFormat::ALL {
+                            ui.selectable_value(format, f, f.name());
+                        }
+                    })
+                    .response
+                    .labelled_by(label.id)
+                    .on_hover_text("Automatic: binary up to 4 bits, hexadecimal above");
+                ui.end_row();
+                if *format != before {
                     self.apply_kind(&name, kind);
                 }
             }

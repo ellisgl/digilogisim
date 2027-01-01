@@ -231,7 +231,11 @@ const BUILT_IN: &[(&str, &[PaletteItem])] = &[
         "Outputs",
         &[
             PaletteItem { label: "LED", kind: || PartKind::Led, help: "1-bit LED" },
-            PaletteItem { label: "Probe", kind: || PartKind::Probe { width: 4 }, help: "Shows a value" },
+            PaletteItem {
+                label: "Probe",
+                kind: || PartKind::Probe { width: 4, format: Default::default() },
+                help: "Shows a value",
+            },
         ],
     ),
     (

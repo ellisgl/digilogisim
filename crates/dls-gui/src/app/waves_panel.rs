@@ -1,6 +1,7 @@
 //! The waveform panel: chosen nets drawn over time, like a logic analyser.
 
 use dls_core::{Logic, Time, Value, format_time};
+use dls_format::NumberFormat;
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Stroke, vec2};
 
 use super::EditorApp;
@@ -8,6 +9,8 @@ use crate::theme::Palette;
 use crate::waves::Track;
 
 const NAME_WIDTH: f32 = 120.0;
+/// The choice of how values are written, after a track.
+const FORMAT_WIDTH: f32 = 110.0;
 const ROW_HEIGHT: f32 = 22.0;
 const AXIS_HEIGHT: f32 = 16.0;
 const SPANS: std::ops::RangeInclusive<Time> = dls_core::NS..=1000 * dls_core::SEC;
@@ -131,12 +134,13 @@ impl EditorApp {
         let t0 = t1 - span;
         let palette = self.theme.palette();
         let mut remove = None;
+        let mut reformat = None;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             if self.session.waves.tracks().is_empty() {
                 ui.weak("Add nets by name, or select probes or a wire and press Add selected.");
                 return;
             }
-            let width = (ui.available_width() - NAME_WIDTH - 70.0).max(50.0);
+            let width = (ui.available_width() - NAME_WIDTH - 70.0 - FORMAT_WIDTH).max(50.0);
             let (axis, _) = ui.allocate_exact_size(vec2(NAME_WIDTH + width, AXIS_HEIGHT), Sense::hover());
             let axis = Rect::from_min_size(axis.min + vec2(NAME_WIDTH, 0.0), vec2(width, AXIS_HEIGHT));
             draw_axis(ui, axis, t0, span);
@@ -147,6 +151,36 @@ impl EditorApp {
                     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::hover());
                     draw_track(ui.painter(), rect, track, t0, span, now, &palette);
                     cursor_rects.push((rect, response.hover_pos()));
+                    // (Of one bit there is nothing to choose.)
+                    let wide = track.changes.back().is_some_and(|(_, v)| v.width() > 1);
+                    let choice = vec2(FORMAT_WIDTH - 8.0, ROW_HEIGHT);
+                    ui.allocate_ui_with_layout(
+                        choice,
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_size(choice);
+                            if !wide {
+                                return;
+                            }
+                            let mut format = track.format;
+                            let combo = egui::ComboBox::from_id_salt(("wave format", i))
+                                .width(FORMAT_WIDTH - 16.0)
+                                .selected_text(format.name())
+                                .show_ui(ui, |ui| {
+                                    for f in NumberFormat::ALL {
+                                        ui.selectable_value(&mut format, f, f.name());
+                                    }
+                                });
+                            let name = format!("Number format of {}", track.name);
+                            ui.ctx().accesskit_node_builder(combo.response.id, |node| node.set_label(name));
+                            combo
+                                .response
+                                .on_hover_text(format!("How the values of {} are written", track.name));
+                            if format != track.format {
+                                reformat = Some((i, format));
+                            }
+                        },
+                    );
                     if ui
                         .small_button("Remove")
                         .on_hover_text(format!("Stop showing {}", track.name))
@@ -167,7 +201,11 @@ impl EditorApp {
                 let lines: Vec<String> = std::iter::once(format!("t = {}", format_time(t)))
                     .chain(self.session.waves.tracks().iter().map(|tr| {
                         let v = if t <= now { tr.value_at(t) } else { None };
-                        format!("{} = {}", tr.name, v.map_or("-".to_string(), |v| v.to_string()))
+                        let text = v.map(|v| match tr.format {
+                            NumberFormat::Auto => v.to_string(),
+                            format => format.text(v),
+                        });
+                        format!("{} = {}", tr.name, text.as_deref().unwrap_or("-"))
                     }))
                     .collect();
                 egui::Tooltip::always_open(
@@ -183,6 +221,9 @@ impl EditorApp {
                 });
             }
         });
+        if let Some((i, format)) = reformat {
+            self.session.waves.set_format(i, format);
+        }
         if let Some(i) = remove {
             self.session.waves.remove(i);
         }
@@ -217,13 +258,22 @@ fn draw_axis(ui: &egui::Ui, rect: Rect, t0: Time, span: Time) {
     }
 }
 
-/// Text for a bus value: hex when known, else its bits.
-fn bus_text(v: &Value) -> String {
-    match v.to_u64() {
-        Some(n) => format!("{n:X}"),
-        None if *v == Value::x(v.width()) => "X".into(),
-        None if *v == Value::z(v.width()) => "Z".into(),
-        None => v.to_string(),
+/// Text for a bus value in `format`, without the sign of a hexadecimal or
+/// binary number: by itself hex when known, else its bits.
+fn bus_text(v: &Value, format: NumberFormat) -> String {
+    if *v == Value::x(v.width()) {
+        return "X".into();
+    }
+    if *v == Value::z(v.width()) {
+        return "Z".into();
+    }
+    match (v.to_u64(), format) {
+        (Some(n), NumberFormat::Auto) => format!("{n:X}"),
+        (None, _) if !v.is_known() => v.to_string(),
+        _ => {
+            let text = format.text(v);
+            text.strip_prefix("0x").or(text.strip_prefix("0b")).unwrap_or(&text).to_string()
+        }
     }
 }
 
@@ -305,7 +355,7 @@ fn draw_track(
                     color.gamma_multiply(0.25),
                 );
             }
-            let text = bus_text(value);
+            let text = bus_text(value, track.format);
             let font = FontId::monospace(11.0);
             let galley = painter.layout_no_wrap(text, font, color);
             if galley.size().x + 2.0 * slant + 2.0 < x1 - x0 {

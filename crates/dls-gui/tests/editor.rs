@@ -1935,6 +1935,48 @@ fn recent_circuits_are_opened_from_the_file_menu() {
 }
 
 #[test]
+fn a_probe_and_a_waveform_pick_their_number_formats() {
+    let mut h = harness();
+    place(&mut h, "Probe", 10, 10);
+    let pick = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        h.get_by_label("Number format").click();
+        h.run();
+        h.get_by_label(name).click();
+        h.run();
+    };
+    pick(&mut h, "Signed decimal");
+    let kind = h.state().document().part("probe1").unwrap().kind.clone();
+    assert!(matches!(kind, PartKind::Probe { format: dls_format::NumberFormat::Signed, .. }), "{kind:?}");
+
+    // In the Waveforms panel, for each net.
+    let counter = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron");
+    h.state_mut().open_path(std::path::Path::new(counter));
+    h.run();
+    h.key_press(Key::W);
+    h.run();
+    for net in ["count", "clk"] {
+        h.get_by_label("Net").focus();
+        h.run();
+        h.get_by_label("Net").type_text(net);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    }
+    let formats = |h: &Harness<'_, EditorApp>| {
+        h.state().waves().tracks().iter().map(|t| (t.name.clone(), t.format)).collect::<Vec<_>>()
+    };
+    use dls_format::NumberFormat::{Auto, Decimal};
+    assert_eq!(formats(&h), [("count".to_string(), Auto), ("clk".to_string(), Auto)]);
+    // (A net of one bit has no choice.)
+    assert!(h.query_by_label("Number format of clk").is_none());
+    h.get_by_label("Number format of count").click();
+    h.run();
+    h.get_by_label("Decimal").click();
+    h.run();
+    assert_eq!(formats(&h)[0].1, Decimal);
+}
+
+#[test]
 fn text_can_have_a_fixed_width() {
     let mut h = harness();
     place(&mut h, "Text", 10, 10);
