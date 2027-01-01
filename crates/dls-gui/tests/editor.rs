@@ -1851,6 +1851,35 @@ fn a_part_name_moves_below_it() {
 }
 
 #[test]
+fn recent_circuits_are_opened_from_the_file_menu() {
+    let root = std::env::temp_dir().join(format!("dls-recent-{}", std::process::id()));
+    std::fs::create_dir_all(&root).unwrap();
+    let mut h = harness();
+    let (one, two) = (root.join("one.ron"), root.join("two.ron"));
+    for path in [&one, &two] {
+        h.state_mut().save_to(path);
+    }
+    assert_eq!(h.state().recent(), [two.clone(), one.clone()]);
+    let pick = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        for label in ["File", "Recent"] {
+            h.get_by_label_contains(label).click();
+            h.run();
+        }
+        h.get_by_label(name).click();
+        h.run();
+    };
+    pick(&mut h, "one.ron");
+    assert!(h.query_by_label_contains("Opened").is_some());
+    assert_eq!(h.state().recent(), [one.clone(), two.clone()]);
+
+    std::fs::remove_file(&two).unwrap();
+    pick(&mut h, "two.ron");
+    assert!(h.query_by_label_contains("is gone, and taken off the list").is_some());
+    assert_eq!(h.state().recent(), [one]);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn text_can_have_a_fixed_width() {
     let mut h = harness();
     place(&mut h, "Text", 10, 10);
