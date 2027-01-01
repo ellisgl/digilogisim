@@ -1197,7 +1197,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Enter / Backspace", "Look inside the selected subcircuit / go back out"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
-            ("Y", "Mirror the selected switches with contacts about their Y axis"),
+            ("Y", "Mirror the selected parts left to right"),
             ("Delete", "Delete the selection or the selected wire"),
             ("Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"),
             ("Ctrl+X / C / V", "Cut / copy / paste"),

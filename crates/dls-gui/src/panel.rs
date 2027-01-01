@@ -72,7 +72,7 @@ pub fn switch_bit_at(
     }
     let (x, y) = view.to_grid(canvas, at);
     let placed = doc.placed_in(name, panel)?;
-    let (lx, _) = placed.local(x, y);
+    let (lx, _) = placed.face_local(entry, panel, x, y);
     let w = if placed.symbol.quarters % 2 == 1 { placed.symbol.size.y } else { placed.symbol.size.x };
     Some(row.bit_at(w as f32, lx))
 }
@@ -94,12 +94,11 @@ pub fn keypad_key_at(
     }
     let (x, y) = view.to_grid(canvas, at);
     let placed = doc.placed_in(name, panel)?;
-    let (lx, ly) = placed.local(x, y);
+    let (lx, ly) = placed.face_local(entry, panel, x, y);
     let s = placed.symbol.size;
     let (w, h) = if placed.symbol.quarters % 2 == 1 { (s.y, s.x) } else { (s.x, s.y) };
     let (w, h) = (w as f32, h as f32);
-    let shift = if panel { crate::symbol::face_shift(&entry.kind, w, h) } else { 0.0 };
-    crate::symbol::keypad_key_at(params, w, h, lx - shift, ly)
+    crate::symbol::keypad_key_at(params, w, h, lx, ly)
 }
 
 /// The key of a cassette deck on the front panel under `at`.
@@ -112,7 +111,7 @@ pub fn deck_key_at(
     status: &DeckStatus,
 ) -> Option<deck::Key> {
     let (x, y) = view.to_grid(canvas, at);
-    let (x, y) = doc.placed_in(name, true)?.local(x, y);
+    let (x, y) = doc.placed_in(name, true)?.face_local(doc.part(name)?, true, x, y);
     deck::Key::at(x, y, status)
 }
 

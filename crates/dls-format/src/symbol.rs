@@ -565,10 +565,16 @@ pub fn symbol_of(entry: &PartEntry) -> Symbol {
     s
 }
 
-/// True for a part the editor mirrors: a switch, button or relay, with
-/// contacts whose common pins may face either way, or a bus tap, whose bus may.
-pub fn mirrorable(kind: &PartKind) -> bool {
-    matches!(kind, PartKind::Throw { .. } | PartKind::Relay { .. } | PartKind::Tap { .. })
+/// True for a part whose face is read or worked from left to right: a
+/// display, a keypad, a row of switches, or what a front panel shows of a
+/// deck or a socket. Mirroring the part moves such a face to the other
+/// side of its body but does not reverse it.
+fn face_reads_across(entry: &PartEntry, panel: bool) -> bool {
+    match &entry.kind {
+        PartKind::Chip { .. } => panel || face_box(&entry.kind, 0.0, 0.0).is_some(),
+        PartKind::Throw { .. } => false,
+        _ => styled_switch(entry).is_some(),
+    }
 }
 
 /// Mirrors a symbol about the part's own vertical axis, wherever its
@@ -983,6 +989,36 @@ impl Placed {
         if s.mirrored { (w - x, y) } else { (x, y) }
     }
 
+    /// How the face of `entry`, placed here, lies in its body, on a front
+    /// panel or on the schematic: how far along the body it is moved from
+    /// where it is measured ([`face_box`]), and whether it is then
+    /// mirrored with the body. A face that is read from left to right is
+    /// not, but still goes to the side the mirrored body has room on.
+    pub fn face_lies(&self, entry: &PartEntry, panel: bool) -> (f32, bool) {
+        let s = &self.symbol;
+        let (w, h) = if s.quarters % 2 == 1 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+        let to_middle = face_shift(&entry.kind, w as f32, h as f32);
+        let upright = s.mirrored && face_reads_across(entry, panel);
+        let shift = match (panel, upright) {
+            (true, _) => to_middle,
+            // As far beyond the middle as it was short of it.
+            (false, true) => 2.0 * to_middle,
+            (false, false) => 0.0,
+        };
+        (shift, s.mirrored && !upright)
+    }
+
+    /// A point (in grid units) in the frame the part's face is measured
+    /// in, wherever it lies ([`Placed::face_lies`]): what a click on the
+    /// face goes by.
+    pub fn face_local(&self, entry: &PartEntry, panel: bool, x: f32, y: f32) -> (f32, f32) {
+        let s = &self.symbol;
+        let (shift, mirrored) = self.face_lies(entry, panel);
+        let (x, y) = self.local(x, y);
+        let w = if s.quarters % 2 == 1 { s.size.y } else { s.size.x } as f32;
+        (if mirrored == s.mirrored { x } else { w - x } - shift, y)
+    }
+
     /// A point in the part's own frame, before rotation, back in the
     /// world: the inverse of [`Placed::local`].
     pub fn world(&self, x: f32, y: f32) -> (f32, f32) {
@@ -1053,6 +1089,53 @@ mod tests {
         assert_eq!(pins(&e), [(2, 4, Side::Bottom), (3, 0, Side::Top), (1, 0, Side::Top)]);
         e.rotation = 180;
         assert_eq!(pins(&e), [(0, 2, Side::Left), (4, 3, Side::Right), (4, 1, Side::Right)]);
+    }
+
+    /// A mirrored gate has its output on the left, its inputs still in
+    /// order from the top.
+    #[test]
+    fn a_mirrored_gate_faces_left() {
+        let mut e = PartEntry::new(and2());
+        let pins = |e: &PartEntry| {
+            symbol_of(e).pins.iter().map(|p| (p.name.clone(), p.offset.y, p.side)).collect::<Vec<_>>()
+        };
+        let before = pins(&e);
+        e.mirror = true;
+        let after = pins(&e);
+        for (b, a) in before.iter().zip(&after) {
+            assert_eq!((&a.0, a.1), (&b.0, b.1));
+            assert_eq!(a.2, if b.2 == Side::Left { Side::Right } else { Side::Left });
+        }
+    }
+
+    /// The face of a mirrored display goes to the other side of its body,
+    /// as far from that edge as it was from this one, and still reads
+    /// from left to right; on a panel it is in the middle either way.
+    #[test]
+    fn a_mirrored_display_is_not_reversed() {
+        let chip = |name: &str| PartKind::Chip { name: name.into(), params: Default::default() };
+        for kind in ["7seg", "til311", "keypad", "led_matrix", "char_lcd", "oled", "rgb_led"].map(chip) {
+            for rotation in [0, 90, 180, 270] {
+                let mut e = PartEntry::new(kind.clone());
+                e.rotation = rotation;
+                let plain = Placed::of(&e);
+                e.mirror = true;
+                let placed = Placed::of(&e);
+                let s = &placed.symbol;
+                let (w, h) = if rotation % 180 == 90 { (s.size.y, s.size.x) } else { (s.size.x, s.size.y) };
+                let (w, h) = (w as f32, h as f32);
+                let (x0, _, x1, _) = face_box(&kind, w, h).unwrap();
+                let (shift, mirrored) = placed.face_lies(&e, false);
+                assert!(!mirrored, "{kind:?}");
+                assert!((x0 + shift - (w - x1)).abs() < 0.001, "{kind:?}: {shift}");
+                assert_eq!(plain.face_lies(&e, false), (0.0, false));
+                assert_eq!(placed.face_lies(&e, true), plain.face_lies(&e, true));
+                // A point is found again where the face is drawn.
+                let at = plain.world(x0 + shift, 1.0);
+                let (x, y) = placed.face_local(&e, false, at.0, at.1);
+                assert!((x - x0).abs() < 0.001 && (y - 1.0).abs() < 0.001, "{kind:?} at {rotation}");
+            }
+        }
     }
 
     /// VCC has its pin below it and GND above it, and turning them turns
@@ -1362,6 +1445,5 @@ mod tests {
         let s = symbol_of(&e);
         assert_eq!(pin(&s, "bus").side, Side::Right);
         assert_eq!(pin(&s, "f0").side, Side::Left);
-        assert!(mirrorable(&e.kind));
     }
 }

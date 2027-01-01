@@ -1075,26 +1075,12 @@ impl EditorApp {
         }
     }
 
-    /// Mirrors the selected switches and buttons with contacts about their
-    /// own vertical axes.
+    /// Mirrors the selected parts, each about its own vertical axis.
     pub(super) fn mirror_selection(&mut self) {
-        let names: Vec<String> = self
-            .edit
-            .selection
-            .iter()
-            .filter(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)))
-            .cloned()
-            .collect();
-        if names.is_empty() {
-            if !self.edit.selection.is_empty() {
-                self.set_status("Only switches and buttons with contacts can be mirrored");
-            }
+        if self.edit.selection.is_empty() || !self.can_edit() {
             return;
         }
-        if !self.can_edit() {
-            return;
-        }
-        for name in names {
+        for name in self.edit.selection.clone() {
             self.doc.mirror(&name);
         }
     }
@@ -1302,14 +1288,9 @@ impl EditorApp {
         if ui.add_enabled(editable && has_parts, egui::Button::new("Rotate").shortcut_text("R")).clicked() {
             self.rotate_selection();
         }
-        let mirrorable = self
-            .edit
-            .selection
-            .iter()
-            .any(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)));
         if ui
-            .add_enabled(editable && mirrorable, egui::Button::new("Mirror").shortcut_text("Y"))
-            .on_hover_text("Mirror the selected switches with contacts left to right")
+            .add_enabled(editable && has_parts, egui::Button::new("Mirror").shortcut_text("Y"))
+            .on_hover_text("Mirror each selected part left to right, its text still readable")
             .clicked()
         {
             self.mirror_selection();

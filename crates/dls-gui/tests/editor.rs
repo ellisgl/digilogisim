@@ -761,10 +761,9 @@ fn an_spdt_button_is_thrown_while_held() {
     assert_eq!(thrown(&h), Some(1));
 }
 
-/// Y mirrors a switch with contacts, and undo puts it back; a part
-/// without contacts is not mirrored.
+/// Y mirrors the selected part, whatever it is, and undo puts it back.
 #[test]
-fn mirror_a_switch_with_contacts() {
+fn y_mirrors_a_part() {
     let mut h = harness();
     let mirrored = |h: &Harness<'_, EditorApp>, part: &str| h.state().document().part(part).unwrap().mirror;
     place(&mut h, "SPDT switch", 10, 10);
@@ -777,7 +776,75 @@ fn mirror_a_switch_with_contacts() {
     place(&mut h, "AND", 20, 10);
     h.key_press(Key::Y);
     h.run();
-    assert!(!mirrored(&h, "and1"));
+    assert!(mirrored(&h, "and1"));
+    let doc = h.state().document();
+    let (out, a) = (
+        doc.placed("and1").unwrap().pin_pos("out").unwrap(),
+        doc.placed("and1").unwrap().pin_pos("in0").unwrap(),
+    );
+    assert!(out.x < a.x, "the output on the left");
+    h.key_press(Key::Y);
+    h.run();
+    assert!(!mirrored(&h, "and1"), "and back");
+}
+
+/// A mirrored row of switches and a mirrored keypad are worked where they
+/// are drawn, and neither is reversed: the top bit and the first key stay
+/// on the left.
+#[test]
+fn mirrored_switches_and_keys_are_not_reversed() {
+    let mut h = harness();
+    h.state_mut().open_text(
+        "mirrored.ron",
+        r#"Circuit(
+            format_version: 5,
+            name: "mirrored",
+            nets: { "code": 4, "s": 4 },
+            parts: {
+                "pad": (kind: Chip(name: "keypad", params: { "wiring": "encoded" }),
+                    pins: { "code": "code" }, pos: (10, 4), mirror: true),
+                "row": (kind: Input(width: 4), style: Toggle, pins: { "out": "s" }, pos: (10, 24), mirror: true),
+            },
+            panel: (parts: { "pad": (pos: (4, 4)), "row": (pos: (4, 24)) }),
+        )"#,
+    );
+    h.run();
+    h.key_press(Key::I);
+    h.run();
+    let value = |h: &Harness<'_, EditorApp>, net: &str| h.state().net_value(net).and_then(|v| v.to_u64());
+    let pad = h.state().document().part("pad").unwrap().clone();
+    let PartKind::Chip { params, .. } = &pad.kind else { unreachable!() };
+    let size = dls_gui::symbol::symbol_of(&pad).size;
+    let (w, tall) = (size.x as f32, size.y as f32);
+    let (x0, y0, x1, _) = dls_gui::symbol::keypad_keys(params, w, tall);
+    let pitch = dls_gui::symbol::keypad_pitch(params);
+    let row = h.state().document().part("row").unwrap().clone();
+    let row_size = dls_gui::symbol::symbol_of(&row).size;
+    let switches = dls_gui::symbol::SwitchRow::of(&row).unwrap();
+    for (at, panel) in [(10.0, false), (4.0, true)] {
+        let origin = h.state().screen_pos(GridPos::new(0, 0));
+        let unit = h.state().screen_pos(GridPos::new(1, 0)).x - origin.x;
+        // The first key of the second row, a 4: on the schematic the keys
+        // are as far from the right edge as they were from the left.
+        let left = if panel { (w - (x1 - x0)) / 2.0 } else { w - x1 };
+        let four = eframe::egui::vec2(at + left + 0.5 * pitch, 4.0 + y0 + 1.5 * pitch);
+        press(&mut h, origin + four * unit, true);
+        h.run();
+        assert_eq!(value(&h, "code"), Some(3), "the key 4, on the panel: {panel}");
+        press(&mut h, origin + four * unit, false);
+        h.run();
+        // The leftmost switch is the top bit.
+        let before = value(&h, "s").unwrap();
+        let top = switches.center(row_size.x as f32, 3);
+        let top = eframe::egui::vec2(at + top, 24.0 + row_size.y as f32 / 2.0);
+        assert!(top.x < at + row_size.x as f32 / 2.0);
+        press(&mut h, origin + top * unit, true);
+        press(&mut h, origin + top * unit, false);
+        h.run();
+        assert_eq!(value(&h, "s"), Some(before ^ 8), "the top bit, on the panel: {panel}");
+        h.key_press(Key::P);
+        h.run();
+    }
 }
 
 /// While the simulation runs, the circuit cannot be edited: the canvas
@@ -1650,6 +1717,9 @@ fn keys_work_a_row_of_switches_and_a_keypad() {
     assert_eq!(keys(&h, "row")[&1], "T");
 
     select(&mut h, "pad");
+    // Far enough down Properties to need scrolling to, in a window this size.
+    h.get_by_label("Key for 5").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Key for 5").click();
     h.run_steps(3);
     h.key_press(Key::Num5);

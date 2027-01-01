@@ -590,7 +590,7 @@ impl Scene<'_> {
             false => PanelLook::Body,
         };
         if look != PanelLook::Body {
-            local.shift = crate::symbol::face_shift(kind, local.w, local.h);
+            local = self.face_frame(name, placed, &local);
         }
         let (w, h) = (local.w, local.h);
 
@@ -724,6 +724,8 @@ impl Scene<'_> {
     ) {
         let p = &self.palette;
         let center = local.to_screen(local.w / 2.0, local.h / 2.0);
+        let body = local;
+        let local = &self.face_frame(name, placed, body);
         let value = (self.part_value)(name);
         if let Some(entry) = self.doc.file().parts.get(name)
             && let Some((style, bits)) = crate::symbol::styled_switch(entry)
@@ -1022,16 +1024,26 @@ impl Scene<'_> {
             && has_pin_labels(kind)
             && let Some(clk) = placed.symbol.pin("clk")
         {
-            let (cx, cy) = local.unrotate(clk.offset);
+            let (cx, cy) = body.unrotate(clk.offset);
             let tri: Vec<Pos2> = match clk.side.rotated(4 - placed.symbol.quarters) {
                 Side::Bottom => vec![(cx - 0.4, cy), (cx, cy - 0.5), (cx + 0.4, cy)],
                 _ => vec![(cx, cy - 0.4), (cx + 0.5, cy), (cx, cy + 0.4)],
             }
             .into_iter()
-            .map(|(x, y)| local.to_screen(x, y))
+            .map(|(x, y)| body.to_screen(x, y))
             .collect();
             painter.add(Shape::line(tri, stroke));
         }
+    }
+
+    /// The frame a part's face is drawn in, given its body's: see
+    /// [`Placed::face_lies`].
+    fn face_frame(&self, name: &str, placed: &Placed, body: &LocalFrame) -> LocalFrame {
+        let (shift, mirrored) = match self.doc.file().parts.get(name) {
+            Some(entry) => placed.face_lies(entry, self.panel),
+            None => (body.shift, body.mirrored),
+        };
+        LocalFrame { shift, mirrored, ..*body }
     }
 
     /// A 7-segment digit `tall` grid units high, its top-left corner at
@@ -1796,7 +1808,7 @@ struct LocalFrame {
     h: f32,
     /// How far along the body the face is moved before it is mirrored
     /// and turned: a front panel centers a face the schematic drew clear
-    /// of the pin names (see [`crate::symbol::face_shift`]).
+    /// of the pin names (see [`Placed::face_lies`]).
     shift: f32,
     quarters: u8,
     /// Mirrored left to right before it is turned.
