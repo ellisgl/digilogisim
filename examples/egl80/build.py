@@ -42,6 +42,7 @@ sys.path[:0] = [os.path.dirname(HERE), HERE]
 from schematic import (  # noqa: E402
     WIDTHS, Board, Part, buffer, constant, gate, inverter, key, local, register, source, tap,
 )
+from wire_colors import colored  # noqa: E402
 from z80asm import assemble  # noqa: E402
 
 ROM_SIZE = 0x2000
@@ -326,7 +327,7 @@ def main():
     size, names = build_rom()
     board = build_circuit()
     with open(os.path.join(HERE, "egl80.ron"), "w") as f:
-        f.write(HEADER + board.ron() + "\n" + PANEL + ")\n")
+        f.write(colored(HEADER + board.ron() + "\n" + PANEL + ")\n", "egl80"))
     print(f"{size} bytes of ROM, {len(board.parts)} parts")
 
 

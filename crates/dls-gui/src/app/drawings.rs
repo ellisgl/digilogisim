@@ -26,8 +26,8 @@ pub(super) fn shapes() -> [(Shape, &'static str); 4] {
     ]
 }
 
-/// Colors offered for a drawing, besides the color of text.
-const COLORS: &[&str] = &[
+/// Colors offered for a drawing, besides the color of text, and for wires.
+pub(super) const COLORS: &[&str] = &[
     "red", "orange", "amber", "yellow", "green", "blue", "navy", "purple", "magenta", "brown", "beige",
     "grey", "white", "black",
 ];
@@ -74,7 +74,7 @@ pub(super) fn words(d: &Drawing) -> String {
 impl EditorApp {
     /// The drawings of the view showing.
     pub(super) fn view_drawings(&self) -> &[Drawing] {
-        self.doc.drawings(self.panel)
+        self.shown().drawings(self.panel)
     }
 
     /// The topmost drawing at the grid point `(x, y)`, within `r`.

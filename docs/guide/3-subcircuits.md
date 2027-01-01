@@ -64,7 +64,9 @@ Save the circuit. The finished files are [`examples/tutorial/half.ron`](../../ex
 
 ## Inside a subcircuit
 
-Select `half1` and click **Open subcircuit** in Properties to open `half.ron` in the editor. If you change it and save it, every circuit that uses it gets the change the next time it loads.
+Double-click `half1` to look inside it, or select it and click **Look inside** in Properties. You see its circuit with the values it has in this place, also while it runs: flip `a`, and compare `half1` with `half2`. Press Backspace to go back out.
+
+Looking inside changes nothing. Select `half1` and click **Open subcircuit** in Properties to open `half.ron` in the editor. If you change it and save it, every circuit that uses it gets the change the next time it loads.
 
 A subcircuit's own nets get the part's name in front: inside `half1`, a net `n3` is `half1/n3`. Use these names in the Waveforms panel, in breakpoints and in test scripts.
 

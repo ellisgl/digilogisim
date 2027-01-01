@@ -1908,6 +1908,8 @@ impl Simulator {
     /// the last step. For a run that may have to stop, this is much faster
     /// than calling [`Simulator::step`], which leaves every net up to date
     /// each time.
+    // Its loop is hot, and runs 4% slower where it is made part of a caller.
+    #[inline(never)]
     pub fn run_while<O: Observer + ?Sized>(
         &mut self,
         end: Time,

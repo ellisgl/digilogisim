@@ -357,6 +357,9 @@ pub(super) struct EditState {
     pub selection: BTreeSet<String>,
     /// A selected wire branch, identified by the pin it ends at.
     pub selected_wire: Option<PinRef>,
+    /// A net picked by one of its pins, or while the circuit runs, to
+    /// highlight (see [`super::nets`]).
+    pub net: Option<String>,
     pub drag: Drag,
     /// A part kind being placed (follows the pointer until clicked).
     pub placing: Option<PartKind>,
@@ -397,7 +400,7 @@ impl EditorApp {
         let drawing_radius = (5.0 / self.view.scale).max(0.3);
         // A front panel shows parts and drawings: no pins or wires to pick.
         if self.panel {
-            return match crate::panel::part_at(&self.doc, &self.view, canvas, at) {
+            return match crate::panel::part_at(self.shown(), &self.view, canvas, at) {
                 Some(name) => Hit::Part(name),
                 None => self.drawing_at(x, y, drawing_radius).map_or(Hit::Nothing, Hit::Drawing),
             };
@@ -416,7 +419,7 @@ impl EditorApp {
         }
         let pin_radius = (6.0 / self.view.scale).max(0.4);
         let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
-        for (name, entry) in &self.doc.file().parts {
+        for (name, entry) in &self.shown().file().parts {
             let placed = Placed::of(entry);
             for pin in &placed.symbol.pins {
                 let p = placed.pos + pin.offset;
@@ -430,7 +433,7 @@ impl EditorApp {
             return Hit::Pin(pin, p);
         }
         // Topmost (last drawn) part first.
-        for (name, entry) in self.doc.file().parts.iter().rev() {
+        for (name, entry) in self.shown().file().parts.iter().rev() {
             if Placed::of(entry).contains(x, y) {
                 return Hit::Part(name.clone());
             }
@@ -701,6 +704,7 @@ impl EditorApp {
         {
             // The press position, not where the drag threshold was crossed.
             let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(start);
+            self.edit.net = None;
             self.edit.drag = match self.hit_test(canvas, press) {
                 Hit::Pin(pin, pos) => Drag::Wire { from: pin, from_pos: pos },
                 Hit::Part(name) => {
@@ -814,6 +818,9 @@ impl EditorApp {
             }
         }
 
+        if self.inside_double_click(response, canvas) {
+            return;
+        }
         if response.double_clicked()
             && let Some(p) = pointer
             && let Hit::Corner(sink, i) = self.hit_test(canvas, p)
@@ -826,6 +833,7 @@ impl EditorApp {
         if response.clicked()
             && let Some(p) = pointer
         {
+            self.edit.net = None;
             match self.hit_test(canvas, p) {
                 Hit::Part(name) => {
                     self.edit.selected_wire = None;
@@ -854,12 +862,15 @@ impl EditorApp {
                     self.edit.drawings.clear();
                     self.edit.selected_wire = Some(sink);
                 }
-                Hit::Pin(..) | Hit::Nothing => {
+                hit @ (Hit::Pin(..) | Hit::Nothing) => {
                     if !toggle {
                         self.edit.selection.clear();
                         self.edit.drawings.clear();
                     }
                     self.edit.selected_wire = None;
+                    if let Hit::Pin(pin, _) = hit {
+                        self.edit.net = self.doc.net_of(&pin).map(str::to_string);
+                    }
                 }
             }
         }
@@ -901,7 +912,7 @@ impl EditorApp {
         }
         // Selection outlines.
         for name in &self.edit.selection {
-            if let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, self.panel) {
+            if let Some((x0, y0, x1, y1)) = self.shown().shown_box(name, self.panel) {
                 let r = Rect::from_two_pos(
                     self.view.to_screen(canvas, x0, y0),
                     self.view.to_screen(canvas, x1, y1),
@@ -913,12 +924,17 @@ impl EditorApp {
         self.drawing_overlays(painter, canvas);
     }
 
-    /// Canvas keyboard commands. Skipped while a text field has focus.
-    pub(super) fn canvas_keys(&mut self, ctx: &egui::Context, canvas: Rect) {
+    /// Canvas keyboard commands. Skipped while a text field has focus;
+    /// `on_canvas` says that no button has it either, which Enter would
+    /// press.
+    pub(super) fn canvas_keys(&mut self, ctx: &egui::Context, canvas: Rect, on_canvas: bool) {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel) = ctx.input(|i| {
+        if on_canvas && self.inside_keys(ctx) {
+            return;
+        }
+        let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel, net) = ctx.input(|i| {
             let plain = i.modifiers.is_none() || i.modifiers.shift_only();
             let d = |k| i.key_pressed(k) && plain;
             (
@@ -936,10 +952,14 @@ impl EditorApp {
                 ),
                 i.modifiers.shift,
                 i.modifiers.is_none() && i.key_pressed(Key::P),
+                i.modifiers.is_none() && i.key_pressed(Key::N),
             )
         });
         if panel {
             self.toggle_panel();
+        }
+        if net && !self.panel {
+            self.next_net();
         }
         if esc {
             if self.edit.placing.take().is_some() || self.edit.placing_drawing.take().is_some() {
@@ -948,6 +968,7 @@ impl EditorApp {
                 self.edit.selection.clear();
                 self.edit.drawings.clear();
                 self.edit.selected_wire = None;
+                self.edit.net = None;
             }
         }
         if enter && (self.edit.placing.is_some() || self.edit.placing_drawing.is_some()) {
@@ -995,7 +1016,7 @@ impl EditorApp {
 
     /// Selects the next / previous part by name (keyboard navigation).
     fn cycle_selection(&mut self, forward: bool) {
-        let layout = self.doc.layout(self.panel);
+        let layout = self.shown().layout(self.panel);
         let names: Vec<&String> = layout.iter().map(|(n, _)| n).collect();
         if names.is_empty() {
             return;
@@ -1011,6 +1032,7 @@ impl EditorApp {
         self.set_status(format!("Selected {}", self.part_summary(&name)));
         self.edit.selection = BTreeSet::from([name]);
         self.edit.drawings.clear();
+        self.edit.net = None;
         self.edit.selected_wire = None;
     }
 
@@ -1053,26 +1075,12 @@ impl EditorApp {
         }
     }
 
-    /// Mirrors the selected switches and buttons with contacts about their
-    /// own vertical axes.
+    /// Mirrors the selected parts, each about its own vertical axis.
     pub(super) fn mirror_selection(&mut self) {
-        let names: Vec<String> = self
-            .edit
-            .selection
-            .iter()
-            .filter(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)))
-            .cloned()
-            .collect();
-        if names.is_empty() {
-            if !self.edit.selection.is_empty() {
-                self.set_status("Only switches and buttons with contacts can be mirrored");
-            }
+        if self.edit.selection.is_empty() || !self.can_edit() {
             return;
         }
-        if !self.can_edit() {
-            return;
-        }
-        for name in names {
+        for name in self.edit.selection.clone() {
             self.doc.mirror(&name);
         }
     }
@@ -1099,7 +1107,7 @@ impl EditorApp {
         if self.edit.selection.is_empty() && self.edit.drawings.is_empty() {
             return false;
         }
-        let mut frag = self.doc.copy(&self.edit.selection);
+        let mut frag = self.shown().copy(&self.edit.selection);
         let drawings = self.view_drawings();
         frag.drawings = self.edit.drawings.iter().filter_map(|&i| drawings.get(i).cloned()).collect();
         // As text, for the editor's other windows and for other programs.
@@ -1158,7 +1166,7 @@ impl EditorApp {
     }
 
     pub(super) fn select_all(&mut self) {
-        self.edit.selection = self.doc.file().parts.keys().cloned().collect();
+        self.edit.selection = self.shown().file().parts.keys().cloned().collect();
         self.edit.drawings = (0..self.view_drawings().len()).collect();
     }
 
@@ -1220,9 +1228,9 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let has_selection = !self.edit.selection.is_empty() || !self.edit.drawings.is_empty();
         // A running circuit cannot be edited.
-        let editable = !self.session.running;
+        let editable = self.is_editable();
         if !editable {
-            ui.weak("Pause the simulation to edit");
+            ui.weak(self.why_not_editable());
             ui.separator();
         }
         let sc = |s: &KeyboardShortcut| ctx.format_shortcut(s);
@@ -1280,20 +1288,19 @@ impl EditorApp {
         if ui.add_enabled(editable && has_parts, egui::Button::new("Rotate").shortcut_text("R")).clicked() {
             self.rotate_selection();
         }
-        let mirrorable = self
-            .edit
-            .selection
-            .iter()
-            .any(|n| self.doc.part(n).is_some_and(|e| crate::symbol::mirrorable(&e.kind)));
         if ui
-            .add_enabled(editable && mirrorable, egui::Button::new("Mirror").shortcut_text("Y"))
-            .on_hover_text("Mirror the selected switches with contacts left to right")
+            .add_enabled(editable && has_parts, egui::Button::new("Mirror").shortcut_text("Y"))
+            .on_hover_text("Mirror each selected part left to right, its text still readable")
             .clicked()
         {
             self.mirror_selection();
         }
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();
+        }
+        ui.separator();
+        if ui.add(egui::Button::new("Find...").shortcut_text(sc(&super::find::SHORTCUT_FIND))).clicked() {
+            self.open_find();
         }
     }
 }

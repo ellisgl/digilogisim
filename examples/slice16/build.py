@@ -43,6 +43,7 @@ from microasm import FIELDS, KEYS, WIDTH, Microcode  # noqa: E402
 from schematic import (  # noqa: E402
     WIDTHS, Board, Part, constant, gate, inverter, key, local, register, source, tap,
 )
+from wire_colors import colored  # noqa: E402
 
 UADDR = 9  # address bits of the microcode ROM
 WORDS = 1 << 15  # of memory
@@ -456,7 +457,7 @@ def main():
         write(name, "\n".join(rows) + "\n")
     write("memory.hex", program.listing(WORDS))
     board = build_circuit()
-    write("slice16.ron", HEADER + board.ron() + "\n" + build_panel() + build_tests() + ")\n")
+    write("slice16.ron", colored(HEADER + board.ron() + "\n" + build_panel() + build_tests() + ")\n", "slice16"))
     print(f"{len(microcode.image)} microwords, {len(program.memory)} words of programs, {len(board.parts)} parts")
 
 

@@ -41,6 +41,10 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(HERE, ".."))
+
+from wire_colors import colored  # noqa: E402
 
 # ---- Control word -----------------------------------------------------------
 
@@ -756,7 +760,7 @@ def main():
         f.write(hex_image(program, "TTL-8 program ROM, assembled from program.s by build.py"))
     board = build_circuit()
     with open(os.path.join(HERE, "ttl8.ron"), "w") as f:
-        f.write(HEADER + board.ron() + "\n)\n")
+        f.write(colored(HEADER + board.ron() + "\n)\n", "ttl8"))
     chips = sum(1 for p in board.parts if p[1].startswith('Chip(name: "7'))
     print(f"{len(program)} program bytes, {chips} TTL chips")
 

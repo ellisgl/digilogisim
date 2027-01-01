@@ -148,6 +148,17 @@ pub fn format_value(value: &Value) -> String {
     NumberFormat::Auto.text(value)
 }
 
+/// A highlighted net: the names it has in the file, as tunnels can join
+/// several, and what is on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Highlight {
+    pub nets: BTreeSet<String>,
+    /// Where its pins are.
+    pub pins: Vec<GridPos>,
+    /// The tunnels on it, by part name.
+    pub tunnels: BTreeSet<String>,
+}
+
 /// Everything needed to draw one frame of the schematic.
 pub struct Scene<'a> {
     pub doc: &'a Document,
@@ -157,6 +168,7 @@ pub struct Scene<'a> {
     pub canvas: Rect,
     pub selection: &'a BTreeSet<String>,
     pub selected_wire: Option<&'a PinRef>,
+    pub highlight: &'a Highlight,
     pub hovered_pin: Option<&'a PinRef>,
     /// Simulation look of a net, by name.
     pub net_look: &'a dyn Fn(&str) -> WireLook,
@@ -306,6 +318,24 @@ impl Scene<'_> {
         for (name, entry) in &self.doc.file().parts {
             self.draw_part(painter, name, &Placed::of(entry), &entry.kind);
         }
+        self.draw_highlight(painter);
+    }
+
+    /// The highlighted net's pins, each in a ring, and its tunnels, each
+    /// in a frame: shapes, so that the net can be told without colors.
+    fn draw_highlight(&self, painter: &egui::Painter) {
+        let stroke = Stroke::new(self.line_width(1.5), self.palette.selection);
+        for &pin in &self.highlight.pins {
+            painter.circle_stroke(self.view.grid_to_screen(self.canvas, pin), self.px(0.5).max(4.0), stroke);
+        }
+        for name in &self.highlight.tunnels {
+            let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, false) else { continue };
+            let r = Rect::from_min_max(
+                self.view.to_screen(self.canvas, x0, y0),
+                self.view.to_screen(self.canvas, x1, y1),
+            );
+            painter.rect_stroke(r.expand(self.px(0.25)), self.px(0.3), stroke, egui::StrokeKind::Outside);
+        }
     }
 
     /// The front panel: a plate in the panel's color under its parts and
@@ -415,15 +445,37 @@ impl Scene<'_> {
     fn draw_net(&self, painter: &egui::Painter, route: &NetRoute) {
         let look = (self.net_look)(&route.net);
         let (stroke, style) = self.wire_stroke(&look);
-        for branch in &route.branches {
-            let corners: Vec<Pos2> =
-                branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
-            let pts = turn_corners(&corners, branch.corners, self.px(0.6));
+        let lit = self.highlight.nets.contains(&route.net);
+        let color = self.doc.file().wire_colors.get(&route.net).and_then(|c| parse_color(c)).map(rgb);
+        let band = stroke.width + 1.5 + self.line_width(4.0);
+        let lines: Vec<Vec<Pos2>> = route
+            .branches
+            .iter()
+            .map(|branch| {
+                let corners: Vec<Pos2> =
+                    branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
+                turn_corners(&corners, branch.corners, self.px(0.6))
+            })
+            .collect();
+        for (branch, pts) in route.branches.iter().zip(&lines) {
             let selected = self.selected_wire == Some(&branch.sink);
-            if selected {
-                let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(0.5));
+            if selected || lit {
+                let strength = if selected { 0.6 } else { 0.35 };
+                let width = if color.is_some() { band } else { stroke.width };
+                let halo = Stroke::new(width + 6.0, self.palette.selection.gamma_multiply(strength));
                 painter.add(Shape::line(pts.clone(), halo));
             }
+        }
+        // The color the user gave the net, as a band around its wires: what
+        // is in the middle still tells the value. All of it goes under the
+        // wires, so that no branch cuts through another.
+        if let Some(color) = color {
+            let gap = Stroke::new(stroke.width + 1.5, self.palette.background);
+            for layer in [Stroke::new(band, color), gap] {
+                painter.extend(lines.iter().map(|pts| Shape::line(pts.clone(), layer)));
+            }
+        }
+        for pts in lines {
             match style {
                 LineStyle::Solid => {
                     painter.add(Shape::line(pts, stroke));
@@ -538,7 +590,7 @@ impl Scene<'_> {
             false => PanelLook::Body,
         };
         if look != PanelLook::Body {
-            local.shift = crate::symbol::face_shift(kind, local.w, local.h);
+            local = self.face_frame(name, placed, &local);
         }
         let (w, h) = (local.w, local.h);
 
@@ -672,6 +724,8 @@ impl Scene<'_> {
     ) {
         let p = &self.palette;
         let center = local.to_screen(local.w / 2.0, local.h / 2.0);
+        let body = local;
+        let local = &self.face_frame(name, placed, body);
         let value = (self.part_value)(name);
         if let Some(entry) = self.doc.file().parts.get(name)
             && let Some((style, bits)) = crate::symbol::styled_switch(entry)
@@ -970,16 +1024,26 @@ impl Scene<'_> {
             && has_pin_labels(kind)
             && let Some(clk) = placed.symbol.pin("clk")
         {
-            let (cx, cy) = local.unrotate(clk.offset);
+            let (cx, cy) = body.unrotate(clk.offset);
             let tri: Vec<Pos2> = match clk.side.rotated(4 - placed.symbol.quarters) {
                 Side::Bottom => vec![(cx - 0.4, cy), (cx, cy - 0.5), (cx + 0.4, cy)],
                 _ => vec![(cx, cy - 0.4), (cx + 0.5, cy), (cx, cy + 0.4)],
             }
             .into_iter()
-            .map(|(x, y)| local.to_screen(x, y))
+            .map(|(x, y)| body.to_screen(x, y))
             .collect();
             painter.add(Shape::line(tri, stroke));
         }
+    }
+
+    /// The frame a part's face is drawn in, given its body's: see
+    /// [`Placed::face_lies`].
+    fn face_frame(&self, name: &str, placed: &Placed, body: &LocalFrame) -> LocalFrame {
+        let (shift, mirrored) = match self.doc.file().parts.get(name) {
+            Some(entry) => placed.face_lies(entry, self.panel),
+            None => (body.shift, body.mirrored),
+        };
+        LocalFrame { shift, mirrored, ..*body }
     }
 
     /// A 7-segment digit `tall` grid units high, its top-left corner at
@@ -1744,7 +1808,7 @@ struct LocalFrame {
     h: f32,
     /// How far along the body the face is moved before it is mirrored
     /// and turned: a front panel centers a face the schematic drew clear
-    /// of the pin names (see [`crate::symbol::face_shift`]).
+    /// of the pin names (see [`Placed::face_lies`]).
     shift: f32,
     quarters: u8,
     /// Mirrored left to right before it is turned.

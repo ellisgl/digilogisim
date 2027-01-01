@@ -41,6 +41,7 @@ from altair import (  # noqa: E402
 )
 from asm8080 import Program  # noqa: E402
 from schematic import WIDTHS, Board, Part, local, tap  # noqa: E402
+from wire_colors import colored  # noqa: E402
 
 WIDTHS.update({"ram_a": 13, "page": 3, "block": 3})
 
@@ -162,7 +163,7 @@ def main():
         f.write(program.image(0, 0x2000))
     board = build_circuit()
     with open(os.path.join(HERE, "altair8800.ron"), "w") as f:
-        f.write(HEADER + board.ron() + "\n" + build_panel() + build_tests() + ")\n")
+        f.write(colored(HEADER + board.ron() + "\n" + build_panel() + build_tests() + ")\n", "altair8800"))
     print(f"{len(program.bytes)} program bytes, {len(board.parts)} parts")
 
 

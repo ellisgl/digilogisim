@@ -19,10 +19,10 @@ impl EditorApp {
         let mut sel = self.edit.selection.iter();
         match (sel.next(), sel.next()) {
             (Some(name), None) => self
-                .doc
+                .shown()
                 .part(name)
                 .filter(|e| e.pins.len() == 1)
-                .and_then(|e| e.pins.values().next().cloned())
+                .and_then(|e| Some(self.full_name(e.pins.values().next()?)))
                 .unwrap_or_default(),
             _ => String::new(),
         }

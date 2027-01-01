@@ -41,7 +41,7 @@ impl EditorApp {
         let settings = &self.picture;
         let (format, scale, print, values) =
             (settings.format, settings.scale, settings.print_colors, settings.values);
-        let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(&self.doc) };
+        let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(self.shown()) };
         let (mut min, mut max) = bounds.ok_or("There is nothing to draw yet")?;
         let routes = if self.panel { Vec::new() } else { self.routes().to_vec() };
         for p in routes.iter().flat_map(|r| &r.branches).flat_map(|b| &b.points) {
@@ -60,19 +60,21 @@ impl EditorApp {
         let theme = if print { ThemeChoice::HighContrastLight } else { self.theme };
         let selection = Default::default();
         let session = &self.session;
-        let file = self.doc.file();
+        let prefix = self.full_name("");
+        let file = self.shown().file();
         let scene = Scene {
-            doc: &self.doc,
+            doc: self.shown(),
             routes: &routes,
             palette: theme.palette(),
             view,
             canvas: egui::Rect::from_min_size(egui::Pos2::ZERO, size),
             selection: &selection,
             selected_wire: None,
+            highlight: &Default::default(),
             hovered_pin: None,
-            net_look: &|net| if values { session.look(net) } else { WireLook::Plain },
-            part_value: &|name| if values { session.part_value(file, name) } else { None },
-            part_face: &|name| if values { session.part_face(file, name) } else { None },
+            net_look: &|net| if values { session.look(&self.full_name(net)) } else { WireLook::Plain },
+            part_value: &|name| if values { self.shown_value(name) } else { None },
+            part_face: &|name| if values { session.part_face(file, &prefix, name) } else { None },
             panel: self.panel,
             grid: false,
             weight: self.weight,
@@ -85,7 +87,7 @@ impl EditorApp {
             Format::Pdf => export::pdf(&svg)?,
         };
         let what = if self.panel { " panel" } else { "" };
-        Ok((format!("{}{what}.{}", self.doc.file().name, format.extension()), data))
+        Ok((format!("{}{what}.{}", self.shown().file().name, format.extension()), data))
     }
 
     /// The export window, while open.

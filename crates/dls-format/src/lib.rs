@@ -103,6 +103,10 @@ pub struct CircuitFile {
     /// from `pins`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub wires: BTreeMap<String, Wire>,
+    /// Colors of wires, by net: names or `#rrggbb`. Only the editor reads
+    /// them.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub wire_colors: BTreeMap<String, String>,
     /// Text and shapes on the schematic, under its parts and wires.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub drawings: Vec<Drawing>,
@@ -1169,6 +1173,7 @@ impl CircuitFile {
             tests: Vec::new(),
             panel: None,
             wires: BTreeMap::new(),
+            wire_colors: BTreeMap::new(),
             drawings: Vec::new(),
             base_dir: None,
             images: BTreeMap::new(),
@@ -1332,6 +1337,24 @@ impl CircuitFile {
     pub fn load(path: impl AsRef<Path>) -> Result<CircuitFile, LoadError> {
         let mut file = CircuitFile::load_unresolved(path.as_ref())?;
         // Problems surface again, with context, when the circuit is built.
+        file.resolve_subcircuits();
+        Ok(file)
+    }
+
+    /// The circuit inside the subcircuit part `name`, as it is simulated:
+    /// its file with the parameters the part sets.
+    pub fn inside(&self, name: &str) -> Result<CircuitFile, String> {
+        let Some(PartKind::Subcircuit { path, params, form, .. }) = self.parts.get(name).map(|e| &e.kind)
+        else {
+            return Err("not a subcircuit".into());
+        };
+        if *form == Form::Behavioral {
+            return Err("simulated as one part, so there is nothing inside; its Form in Properties can be \
+                        set to gates"
+                .into());
+        }
+        let dir = self.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        let mut file = flatten::load_child(&dir, path)?.1.with_params(params)?;
         file.resolve_subcircuits();
         Ok(file)
     }

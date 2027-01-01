@@ -15,6 +15,7 @@ sys.path[:0] = [os.path.dirname(HERE)]
 from schematic import (  # noqa: E402
     WIDTHS, Board, Part, chip, constant, gate, inverter, key, local, source, tap,
 )
+from wire_colors import colored  # noqa: E402
 from z80asm import assemble  # noqa: E402
 
 ROM_SIZE = 0x200
@@ -240,7 +241,7 @@ def main():
     size = build_rom()
     board = build_circuit()
     with open(os.path.join(HERE, "z80_stopwatch.ron"), "w") as f:
-        f.write(HEADER + board.ron() + "\n" + FOOTER + ")\n")
+        f.write(colored(HEADER + board.ron() + "\n" + FOOTER + ")\n", "z80_stopwatch"))
     print(f"{size} bytes of ROM, {len(board.parts)} parts")
 
 

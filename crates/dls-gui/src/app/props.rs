@@ -96,7 +96,7 @@ pub(super) struct PropsState {
 }
 
 /// Human-readable part type.
-fn type_label(kind: &PartKind) -> &'static str {
+pub(super) fn type_label(kind: &PartKind) -> &'static str {
     use PartKind::*;
     match kind {
         And { .. } => "AND gate",
@@ -341,11 +341,19 @@ impl EditorApp {
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Properties");
         // A running circuit cannot be edited.
-        let editable = !self.session.running;
+        let editable = self.is_editable();
+        if !self.inside.is_empty() {
+            self.inside_properties(ui);
+            self.inside_button(ui);
+            self.net_section(ui);
+            return;
+        }
         if !editable && !self.edit.selection.is_empty() {
             ui.weak("Pause the simulation (Space) to edit.");
         }
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
+        self.inside_button(ui);
+        self.net_section(ui);
     }
 
     /// The rows for the key and the game pad button that work the button
@@ -1150,18 +1158,16 @@ impl EditorApp {
             });
             ui.end_row();
 
-            if crate::symbol::mirrorable(&entry.kind) {
-                let label = ui.label("Mirror");
-                let mut mirror = entry.mirror;
-                let changed = ui
-                    .checkbox(&mut mirror, "Mirrored")
-                    .labelled_by(label.id)
-                    .on_hover_text("Mirrored left to right, about its own vertical axis (Y)")
-                    .changed();
-                ui.end_row();
-                if changed {
-                    self.doc.mirror(&name);
-                }
+            let label = ui.label("Mirror");
+            let mut mirror = entry.mirror;
+            let changed = ui
+                .checkbox(&mut mirror, "Mirrored")
+                .labelled_by(label.id)
+                .on_hover_text("Mirrored left to right, about its own vertical axis (Y)")
+                .changed();
+            ui.end_row();
+            if changed {
+                self.doc.mirror(&name);
             }
 
             let label = ui.label("Panel");

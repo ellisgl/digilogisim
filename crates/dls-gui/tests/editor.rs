@@ -490,6 +490,7 @@ fn every_control_has_a_name() {
         ("help", Key::F1, Modifiers::NONE),
         ("tests", Key::T, Modifiers::COMMAND),
         ("breakpoints", Key::B, Modifiers::COMMAND),
+        ("find", Key::F, Modifiers::COMMAND),
         ("waveforms", Key::W, Modifiers::NONE),
     ] {
         h.key_press_modifiers(modifiers, key);
@@ -760,10 +761,9 @@ fn an_spdt_button_is_thrown_while_held() {
     assert_eq!(thrown(&h), Some(1));
 }
 
-/// Y mirrors a switch with contacts, and undo puts it back; a part
-/// without contacts is not mirrored.
+/// Y mirrors the selected part, whatever it is, and undo puts it back.
 #[test]
-fn mirror_a_switch_with_contacts() {
+fn y_mirrors_a_part() {
     let mut h = harness();
     let mirrored = |h: &Harness<'_, EditorApp>, part: &str| h.state().document().part(part).unwrap().mirror;
     place(&mut h, "SPDT switch", 10, 10);
@@ -776,7 +776,75 @@ fn mirror_a_switch_with_contacts() {
     place(&mut h, "AND", 20, 10);
     h.key_press(Key::Y);
     h.run();
-    assert!(!mirrored(&h, "and1"));
+    assert!(mirrored(&h, "and1"));
+    let doc = h.state().document();
+    let (out, a) = (
+        doc.placed("and1").unwrap().pin_pos("out").unwrap(),
+        doc.placed("and1").unwrap().pin_pos("in0").unwrap(),
+    );
+    assert!(out.x < a.x, "the output on the left");
+    h.key_press(Key::Y);
+    h.run();
+    assert!(!mirrored(&h, "and1"), "and back");
+}
+
+/// A mirrored row of switches and a mirrored keypad are worked where they
+/// are drawn, and neither is reversed: the top bit and the first key stay
+/// on the left.
+#[test]
+fn mirrored_switches_and_keys_are_not_reversed() {
+    let mut h = harness();
+    h.state_mut().open_text(
+        "mirrored.ron",
+        r#"Circuit(
+            format_version: 5,
+            name: "mirrored",
+            nets: { "code": 4, "s": 4 },
+            parts: {
+                "pad": (kind: Chip(name: "keypad", params: { "wiring": "encoded" }),
+                    pins: { "code": "code" }, pos: (10, 4), mirror: true),
+                "row": (kind: Input(width: 4), style: Toggle, pins: { "out": "s" }, pos: (10, 24), mirror: true),
+            },
+            panel: (parts: { "pad": (pos: (4, 4)), "row": (pos: (4, 24)) }),
+        )"#,
+    );
+    h.run();
+    h.key_press(Key::I);
+    h.run();
+    let value = |h: &Harness<'_, EditorApp>, net: &str| h.state().net_value(net).and_then(|v| v.to_u64());
+    let pad = h.state().document().part("pad").unwrap().clone();
+    let PartKind::Chip { params, .. } = &pad.kind else { unreachable!() };
+    let size = dls_gui::symbol::symbol_of(&pad).size;
+    let (w, tall) = (size.x as f32, size.y as f32);
+    let (x0, y0, x1, _) = dls_gui::symbol::keypad_keys(params, w, tall);
+    let pitch = dls_gui::symbol::keypad_pitch(params);
+    let row = h.state().document().part("row").unwrap().clone();
+    let row_size = dls_gui::symbol::symbol_of(&row).size;
+    let switches = dls_gui::symbol::SwitchRow::of(&row).unwrap();
+    for (at, panel) in [(10.0, false), (4.0, true)] {
+        let origin = h.state().screen_pos(GridPos::new(0, 0));
+        let unit = h.state().screen_pos(GridPos::new(1, 0)).x - origin.x;
+        // The first key of the second row, a 4: on the schematic the keys
+        // are as far from the right edge as they were from the left.
+        let left = if panel { (w - (x1 - x0)) / 2.0 } else { w - x1 };
+        let four = eframe::egui::vec2(at + left + 0.5 * pitch, 4.0 + y0 + 1.5 * pitch);
+        press(&mut h, origin + four * unit, true);
+        h.run();
+        assert_eq!(value(&h, "code"), Some(3), "the key 4, on the panel: {panel}");
+        press(&mut h, origin + four * unit, false);
+        h.run();
+        // The leftmost switch is the top bit.
+        let before = value(&h, "s").unwrap();
+        let top = switches.center(row_size.x as f32, 3);
+        let top = eframe::egui::vec2(at + top, 24.0 + row_size.y as f32 / 2.0);
+        assert!(top.x < at + row_size.x as f32 / 2.0);
+        press(&mut h, origin + top * unit, true);
+        press(&mut h, origin + top * unit, false);
+        h.run();
+        assert_eq!(value(&h, "s"), Some(before ^ 8), "the top bit, on the panel: {panel}");
+        h.key_press(Key::P);
+        h.run();
+    }
 }
 
 /// While the simulation runs, the circuit cannot be edited: the canvas
@@ -1649,6 +1717,9 @@ fn keys_work_a_row_of_switches_and_a_keypad() {
     assert_eq!(keys(&h, "row")[&1], "T");
 
     select(&mut h, "pad");
+    // Far enough down Properties to need scrolling to, in a window this size.
+    h.get_by_label("Key for 5").scroll_to_me();
+    h.run_steps(3);
     h.get_by_label("Key for 5").click();
     h.run_steps(3);
     h.key_press(Key::Num5);
@@ -2521,7 +2592,8 @@ fn a_logisim_project_is_imported() {
 
     // Another time, what is there is not written over unasked.
     button(&mut h, "Close window");
-    place(&mut h, "AND", 10, 30);
+    let middle = h.state().canvas_middle();
+    place(&mut h, "AND", middle.x, middle.y);
     assert!(h.state().document().is_dirty());
     std::fs::write(out.join("inner.ron"), "mine").unwrap();
     h.state_mut().open_path(&source);
@@ -2543,4 +2615,242 @@ fn a_logisim_project_is_imported() {
     h.run();
     h.get_by_label_contains("is not a circuit that can be read");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_whole_net_is_highlighted_across_its_tunnels() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 4);
+    place(&mut h, "Tunnel", 12, 4);
+    place(&mut h, "Tunnel", 20, 14);
+    place(&mut h, "LED", 30, 14);
+    place(&mut h, "LED", 30, 20);
+    let lit = |h: &Harness<'_, EditorApp>| h.state().highlighted_nets().len();
+    wire(&mut h, ("switch1", "out"), ("tunnel1", "p"));
+    wire(&mut h, ("tunnel2", "p"), ("led1", "in"));
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // A click on a wire highlights the net on both sides of the tunnels.
+    let on_it = h.state_mut().point_on_wire(&PinRef::new("tunnel1", "p")).unwrap();
+    let at = h.state().screen_pos(on_it);
+    click(&mut h, at);
+    assert_eq!(lit(&h), 2);
+    h.get_by_label("Tunnel bus");
+    h.get_by_label("led1: in");
+    // To the part at the other end, with the net still highlighted.
+    h.get_by_label("switch1: out").click();
+    h.run();
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["switch1"]);
+    assert_eq!(lit(&h), 2);
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // From the keyboard; and a part without wires has none.
+    h.state_mut().select_only("led1");
+    h.key_press(Key::N);
+    h.run();
+    assert_eq!(lit(&h), 2);
+    h.state_mut().select_only("led2");
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().select_only("led2");
+    h.key_press(Key::N);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // While the circuit runs, by a pin.
+    h.key_press(Key::I);
+    h.run();
+    let (x, y) = pos_of(&h, "led1");
+    let pin = screen(&h, x, y + 1);
+    click(&mut h, pin);
+    assert_eq!(lit(&h), 2);
+    let empty = screen(&h, 24, 25);
+    click(&mut h, empty);
+    assert_eq!(lit(&h), 0);
+}
+
+#[test]
+fn about_tells_the_version_and_copies_it() {
+    let mut h = harness();
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("About").click();
+    h.run();
+    h.get_by_label(env!("CARGO_PKG_VERSION"));
+    h.get_by_label("Commit");
+    h.get_by_label("Copy").click();
+    h.step();
+    let text = h.output().platform_output.commands.iter().find_map(|c| match c {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    });
+    let text = text.expect("copied");
+    assert!(text.contains(concat!("Version: ", env!("CARGO_PKG_VERSION"))), "{text}");
+    assert!(text.contains(std::env::consts::ARCH), "{text}");
+}
+
+#[test]
+fn parts_nets_and_texts_are_found_by_name() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let mut h = harness();
+    h.state_mut().open_path(&examples.join("sap1/sap1.ron"));
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    let enter = |h: &mut Harness<'_, EditorApp>, modifiers| {
+        h.key_press_modifiers(modifiers, Key::Enter);
+        h.run();
+    };
+    // The cursor is in the field already. The part of that very name comes
+    // first.
+    h.event(Event::Text("IR".into()));
+    h.run();
+    enter(&mut h, Modifiers::NONE);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["ir"]);
+    let (x, y) = pos_of(&h, "ir");
+    let canvas = h.get_by_role(eframe::egui::accesskit::Role::Canvas).rect();
+    assert!(canvas.contains(screen(&h, x, y)), "the view goes there");
+    enter(&mut h, Modifiers::NONE);
+    assert_ne!(h.state().selection().collect::<Vec<_>>(), ["ir"], "the next one");
+    enter(&mut h, Modifiers::SHIFT);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["ir"], "and back");
+
+    // A tunnel's label finds the net it joins.
+    let find = |h: &mut Harness<'_, EditorApp>, text: &str| {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.event(Event::Text(text.into()));
+        h.run();
+    };
+    find(&mut h, "bus");
+    h.get_by_label_contains("BUS (").click();
+    h.run();
+    assert!(h.state().highlighted_nets().len() > 5);
+    assert_eq!(h.state().selection().count(), 0);
+
+    h.get_by_label("Name").click();
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    find(&mut h, "no such thing");
+    h.get_by_label("Nothing has that name.");
+}
+
+#[test]
+fn a_subcircuit_is_looked_into_while_it_runs() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let inside = |h: &Harness<'_, EditorApp>| h.state().inside().map(str::to_string).collect::<Vec<_>>();
+    // Small steps, for the double click.
+    let mut h = harness_stepping(0.01);
+    h.state_mut().open_path(&examples.join("tutorial/full_adder.ron"));
+    h.run();
+    let doc = h.state().document();
+    let parts = doc.file().parts.iter();
+    let name = parts.clone().find(|(_, e)| matches!(e.kind, PartKind::Subcircuit { .. })).unwrap().0.clone();
+    let count = parts.count();
+    h.state_mut().run_for(dls_core::US).unwrap();
+    assert_eq!(name, "half1");
+    h.state_mut().select_only("a");
+    h.key_press(Key::T);
+    h.run();
+
+    let (x0, y0) = pos_of(&h, &name);
+    let at = screen(&h, x0 + 2, y0 + 1);
+    for _ in 0..2 {
+        press(&mut h, at, true);
+        press(&mut h, at, false);
+    }
+    h.run();
+    assert_eq!(inside(&h), [name.as_str()]);
+    h.get_by_label("Back outside");
+
+    // Its parts have the values of this instance, whose a is 1 now.
+    for (part, shows) in [("a", "Shows 1"), ("b", "Shows 0"), ("sum", "Shows 1"), ("carry", "Shows 0")] {
+        h.state_mut().select_only(part);
+        h.run();
+        h.get_by_label(shows);
+    }
+
+    // They are found.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    h.event(Event::Text("XOR gate".into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().selection().count(), 1);
+    h.get_by_label_contains("Type: XOR gate");
+    h.key_press_modifiers(Modifiers::NONE, Key::Escape);
+    h.run();
+
+    // Nothing in it can be changed.
+    let revision = h.state().document().revision();
+    for key in [Key::Delete, Key::R, Key::ArrowRight, Key::T] {
+        h.key_press(key);
+        h.run();
+    }
+    assert_eq!(h.state().document().revision(), revision);
+    assert_eq!(h.state().document().file().parts.len(), count);
+
+    // Out again, where the subcircuit is selected, and in by the keyboard.
+    h.key_press(Key::Backspace);
+    h.run();
+    assert!(inside(&h).is_empty());
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), [name.as_str()]);
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(inside(&h), [name.as_str()]);
+    h.get_by_label("full_adder").click();
+    h.run();
+    assert!(inside(&h).is_empty());
+
+    // Also while the circuit runs, when it cannot be edited.
+    h.key_press(Key::Space);
+    h.step();
+    h.get_by_label("Look inside").click();
+    h.step();
+    h.step();
+    assert_eq!(inside(&h), [name.as_str()]);
+}
+
+#[test]
+fn a_net_gets_a_color_that_stays_with_it() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 4);
+    place(&mut h, "LED", 20, 4);
+    wire(&mut h, ("switch1", "out"), ("led1", "in"));
+    let on_it = h.state_mut().point_on_wire(&PinRef::new("led1", "in")).unwrap();
+    let at = h.state().screen_pos(on_it);
+    click(&mut h, at);
+    h.get_by_label("Wire color").click();
+    h.run();
+    h.get_by_label("orange").click();
+    h.run();
+    let colors = |h: &Harness<'_, EditorApp>| h.state().document().file().wire_colors.clone();
+    assert_eq!(colors(&h).values().collect::<Vec<_>>(), ["orange"]);
+
+    // It follows a new name, is in the file, and goes with an undo.
+    set_field(&mut h, "Net name", "light");
+    assert_eq!(colors(&h).get("light").map(String::as_str), Some("orange"));
+    let text = h.state().document().file().to_ron();
+    let read = dls_format::CircuitFile::from_ron(&text).unwrap();
+    assert_eq!(read.wire_colors, colors(&h));
+
+    // A copy of both parts has it too.
+    h.key_press(Key::Escape);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    h.run();
+    h.event(Event::Copy);
+    h.run();
+    h.event(Event::Paste(String::new()));
+    h.run();
+    assert_eq!(colors(&h).len(), 2);
+    for _ in 0..3 {
+        h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+        h.run();
+    }
+    assert!(colors(&h).is_empty());
 }
