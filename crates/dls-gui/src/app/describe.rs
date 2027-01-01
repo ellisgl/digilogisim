@@ -31,7 +31,7 @@ impl EditorApp {
     }
 
     /// The value on `net` while simulating, as `, now 1`.
-    fn value_words(&self, net: &str) -> String {
+    pub(super) fn value_words(&self, net: &str) -> String {
         match self.session.net_value(net) {
             Some(v) if self.session.sim().is_some() => format!(", now {v}"),
             _ => String::new(),
@@ -103,6 +103,9 @@ impl EditorApp {
     /// What the canvas shows, for a screen reader: the selection, or the
     /// whole circuit and how to move around it.
     pub fn describe(&self) -> String {
+        if let Some(net) = self.edit.net.as_deref().filter(|_| self.edit.selection.is_empty()) {
+            return format!("{}.", self.net_words(net));
+        }
         if let Some(sink) = &self.edit.selected_wire {
             return self.wire_words(sink);
         }

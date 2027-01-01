@@ -977,6 +977,25 @@ impl EditorApp {
                 _ => {}
             }
         }
+        // A wire or a pin does nothing here but show its net.
+        if response.clicked()
+            && let Some(p) = response.interact_pointer_pos()
+        {
+            use super::edit::Hit;
+            let net = match self.hit_test(canvas, p) {
+                Hit::Wire(pin) | Hit::Corner(pin, _) | Hit::Pin(pin, _) => self.doc.net_of(&pin),
+                Hit::Part(name) => match self.doc.part(&name) {
+                    Some(e) if matches!(e.kind, PartKind::Tunnel { .. }) => {
+                        e.pins.get("p").map(String::as_str)
+                    }
+                    // A switch on the way leaves the net highlighted.
+                    _ => self.edit.net.as_deref(),
+                },
+                _ => None,
+            };
+            self.edit.net = net.map(str::to_string);
+            self.edit.selected_wire = None;
+        }
         if released && let Some(name) = self.session.held.clone() {
             if self.doc.part(&name).is_some_and(|e| crate::panel::is_keypad(&e.kind)) {
                 self.hold_key(&name, None);

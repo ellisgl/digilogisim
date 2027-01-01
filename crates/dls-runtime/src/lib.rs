@@ -497,6 +497,7 @@ impl Panel {
             canvas: rect,
             selection: &selection,
             selected_wire: None,
+            highlight: &Default::default(),
             hovered_pin: None,
             net_look: &|_| WireLook::Plain,
             part_value: &|name| self.value(name),

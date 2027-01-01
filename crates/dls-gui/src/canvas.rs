@@ -148,6 +148,17 @@ pub fn format_value(value: &Value) -> String {
     NumberFormat::Auto.text(value)
 }
 
+/// A highlighted net: the names it has in the file, as tunnels can join
+/// several, and what is on it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Highlight {
+    pub nets: BTreeSet<String>,
+    /// Where its pins are.
+    pub pins: Vec<GridPos>,
+    /// The tunnels on it, by part name.
+    pub tunnels: BTreeSet<String>,
+}
+
 /// Everything needed to draw one frame of the schematic.
 pub struct Scene<'a> {
     pub doc: &'a Document,
@@ -157,6 +168,7 @@ pub struct Scene<'a> {
     pub canvas: Rect,
     pub selection: &'a BTreeSet<String>,
     pub selected_wire: Option<&'a PinRef>,
+    pub highlight: &'a Highlight,
     pub hovered_pin: Option<&'a PinRef>,
     /// Simulation look of a net, by name.
     pub net_look: &'a dyn Fn(&str) -> WireLook,
@@ -306,6 +318,24 @@ impl Scene<'_> {
         for (name, entry) in &self.doc.file().parts {
             self.draw_part(painter, name, &Placed::of(entry), &entry.kind);
         }
+        self.draw_highlight(painter);
+    }
+
+    /// The highlighted net's pins, each in a ring, and its tunnels, each
+    /// in a frame: shapes, so that the net can be told without colors.
+    fn draw_highlight(&self, painter: &egui::Painter) {
+        let stroke = Stroke::new(self.line_width(1.5), self.palette.selection);
+        for &pin in &self.highlight.pins {
+            painter.circle_stroke(self.view.grid_to_screen(self.canvas, pin), self.px(0.5).max(4.0), stroke);
+        }
+        for name in &self.highlight.tunnels {
+            let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, false) else { continue };
+            let r = Rect::from_min_max(
+                self.view.to_screen(self.canvas, x0, y0),
+                self.view.to_screen(self.canvas, x1, y1),
+            );
+            painter.rect_stroke(r.expand(self.px(0.25)), self.px(0.3), stroke, egui::StrokeKind::Outside);
+        }
     }
 
     /// The front panel: a plate in the panel's color under its parts and
@@ -415,13 +445,15 @@ impl Scene<'_> {
     fn draw_net(&self, painter: &egui::Painter, route: &NetRoute) {
         let look = (self.net_look)(&route.net);
         let (stroke, style) = self.wire_stroke(&look);
+        let lit = self.highlight.nets.contains(&route.net);
         for branch in &route.branches {
             let corners: Vec<Pos2> =
                 branch.points.iter().map(|&p| self.view.grid_to_screen(self.canvas, p)).collect();
             let pts = turn_corners(&corners, branch.corners, self.px(0.6));
             let selected = self.selected_wire == Some(&branch.sink);
-            if selected {
-                let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(0.5));
+            if selected || lit {
+                let strength = if selected { 0.6 } else { 0.35 };
+                let halo = Stroke::new(stroke.width + 6.0, self.palette.selection.gamma_multiply(strength));
                 painter.add(Shape::line(pts.clone(), halo));
             }
             match style {

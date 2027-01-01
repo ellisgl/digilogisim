@@ -357,6 +357,9 @@ pub(super) struct EditState {
     pub selection: BTreeSet<String>,
     /// A selected wire branch, identified by the pin it ends at.
     pub selected_wire: Option<PinRef>,
+    /// A net picked by one of its pins, or while the circuit runs, to
+    /// highlight (see [`super::nets`]).
+    pub net: Option<String>,
     pub drag: Drag,
     /// A part kind being placed (follows the pointer until clicked).
     pub placing: Option<PartKind>,
@@ -701,6 +704,7 @@ impl EditorApp {
         {
             // The press position, not where the drag threshold was crossed.
             let press = ui.input(|i| i.pointer.press_origin()).unwrap_or(start);
+            self.edit.net = None;
             self.edit.drag = match self.hit_test(canvas, press) {
                 Hit::Pin(pin, pos) => Drag::Wire { from: pin, from_pos: pos },
                 Hit::Part(name) => {
@@ -826,6 +830,7 @@ impl EditorApp {
         if response.clicked()
             && let Some(p) = pointer
         {
+            self.edit.net = None;
             match self.hit_test(canvas, p) {
                 Hit::Part(name) => {
                     self.edit.selected_wire = None;
@@ -854,12 +859,15 @@ impl EditorApp {
                     self.edit.drawings.clear();
                     self.edit.selected_wire = Some(sink);
                 }
-                Hit::Pin(..) | Hit::Nothing => {
+                hit @ (Hit::Pin(..) | Hit::Nothing) => {
                     if !toggle {
                         self.edit.selection.clear();
                         self.edit.drawings.clear();
                     }
                     self.edit.selected_wire = None;
+                    if let Hit::Pin(pin, _) = hit {
+                        self.edit.net = self.doc.net_of(&pin).map(str::to_string);
+                    }
                 }
             }
         }
@@ -918,7 +926,7 @@ impl EditorApp {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel) = ctx.input(|i| {
+        let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel, net) = ctx.input(|i| {
             let plain = i.modifiers.is_none() || i.modifiers.shift_only();
             let d = |k| i.key_pressed(k) && plain;
             (
@@ -936,10 +944,14 @@ impl EditorApp {
                 ),
                 i.modifiers.shift,
                 i.modifiers.is_none() && i.key_pressed(Key::P),
+                i.modifiers.is_none() && i.key_pressed(Key::N),
             )
         });
         if panel {
             self.toggle_panel();
+        }
+        if net && !self.panel {
+            self.next_net();
         }
         if esc {
             if self.edit.placing.take().is_some() || self.edit.placing_drawing.take().is_some() {
@@ -948,6 +960,7 @@ impl EditorApp {
                 self.edit.selection.clear();
                 self.edit.drawings.clear();
                 self.edit.selected_wire = None;
+                self.edit.net = None;
             }
         }
         if enter && (self.edit.placing.is_some() || self.edit.placing_drawing.is_some()) {
@@ -1011,6 +1024,7 @@ impl EditorApp {
         self.set_status(format!("Selected {}", self.part_summary(&name)));
         self.edit.selection = BTreeSet::from([name]);
         self.edit.drawings.clear();
+        self.edit.net = None;
         self.edit.selected_wire = None;
     }
 

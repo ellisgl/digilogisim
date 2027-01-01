@@ -46,6 +46,8 @@ Each net gets a name like `n3` from the editor. You will look for the count and 
 2. In Properties, set **Net name** to `count` and press Enter.
 3. Click the wire from the clock to the register, and name its net `clk`.
 
+A click on a wire, or on a connected pin, highlights its whole net: every wire, pin and tunnel on it. Properties lists the parts it connects; click one to go there. This also works while the circuit runs, with the Interact tool.
+
 ## Step it
 
 The circuit is paused. The toolbar shows the simulated time, after `t =`.

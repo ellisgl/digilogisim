@@ -315,6 +315,30 @@ impl Document {
         out
     }
 
+    /// `net` and the nets that tunnels join to it, by name.
+    pub fn joined_nets(&self, net: &str) -> BTreeSet<String> {
+        let tunnels: Vec<(&str, &str)> = self
+            .file
+            .parts
+            .values()
+            .filter_map(|entry| match &entry.kind {
+                PartKind::Tunnel { label, .. } => Some((label.as_str(), entry.pins.get("p")?.as_str())),
+                _ => None,
+            })
+            .collect();
+        let mut nets = BTreeSet::from([net.to_string()]);
+        // A net can have several tunnels, each joining it to more.
+        loop {
+            let labels: BTreeSet<&str> =
+                tunnels.iter().filter(|(_, net)| nets.contains(*net)).map(|(label, _)| *label).collect();
+            let before = nets.len();
+            nets.extend(tunnels.iter().filter(|(l, _)| labels.contains(l)).map(|(_, net)| net.to_string()));
+            if nets.len() == before {
+                return nets;
+            }
+        }
+    }
+
     fn unique_name(existing: &BTreeMap<String, impl Sized>, prefix: &str) -> String {
         (1..).map(|i| format!("{prefix}{i}")).find(|n| !existing.contains_key(n)).unwrap()
     }

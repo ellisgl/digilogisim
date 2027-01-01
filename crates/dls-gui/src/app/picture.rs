@@ -69,6 +69,7 @@ impl EditorApp {
             canvas: egui::Rect::from_min_size(egui::Pos2::ZERO, size),
             selection: &selection,
             selected_wire: None,
+            highlight: &Default::default(),
             hovered_pin: None,
             net_look: &|net| if values { session.look(net) } else { WireLook::Plain },
             part_value: &|name| if values { session.part_value(file, name) } else { None },

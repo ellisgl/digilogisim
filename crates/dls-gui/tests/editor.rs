@@ -2521,7 +2521,8 @@ fn a_logisim_project_is_imported() {
 
     // Another time, what is there is not written over unasked.
     button(&mut h, "Close window");
-    place(&mut h, "AND", 10, 30);
+    let middle = h.state().canvas_middle();
+    place(&mut h, "AND", middle.x, middle.y);
     assert!(h.state().document().is_dirty());
     std::fs::write(out.join("inner.ron"), "mine").unwrap();
     h.state_mut().open_path(&source);
@@ -2543,4 +2544,60 @@ fn a_logisim_project_is_imported() {
     h.run();
     h.get_by_label_contains("is not a circuit that can be read");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_whole_net_is_highlighted_across_its_tunnels() {
+    let mut h = harness();
+    place(&mut h, "Switch", 4, 4);
+    place(&mut h, "Tunnel", 12, 4);
+    place(&mut h, "Tunnel", 20, 14);
+    place(&mut h, "LED", 30, 14);
+    place(&mut h, "LED", 30, 20);
+    let lit = |h: &Harness<'_, EditorApp>| h.state().highlighted_nets().len();
+    wire(&mut h, ("switch1", "out"), ("tunnel1", "p"));
+    wire(&mut h, ("tunnel2", "p"), ("led1", "in"));
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // A click on a wire highlights the net on both sides of the tunnels.
+    let on_it = h.state_mut().point_on_wire(&PinRef::new("tunnel1", "p")).unwrap();
+    let at = h.state().screen_pos(on_it);
+    click(&mut h, at);
+    assert_eq!(lit(&h), 2);
+    h.get_by_label("Tunnel bus");
+    h.get_by_label("led1: in");
+    // To the part at the other end, with the net still highlighted.
+    h.get_by_label("switch1: out").click();
+    h.run();
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["switch1"]);
+    assert_eq!(lit(&h), 2);
+    h.key_press(Key::Escape);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // From the keyboard; and a part without wires has none.
+    h.state_mut().select_only("led1");
+    h.key_press(Key::N);
+    h.run();
+    assert_eq!(lit(&h), 2);
+    h.state_mut().select_only("led2");
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().select_only("led2");
+    h.key_press(Key::N);
+    h.run();
+    assert_eq!(lit(&h), 0);
+
+    // While the circuit runs, by a pin.
+    h.key_press(Key::I);
+    h.run();
+    let (x, y) = pos_of(&h, "led1");
+    let pin = screen(&h, x, y + 1);
+    click(&mut h, pin);
+    assert_eq!(lit(&h), 2);
+    let empty = screen(&h, 24, 25);
+    click(&mut h, empty);
+    assert_eq!(lit(&h), 0);
 }

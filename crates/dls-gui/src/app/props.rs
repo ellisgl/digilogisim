@@ -346,6 +346,7 @@ impl EditorApp {
             ui.weak("Pause the simulation (Space) to edit.");
         }
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
+        self.net_section(ui);
     }
 
     /// The rows for the key and the game pad button that work the button

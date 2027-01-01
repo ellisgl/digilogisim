@@ -21,6 +21,7 @@ mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
 mod midi;
+mod nets;
 mod picture;
 mod plugins;
 mod props;
@@ -395,6 +396,17 @@ impl EditorApp {
         self.edit.selection.iter().map(String::as_str)
     }
 
+    /// Selects one part (for tests and automation).
+    pub fn select_only(&mut self, name: &str) {
+        self.go_to_part(name);
+        self.edit.net = None;
+    }
+
+    /// The names of the nets highlighted on the schematic.
+    pub fn highlighted_nets(&self) -> std::collections::BTreeSet<String> {
+        self.highlight().nets
+    }
+
     /// Fits the view to the circuit on the next frame.
     /// Builds the simulation if needed and runs it for `time` (for tests).
     pub fn run_for(&mut self, time: dls_core::Time) -> Result<(), String> {
@@ -415,6 +427,7 @@ impl EditorApp {
         self.edit.placing_drawing = None;
         self.edit.drawings.clear();
         self.edit.selected_wire = None;
+        self.edit.net = None;
         self.edit.drag = Default::default();
         match self.other_view.replace(self.view) {
             Some(view) => self.view = view,
@@ -969,6 +982,7 @@ impl EditorApp {
         self.canvas_keys(ui.ctx(), canvas);
 
         let routes = self.routes().to_vec();
+        let highlight = self.highlight();
         let scene = Scene {
             doc: &self.doc,
             routes: &routes,
@@ -977,6 +991,7 @@ impl EditorApp {
             canvas,
             selection: &self.edit.selection,
             selected_wire: self.edit.selected_wire.as_ref(),
+            highlight: &highlight,
             hovered_pin: self.edit.hovered_pin.as_ref(),
             net_look: &|net| self.session.look(net),
             part_value: &|name| self.session.part_value(self.doc.file(), name),
@@ -1089,10 +1104,13 @@ impl EditorApp {
             let editable = !self.session.running;
             ui.add_enabled_ui(editable, |ui| self.palette_panel(ui));
         });
-        egui::Panel::right("properties")
-            .resizable(true)
-            .default_size(220.0)
-            .show(ui, |ui| self.properties_panel(ui));
+        egui::Panel::right("properties").resizable(true).default_size(220.0).show(ui, |ui| {
+            // A part can have many pins, and a net many parts.
+            egui::ScrollArea::vertical()
+                .id_salt("properties_scroll")
+                .auto_shrink(false)
+                .show(ui, |ui| self.properties_panel(ui));
+        });
         egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| self.canvas(ui));
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.show_help = !self.show_help;
@@ -1136,6 +1154,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Enter", "Place the part chosen in the palette at the pointer or view center"),
             ("Esc", "Cancel placing, or clear the selection"),
             ("[ / ]", "Select the previous / next part"),
+            ("N", "Highlight the net of the selected part's first pin, then of the next"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
             ("Y", "Mirror the selected switches with contacts about their Y axis"),
