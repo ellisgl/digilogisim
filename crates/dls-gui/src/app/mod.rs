@@ -1,5 +1,6 @@
 //! The editor window: menus, panels and the schematic canvas.
 
+mod about;
 mod breakpoints;
 #[cfg(target_arch = "wasm32")]
 mod browser_files;
@@ -88,6 +89,8 @@ pub struct EditorApp {
     last_title: String,
     edit: edit::EditState,
     show_help: bool,
+    /// Help > About.
+    show_about: bool,
     show_breakpoints: bool,
     /// The egui context, kept for saving settings.
     ctx: Option<egui::Context>,
@@ -222,6 +225,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             show_help: false,
+            show_about: false,
             show_breakpoints: false,
             ctx: None,
             props: props::PropsState::default(),
@@ -313,6 +317,7 @@ impl EditorApp {
             last_title: String::new(),
             edit: edit::EditState::default(),
             show_help: false,
+            show_about: false,
             show_breakpoints: false,
             ctx: None,
             props: props::PropsState::default(),
@@ -894,6 +899,10 @@ impl EditorApp {
                 }
                 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
                 self.updates_menu(ui);
+                ui.separator();
+                if ui.button("About").on_hover_text("This version, and what it was built from").clicked() {
+                    self.show_about = true;
+                }
             });
         });
     }
@@ -1116,6 +1125,7 @@ impl EditorApp {
             self.show_help = !self.show_help;
         }
         self.help_window(&ctx);
+        self.about_window(&ctx);
         self.tests_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);

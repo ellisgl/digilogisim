@@ -2601,3 +2601,23 @@ fn a_whole_net_is_highlighted_across_its_tunnels() {
     click(&mut h, empty);
     assert_eq!(lit(&h), 0);
 }
+
+#[test]
+fn about_tells_the_version_and_copies_it() {
+    let mut h = harness();
+    h.get_by_label("Help").click();
+    h.run();
+    h.get_by_label("About").click();
+    h.run();
+    h.get_by_label(env!("CARGO_PKG_VERSION"));
+    h.get_by_label("Commit");
+    h.get_by_label("Copy").click();
+    h.step();
+    let text = h.output().platform_output.commands.iter().find_map(|c| match c {
+        eframe::egui::OutputCommand::CopyText(text) => Some(text.clone()),
+        _ => None,
+    });
+    let text = text.expect("copied");
+    assert!(text.contains(concat!("Version: ", env!("CARGO_PKG_VERSION"))), "{text}");
+    assert!(text.contains(std::env::consts::ARCH), "{text}");
+}

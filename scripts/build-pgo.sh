@@ -26,6 +26,11 @@ profiles=$out/profiles
 rm -rf "$profiles"
 mkdir -p "$profiles/raw"
 
+# For Help > About: the commit, and its date.
+DLS_COMMIT=$(git log -1 --format='%h, %cs' 2> /dev/null || true)
+[[ -z $DLS_COMMIT ]] || git diff --quiet HEAD || DLS_COMMIT+=", with changes"
+export DLS_COMMIT
+
 # One flag, as it is, whatever is in the path.
 build() {
     CARGO_ENCODED_RUSTFLAGS=$1 CARGO_TARGET_DIR=$out \
