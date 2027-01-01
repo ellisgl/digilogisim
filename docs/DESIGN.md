@@ -369,7 +369,7 @@ behavioral: (kind: Register(width: 8, initial: "0"), pins: { "load": "en" }),
 
 ### Tests
 
-A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. An input of `C` is a clock pulse: 1 and back to 0, once the row's other inputs are set. A `Clock` that a test sets stands still in that test, and is worked by hand. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. The editor can record a table of what the circuit does now, for up to 10 input bits.
+A circuit file can carry tests, run by `dls test` and by the editor's Tests window (Ctrl+T). Each test starts from a freshly built circuit that has settled after power-on. Inputs are named by input part; outputs by part (a probe, LED or output port) or by net. A `Table` sets each row's inputs, lets the circuit settle and checks its outputs (`-` means "don't check"); state carries over from row to row. An input of `C` is a clock pulse: 1 and back to 0, once the row's other inputs are set. A `Clock` that a test sets stands still in that test, and is worked by hand. A `Script` runs steps: `Set`, `Expect`, `Run("10us")`, `Pulse("clk")` (1 then 0, settling after each) and `Until(name, value, within)`. A test that checks no value at all fails, and says so. The editor can record a table of what the circuit does now, for up to 10 input bits.
 
 ```ron
 tests: [

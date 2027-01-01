@@ -842,6 +842,29 @@ fn bad_tests_stop_with_a_reason() {
     }
 }
 
+/// A test that checks no value does not pass, and says so.
+#[test]
+fn tests_that_check_nothing_fail() {
+    let table = "the table has no output value";
+    let script = "the script has no `Expect` or `Until`";
+    let cases = [
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: [])"#, table),
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: [], rows: ["1"])"#, table),
+        (r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: ["0 -", "1 -"])"#, table),
+        (r#"Script(name: "t", steps: [])"#, script),
+        (r#"Script(name: "t", steps: [Set({ "in_a": "1" }), Run("1us")])"#, script),
+        (r#"Script(name: "t", steps: [Expect({ "sum": "-" })])"#, script),
+    ];
+    for (test, msg) in cases {
+        let report = with_tests(test).run_tests().remove(0);
+        assert_eq!((report.checks, report.failures), (0, 1), "{test}");
+        assert!(report.messages[0].contains(msg), "{test}: {report}");
+    }
+    // One value is enough.
+    let one = with_tests(r#"Table(name: "t", inputs: ["in_a"], outputs: ["sum"], rows: ["0 -", "1 1"])"#);
+    assert!(one.run_tests()[0].passed());
+}
+
 #[test]
 fn tests_round_trip() {
     let file = CircuitFile::from_ron(&example("full_adder.ron")).unwrap();
