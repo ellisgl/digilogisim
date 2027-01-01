@@ -61,24 +61,9 @@ jobs:
         shell: bash
         run: |
           name=digilogisim-${GITHUB_REF_NAME//\//-}-${{ matrix.target }}
-          mkdir "$name"
-          exe=""
-          [[ "${{ matrix.target }}" == *windows* ]] && exe=".exe"
           built=target/pgo/${{ matrix.target }}/release
-          cp "$built/dls$exe" "$built/digilogisim$exe" "$name"/
-          cp -r README.md LICENSE docs examples "$name"/
-          # What a compiled circuit is built from: dls and the editor look
-          # for it beside themselves.
-          mkdir -p "$name/source/examples"
-          cp -r Cargo.toml Cargo.lock LICENSE crates "$name/source"/
-          cp -r examples/plugins "$name/source/examples"/
-          if [[ -n "$exe" ]]; then
-            7z a "$name.zip" "$name" > /dev/null
-            echo "ASSET=$name.zip" >> "$GITHUB_ENV"
-          else
-            tar czf "$name.tar.gz" "$name"
-            echo "ASSET=$name.tar.gz" >> "$GITHUB_ENV"
-          fi
+          asset=$(scripts/package.sh ${{ matrix.target }} "$name" "$built" | tail -n 1)
+          echo "ASSET=$asset" >> "$GITHUB_ENV"
       - name: Compile a circuit with what is in the package
         shell: bash
         run: |

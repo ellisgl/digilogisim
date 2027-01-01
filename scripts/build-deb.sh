@@ -23,6 +23,8 @@ lib=$root/usr/lib/digilogisim
 doc=$root/usr/share/doc/digilogisim
 mkdir -p "$root/DEBIAN" "$root/usr/bin" "$lib" "$doc"
 cp -r "$from/." "$lib"
+# By this list the editor would update itself, which here is up to apt.
+rm -f "$lib/files.sha256"
 ln -s ../lib/digilogisim/dls ../lib/digilogisim/digilogisim "$root/usr/bin/"
 ln -s ../../../lib/digilogisim/examples "$doc/examples"
 cp "$from/LICENSE" "$doc/copyright"
