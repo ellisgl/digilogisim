@@ -169,6 +169,69 @@ fn box_select_copy_paste() {
     assert_eq!(doc.file().nets.len(), 2, "the pasted pair keeps its own wire");
 }
 
+/// Copies the selection and returns the text the system's clipboard gets.
+fn copied_text(h: &mut Harness<'_, EditorApp>) -> String {
+    h.event(Event::Copy);
+    h.step();
+    let commands = h.output().platform_output.commands.clone();
+    h.run();
+    commands
+        .into_iter()
+        .find_map(|c| match c {
+            eframe::egui::OutputCommand::CopyText(text) => Some(text),
+            _ => None,
+        })
+        .expect("the parts are offered as text")
+}
+
+#[test]
+fn parts_are_pasted_from_another_window() {
+    let mut first = harness();
+    place(&mut first, "Switch", 4, 10);
+    place(&mut first, "LED", 14, 10);
+    let (from, to) = (screen(&first, 6, 10), screen(&first, 13, 10));
+    drag(&mut first, from, to);
+    first.key_press_modifiers(Modifiers::COMMAND, Key::A);
+    first.run();
+    let text = copied_text(&mut first);
+
+    let mut second = harness();
+    place(&mut second, "NOT", 10, 10);
+    second.event(Event::Paste(text.replace('\n', "\r\n")));
+    second.run();
+    let file = second.state().document().file();
+    assert_eq!((file.parts.len(), file.nets.len()), (3, 1), "{}", file.to_ron());
+
+    // What is no circuit is left alone, and the next paste is not an old one.
+    second.event(Event::Paste("just some words".into()));
+    second.run();
+    assert_eq!(second.state().document().file().parts.len(), 3);
+    assert!(second.query_by_label_contains("the clipboard holds no parts").is_some());
+
+    // The menu's entry: the system's answer takes a few frames, and is
+    // pasted once.
+    let choose_paste = |h: &mut Harness<'_, EditorApp>| {
+        h.get_all_by_label("Edit").next().unwrap().click();
+        h.run();
+        h.get_by_label_contains("Ctrl+V").click();
+        h.run();
+    };
+    let wait = |h: &mut Harness<'_, EditorApp>| {
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        h.run();
+    };
+    choose_paste(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 3);
+    second.event(Event::Paste(text));
+    second.run();
+    wait(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 5);
+    // Without an answer, what was last copied.
+    choose_paste(&mut second);
+    wait(&mut second);
+    assert_eq!(second.state().document().file().parts.len(), 7);
+}
+
 /// A paste lands where the pointer is, the copy's middle under it; with
 /// the pointer off the canvas, in the middle of the view.
 #[test]

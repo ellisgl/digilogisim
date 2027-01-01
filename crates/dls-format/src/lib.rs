@@ -1569,6 +1569,22 @@ impl PartKind {
         instantiate(self, dir, image)
     }
 
+    /// The file a part names, if it names one: a subcircuit's circuit, or
+    /// a memory's or card's image. Relative to the circuit file.
+    pub fn file_path_mut(&mut self) -> Option<&mut String> {
+        let path = match self {
+            PartKind::Subcircuit { path, .. } => path,
+            PartKind::Rom { image: Some(path), .. } | PartKind::Ram { image: Some(path), .. } => path,
+            PartKind::Chip { name, params } => {
+                let info = dls_parts::library::find(name).ok()?;
+                info.params.iter().find(|p| p.name == "image")?;
+                params.get_mut("image")?
+            }
+            _ => return None,
+        };
+        (!path.trim().is_empty()).then_some(path)
+    }
+
     /// What a part that can start with a memory image does start with;
     /// `None` for any other part.
     pub fn starts_with(&self) -> Option<StartsWith> {

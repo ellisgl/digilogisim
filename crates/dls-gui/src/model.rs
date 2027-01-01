@@ -118,6 +118,10 @@ fn next_revision() -> u64 {
     NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
+/// Starts the comment that says, in a clipboard fragment's text, which
+/// folder the paths in it start from.
+const FRAGMENT_FOLDER: &str = "// Paths are relative to: ";
+
 /// The name of a new circuit, until it is first saved.
 pub const UNTITLED: &str = "untitled";
 
@@ -942,7 +946,56 @@ impl Document {
             frag_doc.file.nets.insert(n.clone(), *w);
         }
         frag_doc.prune_nets();
+        frag_doc.file.base_dir = self.file.base_dir.clone();
         frag_doc.file
+    }
+
+    /// A clipboard fragment (from [`Document::copy`]) as text for the
+    /// system's clipboard: a circuit file. If its parts name files, a
+    /// comment says which folder their paths start from.
+    pub fn fragment_to_text(frag: &CircuitFile) -> String {
+        let names_files = frag.parts.values().any(|e| e.kind.clone().file_path_mut().is_some());
+        let folder = frag.base_dir.as_ref().filter(|_| names_files);
+        let folder = folder.map(|dir| absolute(dir).to_string_lossy().into_owned());
+        match folder.filter(|f| !f.contains(['\n', '\r'])) {
+            Some(folder) => format!("{FRAGMENT_FOLDER}{folder}\n{}", frag.to_ron()),
+            None => frag.to_ron(),
+        }
+    }
+
+    /// Reads what [`Document::fragment_to_text`] wrote, here or in another
+    /// window, or any other circuit file's text.
+    pub fn fragment_from_text(text: &str) -> Result<CircuitFile, dls_format::LoadError> {
+        let mut frag = CircuitFile::from_ron(text)?;
+        frag.base_dir = text
+            .lines()
+            .next()
+            .and_then(|line| line.strip_prefix(FRAGMENT_FOLDER))
+            .map(|folder| std::path::PathBuf::from(folder.trim_end_matches('\r')));
+        auto_place(&mut frag);
+        Ok(frag)
+    }
+
+    /// Makes a clipboard fragment from a circuit in another folder fit for
+    /// this one: the files its parts name are found from here, and its
+    /// subcircuits' pins are read. Returns what went wrong, by part.
+    pub fn adopt_fragment(&self, frag: &mut CircuitFile) -> Vec<(String, String)> {
+        let here = self.file.base_dir.clone();
+        if let Some(there) = frag.base_dir.take() {
+            let real = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+            let same = here
+                .as_deref()
+                .is_some_and(|here| absolute(here) == absolute(&there) || real(here) == real(&there));
+            for path in frag.parts.values_mut().filter_map(|e| e.kind.file_path_mut()).filter(|_| !same) {
+                let file = absolute(&there).join(&*path);
+                let inside = here
+                    .as_deref()
+                    .and_then(|h| real(&file).strip_prefix(real(&absolute(h))).ok().map(Into::into));
+                *path = inside.unwrap_or(file).to_string_lossy().replace('\\', "/");
+            }
+        }
+        frag.base_dir = here;
+        frag.resolve_subcircuits()
     }
 
     /// Pastes a clipboard fragment shifted by `offset`. Parts and nets are
@@ -1015,6 +1068,14 @@ impl Document {
         self.changed();
         (added, drawn)
     }
+}
+
+/// The whole path of a circuit's folder, whose path is empty for a file
+/// named without one. (A browser has no current folder to start from, but
+/// its files have a folder of their own.)
+fn absolute(dir: &std::path::Path) -> std::path::PathBuf {
+    let dir = if dir.as_os_str().is_empty() { std::path::Path::new(".") } else { dir };
+    std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// Gives every part without a position a place, in columns by signal flow:
@@ -1364,6 +1425,57 @@ mod tests {
             assert_eq!(d.part(n).unwrap().pos.unwrap().1, 10);
         }
         d.file().build().expect("result simulates");
+    }
+
+    /// Parts that name files still find them when they are pasted into a
+    /// circuit in another folder.
+    #[test]
+    fn a_fragment_from_another_folder_finds_its_files() {
+        let root = std::env::temp_dir().join(format!("dls-fragment-{}", std::process::id()));
+        let (a, b) = (root.join("a"), root.join("b"));
+        std::fs::create_dir_all(a.join("sub")).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        let inner = r#"Circuit(format_version: 4, name: "inner", nets: { "n": 1 }, parts: {
+            "x": (kind: Port(dir: In), pins: { "out": "n" }),
+            "y": (kind: Port(dir: Out), pins: { "in": "n" }) })"#;
+        std::fs::write(a.join("sub/inner.ron"), inner).unwrap();
+        std::fs::write(a.join("sub/rom.hex"), "1 2").unwrap();
+        let text = r#"Circuit(format_version: 4, name: "outer", nets: {}, parts: {
+            "u": (kind: Subcircuit(path: "sub/inner.ron"), pins: {}),
+            "rom": (kind: Rom(addr_width: 1, data_width: 8, image: Some("sub/rom.hex")), pins: {}),
+            "chip": (kind: Chip(name: "28C256", params: { "image": "sub/rom.hex" }), pins: {}) })"#;
+        std::fs::write(a.join("outer.ron"), text).unwrap();
+        let outer = Document::from_file(CircuitFile::load(a.join("outer.ron")).unwrap());
+        let all: BTreeSet<String> = outer.file().parts.keys().cloned().collect();
+        let text = Document::fragment_to_text(&outer.copy(&all));
+        assert!(text.starts_with(FRAGMENT_FOLDER), "{text}");
+
+        let paths = |dir: Option<&std::path::Path>| {
+            let mut d = Document::new("t");
+            d.set_base_dir(dir.map(Into::into));
+            let mut frag = Document::fragment_from_text(&text).unwrap();
+            assert_eq!(d.adopt_fragment(&mut frag), []);
+            d.paste(&frag, GridPos::new(0, 0));
+            assert_eq!(d.part("u").unwrap().kind.pin_specs().unwrap().len(), 2);
+            d.file().build().unwrap();
+            let mut parts = d.file().parts.clone();
+            parts.values_mut().filter_map(|e| e.kind.file_path_mut().cloned()).collect::<Vec<_>>()
+        };
+        // From the same folder, one above, one beside, and none yet.
+        assert_eq!(paths(Some(&a)), ["sub/rom.hex", "sub/rom.hex", "sub/inner.ron"]);
+        assert_eq!(paths(Some(&root)), ["a/sub/rom.hex", "a/sub/rom.hex", "a/sub/inner.ron"]);
+        for dir in [Some(b.as_path()), None] {
+            assert!(paths(dir).iter().all(|p| std::path::Path::new(p).is_absolute()));
+        }
+
+        // A file that is gone is reported, and its part pasted all the same.
+        std::fs::remove_file(a.join("sub/inner.ron")).unwrap();
+        let mut frag = Document::fragment_from_text(&text).unwrap();
+        assert_eq!(Document::new("t").adopt_fragment(&mut frag)[0].0, "u");
+        // Parts that name no file do not say where they are from.
+        let rest = BTreeSet::new();
+        assert!(!Document::fragment_to_text(&outer.copy(&rest)).contains(FRAGMENT_FOLDER));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
