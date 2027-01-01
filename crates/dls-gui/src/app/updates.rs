@@ -284,13 +284,17 @@ impl Updates {
             return asked.then(|| (format!("Digilogisim {} is the latest version", Version::own()), false));
         }
         // (While one is being installed, that is the one to show.)
-        if self.installing.is_some() || self.installed.as_ref().is_some_and(|(v, _)| *v >= release.version) {
-            return None;
+        if self.installing.is_some() {
+            return asked.then(|| ("A new version is being installed".into(), false));
         }
+        if let Some((version, _)) = self.installed.as_ref().filter(|(v, _)| *v >= release.version) {
+            return asked.then(|| (format!("Version {version} is installed, for the next start"), false));
+        }
+        let told = asked.then(|| (format!("Found version {}", release.version), false));
         if asked || self.settings.skipped.as_deref() != Some(&release.version.to_string()) {
             self.found = Some(release);
         }
-        None
+        told
     }
 }
 
@@ -719,7 +723,8 @@ mod tests {
         updates.check(false, &ctx);
         assert_eq!((answer(&mut updates, 1), updates.found.is_some()), (None, false));
         updates.check(true, &ctx);
-        assert_eq!((answer(&mut updates, 1), updates.found.take().is_some()), (None, true));
+        let told = Some(("Found version 999.0.0".into(), false));
+        assert_eq!((answer(&mut updates, 1), updates.found.take().is_some()), (told, true));
         updates.settings.skipped = Some("998.0.0".into());
         updates.check(false, &ctx);
         assert_eq!((answer(&mut updates, 1), updates.found.is_some()), (None, true));
@@ -729,5 +734,32 @@ mod tests {
         let (text, error) = answer(&mut updates, 1).unwrap();
         assert!(!error && text.contains("is the latest"), "{text}");
         assert!(updates.found.is_none());
+    }
+
+    /// The status bar says that it checks until there is an answer, not
+    /// after.
+    #[test]
+    fn the_status_bar_tells_the_answer() {
+        use egui_kittest::kittest::Queryable;
+        let mut app = EditorApp::for_tests();
+        app.updates = offering(Ok("999.0.0"));
+        app.updates.settings.daily = Some(false);
+        let mut h = egui_kittest::Harness::builder()
+            .with_size(egui::vec2(1200.0, 800.0))
+            .build_ui_state(|ui, app: &mut EditorApp| app.frame(ui), app);
+        h.run();
+        h.get_by_label("Help").click();
+        h.run();
+        h.get_by_label("Check for updates").click();
+        for _ in 0..1000 {
+            h.step();
+            if h.query_by_label("Digilogisim 999.0.0 is out").is_some() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        h.step();
+        h.get_by_label("Found version 999.0.0");
+        assert!(h.query_by_label("Checking for updates...").is_none());
     }
 }
