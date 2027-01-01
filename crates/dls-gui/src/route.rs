@@ -3,6 +3,8 @@
 //! the rest are routed automatically, orthogonally, around parts and the
 //! wires already drawn.
 
+use std::collections::BTreeMap;
+
 use dls_format::{CircuitFile, Corners};
 
 use crate::model::PinRef;
@@ -30,9 +32,10 @@ pub struct NetRoute {
     pub junctions: Vec<GridPos>,
 }
 
-struct End {
-    pin: PinRef,
-    pos: GridPos,
+/// A connected pin.
+pub(crate) struct End {
+    pub pin: PinRef,
+    pub pos: GridPos,
     side: Side,
     driver: bool,
     /// Bottom edge of the part's body.
@@ -479,9 +482,8 @@ fn free_detour(
     detour(from, from_side, to, to_side, base)
 }
 
-/// Routes every net in the file.
-pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
-    use std::collections::BTreeMap;
+/// The connected pins of every net in the file.
+pub(crate) fn net_ends(file: &CircuitFile) -> BTreeMap<&str, Vec<End>> {
     let mut ends: BTreeMap<&str, Vec<End>> = BTreeMap::new();
     let flows = file.tap_flows();
     for (part, entry) in &file.parts {
@@ -497,6 +499,18 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
             });
         }
     }
+    ends
+}
+
+/// Which of a net's pins its wires start at: the first driver (outputs
+/// before inputs), stable by name.
+pub(crate) fn root_of(ends: &[End]) -> usize {
+    ends.iter().position(|e| e.driver).unwrap_or(0)
+}
+
+/// Routes every net in the file.
+pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
+    let ends = net_ends(file);
     let mut routes = Vec::new();
     let mut occupied = Occupancy::default();
     for entry in file.parts.values() {
@@ -504,8 +518,6 @@ pub fn route_all(file: &CircuitFile) -> Vec<NetRoute> {
         occupied.bodies.push((placed.pos, placed.pos + placed.symbol.size));
     }
     let mut search = Search::new(&occupied.bodies, ends.values().flatten().map(|e| e.pos));
-    // Root: the first driver (outputs before inputs), stable by name.
-    let root_of = |ends: &[End]| ends.iter().position(|e| e.driver).unwrap_or(0);
     // Wires drawn by hand first, so the others go around them.
     let mut drawn: BTreeMap<PinRef, Vec<GridPos>> = BTreeMap::new();
     for (net_index, ends) in ends.values().enumerate() {
