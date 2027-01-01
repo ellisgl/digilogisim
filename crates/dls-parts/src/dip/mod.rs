@@ -45,6 +45,9 @@ pub struct DipPin {
     pub number: u8,
     pub name: &'static str,
     pub kind: DipPinKind,
+    /// It drives only what nothing else does, as a pull-up or pull-down
+    /// resistor: any other output on the net wins.
+    pub weak: bool,
 }
 
 /// The pins a chip's function reads and writes, by pin number.
@@ -357,8 +360,9 @@ pub struct DipDef {
     pub description: &'static str,
     /// Pin names from pin 1 up, separated by spaces. A name starting with
     /// `>` is an output, `}` a tri-state output, `%` an open-collector
-    /// output, `=` a bidirectional pin, and `-` a pin that is drawn but
-    /// not simulated; the marker is not part of the name. `VCC`, `GND`,
+    /// output, `=` a bidirectional pin, `&` one that drives weakly, and `-`
+    /// a pin that is drawn but not simulated; the marker is not part of the
+    /// name. `VCC`, `GND`,
     /// `VDD` and `VSS` are supply pins and `NC` is not connected. Anything
     /// else is an input.
     pub pinout: &'static str,
@@ -394,7 +398,7 @@ impl DipDef {
                     b'>' => (DipPinKind::Output, &token[1..]),
                     b'}' => (DipPinKind::TriState, &token[1..]),
                     b'%' => (DipPinKind::OpenCollector, &token[1..]),
-                    b'=' => (DipPinKind::Bidir, &token[1..]),
+                    b'=' | b'&' => (DipPinKind::Bidir, &token[1..]),
                     b'-' => (DipPinKind::NoConnect, &token[1..]),
                     _ => match token {
                         "VCC" | "GND" | "VDD" | "VSS" => (DipPinKind::Power, token),
@@ -402,7 +406,7 @@ impl DipDef {
                         _ => (DipPinKind::Input, token),
                     },
                 };
-                DipPin { number, name, kind }
+                DipPin { number, name, kind, weak: token.starts_with('&') }
             })
             .collect()
     }
@@ -705,6 +709,7 @@ impl Component for DipChip {
                     PinSpec::sampled(p.name, 1)
                 }
                 DipPinKind::Input => PinSpec::input(p.name, 1),
+                DipPinKind::Bidir if p.weak => PinSpec::weak_inout(p.name, 1),
                 DipPinKind::Bidir => PinSpec::inout(p.name, 1),
                 _ => PinSpec::output(p.name, 1),
             })

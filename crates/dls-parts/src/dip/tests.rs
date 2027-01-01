@@ -637,11 +637,30 @@ fn seven_segment_decoders() {
             "A=1 B=1 C=1 D=1 => a=0 b=0 c=0 d=0 e=0 f=0 g=0",
             "~LT=0 => a=1 g=1",
             "~LT=1 ~BI=0 A=0 B=0 C=0 D=0 => a=0",
-            "~BI=1 ~RBI=0 => a=0 f=0",
+            // A zero goes dark by ripple blanking, and ~BI says so to the
+            // next digit; any other digit shows.
+            "~BI=z ~RBI=0 => a=0 f=0 ~BI=0",
+            "A=1 => a=0 b=1 c=1 ~BI=z",
+            "A=0 ~RBI=1 => a=1 f=1 g=0 ~BI=z",
+            // A lamp test lights it all the same, unless ~BI is pulled low.
+            "~RBI=0 ~LT=0 => a=1 g=1 ~BI=z",
+            "~BI=0 => a=0 g=0",
+            // What is not known.
+            "~BI=z ~LT=1 ~RBI=x => a=x g=x",
+            "A=1 => a=0 b=1",
+            // Tied high, it stays high, and a zero is dark all the same.
+            "~BI=1 A=0 ~RBI=0 => a=0 f=0 ~BI=1",
         ],
     );
     // The 7447 sinks current: segment on is 0, off floats.
-    table("7447", &["~LT=1 ~BI=1 ~RBI=1 A=1 => b=0 c=0 a=z"]);
+    table(
+        "7447",
+        &[
+            "~LT=1 ~BI=1 ~RBI=1 A=1 B=0 C=0 D=0 => b=0 c=0 a=z",
+            "~BI=z ~RBI=0 A=0 => a=z b=z c=z ~BI=0",
+            "A=1 => b=0 c=0 a=z ~BI=z",
+        ],
+    );
 }
 
 #[test]

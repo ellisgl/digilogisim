@@ -1740,12 +1740,13 @@ Quad 2-input OR gate.
 
 ### 7447
 
-BCD to 7-segment decoder / driver, open-collector active-low outputs.
+BCD to 7-segment decoder / driver, open-collector active-low outputs; ~BI is also the ripple blanking output.
 
 `Chip(name: "7447")`
 
-* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~RBI` (1), `D` (1), `A` (1)
 * Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~BI` (1)
 
 | Parameter | Default | What it sets |
 |---|---|---|
@@ -1753,12 +1754,13 @@ BCD to 7-segment decoder / driver, open-collector active-low outputs.
 
 ### 7448
 
-BCD to 7-segment decoder, active-high outputs.
+BCD to 7-segment decoder, active-high outputs; ~BI is also the ripple blanking output.
 
 `Chip(name: "7448")`
 
-* Inputs: `B` (1), `C` (1), `~LT` (1), `~BI` (1), `~RBI` (1), `D` (1), `A` (1)
+* Inputs: `B` (1), `C` (1), `~LT` (1), `~RBI` (1), `D` (1), `A` (1)
 * Outputs: `e` (1), `d` (1), `c` (1), `b` (1), `a` (1), `g` (1), `f` (1)
+* Both ways: `~BI` (1)
 
 | Parameter | Default | What it sets |
 |---|---|---|
