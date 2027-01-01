@@ -2668,3 +2668,80 @@ fn parts_nets_and_texts_are_found_by_name() {
     find(&mut h, "no such thing");
     h.get_by_label("Nothing has that name.");
 }
+
+#[test]
+fn a_subcircuit_is_looked_into_while_it_runs() {
+    let examples = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples"));
+    let inside = |h: &Harness<'_, EditorApp>| h.state().inside().map(str::to_string).collect::<Vec<_>>();
+    // Small steps, for the double click.
+    let mut h = harness_stepping(0.01);
+    h.state_mut().open_path(&examples.join("tutorial/full_adder.ron"));
+    h.run();
+    let doc = h.state().document();
+    let parts = doc.file().parts.iter();
+    let name = parts.clone().find(|(_, e)| matches!(e.kind, PartKind::Subcircuit { .. })).unwrap().0.clone();
+    let count = parts.count();
+    h.state_mut().run_for(dls_core::US).unwrap();
+    assert_eq!(name, "half1");
+    h.state_mut().select_only("a");
+    h.key_press(Key::T);
+    h.run();
+
+    let (x0, y0) = pos_of(&h, &name);
+    let at = screen(&h, x0 + 2, y0 + 1);
+    for _ in 0..2 {
+        press(&mut h, at, true);
+        press(&mut h, at, false);
+    }
+    h.run();
+    assert_eq!(inside(&h), [name.as_str()]);
+    h.get_by_label("Back outside");
+
+    // Its parts have the values of this instance, whose a is 1 now.
+    for (part, shows) in [("a", "Shows 1"), ("b", "Shows 0"), ("sum", "Shows 1"), ("carry", "Shows 0")] {
+        h.state_mut().select_only(part);
+        h.run();
+        h.get_by_label(shows);
+    }
+
+    // They are found.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::F);
+    h.run();
+    h.event(Event::Text("XOR gate".into()));
+    h.run();
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(h.state().selection().count(), 1);
+    h.get_by_label_contains("Type: XOR gate");
+    h.key_press_modifiers(Modifiers::NONE, Key::Escape);
+    h.run();
+
+    // Nothing in it can be changed.
+    let revision = h.state().document().revision();
+    for key in [Key::Delete, Key::R, Key::ArrowRight, Key::T] {
+        h.key_press(key);
+        h.run();
+    }
+    assert_eq!(h.state().document().revision(), revision);
+    assert_eq!(h.state().document().file().parts.len(), count);
+
+    // Out again, where the subcircuit is selected, and in by the keyboard.
+    h.key_press(Key::Backspace);
+    h.run();
+    assert!(inside(&h).is_empty());
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), [name.as_str()]);
+    h.key_press(Key::Enter);
+    h.run();
+    assert_eq!(inside(&h), [name.as_str()]);
+    h.get_by_label("full_adder").click();
+    h.run();
+    assert!(inside(&h).is_empty());
+
+    // Also while the circuit runs, when it cannot be edited.
+    h.key_press(Key::Space);
+    h.step();
+    h.get_by_label("Look inside").click();
+    h.step();
+    h.step();
+    assert_eq!(inside(&h), [name.as_str()]);
+}

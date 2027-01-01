@@ -17,6 +17,7 @@ mod edit;
 mod examples;
 mod find;
 mod import;
+mod inside;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 mod install;
 mod keys;
@@ -89,6 +90,10 @@ pub struct EditorApp {
     allow_close: bool,
     last_title: String,
     edit: edit::EditState,
+    /// The subcircuits looked into, from the outside in.
+    inside: Vec<inside::Level>,
+    /// What had the keyboard focus when the frame began.
+    focused: Option<egui::Id>,
     show_help: bool,
     /// Help > About.
     show_about: bool,
@@ -226,6 +231,8 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            inside: Vec::new(),
+            focused: None,
             show_help: false,
             show_about: false,
             show_breakpoints: false,
@@ -319,6 +326,8 @@ impl EditorApp {
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
+            inside: Vec::new(),
+            focused: None,
             show_help: false,
             show_about: false,
             show_breakpoints: false,
@@ -366,7 +375,7 @@ impl EditorApp {
 
     /// What display part `name` shows now (for tests).
     pub fn part_face(&self, name: &str) -> Option<crate::canvas::Face> {
-        self.session.part_face(self.doc.file(), name)
+        self.session.part_face(self.doc.file(), "", name)
     }
 
     /// Screen position of a grid point in the last drawn frame (for tests
@@ -431,6 +440,7 @@ impl EditorApp {
     /// Switches between the schematic and the front panel, each keeping
     /// its own view.
     pub fn toggle_panel(&mut self) {
+        self.go_out_to(0);
         self.panel = !self.panel;
         self.edit.placing = None;
         self.edit.placing_drawing = None;
@@ -503,6 +513,7 @@ impl EditorApp {
         self.doc = Document::from_file(file);
         self.session = session::Session::default();
         self.edit = edit::EditState::default();
+        self.inside.clear();
         self.path = path;
         #[cfg(target_arch = "wasm32")]
         {
@@ -643,6 +654,7 @@ impl EditorApp {
                 self.doc = Document::new(crate::model::UNTITLED);
                 self.session = session::Session::default();
                 self.edit = edit::EditState::default();
+                self.inside.clear();
                 self.path = None;
                 #[cfg(not(target_arch = "wasm32"))]
                 {
@@ -680,8 +692,8 @@ impl EditorApp {
     // ---- Frame ---------------------------------------------------------
 
     fn routes(&mut self) -> &[NetRoute] {
-        if self.routes.0 != self.doc.revision() {
-            self.routes = (self.doc.revision(), route_all(self.doc.file()));
+        if self.routes.0 != self.shown().revision() {
+            self.routes = (self.shown().revision(), route_all(self.shown().file()));
         }
         &self.routes.1
     }
@@ -921,7 +933,7 @@ impl EditorApp {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(format!("{:.0}%", self.view.scale / View::default().scale * 100.0));
                 ui.separator();
-                let f = self.doc.file();
+                let f = self.shown().file();
                 ui.label(format!("{} parts, {} nets", f.parts.len(), f.nets.len()));
                 #[cfg(not(target_arch = "wasm32"))]
                 if self.examples.development {
@@ -967,7 +979,7 @@ impl EditorApp {
         }
 
         if self.fit_pending {
-            let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(&self.doc) };
+            let bounds = if self.panel { panel_bounds(&self.doc) } else { document_bounds(self.shown()) };
             if let Some((min, max)) = bounds {
                 self.view.fit(canvas, min, max);
             }
@@ -993,15 +1005,19 @@ impl EditorApp {
         }
 
         match self.tool() {
+            _ if !self.inside.is_empty() => self.inside_input(&response, canvas),
             Tool::Edit => self.canvas_input(ui, &response, canvas),
             Tool::Interact => self.interact_input(ui, &response, canvas),
         }
-        self.canvas_keys(ui.ctx(), canvas);
+        // Enter in a field gives up its focus, and is not for the canvas.
+        let on_canvas = self.focused.is_none_or(|id| id == response.id);
+        self.canvas_keys(ui.ctx(), canvas, on_canvas);
 
         let routes = self.routes().to_vec();
         let highlight = self.highlight();
+        let prefix = self.full_name("");
         let scene = Scene {
-            doc: &self.doc,
+            doc: self.shown(),
             routes: &routes,
             palette: self.theme.palette(),
             view: self.view,
@@ -1010,9 +1026,9 @@ impl EditorApp {
             selected_wire: self.edit.selected_wire.as_ref(),
             highlight: &highlight,
             hovered_pin: self.edit.hovered_pin.as_ref(),
-            net_look: &|net| self.session.look(net),
-            part_value: &|name| self.session.part_value(self.doc.file(), name),
-            part_face: &|name| self.session.part_face(self.doc.file(), name),
+            net_look: &|net| self.session.look(&self.full_name(net)),
+            part_value: &|name| self.shown_value(name),
+            part_face: &|name| self.session.part_face(self.shown().file(), &prefix, name),
             panel: self.panel,
             grid: true,
             weight: self.weight,
@@ -1076,6 +1092,7 @@ impl EditorApp {
     pub fn frame(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         self.ctx.get_or_insert_with(|| ctx.clone());
+        self.focused = ctx.memory(|m| m.focused());
         if ctx.input(|i| i.viewport().close_requested()) && !self.allow_close && self.doc.is_dirty() {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.pending = Some(Pending::Quit);
@@ -1109,6 +1126,9 @@ impl EditorApp {
         self.report_plugin_errors();
         egui::Panel::top("menu").show(ui, |ui| self.menu_bar(ui));
         egui::Panel::top("toolbar").show(ui, |ui| self.toolbar(ui));
+        if !self.inside.is_empty() {
+            egui::Panel::top("inside").show(ui, |ui| self.inside_bar(ui));
+        }
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         if self.waves_view.open {
             egui::Panel::bottom("waves")
@@ -1118,7 +1138,7 @@ impl EditorApp {
         }
         egui::Panel::left("palette").resizable(true).default_size(130.0).show(ui, |ui| {
             // A running circuit cannot be edited.
-            let editable = !self.session.running;
+            let editable = self.is_editable();
             ui.add_enabled_ui(editable, |ui| self.palette_panel(ui));
         });
         egui::Panel::right("properties").resizable(true).default_size(220.0).show(ui, |ui| {
@@ -1174,6 +1194,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "Cancel placing, or clear the selection"),
             ("[ / ]", "Select the previous / next part"),
             ("N", "Highlight the net of the selected part's first pin, then of the next"),
+            ("Enter / Backspace", "Look inside the selected subcircuit / go back out"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
             ("Y", "Mirror the selected switches with contacts about their Y axis"),

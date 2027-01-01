@@ -20,8 +20,8 @@ impl EditorApp {
             return lit;
         }
         let Some(net) = self.picked_net() else { return lit };
-        lit.nets = self.doc.joined_nets(net);
-        for (name, entry) in &self.doc.file().parts {
+        lit.nets = self.shown().joined_nets(net);
+        for (name, entry) in &self.shown().file().parts {
             if !entry.pins.values().any(|net| lit.nets.contains(net)) {
                 continue;
             }
@@ -37,22 +37,22 @@ impl EditorApp {
     }
 
     fn picked_net(&self) -> Option<&str> {
-        let wire = || self.doc.net_of(self.edit.selected_wire.as_ref()?);
+        let wire = || self.shown().net_of(self.edit.selected_wire.as_ref()?);
         let tunnel = || {
             let mut names = self.edit.selection.iter();
             let (name, None) = (names.next()?, names.next()) else { return None };
-            let entry = self.doc.part(name)?;
+            let entry = self.shown().part(name)?;
             matches!(entry.kind, PartKind::Tunnel { .. }).then(|| entry.pins.get("p").map(String::as_str))?
         };
         // A net can go while it is highlighted: by an undo, say.
-        let picked = self.edit.net.as_deref().filter(|net| self.doc.file().nets.contains_key(*net));
+        let picked = self.edit.net.as_deref().filter(|net| self.shown().file().nets.contains_key(*net));
         picked.or_else(wire).or_else(tunnel)
     }
 
     /// Every pin on `nets`, those of tunnels aside.
     fn pins_and_tunnels(&self, nets: &BTreeSet<String>) -> (Vec<PinRef>, BTreeSet<String>) {
         let (mut pins, mut labels) = (Vec::new(), BTreeSet::new());
-        for (name, entry) in &self.doc.file().parts {
+        for (name, entry) in &self.shown().file().parts {
             for (pin, _) in entry.pins.iter().filter(|(_, net)| nets.contains(*net)) {
                 match &entry.kind {
                     PartKind::Tunnel { label, .. } => _ = labels.insert(label.clone()),
@@ -66,7 +66,7 @@ impl EditorApp {
     /// The highlighted net in words, for the status bar and screen
     /// readers.
     pub(super) fn net_words(&self, net: &str) -> String {
-        let (pins, labels) = self.pins_and_tunnels(&self.doc.joined_nets(net));
+        let (pins, labels) = self.pins_and_tunnels(&self.shown().joined_nets(net));
         let list = |names: Vec<String>| names.join(", ");
         let mut out = format!(
             "Net {net}{}, on {}",
@@ -88,7 +88,7 @@ impl EditorApp {
             self.set_status("Select one part to highlight its nets");
             return;
         };
-        let Some(entry) = self.doc.part(name) else { return };
+        let Some(entry) = self.shown().part(name) else { return };
         // In the order its pins are drawn, each net once.
         let mut nets: Vec<String> = Vec::new();
         for pin in &Placed::of(entry).symbol.pins {
@@ -111,7 +111,7 @@ impl EditorApp {
         self.edit.selection = BTreeSet::from([name.to_string()]);
         self.edit.drawings.clear();
         self.edit.selected_wire = None;
-        if let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, self.panel) {
+        if let Some((x0, y0, x1, y1)) = self.shown().shown_box(name, self.panel) {
             self.show_area(egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)));
         }
     }
@@ -141,11 +141,11 @@ impl EditorApp {
             return;
         }
         let Some(net) = self.picked_net().map(str::to_string) else { return };
-        let (pins, labels) = self.pins_and_tunnels(&self.doc.joined_nets(&net));
+        let (pins, labels) = self.pins_and_tunnels(&self.shown().joined_nets(&net));
         ui.separator();
         ui.strong(format!("Net {net}"));
         if self.session.sim().is_some()
-            && let Some(value) = self.session.net_value(&net)
+            && let Some(value) = self.session.net_value(&self.full_name(&net))
         {
             ui.label(format!("Now {value}"));
         }

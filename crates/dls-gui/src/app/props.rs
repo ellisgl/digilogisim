@@ -341,11 +341,18 @@ impl EditorApp {
     pub(super) fn properties_panel(&mut self, ui: &mut egui::Ui) {
         ui.heading("Properties");
         // A running circuit cannot be edited.
-        let editable = !self.session.running;
+        let editable = self.is_editable();
+        if !self.inside.is_empty() {
+            self.inside_properties(ui);
+            self.inside_button(ui);
+            self.net_section(ui);
+            return;
+        }
         if !editable && !self.edit.selection.is_empty() {
             ui.weak("Pause the simulation (Space) to edit.");
         }
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
+        self.inside_button(ui);
         self.net_section(ui);
     }
 

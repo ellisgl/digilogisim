@@ -74,7 +74,7 @@ pub(super) fn words(d: &Drawing) -> String {
 impl EditorApp {
     /// The drawings of the view showing.
     pub(super) fn view_drawings(&self) -> &[Drawing] {
-        self.doc.drawings(self.panel)
+        self.shown().drawings(self.panel)
     }
 
     /// The topmost drawing at the grid point `(x, y)`, within `r`.

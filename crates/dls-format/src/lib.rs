@@ -1336,6 +1336,24 @@ impl CircuitFile {
         Ok(file)
     }
 
+    /// The circuit inside the subcircuit part `name`, as it is simulated:
+    /// its file with the parameters the part sets.
+    pub fn inside(&self, name: &str) -> Result<CircuitFile, String> {
+        let Some(PartKind::Subcircuit { path, params, form, .. }) = self.parts.get(name).map(|e| &e.kind)
+        else {
+            return Err("not a subcircuit".into());
+        };
+        if *form == Form::Behavioral {
+            return Err("simulated as one part, so there is nothing inside; its Form in Properties can be \
+                        set to gates"
+                .into());
+        }
+        let dir = self.base_dir.clone().unwrap_or_else(|| PathBuf::from("."));
+        let mut file = flatten::load_child(&dir, path)?.1.with_params(params)?;
+        file.resolve_subcircuits();
+        Ok(file)
+    }
+
     /// Loads a file without reading its subcircuits' ports.
     pub(crate) fn load_unresolved(path: &Path) -> Result<CircuitFile, LoadError> {
         let text = files::read_to_string(path)

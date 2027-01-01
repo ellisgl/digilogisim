@@ -400,7 +400,7 @@ impl EditorApp {
         let drawing_radius = (5.0 / self.view.scale).max(0.3);
         // A front panel shows parts and drawings: no pins or wires to pick.
         if self.panel {
-            return match crate::panel::part_at(&self.doc, &self.view, canvas, at) {
+            return match crate::panel::part_at(self.shown(), &self.view, canvas, at) {
                 Some(name) => Hit::Part(name),
                 None => self.drawing_at(x, y, drawing_radius).map_or(Hit::Nothing, Hit::Drawing),
             };
@@ -419,7 +419,7 @@ impl EditorApp {
         }
         let pin_radius = (6.0 / self.view.scale).max(0.4);
         let mut best_pin: Option<(f32, PinRef, GridPos)> = None;
-        for (name, entry) in &self.doc.file().parts {
+        for (name, entry) in &self.shown().file().parts {
             let placed = Placed::of(entry);
             for pin in &placed.symbol.pins {
                 let p = placed.pos + pin.offset;
@@ -433,7 +433,7 @@ impl EditorApp {
             return Hit::Pin(pin, p);
         }
         // Topmost (last drawn) part first.
-        for (name, entry) in self.doc.file().parts.iter().rev() {
+        for (name, entry) in self.shown().file().parts.iter().rev() {
             if Placed::of(entry).contains(x, y) {
                 return Hit::Part(name.clone());
             }
@@ -818,6 +818,9 @@ impl EditorApp {
             }
         }
 
+        if self.inside_double_click(response, canvas) {
+            return;
+        }
         if response.double_clicked()
             && let Some(p) = pointer
             && let Hit::Corner(sink, i) = self.hit_test(canvas, p)
@@ -909,7 +912,7 @@ impl EditorApp {
         }
         // Selection outlines.
         for name in &self.edit.selection {
-            if let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, self.panel) {
+            if let Some((x0, y0, x1, y1)) = self.shown().shown_box(name, self.panel) {
                 let r = Rect::from_two_pos(
                     self.view.to_screen(canvas, x0, y0),
                     self.view.to_screen(canvas, x1, y1),
@@ -921,9 +924,14 @@ impl EditorApp {
         self.drawing_overlays(painter, canvas);
     }
 
-    /// Canvas keyboard commands. Skipped while a text field has focus.
-    pub(super) fn canvas_keys(&mut self, ctx: &egui::Context, canvas: Rect) {
+    /// Canvas keyboard commands. Skipped while a text field has focus;
+    /// `on_canvas` says that no button has it either, which Enter would
+    /// press.
+    pub(super) fn canvas_keys(&mut self, ctx: &egui::Context, canvas: Rect, on_canvas: bool) {
         if ctx.egui_wants_keyboard_input() {
+            return;
+        }
+        if on_canvas && self.inside_keys(ctx) {
             return;
         }
         let (esc, enter, delete, rotate, mirror, fit, next, prev, arrows, big, panel, net) = ctx.input(|i| {
@@ -1008,7 +1016,7 @@ impl EditorApp {
 
     /// Selects the next / previous part by name (keyboard navigation).
     fn cycle_selection(&mut self, forward: bool) {
-        let layout = self.doc.layout(self.panel);
+        let layout = self.shown().layout(self.panel);
         let names: Vec<&String> = layout.iter().map(|(n, _)| n).collect();
         if names.is_empty() {
             return;
@@ -1113,7 +1121,7 @@ impl EditorApp {
         if self.edit.selection.is_empty() && self.edit.drawings.is_empty() {
             return false;
         }
-        let mut frag = self.doc.copy(&self.edit.selection);
+        let mut frag = self.shown().copy(&self.edit.selection);
         let drawings = self.view_drawings();
         frag.drawings = self.edit.drawings.iter().filter_map(|&i| drawings.get(i).cloned()).collect();
         // As text, for the editor's other windows and for other programs.
@@ -1172,7 +1180,7 @@ impl EditorApp {
     }
 
     pub(super) fn select_all(&mut self) {
-        self.edit.selection = self.doc.file().parts.keys().cloned().collect();
+        self.edit.selection = self.shown().file().parts.keys().cloned().collect();
         self.edit.drawings = (0..self.view_drawings().len()).collect();
     }
 
@@ -1234,9 +1242,9 @@ impl EditorApp {
         let ctx = ui.ctx().clone();
         let has_selection = !self.edit.selection.is_empty() || !self.edit.drawings.is_empty();
         // A running circuit cannot be edited.
-        let editable = !self.session.running;
+        let editable = self.is_editable();
         if !editable {
-            ui.weak("Pause the simulation to edit");
+            ui.weak(self.why_not_editable());
             ui.separator();
         }
         let sc = |s: &KeyboardShortcut| ctx.format_shortcut(s);

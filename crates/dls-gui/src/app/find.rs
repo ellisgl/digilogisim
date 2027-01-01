@@ -56,7 +56,7 @@ impl EditorApp {
                 _ => Some(2),
             }
         };
-        let file = self.doc.file();
+        let file = self.shown().file();
         let mut found: Vec<(u8, Found, String)> = Vec::new();
         let mut labels = std::collections::BTreeMap::<&str, usize>::new();
         for (name, entry) in &file.parts {
@@ -131,7 +131,7 @@ impl EditorApp {
                 self.edit.selected_wire = None;
                 self.edit.net = None;
                 self.edit.drawings = [*i].into();
-                if let Some(d) = self.doc.file().drawings.get(*i) {
+                if let Some(d) = self.shown().file().drawings.get(*i) {
                     let ((x0, y0), (x1, y1)) = d.bounds();
                     self.show_area(egui::Rect::from_min_max(egui::pos2(x0, y0), egui::pos2(x1, y1)));
                 }

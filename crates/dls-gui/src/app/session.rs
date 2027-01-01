@@ -624,9 +624,28 @@ impl Session {
         }
     }
 
-    /// What a display part shows now.
-    pub fn part_face(&self, file: &CircuitFile, name: &str) -> Option<crate::canvas::Face> {
+    /// The same for a part inside a subcircuit: `file` is its circuit, and
+    /// `prefix` what the names in it start with (`cpu/alu/`).
+    pub fn inner_value(&self, file: &CircuitFile, prefix: &str, name: &str) -> Option<Value> {
+        self.sim.as_ref()?;
+        let entry = file.parts.get(name)?;
+        let net = |pin: &str| self.net_value(&format!("{prefix}{}", entry.pins.get(pin)?)).cloned();
+        match &entry.kind {
+            // What comes in from outside, and switches nobody can flip.
+            PartKind::Port { dir: PortDir::In, .. } => net("out"),
+            PartKind::Input { .. } | PartKind::Button { .. } | PartKind::Throw { .. } => {
+                net("out").or_else(|| Some(initial_input(&entry.kind)))
+            }
+            PartKind::Led | PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => net("in"),
+            _ => None,
+        }
+    }
+
+    /// What a display part shows now. One inside a subcircuit has its
+    /// `name` in `file`, its circuit, after the `prefix` of the names there.
+    pub fn part_face(&self, file: &CircuitFile, prefix: &str, name: &str) -> Option<crate::canvas::Face> {
         let kind = &file.parts.get(name)?.kind;
+        let name = &format!("{prefix}{name}");
         if crate::sockets::Socket::of(kind).is_some() {
             let images = self.images.iter().map(|(n, (image, _))| (n.clone(), image.clone())).collect();
             return Some(crate::canvas::Face::Socket {
@@ -780,10 +799,23 @@ impl EditorApp {
     /// True if the circuit may be edited; false, saying why, while the
     /// simulation runs.
     pub(super) fn can_edit(&mut self) -> bool {
-        if self.session.running {
-            self.set_status("Pause the simulation (Space) to edit the circuit");
+        if !self.is_editable() {
+            self.set_status(self.why_not_editable());
         }
-        !self.session.running
+        self.is_editable()
+    }
+
+    /// True if the circuit may be edited.
+    pub(super) fn is_editable(&self) -> bool {
+        !self.session.running && self.inside.is_empty()
+    }
+
+    /// Why it may not be.
+    pub(super) fn why_not_editable(&self) -> &'static str {
+        match self.inside.is_empty() {
+            true => "Pause the simulation (Space) to edit the circuit",
+            false => "The inside of a subcircuit is only to look at: open it to edit it",
+        }
     }
 
     pub(super) fn step_simulation(&mut self) {
@@ -950,6 +982,9 @@ impl EditorApp {
 
     /// Canvas pointer handling for the Interact tool.
     pub(super) fn interact_input(&mut self, ui: &egui::Ui, response: &egui::Response, canvas: egui::Rect) {
+        if self.inside_double_click(response, canvas) {
+            return;
+        }
         let pressed = ui.input(|i| i.pointer.primary_pressed());
         let released = ui.input(|i| i.pointer.primary_released());
         if pressed
@@ -1039,7 +1074,7 @@ impl EditorApp {
         if step {
             self.step_simulation();
         }
-        if toggle {
+        if toggle && self.inside.is_empty() {
             for name in self.edit.selection.clone() {
                 self.poke(&name);
             }

@@ -75,7 +75,7 @@ impl EditorApp {
         self.sync_tests();
         let palette = self.theme.palette();
         // A running circuit cannot be edited, its tests included.
-        let editable = !self.session.running;
+        let editable = self.is_editable();
         let mut open = true;
         let mut action = None;
         let at = self.canvas_rect.left_top() + egui::vec2(16.0, 16.0);

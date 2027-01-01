@@ -68,16 +68,19 @@ impl EditorApp {
             .edit
             .selection
             .iter()
-            .filter_map(|name| self.doc.part(name))
+            .filter_map(|name| self.shown().part(name))
             .filter(|e| e.pins.len() == 1)
             .filter_map(|e| e.pins.values().next().cloned())
             .collect();
         if let Some(pin) = &self.edit.selected_wire
-            && let Some(net) = self.doc.net_of(pin)
+            && let Some(net) = self.shown().net_of(pin)
         {
             nets.push(net.to_string());
         }
-        nets
+        if let Some(net) = self.edit.net.as_ref().filter(|_| nets.is_empty()) {
+            nets.push(net.clone());
+        }
+        nets.iter().map(|net| self.full_name(net)).collect()
     }
 
     pub(super) fn waves_panel(&mut self, ui: &mut egui::Ui) {
