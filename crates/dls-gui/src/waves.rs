@@ -2,6 +2,7 @@
 
 use std::collections::VecDeque;
 
+use dls_core::vcd::{Recorded, write_recorded};
 use dls_core::{NetId, Simulator, Time, Value};
 
 /// Changes kept per net; older ones are dropped.
@@ -56,6 +57,19 @@ impl Waves {
         for track in self.tracks.iter_mut().filter(|t| t.name == old) {
             track.name = new.to_string();
         }
+    }
+
+    /// What is recorded, up to `now`, as a VCD file; `None` without any.
+    /// (Of a net that changed more than [`MAX_CHANGES`] times, the latest.)
+    pub fn to_vcd(&self, circuit: &str, now: Time) -> Option<Vec<u8>> {
+        let recorded = self.tracks.iter().filter(|t| !t.changes.is_empty()).map(|t| Recorded {
+            name: &t.name,
+            changes: t.changes.iter().map(|(time, value)| (*time, value)).collect(),
+        });
+        let recorded: Vec<Recorded<'_>> = recorded.collect();
+        let mut out = Vec::new();
+        write_recorded(&mut out, circuit, &recorded, now).expect("memory can be written");
+        (!recorded.is_empty()).then_some(out)
     }
 
     pub fn remove(&mut self, index: usize) {
@@ -137,6 +151,13 @@ mod tests {
         assert_eq!(track.value_at(last.0), Some(&last.1));
         assert_eq!(track.value_at(5 * dls_core::US), Some(&last.1));
         assert!(track.changes.iter().zip(track.changes.iter().skip(1)).all(|(a, b)| a.0 < b.0));
+
+        // As a file: the net that exists, and every change of it.
+        let vcd = String::from_utf8(waves.to_vcd("counter", sim.now()).unwrap()).unwrap();
+        assert!(vcd.contains(" count [") && !vcd.contains("nope"), "{vcd}");
+        assert_eq!(vcd.lines().filter(|l| l.starts_with('b')).count(), waves.tracks()[0].changes.len());
+        assert!(vcd.ends_with("#5000000\n"), "{vcd}");
+        assert!(Waves::default().to_vcd("none", 0).is_none());
 
         waves.rebind(&mut sim);
         assert_eq!(waves.tracks()[0].changes.len(), 1, "history starts again");

@@ -74,6 +74,8 @@ A waveform plots a net's value over time.
 
 **Zoom in**, **Zoom out** and **Show all** change how much time the panel shows. **Remove** takes a net out of the panel.
 
+**Save as VCD...** writes the nets in the panel to a file that GTKWave and other waveform viewers open, from when each was added up to now.
+
 ## Run it to a breakpoint
 
 So far the counter has moved only when you stepped it. To run it on its own, press **Space** or click **Run**. Simulated time then moves on at the speed chosen in the toolbar: 10us/s, ten microseconds a second, is ten ticks a second. Press Space again to pause.

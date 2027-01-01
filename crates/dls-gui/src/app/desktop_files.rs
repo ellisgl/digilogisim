@@ -44,6 +44,7 @@ thread_local! {
     static PLUGIN: RefCell<Slot<()>> = const { RefCell::new(None) };
     static SAVING: RefCell<Slot<Option<Pending>>> = const { RefCell::new(None) };
     static PICTURE: RefCell<Slot<Vec<u8>>> = const { RefCell::new(None) };
+    static WAVES: RefCell<Slot<Vec<u8>>> = const { RefCell::new(None) };
     static FOLDER: RefCell<Slot<Folder>> = const { RefCell::new(None) };
     static IMPORT: RefCell<Slot<()>> = const { RefCell::new(None) };
     static IMPORT_OUT: RefCell<Slot<()>> = const { RefCell::new(None) };
@@ -93,6 +94,19 @@ pub fn export_picture(name: &str, extension: &str, data: Vec<u8>, ctx: egui::Con
     let dialog =
         rfd::AsyncFileDialog::new().add_filter(extension.to_uppercase(), &[extension]).set_file_name(name);
     pick(&PICTURE, dialog.save_file(), data, ctx);
+}
+
+/// Asks the user where to save waveforms as the VCD file `name`. It and
+/// `data` arrive through [`take_waves`].
+pub fn save_waves(name: &str, data: Vec<u8>, ctx: egui::Context) {
+    let dialog = rfd::AsyncFileDialog::new().add_filter("Waveforms (VCD)", &["vcd"]).set_file_name(name);
+    pick(&WAVES, dialog.save_file(), data, ctx);
+}
+
+/// Where the user said to save waveforms since the last call, and the
+/// file's contents.
+pub fn take_waves() -> Option<(PathBuf, Vec<u8>)> {
+    take(&WAVES)
 }
 
 /// Asks the user for `which` folder of the compile window, with `title`;

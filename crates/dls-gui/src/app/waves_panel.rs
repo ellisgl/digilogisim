@@ -31,6 +31,33 @@ impl EditorApp {
         self.waves_view.open = !self.waves_view.open;
     }
 
+    /// Saves the nets shown as a VCD file, where the user says.
+    fn save_waves(&mut self) {
+        let circuit = &self.doc.file().name;
+        let now = self.session.now().unwrap_or(0);
+        let Some(data) = self.session.waves.to_vcd(circuit, now) else { return };
+        let name = format!("{circuit}.vcd");
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(ctx) = self.ctx.clone() {
+            super::desktop_files::save_waves(&name, data, ctx);
+        }
+        #[cfg(target_arch = "wasm32")]
+        match super::browser_files::save(&name, &data, "text/plain") {
+            Ok(()) => self.set_status(format!("Saved {name} as a download")),
+            Err(e) => self.set_error(e),
+        }
+    }
+
+    /// Writes the waveforms where the user has just said to put them.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn take_saved_waves(&mut self) {
+        let Some((path, data)) = super::desktop_files::take_waves() else { return };
+        match std::fs::write(&path, data) {
+            Ok(()) => self.set_status(format!("Saved {}", path.display())),
+            Err(e) => self.set_error(format!("Could not save {}: {e}", path.display())),
+        }
+    }
+
     /// Nets of the selection: parts with one connected pin, and the
     /// selected wire.
     fn selected_nets(&self) -> Vec<String> {
@@ -87,6 +114,15 @@ impl EditorApp {
                 *span = self.session.now().unwrap_or(0).clamp(*SPANS.start(), *SPANS.end());
             }
             ui.weak(format!("{} across", format_time(*span)));
+            ui.separator();
+            let recorded = self.session.waves.tracks().iter().any(|t| !t.changes.is_empty());
+            if ui
+                .add_enabled(recorded, egui::Button::new("Save as VCD..."))
+                .on_hover_text("The nets shown, from when they were added, for GTKWave and other viewers")
+                .clicked()
+            {
+                self.save_waves();
+            }
         });
         let now = self.session.now().unwrap_or(0);
         let span = self.waves_view.span;

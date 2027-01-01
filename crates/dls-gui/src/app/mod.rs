@@ -1053,6 +1053,8 @@ impl EditorApp {
         self.take_save_path();
         #[cfg(not(target_arch = "wasm32"))]
         self.take_exported_picture();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.take_saved_waves();
         self.take_loaded_plugin();
         self.take_picked_subcircuit();
         self.panel_keys(&ctx);
