@@ -112,6 +112,8 @@ See `dls run --help` for all options, and [examples/README.md](examples/README.m
 
 Each is one circuit to open, run and take apart. The editor has them under File > Examples, and so does the [browser version](https://ellisgl.github.io/digilogisim/).
 
+Their wires are colored by what is on them, the same in every machine: **blue** for addresses, **yellow** for data, **purple** for clocks, **red** for resets, and **green** for control: reading, writing, and what is selected to do it.
+
 | Example | What it is |
 |---|---|
 | [SAP-1](examples/sap1) | 8-bit microcoded computer with 16 bytes of RAM and a front panel |

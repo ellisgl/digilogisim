@@ -31,6 +31,7 @@ from altair import (  # noqa: E402
 )
 from asm8080 import Program  # noqa: E402
 from schematic import WIDTHS, Board, Part, constant, gate, inverter, local, source, tap  # noqa: E402
+from wire_colors import colored  # noqa: E402
 
 # ---- The disk ---------------------------------------------------------------
 
@@ -242,7 +243,7 @@ def main():
     drives = [f'{name}: (pos: (63, {8 + 13 * i}), label: "{label}", label_at: Above),'
               for i, (name, label) in enumerate(drives)]
     with open(os.path.join(HERE, "altair_cpm.ron"), "w") as f:
-        f.write(HEADER + board.ron() + "\n" + build_panel(drives) + build_tests(rom) + ")\n")
+        f.write(colored(HEADER + board.ron() + "\n" + build_panel(drives) + build_tests(rom) + ")\n", "altair_cpm"))
     print(f"{len(system())} bytes of system, {len(board.parts)} parts")
 
 

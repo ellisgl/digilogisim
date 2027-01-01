@@ -12,9 +12,16 @@ connectors join them.
 """
 
 import argparse
+import io
+import os
 import re
 import sys
 from collections import defaultdict
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from wire_colors import colored  # noqa: E402
 
 # ---- Reading KiCad ------------------------------------------------------
 
@@ -593,10 +600,12 @@ if __name__ == "__main__":
     args_out = sys.argv[sys.argv.index("--out") + 1] if "--out" in sys.argv else "-"
     if args_out != "-":
         out = open(args_out, "w", newline="\n")
+    text = io.StringIO()
     circuit.write(
-        out,
+        text,
         "eprommint",
         "EPROMINT: an 8-bit CPU whose ALU, addressing and sequencing are EPROM lookup tables",
         drawings,
         panel,
     )
+    out.write(colored(text.getvalue(), "eprommint"))

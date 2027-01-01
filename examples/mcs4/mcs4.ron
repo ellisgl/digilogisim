@@ -140,4 +140,15 @@ Circuit(
             ],
         ),
     ],
+    wire_colors: {
+        "clk": "purple",
+        "cm_ram": "green",
+        "cm_ram0": "green",
+        "cm_rom": "green",
+        "d": "yellow",
+        "phase": "purple",
+        "phi1": "purple",
+        "phi2": "purple",
+        "reset": "red",
+    },
 )

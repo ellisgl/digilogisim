@@ -212,4 +212,18 @@ Circuit(
             ],
         ),
     ],
+    wire_colors: {
+        "addr": "blue",
+        "addr_top": "blue",
+        "bus": "yellow",
+        "clk": "purple",
+        "hi": "blue",
+        "ma": "blue",
+        "mrd": "green",
+        "mrd_n": "green",
+        "mwr": "green",
+        "mwr_n": "green",
+        "ram_addr": "blue",
+        "ram_we": "green",
+    },
 )
