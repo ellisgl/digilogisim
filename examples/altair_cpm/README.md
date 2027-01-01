@@ -54,7 +54,7 @@ To change it, type `ED HELLO.ASM`. ED works on lines it has in memory:
 
 ## Disks
 
-Click a drive on the front panel to change its disk. Yours and the example's own image are never changed: what the computer writes is kept beside the circuit, in a disk image of its own. [Floppy disks](../../docs/guide/4-front-panel.md#floppy-disks) has more about that.
+Click a drive on the front panel to change its disk. Yours and the example's own image are never changed: what the computer writes is kept in a disk image of its own, in [your data folder](../../docs/guide/4-front-panel.md#the-examples-save-files). [Floppy disks](../../docs/guide/4-front-panel.md#floppy-disks) has more about that.
 
 * **A blank disk**, such as the one in drive B at first, has to be formatted: type `FORMAT B`. That takes about 45 seconds of the computer's time, and puts CP/M on it too, so you can start from it.
 * **After you change a disk**, press Ctrl-C at the prompt before you write to it.

@@ -531,6 +531,28 @@ fn properties_rename_and_parameters() {
     assert_eq!(h.state().document().part("acc").unwrap().delay.as_deref(), Some("3ns"));
 }
 
+/// An example says that it is one, and the File menu turns development
+/// mode on, which is kept between sessions.
+#[test]
+fn development_mode_is_turned_on_in_the_file_menu() {
+    let mut h = harness();
+    assert!(h.query_by_label("Example").is_none());
+    let example = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron");
+    h.state_mut().open_path(std::path::Path::new(example));
+    h.run();
+    h.get_by_label("Example");
+    assert!(!h.state().settings(&h.ctx).development);
+    h.get_by_label("File").click();
+    h.run();
+    h.get_by_label("Development mode").click();
+    h.run();
+    h.key_press(Key::Escape);
+    h.run();
+    h.get_by_label("Development mode");
+    assert!(h.query_by_label("Example").is_none());
+    assert!(h.state().settings(&h.ctx).development);
+}
+
 /// VCC and GND are placed like any part, but have nothing to set.
 #[test]
 fn supply_symbols_have_no_settings() {

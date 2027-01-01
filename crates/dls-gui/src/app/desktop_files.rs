@@ -76,9 +76,14 @@ pub fn pick_plugin(ctx: egui::Context) {
 
 /// Asks the user where to save the circuit, which is called `name` for
 /// now, and what to do once it is saved; both arrive through
-/// [`take_save_path`].
-pub fn save_as(name: &str, then: Option<Pending>, ctx: egui::Context) {
-    pick(&SAVING, circuits().set_file_name(format!("{name}.ron")).save_file(), then, ctx);
+/// [`take_save_path`]. An example gets a copy of the user's own, which
+/// the dialog suggests to put in the folder `own`.
+pub fn save_as(name: &str, own: Option<PathBuf>, then: Option<Pending>, ctx: egui::Context) {
+    let mut dialog = circuits().set_file_name(format!("{name}.ron"));
+    if let Some(folder) = own {
+        dialog = dialog.set_title("Save the example as a circuit of your own").set_directory(folder);
+    }
+    pick(&SAVING, dialog.save_file(), then, ctx);
 }
 
 /// Asks the user where to save a picture of the circuit, called `name`
