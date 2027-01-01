@@ -497,9 +497,11 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
     let mut pins = Vec::with_capacity(specs.len());
     if let PartKind::Throw { poles, .. } | PartKind::Relay { poles, .. } = kind {
         // Each pole: common pin on the left, between its two throws. Above
-        // them, a relay's coil, an end on either side.
+        // them, a relay's coil, an end on either side: it pulls the contact
+        // up, so `b`, which it closes, is the upper throw there.
         let coil = specs.len() - 3 * *poles as usize;
         let top = coil as i32;
+        let (a, b) = if coil > 0 { (3, 1) } else { (1, 3) };
         w = w.max(4);
         h = (top + 4 * *poles as i32).max(min.map_or(0, |m| m.1));
         for (i, s) in specs.iter().enumerate() {
@@ -507,8 +509,8 @@ fn symbol_sized(kind: &PartKind, rotation: u16, min: Option<(i32, i32)>) -> Symb
                 None if i == 0 => (0, 1, Side::Left),
                 None => (w, 1, Side::Right),
                 Some((y, 0)) => (0, y + 2, Side::Left),
-                Some((y, 1)) => (w, y + 1, Side::Right),
-                Some((y, _)) => (w, y + 3, Side::Right),
+                Some((y, 1)) => (w, y + a, Side::Right),
+                Some((y, _)) => (w, y + b, Side::Right),
             };
             pins.push((s, GridPos::new(x, y), side));
         }
@@ -1040,6 +1042,17 @@ mod tests {
         assert_eq!(pins(&e), [(2, 4, Side::Bottom), (3, 0, Side::Top), (1, 0, Side::Top)]);
         e.rotation = 180;
         assert_eq!(pins(&e), [(0, 2, Side::Left), (4, 3, Side::Right), (4, 1, Side::Right)]);
+    }
+
+    /// A relay's coil pulls its contacts up, so in every pole `b`, which
+    /// it closes, is nearer to the coil than `a`, where `c` rests.
+    #[test]
+    fn a_relay_has_the_contact_it_closes_next_to_its_coil() {
+        let s = symbol(&PartKind::Relay { poles: 2, width: 1 }, 0);
+        let at = |name: &str| s.pin(name).map(|p| (p.offset.x, p.offset.y)).unwrap();
+        assert_eq!([at("coil1"), at("coil2")], [(0, 1), (4, 1)]);
+        assert_eq!([at("b1"), at("c1"), at("a1")], [(4, 3), (0, 4), (4, 5)]);
+        assert_eq!([at("b2"), at("c2"), at("a2")], [(4, 7), (0, 8), (4, 9)]);
     }
 
     #[test]

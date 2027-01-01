@@ -629,7 +629,8 @@ impl Scene<'_> {
     }
 
     /// The contacts of `poles` poles from `top` down, with a lever from each
-    /// common pin to its `a` or `b`. Gives the middles of the levers.
+    /// common pin to its upper or lower throw. Gives the middles of the
+    /// levers.
     fn draw_contacts(
         &self,
         painter: &egui::Painter,
@@ -637,20 +638,20 @@ impl Scene<'_> {
         stroke: Stroke,
         poles: u32,
         top: f32,
-        to_b: bool,
+        up: bool,
     ) -> Vec<Pos2> {
         let r = self.px(0.15);
         let mut levers = Vec::new();
         for pole in 0..poles {
             let y = top + 4.0 * pole as f32;
-            let (c, a, b) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
+            let (c, upper, lower) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
             painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], stroke);
-            for t in [a, b] {
+            for t in [upper, lower] {
                 painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], stroke);
                 painter.circle_filled(local.to_screen(t.0, t.1), r, stroke.color);
             }
             painter.circle_filled(local.to_screen(c.0, c.1), r, stroke.color);
-            let t = if to_b { b } else { a };
+            let t = if up { upper } else { lower };
             painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], stroke);
             levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
         }
@@ -756,7 +757,7 @@ impl Scene<'_> {
             PartKind::Throw { poles, to_b: rest, momentary, .. } => {
                 let to_b = lit(&value) == Some(Logic::One);
                 let s = Stroke::new(stroke.width, ink);
-                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, to_b);
+                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, !to_b);
                 // Poles thrown together: a dashed link between the levers.
                 if levers.len() > 1 {
                     painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
@@ -772,7 +773,8 @@ impl Scene<'_> {
                 }
             }
             PartKind::Relay { poles, .. } => {
-                // The coil above the contacts it moves, linked to them.
+                // The coil above the contacts, linked to them: it pulls them
+                // up to it, to `b`.
                 let pulled_in = matches!((self.part_face)(name), Some(Face::Relay { pulled_in: true }));
                 let s = Stroke::new(stroke.width, ink);
                 let mut link = vec![local.to_screen(local.w / 2.0, 1.5)];
