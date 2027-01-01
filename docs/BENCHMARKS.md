@@ -147,6 +147,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.27.1** has no row: it only corrects the code of compiled programs with contacts in a ring, and was not measured.
 * **0.27.2** has no row: it adds the VCC and GND symbols and changes how LEDs and relays are drawn, and was not measured.
 * **0.28.0** looks for updates and installs them, and simulates as fast as 0.27.0 ([below](#0280)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.27.0. That one ran within 5% of its own row that day.
+* **0.28.1** has no row: it adds the examples to the menu of the desktop editor, and was not measured.
 * The COSMAC ELF's column is of a machine in reset up to 0.26.1 ([above](#example-machines)), and from 0.26.2 of one with RUN up. So measured, 0.26.0 runs it at 0.85x, 0.26.1 at 0.86x (0.93x on the day of 0.26.2), and 0.26.2 at 1.2x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
