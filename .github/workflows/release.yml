@@ -94,10 +94,26 @@ jobs:
           grep 'source.*dls-runtime' counter/Cargo.toml
           cd counter
           cargo run -- 1ms --verify
+      - name: Package for Debian and Ubuntu, and try that too
+        if: runner.os == 'Linux'
+        run: |
+          scripts/build-deb.sh "${ASSET%.tar.gz}"
+          deb=$(ls digilogisim_*_amd64.deb)
+          echo "DEB=$deb" >> "$GITHUB_ENV"
+          sudo apt-get install -y "./$deb"
+          cd "$(mktemp -d)"
+          digilogisim --version
+          digilogisim --measure 1ms /usr/share/doc/digilogisim/examples/counter.ron
+          dls compile /usr/share/doc/digilogisim/examples/counter.ron --out counter
+          grep '/usr/lib/digilogisim/source.*dls-runtime' counter/Cargo.toml
+          cd counter
+          cargo run -- 1ms --verify
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.target }}
-          path: ${{ env.ASSET }}
+          path: |
+            ${{ env.ASSET }}
+            ${{ env.DEB }}
 
   release:
     name: Publish

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Digilogisim
+GenericName=Digital logic simulator
+Comment=Draw and simulate digital circuits
+Exec=digilogisim %f
+Icon=digilogisim
+Terminal=false
+Categories=Education;Electronics;Engineering;
+Keywords=logic;circuit;schematic;simulator;
+StartupWMClass=Digilogisim
