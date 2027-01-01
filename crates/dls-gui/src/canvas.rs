@@ -792,14 +792,7 @@ impl Scene<'_> {
                 let color = entry.and_then(|e| e.color.as_deref());
                 let radius = entry.map_or(0.8, |e| crate::symbol::led_diameter(e) / 2.0);
                 let on = color.and_then(parse_color).map_or(p.one, rgb);
-                let color = match lit(&value) {
-                    Some(Logic::One) => on,
-                    // Off, a lamp on a panel is its own color, dark: a
-                    // lens, where the schematic can leave a plain body.
-                    Some(Logic::Zero) | None if self.panel => on.gamma_multiply(0.3),
-                    Some(Logic::Zero) | None => p.body_fill,
-                    _ => p.unknown,
-                };
+                let color = lamp_color(lit(&value), on, p.unknown);
                 painter.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
@@ -873,9 +866,7 @@ impl Scene<'_> {
                     _ => 0,
                 };
                 let color = if lit == 0 {
-                    // Off, on a panel, it is a dark lens rather than a
-                    // hole where the body box used to be.
-                    if self.panel { Color32::from_rgb(0x38, 0x3a, 0x3e) } else { p.body_fill }
+                    Color32::BLACK
                 } else {
                     let c = |bit: u8| if lit >> bit & 1 == 1 { 0xff } else { 0x30 };
                     Color32::from_rgb(c(0), c(1), c(2))
@@ -1778,6 +1769,16 @@ impl LocalFrame {
     }
 }
 
+/// The color of an LED given `value`: `on` for a 1, and black for a 0 and
+/// for nothing at all. An unknown level is neither, and shows as `unknown`.
+fn lamp_color(value: Option<Logic>, on: Color32, unknown: Color32) -> Color32 {
+    match value {
+        Some(Logic::One) => on,
+        Some(Logic::X) => unknown,
+        Some(Logic::Zero | Logic::Z) | None => Color32::BLACK,
+    }
+}
+
 fn quad_curve(a: (f32, f32), c: (f32, f32), b: (f32, f32)) -> Vec<(f32, f32)> {
     (0..=12)
         .map(|i| {
@@ -1882,6 +1883,18 @@ pub fn turn_corners(pts: &[Pos2], corners: dls_format::Corners, r: f32) -> Vec<P
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An LED that is off or connected to nothing is black in every theme.
+    #[test]
+    fn an_led_without_a_signal_is_black() {
+        let (on, unknown) = (Color32::GREEN, Color32::RED);
+        let color = |value| lamp_color(value, on, unknown);
+        assert_eq!(color(Some(Logic::One)), on);
+        assert_eq!(color(Some(Logic::X)), unknown);
+        for value in [Some(Logic::Zero), Some(Logic::Z), None] {
+            assert_eq!(color(value), Color32::from_rgb(0, 0, 0), "{value:?}");
+        }
+    }
 
     #[test]
     fn corners_are_cut_or_rounded() {
