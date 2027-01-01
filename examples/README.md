@@ -10,6 +10,8 @@ To use one:
 4. Press P for its front panel, if it has one, and I for the Interact tool, which works the switches and buttons.
 5. Click a screen's or terminal's window before you type to it.
 
+The examples are protected, so you can change one and not lose the original. **Save** asks where to put a circuit of your own, and copies the files it uses there. What you record on an example's tapes, disks and cards is kept too, in [a folder of your own](../docs/guide/4-front-panel.md#the-examples-save-files).
+
 The bigger computers run slower than the real ones in the editor. [Compiled](../docs/guide/4-front-panel.md#compile-it-into-a-program), all of them keep to real time. [BENCHMARKS.md](../docs/BENCHMARKS.md#example-machines) has the speeds.
 
 ## Computers

@@ -20,7 +20,7 @@ The [BE-6502-SER](../BE-6502-SER) computer with an SD card on port A of its 6522
 
 ## The card
 
-* `card.img` is never changed. What you save goes to a file of its own beside the circuit, and is there the next time.
+* `card.img` is never changed. What you save goes to a file of its own in [your data folder](../../docs/guide/4-front-panel.md#the-examples-save-files), and is there the next time.
 * Click the card on the front panel (in the editor, press P and pick the Interact tool) to put in another card, take it out, write-protect it, or go back to the card as it was. **Simulation > card** in the editor and **Machine > card** in the compiled program do the same.
 * A card is a FAT16 image, which a PC reads too. [SD cards](../../docs/guide/4-front-panel.md#sd-cards) has more.
 

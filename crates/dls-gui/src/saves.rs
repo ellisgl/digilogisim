@@ -51,6 +51,9 @@ pub type Contents = BTreeMap<String, Held>;
 pub struct Place {
     #[cfg(not(target_arch = "wasm32"))]
     folder: PathBuf,
+    /// The folder is for this only, and is made when it is needed.
+    #[cfg(not(target_arch = "wasm32"))]
+    own: bool,
     name: String,
 }
 
@@ -59,7 +62,14 @@ impl Place {
     /// Beside the circuit or program at `path`, and named after it.
     pub fn beside(path: &Path) -> Place {
         let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
-        Place { folder, name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned() }
+        let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        Place { folder, own: false, name }
+    }
+
+    /// In `folder`, which need not be there yet, for a circuit called
+    /// `name`.
+    pub fn in_folder(folder: PathBuf, name: &str) -> Place {
+        Place { folder, own: true, name: name.to_string() }
     }
 
     /// Where the file is, to show the user.
@@ -80,7 +90,9 @@ impl Place {
     /// there.
     fn write(&self, file: &str, bytes: &[u8]) -> Result<(), String> {
         let (path, new) = (self.folder.join(file), self.folder.join(format!("{file}.new")));
-        let written = std::fs::write(&new, bytes).and_then(|()| std::fs::rename(&new, &path));
+        let made = if self.own { std::fs::create_dir_all(&self.folder) } else { Ok(()) };
+        let written =
+            made.and_then(|()| std::fs::write(&new, bytes)).and_then(|()| std::fs::rename(&new, &path));
         written.map_err(|e| {
             let _ = std::fs::remove_file(&new);
             e.to_string()

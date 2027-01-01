@@ -138,6 +138,18 @@ A RAM forgets everything when the circuit stops, unless it has a battery, and an
 * To go back to the original, pick **Simulation > Forget kept memory** in the editor, or **Forget what was written** under the memory in the program's Machine menu. The save file is not deleted: it is renamed to end in `.save.old.bin`, in place of an earlier one.
 * **Write-protected**, in an EEPROM's Properties and in the Machine menu, lets the circuit read it but not write to it.
 
+#### The examples' save files
+
+Those of the example circuits are not beside the circuit, as the next version of Digilogisim comes with a new `examples` folder. The editor keeps them in your own data folder, in `examples` and the example's name:
+
+* Linux: `~/.local/share/digilogisim`
+* Windows: `%APPDATA%\Digilogisim\data`
+* macOS: `~/Library/Application Support/Digilogisim`
+
+Save files that versions before 0.28.0 put beside an example are copied there when you first open it.
+
+#### Use a save file elsewhere
+
 A save file is a plain binary image, so you can also load it as one. If you run the program with `cargo run`, it is in cargo's `target` folder, and `cargo clean` deletes the save files there with it; `--saves` keeps them in a folder you choose:
 
 ```sh

@@ -826,10 +826,11 @@ impl EditorApp {
     }
 
     /// Where the memories that are kept go: beside the circuit's file, or
-    /// nowhere until it has one.
+    /// nowhere until it has one. Those of an example go to the user's data
+    /// folder.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn save_place(&self) -> Option<Place> {
-        self.path.as_deref().map(Place::beside)
+        self.examples.place().cloned()
     }
 
     /// Where the memories that are kept go: a browser has no files.

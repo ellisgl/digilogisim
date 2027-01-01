@@ -12,6 +12,8 @@ mod describe;
 mod desktop_files;
 mod drawings;
 mod edit;
+#[cfg(not(target_arch = "wasm32"))]
+mod examples;
 mod import;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
@@ -111,6 +113,8 @@ pub struct EditorApp {
     /// File > Compile.
     #[cfg(not(target_arch = "wasm32"))]
     compile: compile::CompileDialog,
+    #[cfg(not(target_arch = "wasm32"))]
+    examples: examples::Examples,
     /// Lines and labels on the canvas, heavier than usual by this much.
     weight: f32,
     /// The modules of the plugins loaded, to load when the editor next
@@ -141,6 +145,8 @@ pub struct Settings {
     /// The Digilogisim source File > Compile builds against, if one was
     /// chosen.
     pub compile_source: Option<PathBuf>,
+    /// The examples are saved in place.
+    pub development: bool,
 }
 
 impl Default for Settings {
@@ -152,6 +158,7 @@ impl Default for Settings {
             canvas_weight: 1.0,
             plugins: Vec::new(),
             compile_source: None,
+            development: false,
         }
     }
 }
@@ -202,6 +209,8 @@ impl EditorApp {
             import: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             compile: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            examples: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -214,6 +223,8 @@ impl EditorApp {
         #[cfg(not(target_arch = "wasm32"))]
         {
             app.compile.remember_source(settings.compile_source.clone());
+            app.examples.development = settings.development;
+            app.examples.data = eframe::storage_dir(crate::APP);
         }
         app.theme = settings.theme;
         app.session.speed = settings.speed;
@@ -274,6 +285,8 @@ impl EditorApp {
             import: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             compile: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            examples: Default::default(),
             weight: 1.0,
             plugins: Vec::new(),
             #[cfg(target_arch = "wasm32")]
@@ -419,6 +432,10 @@ impl EditorApp {
         self.panel = false;
         self.other_view = None;
         self.set_status(format!("Opened {name}"));
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = self.examples.opened(self.path.as_deref()) {
+            self.set_error(e);
+        }
     }
 
     /// File > Examples: the circuits built into the program
@@ -449,13 +466,25 @@ impl EditorApp {
     /// Saves the document to `path`. Returns false (and reports why) on
     /// failure.
     pub fn save_to(&mut self, path: &Path) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(e) = self.examples.prepare(self.doc.file(), path) {
+            self.set_error(format!("Could not save {}: {e}", path.display()));
+            return false;
+        }
         self.doc.name_after(&path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
         match std::fs::write(path, self.doc.file().to_ron()) {
             Ok(()) => {
                 self.doc.set_base_dir(path.parent().map(Path::to_path_buf));
                 self.doc.mark_saved();
-                self.path = Some(path.to_path_buf());
                 self.set_status(format!("Saved {}", path.display()));
+                // (Saved in place, what it keeps stays where it was.)
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.path.as_deref() != Some(path)
+                    && let Err(e) = self.examples.opened(Some(path))
+                {
+                    self.set_error(e);
+                }
+                self.path = Some(path.to_path_buf());
                 true
             }
             Err(e) => {
@@ -466,11 +495,11 @@ impl EditorApp {
     }
 
     /// Saves the circuit, and runs `then` once it is saved. A circuit
-    /// with nowhere to go yet is asked about first, and `then` waits for
-    /// the answer ([`desktop_files`]).
+    /// with nowhere to go yet, or an example, is asked about first, and
+    /// `then` waits for the answer ([`desktop_files`]).
     #[cfg(not(target_arch = "wasm32"))]
     fn save_then(&mut self, then: Option<Pending>) {
-        match self.path.clone() {
+        match self.path.clone().filter(|_| !self.examples.is_protected()) {
             Some(p) => {
                 if self.save_to(&p)
                     && let Some(action) = then
@@ -486,7 +515,8 @@ impl EditorApp {
     #[cfg(not(target_arch = "wasm32"))]
     fn save_as_then(&mut self, then: Option<Pending>) {
         if let Some(ctx) = self.ctx.clone() {
-            desktop_files::save_as(&self.doc.file().name, then, ctx);
+            let own = self.examples.is_protected().then(examples::own_folder).flatten();
+            desktop_files::save_as(&self.doc.file().name, own, then, ctx);
         }
     }
 
@@ -518,6 +548,10 @@ impl EditorApp {
                 self.session = session::Session::default();
                 self.edit = edit::EditState::default();
                 self.path = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    self.examples.opened(None).expect("there is nothing to take over");
+                }
                 #[cfg(target_arch = "wasm32")]
                 {
                     self.download_name = None;
@@ -629,6 +663,10 @@ impl EditorApp {
                     {
                         self.save_as_then(None);
                     }
+                    ui.checkbox(&mut self.examples.development, "Development mode").on_hover_text(
+                        "Save changes to the example circuits in place. Otherwise they are protected: saved, an \
+                         example becomes a circuit of your own",
+                    );
                 }
                 #[cfg(target_arch = "wasm32")]
                 if ui
@@ -772,6 +810,16 @@ impl EditorApp {
                 ui.separator();
                 let f = self.doc.file();
                 ui.label(format!("{} parts, {} nets", f.parts.len(), f.nets.len()));
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.examples.development {
+                    ui.separator();
+                    ui.label("Development mode")
+                        .on_hover_text("Examples are saved in place. File > Development mode turns it off");
+                } else if self.examples.is_protected() {
+                    ui.separator();
+                    ui.label("Example")
+                        .on_hover_text("It is protected: saved, it becomes a circuit of your own");
+                }
                 ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                     let text = match &self.status {
                         Some((text, true)) => egui::RichText::new(text).color(self.theme.palette().error),
@@ -1064,6 +1112,10 @@ impl EditorApp {
             compile_source: self.compile.source.clone(),
             #[cfg(target_arch = "wasm32")]
             compile_source: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            development: self.examples.development,
+            #[cfg(target_arch = "wasm32")]
+            development: false,
         }
     }
 }
