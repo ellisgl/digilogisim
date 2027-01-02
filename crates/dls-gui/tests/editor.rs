@@ -1371,6 +1371,18 @@ fn a_serial_terminal_types_to_the_circuit_and_shows_its_replies() {
     assert_eq!(h.state().terminal_text("port").as_deref(), Some("Again\nAnd more"));
     h.get_by_label("Send file…");
 
+    // So does the color, which is the part's own until then.
+    assert_eq!(h.state().terminal_color("port"), None);
+    h.get_by_value("Plain").click();
+    h.run();
+    h.get_by_label("Amber").click();
+    h.run();
+    h.get_by_label("Reset").click();
+    h.run();
+    h.get_by_value("Amber");
+    let amber = Some(eframe::egui::Color32::from_rgb(0xff, 0xb0, 0x00));
+    assert_eq!(h.state().terminal_color("port"), amber);
+
     // The speed chosen in the window stays after a reset.
     h.get_by_value("9600").click();
     h.run();

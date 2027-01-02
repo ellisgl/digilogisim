@@ -933,6 +933,7 @@ Serial port to the host: rx from the circuit, tx to it; a terminal window, or te
 | `baud` | `9600` | bits per second, or auto: goes by what arrives. One of `auto`, `300`, `600`, `1200`, `2400`, `4800`, `9600`, `19200`, `38400`, `57600`, `115200`. |
 | `format` | `8N1` | data bits (5-8), parity (N, E, O), stop bits (1, 2). |
 | `tcp` | none | a TCP port to listen on (on this computer only) for telnet; empty for none. |
+| `color` | `plain` | the terminal's text: green, amber or white on black, or plain for the window's own colors. |
 
 ### midi_in
 

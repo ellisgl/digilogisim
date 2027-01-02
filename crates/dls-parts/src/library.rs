@@ -356,12 +356,9 @@ static CHIPS: &[ChipInfo] = &[
         ],
         dip: None,
         build: |p| {
-            let fg = match p.get("color") {
-                "green" => 0x33ff66,
-                "amber" => 0xffb000,
-                "white" => 0xe8e8e8,
-                other => return Err(format!("color: {other:?} is not green, amber or white")),
-            };
+            let name = p.get("color");
+            let fg = crate::io::serial::phosphor(name)
+                .ok_or_else(|| format!("color: {name:?} is not green, amber or white"))?;
             let (cols, rows) = (p.number("cols")? as usize, p.number("rows")? as usize);
             Ok(Box::new(crate::io::TextScreen::new(cols, rows, fg, 0x000000)?))
         },
@@ -644,6 +641,12 @@ static CHIPS: &[ChipInfo] = &[
                 description: "a TCP port to listen on (on this computer only) for telnet; empty for none",
                 choices: &[],
             },
+            ParamInfo {
+                name: "color",
+                default: "plain",
+                description: "the terminal's text: green, amber or white on black, or plain for the window's own colors",
+                choices: &["plain", "green", "amber", "white"],
+            },
         ],
         dip: None,
         build: |p| {
@@ -655,7 +658,15 @@ static CHIPS: &[ChipInfo] = &[
             if !tcp.is_empty() && tcp.parse::<u16>().is_err() {
                 return Err(format!("tcp: {tcp:?} is not a port number"));
             }
+            let color = match p.get("color") {
+                "plain" => None,
+                name => Some(
+                    crate::io::serial::phosphor(name)
+                        .ok_or_else(|| format!("color: {name:?} is not plain, green, amber or white"))?,
+                ),
+            };
             let mut port = crate::io::SerialPort::new(config);
+            port.set_color(color);
             if auto {
                 port.set_baud(None);
             }
@@ -1889,6 +1900,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A serial port's color reaches its terminal; left out, the terminal
+    /// has its own.
+    #[test]
+    fn a_serial_port_has_its_terminals_color() {
+        let color = |params: &[(&str, &str)]| {
+            let params = params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+            let part = chip("serial").unwrap().build(&params)?;
+            Ok::<_, String>(part.as_any().unwrap().downcast_ref::<crate::io::SerialPort>().unwrap().color())
+        };
+        assert_eq!(color(&[]), Ok(None));
+        assert_eq!(color(&[("color", "amber")]), Ok(Some(0xffb000)));
+        assert!(color(&[("color", "pink")]).unwrap_err().contains("is not plain, green, amber or white"));
     }
 
     #[test]
