@@ -101,6 +101,7 @@ The program treats every gate and chip as equally quick, which is what makes it 
 Above a terminal's text, here and in the editor, are its controls:
 
 * **The speed.** Pick one of the usual baud rates, or **Auto**, which goes by what the circuit sends. The part's `baud` parameter sets what it starts with.
+* **The color.** **Green**, **Amber** or **White** shows the text on black, as the monitors of the time did; **Plain** has the window's own colors. The choice lasts until you close the window; to keep it with the circuit, set the part's `color` parameter.
 * **Send file…** types a text file, such as a BASIC program, to the circuit. It waits for each character to come back before it sends the next, and before each line for the circuit to show its prompt again, as many computers lose what is typed while they print or read a disk. A prompt it has not seen before takes two seconds. If the circuit stays silent without showing one, the text goes on after 15 seconds. A circuit that sends nothing back gets a pause after each character and line instead. Pasted text goes the same way. **Stop** drops what is left.
 * **Capture** keeps what the circuit sends from then on, and **Save…** puts it in a file. To save a BASIC program, press Capture, type `LIST`, then save.
 

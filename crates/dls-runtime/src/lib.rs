@@ -935,11 +935,16 @@ impl<C: Code + Send + 'static> Window<C> {
         let mut actions = Vec::new();
         for (i, (terminal, &cell)) in self.terminals.iter_mut().zip(cells).enumerate() {
             let mut cell = cell.shrink(4.0);
+            let mut color = None;
             if let Some(status) = &terminal.status {
                 let mut top = ui.new_child(egui::UiBuilder::new().max_rect(cell));
                 let asked = terminal.controls.show(&mut top, &terminal.name, status);
                 actions.extend(asked.into_iter().map(|a| (i, a)));
                 cell.min.y = top.min_rect().bottom() + 4.0;
+                color = terminal.controls.color(status);
+            }
+            if color.is_some() {
+                ui.painter().rect_filled(cell, 2.0, egui::Color32::BLACK);
             }
             let typing = self.keys_to == KeysTo::Terminal(i);
             let stroke = if typing {
@@ -959,7 +964,8 @@ impl<C: Code + Send + 'static> Window<C> {
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(&mut inner, |ui| {
-                    terminal.screen.show(ui, egui::Color32::from_rgb(0x9f, 0xef, 0x9f));
+                    let plain = egui::Color32::from_rgb(0x9f, 0xef, 0x9f);
+                    terminal.screen.show(ui, color.unwrap_or(plain));
                 });
         }
         for (i, action) in actions {
@@ -1691,14 +1697,19 @@ mod tests {
         harness.get_by_label("Back to basic.bin").click();
         harness.run_steps(3);
         assert!(harness.state().file.images.is_empty());
-        // The speed chosen for a terminal stays when the machine starts
+        // The speed and color chosen for a terminal stay when the machine starts
         // again.
         harness.get_by_value("Auto").click();
         harness.run_steps(3);
         harness.get_by_label("2400").click();
         harness.run_steps(3);
+        harness.get_by_value("Plain").click();
+        harness.run_steps(3);
+        harness.get_by_label("Green").click();
+        harness.run_steps(3);
         harness.state_mut().machine(Asked::Restart);
         harness.run_steps(3);
+        harness.get_by_value("Green");
         let status = harness.state().terminals[0].status.unwrap();
         assert_eq!((status.auto, status.config.baud), (false, 2400));
         assert_eq!(harness.state().memories.error, None);

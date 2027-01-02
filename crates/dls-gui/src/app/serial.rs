@@ -31,6 +31,8 @@ pub(super) struct Terminals {
 struct Terminal {
     screen: TextScreen,
     controls: Controls,
+    /// The color of the text, in place of the theme's.
+    color: Option<egui::Color32>,
     /// The start of the simulation, by [`super::session::Session::starts`],
     /// that the text is from.
     start: u64,
@@ -225,7 +227,12 @@ impl EditorApp {
                         if let Some(bridge) = &term.bridge {
                             ui.weak(bridge.status());
                         }
-                        let frame = egui::Frame::canvas(ui.style()).inner_margin(6.0);
+                        term.color = term.controls.color(&status);
+                        let color = term.color;
+                        let mut frame = egui::Frame::canvas(ui.style()).inner_margin(6.0);
+                        if color.is_some() {
+                            frame = frame.fill(egui::Color32::BLACK);
+                        }
                         let rect = frame
                             .show(ui, |ui| {
                                 egui::ScrollArea::vertical()
@@ -233,7 +240,7 @@ impl EditorApp {
                                     .auto_shrink([false, false])
                                     .max_height(ui.available_height() - 24.0)
                                     .show(ui, |ui| {
-                                        term.screen.show(ui, ui.visuals().text_color());
+                                        term.screen.show(ui, color.unwrap_or(ui.visuals().text_color()));
                                     });
                             })
                             .response
@@ -283,6 +290,12 @@ impl EditorApp {
     /// What a serial port's terminal window shows.
     pub fn terminal_text(&self, name: &str) -> Option<String> {
         self.terminals.by_name.get(name).map(|t| t.screen.text())
+    }
+
+    /// The color a serial port's terminal shows its text in, or `None` for
+    /// the theme's.
+    pub fn terminal_color(&self, name: &str) -> Option<egui::Color32> {
+        self.terminals.by_name.get(name).and_then(|t| t.color)
     }
 
     /// Opens the terminal window of `name` if it was closed.

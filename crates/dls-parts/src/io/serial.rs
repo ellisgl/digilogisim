@@ -557,6 +557,17 @@ impl Text {
     }
 }
 
+/// The color of a text screen's characters, as 0xRRGGBB, by its name:
+/// those of the phosphors old monitors had.
+pub fn phosphor(name: &str) -> Option<u32> {
+    match name {
+        "green" => Some(0x33ff66),
+        "amber" => Some(0xffb000),
+        "white" => Some(0xe8e8e8),
+        _ => None,
+    }
+}
+
 /// Bytes kept for the host before the oldest are dropped.
 const HOST_BUFFER: usize = 1 << 16;
 
@@ -575,6 +586,9 @@ pub struct SerialPort {
     received: VecDeque<u8>,
     errors: u64,
     level: Option<bool>,
+    /// What the host's terminal shows the text in, on black; `None` for
+    /// its own colors.
+    color: Option<u32>,
 }
 
 const RX: usize = 0;
@@ -592,7 +606,19 @@ impl SerialPort {
             received: VecDeque::new(),
             errors: 0,
             level: None,
+            color: None,
         }
+    }
+
+    /// The color the host's terminal shows the text in, on black, as
+    /// 0xRRGGBB. `None` leaves it to the terminal.
+    pub fn color(&self) -> Option<u32> {
+        self.color
+    }
+
+    /// Sets [`SerialPort::color`].
+    pub fn set_color(&mut self, color: Option<u32>) {
+        self.color = color;
     }
 
     /// The baud rate in use (with [`SerialPort::is_auto`], the one found

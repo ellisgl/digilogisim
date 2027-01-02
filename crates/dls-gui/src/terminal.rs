@@ -1,11 +1,12 @@
 //! What the terminal of a serial port has besides its text, in the editor
-//! and in a compiled program's window: the choice of its speed, sending a
-//! text file to the circuit, and keeping what the circuit sends in one.
+//! and in a compiled program's window: the choice of its speed and color,
+//! sending a text file to the circuit, and keeping what the circuit sends
+//! in one.
 
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use dls_parts::io::SerialPort;
-use dls_parts::io::serial::{BAUDS, Parity, UartConfig};
+use dls_parts::io::serial::{BAUDS, Parity, UartConfig, phosphor};
 use eframe::egui;
 
 /// Runs `work`, which may wait for the user or a file, without stopping
@@ -28,6 +29,8 @@ pub struct PortStatus {
     pub searching: bool,
     pub errors: u64,
     pub text_left: usize,
+    /// The circuit's choice of [`SerialPort::color`].
+    pub color: Option<u32>,
 }
 
 impl PortStatus {
@@ -38,6 +41,7 @@ impl PortStatus {
             searching: port.is_searching(),
             errors: port.errors(),
             text_left: port.text_left(),
+            color: port.color(),
         }
     }
 
@@ -69,6 +73,11 @@ impl PortStatus {
     }
 }
 
+/// The colors to choose from, as the drop-down shows them, and their names
+/// in the part's `color`.
+const COLORS: [(&str, &str); 4] =
+    [("Plain", "plain"), ("Green", "green"), ("Amber", "amber"), ("White", "white")];
+
 /// Something to do to a serial port.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PortAction {
@@ -97,6 +106,8 @@ type Message = Result<Vec<u8>, String>;
 pub struct Controls {
     /// The speed chosen here in place of the circuit's.
     baud: Option<Option<u32>>,
+    /// The color chosen here in place of the circuit's.
+    color: Option<Option<u32>>,
     /// What the circuit has sent since Capture was pressed.
     captured: Option<Vec<u8>>,
     messages: Receiver<Message>,
@@ -107,7 +118,7 @@ pub struct Controls {
 impl Default for Controls {
     fn default() -> Controls {
         let (to_messages, messages) = channel();
-        Controls { baud: None, captured: None, messages, to_messages, error: None }
+        Controls { baud: None, color: None, captured: None, messages, to_messages, error: None }
     }
 }
 
@@ -116,6 +127,15 @@ impl Controls {
     /// speed again.
     pub fn started(&self) -> Option<PortAction> {
         self.baud.map(PortAction::Baud)
+    }
+
+    /// The color to show the text in, on black, or `None` for the window's
+    /// own colors.
+    pub fn color(&self, status: &PortStatus) -> Option<egui::Color32> {
+        self.color.unwrap_or(status.color).map(|rgb| {
+            let [_, r, g, b] = rgb.to_be_bytes();
+            egui::Color32::from_rgb(r, g, b)
+        })
     }
 
     /// The circuit sent `bytes`.
@@ -153,6 +173,20 @@ impl Controls {
                 .on_hover_text("The terminal's speed. Auto goes by what the circuit sends.");
             ui.weak(status.notes());
             ui.separator();
+            let now = self.color.unwrap_or(status.color);
+            let shown = COLORS.iter().find(|(_, name)| phosphor(name) == now).map_or("", |(label, _)| label);
+            egui::ComboBox::from_id_salt(("color", name))
+                .width(70.0)
+                .selected_text(shown)
+                .show_ui(ui, |ui| {
+                    for (label, name) in COLORS {
+                        if ui.selectable_label(phosphor(name) == now, label).clicked() {
+                            self.color = Some(phosphor(name));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("The screen's color. The part's color parameter keeps it with the circuit.");
             if status.text_left > 0 {
                 ui.label(format!("Sending, {} left", status.text_left));
                 if ui.button("Stop").clicked() {

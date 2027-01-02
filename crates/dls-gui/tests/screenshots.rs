@@ -391,6 +391,40 @@ fn screenshots() {
     });
 }
 
+/// Starts the Altair's boot ROM from its front panel, and clicks the
+/// terminal once CP/M is there.
+fn boot_cpm(h: &mut Harness<'_, EditorApp>) {
+    use egui_kittest::kittest::Queryable;
+    h.get_by_label("Front panel").click();
+    h.run();
+    h.state_mut().fit_on_next_frame();
+    h.key_press(Key::I);
+    h.run();
+    for x in [26, 8] {
+        let key = h.state().screen_pos(dls_gui::symbol::GridPos::new(x, 33));
+        for pressed in [true, false] {
+            press(h, key, pressed);
+            h.state_mut().run_for(20 * dls_core::US).unwrap();
+        }
+    }
+    h.state_mut().run_for(2500 * dls_core::MS).unwrap();
+    h.run();
+    let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+    click(h, hint.left_top() + vec2(40.0, -40.0));
+}
+
+/// Types `command` and Enter on the terminal, and lets CP/M answer.
+fn type_to_cpm(h: &mut Harness<'_, EditorApp>, command: &str) {
+    for c in command.chars() {
+        h.event(Event::Text(c.to_string()));
+        h.run();
+        h.state_mut().run_for(5 * dls_core::MS).unwrap();
+    }
+    h.key_press(Key::Enter);
+    h.run();
+    h.state_mut().run_for(900 * dls_core::MS).unwrap();
+}
+
 /// The Altair with floppy disks, its boot ROM started with EXAMINE and RUN,
 /// and the files on the disk listed in the terminal.
 #[test]
@@ -400,34 +434,64 @@ fn the_altair_running_cpm() {
     let mut app = EditorApp::for_tests();
     app.open_path(&example("altair_cpm/altair_cpm.ron"));
     shoot("altair_cpm", app, |h| {
-        use egui_kittest::kittest::Queryable;
-        h.get_by_label("Front panel").click();
-        h.run();
-        h.state_mut().fit_on_next_frame();
-        h.key_press(Key::I);
-        h.run();
-        for x in [26, 8] {
-            let key = h.state().screen_pos(dls_gui::symbol::GridPos::new(x, 33));
-            for pressed in [true, false] {
-                press(h, key, pressed);
-                h.state_mut().run_for(20 * dls_core::US).unwrap();
-            }
-        }
-        h.state_mut().run_for(2500 * dls_core::MS).unwrap();
-        h.run();
-        let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
-        click(h, hint.left_top() + vec2(40.0, -40.0));
-        for c in "DIR".chars() {
-            h.event(Event::Text(c.to_string()));
-            h.run();
-            h.state_mut().run_for(5 * dls_core::MS).unwrap();
-        }
-        h.key_press(Key::Enter);
-        h.run();
-        h.state_mut().run_for(900 * dls_core::MS).unwrap();
+        boot_cpm(h);
+        type_to_cpm(h, "DIR");
         h.event(Event::PointerGone);
         h.run();
     });
+}
+
+/// CP/M on the Altair's terminal in green and in amber, enlarged, for
+/// docs/images/social-preview.svg.
+#[test]
+#[ignore = "needs a GPU; run explicitly for visual review"]
+fn the_altairs_terminal_in_two_colors() {
+    use egui_kittest::kittest::Queryable;
+    std::env::set_current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).unwrap();
+    let mut app = EditorApp::for_tests();
+    app.open_path(&example("altair_cpm/altair_cpm.ron"));
+    let mut harness = Harness::builder()
+        .with_size([1100.0, 700.0])
+        .with_pixels_per_point(2.0)
+        .wgpu()
+        .build_ui_state(|ui, app: &mut EditorApp| app.frame(ui), {
+            app.fit_on_next_frame();
+            app
+        });
+    let h = &mut harness;
+    h.run();
+    boot_cpm(h);
+    // Room for whole lines of the directory: the window's corner is dragged
+    // out.
+    let right = h.get_by_label("Close window").rect().right();
+    let bottom = h.get_by_label("Typing goes to the circuit. Click elsewhere to stop.").rect().bottom();
+    let corner = eframe::egui::pos2(right + 8.0, bottom + 4.0);
+    press(h, corner, true);
+    h.event(Event::PointerMoved(corner + vec2(24.0, 50.0)));
+    h.step();
+    press(h, corner + vec2(24.0, 50.0), false);
+    h.run();
+    let hint = h.get_by_label_contains(" to the circuit").rect();
+    click(h, hint.left_top() + vec2(40.0, -40.0));
+    for command in ["DIR", "STAT"] {
+        type_to_cpm(h, command);
+    }
+    // STAT is a program, which takes longer to load.
+    h.state_mut().run_for(2000 * dls_core::MS).unwrap();
+    h.event(Event::PointerGone);
+    h.run();
+    let dir = std::env::var_os("DLS_SCREENSHOT_DIR").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    for (before, color) in [("Plain", "Green"), ("Green", "Amber")] {
+        h.get_by_value(before).click();
+        h.run();
+        h.get_by_label(color).click();
+        h.run();
+        h.event(Event::PointerGone);
+        h.run();
+        let path = dir.join(format!("altair_cpm_{}.png", color.to_lowercase()));
+        h.render().expect("render").save(&path).expect("save png");
+        eprintln!("wrote {}", path.display());
+    }
 }
 
 /// The front panel of the computer made of bit slices, a while after its
