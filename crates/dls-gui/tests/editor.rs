@@ -1205,6 +1205,15 @@ fn breakpoint_pauses_the_run() {
     h.run();
     assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
     assert!(h.query_by_label("Run").is_some(), "paused");
+
+    // Many cycles stop there as well: at the next 3, a round later.
+    let time = h.state().time();
+    h.state_mut().set_step_clock("", 100);
+    h.key_press(Key::Comma);
+    h.run();
+    assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
+    assert!(h.query_by_label("Run").is_some() && h.state().time() > time);
+    h.get_by_label_contains("count changed to");
 }
 
 #[test]
@@ -3027,4 +3036,91 @@ fn a_truth_table_of_the_circuit_or_some_of_it() {
     h.state_mut().select_these(["a".to_string()]);
     menu(&mut h, "Truth table of the selection...");
     h.get_by_label("No truth table: nothing comes out of the selected parts.");
+}
+
+/// Step clock runs as many cycles as are set, of the clock that is chosen.
+#[test]
+fn step_clock_runs_cycles_of_a_chosen_clock() {
+    let mut h = harness_stepping(0.05);
+    let text = r#"Circuit(format_version: 5, name: "t", nets: { "fast": 1, "slow": 1, "half": 1, "inv": 1, "f": 16, "s": 8 }, parts: {
+        "c1": (kind: Clock(period: "1us"), pins: { "out": "fast" }),
+        "c2": (kind: Clock(period: "10us"), pins: { "out": "slow" }),
+        "n1": (kind: Counter(width: 16, initial: "0"), pins: { "clk": "fast", "q": "f" }),
+        "n2": (kind: Counter(width: 8, initial: "0"), pins: { "clk": "slow", "q": "s" }),
+        "t": (kind: TFlipFlop(initial: "0"), pins: { "t": "one", "clk": "fast", "q": "half" }),
+        "v": (kind: Vcc, pins: { "out": "one" }),
+        "i": (kind: Led, pins: { "in": "half" }) })"#
+        .replace(r#""inv": 1"#, r#""one": 1"#);
+    h.state_mut().open_text("t.ron", &text);
+    h.run();
+    let at = |h: &Harness<'_, EditorApp>, net: &str| h.state().net_value(net).unwrap().to_u64().unwrap();
+    let set = |h: &mut Harness<'_, EditorApp>, net: &str, cycles: u64| {
+        h.state_mut().set_step_clock(net, cycles);
+        h.key_press(Key::Comma);
+        h.run();
+    };
+    set(&mut h, "fast", 7);
+    assert_eq!(at(&h, "f"), 7);
+    h.get_by_label_contains("Ran 7 clock cycles");
+    set(&mut h, "slow", 2);
+    // It rose at 5 us already, so this is to 25 us.
+    assert_eq!((at(&h, "s"), at(&h, "f")), (3, 25));
+    // A net that is no clock part's, over more than a frame.
+    let before = at(&h, "f");
+    set(&mut h, "half", 20_000);
+    let after = at(&h, "f");
+    assert!((39_999..=40_000).contains(&((after + 65536 - before) % 65536)), "{before} {after}");
+    set(&mut h, "nothing", 1);
+    h.get_by_label_contains("No net is named");
+    set(&mut h, "f", 1);
+    h.get_by_label_contains("is a bus");
+
+    // The menu beside it.
+    h.get_by_label("Cycles and clock").click();
+    h.run_steps(3);
+    h.get_by_label("slow").click();
+    h.run_steps(3);
+    let s = at(&h, "s");
+    h.get_by_label("Step now").click();
+    h.run();
+    assert_eq!(at(&h, "s"), (s + 1) % 256);
+}
+
+/// A long run of cycles can be paused, and a circuit without a clock says
+/// so.
+#[test]
+fn a_long_run_of_cycles_can_be_paused() {
+    let mut h = harness_stepping(0.05);
+    h.state_mut()
+        .open_path(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron")));
+    h.run();
+    h.state_mut().set_step_clock("", 1_000_000_000);
+    h.key_press(Key::Comma);
+    h.run_steps(5);
+    h.get_by_label("Pause");
+    // Not while it goes.
+    h.key_press(Key::Comma);
+    h.run_steps(2);
+    h.get_by_label("Pause").click();
+    h.run();
+    h.get_by_label("Run");
+    let time = h.state().time();
+    h.run_steps(3);
+    assert!(time > 0 && h.state().time() == time);
+    // One cycle from there is one cycle.
+    h.state_mut().set_step_clock("", 1);
+    h.key_press(Key::Comma);
+    h.run();
+    h.get_by_label("Run");
+    assert!(h.state().time() > time);
+
+    h.state_mut().open_text(
+        "t.ron",
+        r#"Circuit(format_version: 5, name: "t", nets: { "a": 1 }, parts: {
+        "v": (kind: Vcc, pins: { "out": "a" }) })"#,
+    );
+    h.run();
+    h.key_press(Key::Comma);
+    h.run();
+    h.get_by_label_contains("No clock edge to step to");
 }

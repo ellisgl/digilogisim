@@ -7,6 +7,7 @@ mod browser_files;
 #[cfg(not(target_arch = "wasm32"))]
 mod compile;
 mod controls;
+mod cycles;
 mod decks;
 mod describe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -452,6 +453,17 @@ impl EditorApp {
         self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
         self.session.run_for(time)
+    }
+
+    /// The simulated time; 0 without a working circuit.
+    pub fn time(&self) -> dls_core::Time {
+        self.session.now().unwrap_or(0)
+    }
+
+    /// Sets how many cycles Step clock runs, and of which net; any clock
+    /// if that is empty.
+    pub fn set_step_clock(&mut self, net: &str, cycles: u64) {
+        self.session.step_clock = cycles::StepClock { cycles, net: net.to_string() };
     }
 
     pub fn fit_on_next_frame(&mut self) {
@@ -1237,7 +1249,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Space", "Run / pause (a running circuit cannot be edited)"),
             (".", "Step to the next event"),
-            (",", "Run to the next rising clock edge"),
+            (",", "Step clock: run to the next rising edge, or as many as are set"),
             ("B", "Go back to an earlier moment"),
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),

@@ -55,6 +55,8 @@ The circuit is paused. The toolbar shows the simulated time, after `t =`.
 1. Press **,** (comma), or click **Step clock** in the toolbar. The circuit runs to the next rising edge of the clock and settles. The probe shows `0b0001`.
 2. Press , twice more. The count is 3.
 
+To go further at once, click **x1** beside Step clock and set **Cycles**; Step clock and , then run that many. In a circuit with several clocks, choose there whose rising edges to count: any clock's, one clock's, or those of any net of one bit that you name, such as a divided clock. A long run can be paused like any other, and stops at a breakpoint.
+
 **Step** (or **.**) is finer: it runs to the next event, a single change of one part's output.
 
 ## Go back in time

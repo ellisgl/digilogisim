@@ -9,6 +9,7 @@ use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
+use super::cycles::{CycleRun, Slice, StepClock};
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
 use crate::saves::{Place, Saves, SlotAction};
@@ -29,9 +30,6 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
 
 /// How far settling may run ahead (for circuits that never go quiet).
 pub(super) const SETTLE_LIMIT: Time = dls_core::US;
-
-/// How far Step clock may run looking for an edge.
-const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
 
 /// Wall-clock time the simulation may use per frame, before
 /// [`Session::fit_frame`] has fitted it to the screen.
@@ -95,9 +93,16 @@ impl Observer for BreakWatch {
 }
 
 /// Records waveforms and, during a run, checks breakpoints.
-struct Recorder<'a> {
+pub(super) struct Recorder<'a> {
     waves: &'a mut Waves,
     breaks: Option<&'a mut BreakWatch>,
+}
+
+impl Recorder<'_> {
+    /// True once a breakpoint was hit.
+    pub fn stopped(&self) -> bool {
+        self.breaks.as_ref().is_some_and(|b| b.hit.is_some())
+    }
 }
 
 impl Observer for Recorder<'_> {
@@ -153,6 +158,10 @@ pub(super) struct Session {
     /// A button held down with the mouse.
     held: Option<String>,
     pub breakpoints: Vec<Breakpoint>,
+    /// What Step clock does.
+    pub step_clock: StepClock,
+    /// While running: the cycles to stop after.
+    cycles: Option<CycleRun>,
     pub waves: Waves,
     /// Play the circuit's speakers.
     pub sound: bool,
@@ -195,6 +204,8 @@ impl Default for Session {
             tool: Tool::Edit,
             held: None,
             breakpoints: Vec::new(),
+            step_clock: StepClock::default(),
+            cycles: None,
             waves: Waves::default(),
             sound: true,
             history: Default::default(),
@@ -215,6 +226,10 @@ impl Session {
         }
         self.keep();
         self.built = Some(revision);
+        if self.is_cycling() {
+            self.running = false;
+        }
+        self.cycles = None;
         self.starts += 1;
         self.inputs.retain(|name, v| {
             file.parts
@@ -435,13 +450,63 @@ impl Session {
     pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
         let mut watch = self.break_watch();
         let start = Instant::now();
-        let done = self.advance_watched(dt, &mut watch);
+        let done = match self.cycles.take().filter(|_| self.running) {
+            Some(run) => self.advance_cycles(run, &mut watch),
+            None => self
+                .advance_watched(dt, &mut watch)
+                .map(|()| None)
+                .map_err(|e| format!("Simulation stopped: {e}")),
+        };
         self.spent = start.elapsed();
-        done?;
-        let Some((i, time, value)) = watch.hit else { return Ok(None) };
+        let said = done?;
+        let Some((i, time, value)) = watch.hit else { return Ok(said) };
         self.running = false;
         let net = self.breakpoints[i].net.trim();
         Ok(Some(format!("Stopped at {}: {net} changed to {value}", dls_core::format_time(time))))
+    }
+
+    /// Readies a run of the cycles that Step clock is set to.
+    pub fn start_cycles(&mut self) -> Result<(), String> {
+        self.running = false;
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        self.cycles = Some(CycleRun::new(sim, &self.step_clock)?);
+        self.running = true;
+        Ok(())
+    }
+
+    /// True while it runs until some cycles are done.
+    pub fn is_cycling(&self) -> bool {
+        self.running && self.cycles.is_some()
+    }
+
+    /// Runs on with `run`, within the frame budget. Returns what to say if
+    /// it got to its end.
+    fn advance_cycles(
+        &mut self,
+        mut run: CycleRun,
+        watch: &mut BreakWatch,
+    ) -> Result<Option<String>, String> {
+        let Some(sim) = &mut self.sim else { return Ok(None) };
+        self.history.branch(sim.now());
+        let (start, budget) = (Instant::now(), self.budget);
+        self.lagging = false;
+        // A single cycle is a step, which goes past breakpoints.
+        let rec = Recorder { waves: &mut self.waves, breaks: (run.total > 1).then_some(watch) };
+        match run.go_on(sim, rec, || start.elapsed() > budget) {
+            Ok(Slice::Going) => {
+                self.cycles = Some(run);
+                Ok(None)
+            }
+            Ok(Slice::Done(said)) => {
+                self.running = false;
+                self.remember();
+                Ok(said)
+            }
+            Err(e) => {
+                self.remember();
+                Err(e)
+            }
+        }
     }
 
     fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
@@ -557,17 +622,6 @@ impl Session {
         sim.step(&mut Recorder { waves: &mut self.waves, breaks: None }).map_err(|e| e.to_string())?;
         self.remember();
         Ok(())
-    }
-
-    /// Runs to the next rising clock edge and lets the circuit settle.
-    /// Returns false if there was no edge to run to.
-    pub fn step_clock(&mut self) -> Result<bool, String> {
-        let Some(sim) = &mut self.sim else { return Ok(false) };
-        let stepped = sim
-            .step_clock(STEP_CLOCK_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None })
-            .map_err(|e| e.to_string())?;
-        self.remember();
-        Ok(stepped)
     }
 
     /// Sets a switch or button and settles the circuit.
@@ -700,14 +754,8 @@ impl EditorApp {
                 None => ctx.input(|i| i.stable_dt),
             };
             self.session.last_frame = Some(now);
-            match self.session.advance(dt) {
-                Ok(None) => {}
-                Ok(Some(msg)) => self.set_status(msg),
-                Err(e) => {
-                    self.session.running = false;
-                    self.set_error(format!("Simulation stopped: {e}"));
-                }
-            }
+            let result = self.session.advance(dt);
+            self.advanced(result);
             self.session.measure_rate(now);
             if self.session.running {
                 self.session.remember_due(now);
@@ -720,6 +768,18 @@ impl EditorApp {
             self.session.rate_mark = None;
             self.session.rate = None;
             self.session.behind = 0;
+        }
+    }
+
+    /// Says what came of [`Session::advance`].
+    pub(super) fn advanced(&mut self, result: Result<Option<String>, String>) {
+        match result {
+            Ok(None) => {}
+            Ok(Some(msg)) => self.set_status(msg),
+            Err(e) => {
+                self.session.running = false;
+                self.set_error(e);
+            }
         }
     }
 
@@ -771,6 +831,7 @@ impl EditorApp {
             return;
         }
         self.session.running = !self.session.running;
+        self.session.cycles = None;
         if self.session.running {
             // A running circuit cannot be edited.
             self.edit.placing = None;
@@ -822,15 +883,6 @@ impl EditorApp {
         self.session.running = false;
         if let Err(e) = self.session.step() {
             self.set_error(format!("Simulation stopped: {e}"));
-        }
-    }
-
-    pub(super) fn step_clock_simulation(&mut self) {
-        self.session.running = false;
-        match self.session.step_clock() {
-            Ok(true) => {}
-            Ok(false) => self.set_error("No clock edge to step to: the circuit has no running clock"),
-            Err(e) => self.set_error(format!("Simulation stopped: {e}")),
         }
     }
 
@@ -1180,6 +1232,7 @@ impl EditorApp {
             if ui.button("Step clock").on_hover_text("Run to the next rising clock edge (,)").clicked() {
                 self.step_clock_simulation();
             }
+            self.cycles_menu(ui);
             self.history_controls(ui);
             if ui.button("Reset").on_hover_text("Restart at time 0 with switches off").clicked() {
                 self.reset_simulation();
