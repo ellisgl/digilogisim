@@ -156,10 +156,27 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.30.0** looks inside subcircuits and colors wires, and simulates as fast as 0.29.0 ([below](#0300)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.29.0. That one ran within 6% of its own row that day.
 * **0.30.1** has no row: it adds colors to serial terminals. Run alternately with 0.30.0 before the release, `dls run` carried out the same instructions on every machine, and the speeds averaged 0.995x of 0.30.0's, and 1.003x in the editor. Compiled programs were not measured.
 * **0.31.0** speeds up the editor, which this table does not show, and simulates as fast as 0.30.1 ([below](#0310)). Its row comes from the download, run alternately with 0.30.0's on the day of the release, in two sets of five runs. The computer was slow, with 0.30.0 about 6% below its own row, and the figures are raised in the same way as 0.21.0's.
+* **0.31.1** has no row: it lets programs compiled for a browser simulate for more of the time ([below](#0311)). `dls run` runs the machines as it does in 0.31.0, and was not measured again.
 * The COSMAC ELF's column is of a machine in reset up to 0.26.1 ([above](#example-machines)), and from 0.26.2 of one with RUN up. So measured, 0.26.0 runs it at 0.85x, 0.26.1 at 0.86x (0.93x on the day of 0.26.2), and 0.26.2 at 1.2x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.31.1
+
+Programs compiled for a browser run up to twice as fast. They drew a picture at every second refresh of the screen, and now draw one at each ([#230](https://github.com/ellisgl/digilogisim/pull/230)). They simulate only between two pictures, for up to 12 ms, so that gives them twice the time. Nothing was changed in how `dls run`, the editor and other compiled programs run the machines, and they were not measured again.
+
+Three of the slowest machines, in headless Chromium with 60 refreshes a second, the two versions run alternately, five runs each, the highest and lowest dropped and the middle three averaged. "While simulating" is the speed with the time for drawing left out.
+
+| Machine | 0.31.0 | 0.31.1 | Ratio | While simulating |
+|---|---|---|---|---|
+| EGL80 | 0.64x | 1.00x | 1.57 | 1.69x |
+| Z80 stopwatch | 0.46x | 0.89x | 1.94 | 1.20x |
+| SLICE-16 | 0.27x | 0.53x | 1.98 | 0.69x |
+
+* **The EGL80 reaches real time**, and a program goes no faster than that.
+* **The machines simulated for 37% of the time** before, and do now for up to 76%. A thread of its own could bring a program the rest ([#229](https://github.com/ellisgl/digilogisim/issues/229)).
+* The processor ran at 3.4 GHz, as on the other [slow days](#measuring).
 
 ### 0.31.0
 
