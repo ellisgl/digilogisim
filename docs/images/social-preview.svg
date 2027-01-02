@@ -1,12 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640">
   <!-- The picture GitHub shows when the repository is linked to. After a change:
        inkscape docs/images/social-preview.svg -o docs/images/social-preview.png
-       and upload the PNG under the repository's Settings > General > Social preview. -->
+       and upload the PNG under the repository's Settings > General > Social preview.
+       GitHub's topic pages cut off the top and bottom 78 pixels: keep
+       everything that matters between y = 90 and y = 550. -->
   <defs>
     <pattern id="dots" width="32" height="32" patternUnits="userSpaceOnUse">
       <circle cx="16" cy="16" r="1.5" fill="#323c4c"/>
     </pattern>
-    <clipPath id="panel"><rect x="197" y="82" width="716" height="555" rx="8"/></clipPath>
+    <clipPath id="panel"><rect x="197" y="82" width="716" height="500" rx="8"/></clipPath>
+    <clipPath id="rows"><rect y="20" width="974" height="355"/></clipPath>
     <clipPath id="green"><path d="M-20 -20H618L78 520H-20Z"/></clipPath>
     <clipPath id="amber"><path d="M624 -20H1000V520H84Z"/></clipPath>
   </defs>
@@ -14,28 +17,28 @@
   <rect width="1280" height="640" fill="url(#dots)"/>
 
   <!-- The Altair 8800's front panel, from altair8800.png -->
-  <g transform="translate(439.2 -35.1) scale(0.867)">
+  <g transform="translate(439.2 20.9) scale(0.867)">
     <image width="1100" height="700" xlink:href="altair8800.png" clip-path="url(#panel)"/>
   </g>
-  <rect x="610" y="36" width="620" height="481" rx="8" fill="none" stroke="#56657d" stroke-width="2"/>
+  <rect x="610" y="92" width="620" height="440" rx="8" fill="none" stroke="#56657d" stroke-width="2"/>
 
   <!-- CP/M on its terminal in green and in amber: the terminal's screen,
        cut out of the pictures the test the_altairs_terminal_in_two_colors
        makes (974x492+761+281) -->
-  <rect x="590" y="270" width="660" height="340" rx="12" fill="#000"/>
-  <g transform="translate(598 278) scale(0.661)">
+  <rect x="590" y="300" width="660" height="248" rx="12" fill="#000"/>
+  <g transform="translate(598 293) scale(0.661)">
     <g clip-path="url(#green)">
-      <image width="974" height="492" xlink:href="altair_cpm_green.png"/>
-      <rect x="-10" y="-10" width="994" height="510" rx="16" fill="#33ff66" fill-opacity="0.09" stroke="#33ff66" stroke-width="5"/>
+      <image width="974" height="492" xlink:href="altair_cpm_green.png" clip-path="url(#rows)"/>
+      <rect x="-10" y="13" width="994" height="371" rx="16" fill="#33ff66" fill-opacity="0.09" stroke="#33ff66" stroke-width="5"/>
     </g>
     <g clip-path="url(#amber)">
-      <image width="974" height="492" xlink:href="altair_cpm_amber.png"/>
-      <rect x="-10" y="-10" width="994" height="510" rx="16" fill="#ffb000" fill-opacity="0.11" stroke="#ffb000" stroke-width="5"/>
+      <image width="974" height="492" xlink:href="altair_cpm_amber.png" clip-path="url(#rows)"/>
+      <rect x="-10" y="13" width="994" height="371" rx="16" fill="#ffb000" fill-opacity="0.11" stroke="#ffb000" stroke-width="5"/>
     </g>
   </g>
 
   <!-- The icon, from packaging/linux/digilogisim.svg -->
-  <g transform="translate(56 64) scale(1.25)">
+  <g transform="translate(56 88) scale(1)">
     <rect x="4" y="4" width="120" height="120" rx="24" fill="#1e2530" stroke="#3b475b" stroke-width="2"/>
     <g fill="none" stroke="#4cd964" stroke-width="7" stroke-linecap="round">
       <path d="M16 49H34"/>
@@ -47,12 +50,12 @@
   </g>
 
   <g font-family="Ubuntu, 'DejaVu Sans', sans-serif">
-    <text x="58" y="318" font-size="88" font-weight="700" fill="#f2f4f8" textLength="510" lengthAdjust="spacingAndGlyphs">Digilogisim</text>
-    <text font-size="40" fill="#c3ccda">
-      <tspan x="61" y="390">Build computers from</tspan>
-      <tspan x="61" y="440">gates and chips,</tspan>
-      <tspan x="61" y="490">then run them for real.</tspan>
+    <text x="58" y="308" font-size="88" font-weight="700" fill="#f2f4f8" textLength="510" lengthAdjust="spacingAndGlyphs">Digilogisim</text>
+    <text font-size="38" fill="#c3ccda">
+      <tspan x="61" y="370">Build computers from</tspan>
+      <tspan x="61" y="416">gates and chips,</tspan>
+      <tspan x="61" y="462">then run them for real.</tspan>
     </text>
-    <text x="61" y="572" font-size="28" font-weight="500" fill="#4cd964">6502 · Z80 · 8080 · 7400 · Rust</text>
+    <text x="61" y="536" font-size="28" font-weight="500" fill="#4cd964">6502 · Z80 · 8080 · 7400 · Rust</text>
   </g>
 </svg>
