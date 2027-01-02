@@ -1,9 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <rect x="4" y="4" width="120" height="120" rx="24" fill="#1e2530"/>
   <g fill="none" stroke="#4cd964" stroke-width="7" stroke-linecap="round">
-    <path d="M18 48H40"/>
-    <path d="M18 80H40"/>
-    <path d="M90 64H110"/>
+    <path d="M16 49H34"/>
+    <path d="M16 79H34"/>
+    <path d="M100 64H113"/>
+    <path d="M29 32Q43 64 29 96"/>
   </g>
-  <path d="M40 32H58A32 32 0 0 1 58 96H40Z" fill="#33405a" stroke="#f2f4f8" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M45 32H54Q84 34 100 64Q84 94 54 96H45Q59 64 45 32Z" fill="#33405a" stroke="#f2f4f8" stroke-width="7" stroke-linejoin="round"/>
 </svg>
