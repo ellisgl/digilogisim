@@ -8,6 +8,7 @@ use dls_format::{Drawing, LabelAt, NumberFormat, PartKind, PortDir, Shape as Dra
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Shape, Stroke, Vec2, vec2};
 
 use crate::deck::{self, DeckStatus};
+use crate::drawn::{Ground, Kept, Look, Pen};
 use crate::model::{Document, PinRef};
 use crate::route::NetRoute;
 use crate::saves::Saves;
@@ -302,31 +303,101 @@ impl Scene<'_> {
         (base * self.weight * self.palette.line_scale * (self.view.scale / 12.0).clamp(0.6, 2.5)).max(1.0)
     }
 
+    /// Draws all of it, afresh.
     pub fn draw(&self, painter: &egui::Painter) {
+        let (pen, parts) = (Pen::new(painter), self.parts());
+        for i in 0..self.looks(&parts).count() {
+            self.draw_element(&pen, &parts, i);
+        }
+        painter.extend(pen.take());
+    }
+
+    /// Draws it, working out only what does not look as it did in `drawn`.
+    pub fn draw_changed(&self, painter: &egui::Painter, drawn: &mut Kept) {
+        let parts = self.parts();
+        let ground = Ground {
+            revision: self.doc.revision(),
+            view: self.view,
+            canvas: self.canvas,
+            palette: self.palette,
+            panel: self.panel,
+            weight: self.weight,
+        };
+        drawn.draw(painter, ground, self.looks(&parts), |pen, i| self.draw_element(pen, &parts, i));
+        let pen = Pen::new(painter);
+        self.draw_highlight(&pen);
+        painter.extend(pen.take());
+    }
+
+    /// The names of the parts shown, in the order they are drawn.
+    fn parts(&self) -> Vec<&str> {
+        let file = self.doc.file();
+        match (&file.panel, self.panel) {
+            (Some(panel), true) => panel.parts.keys().map(String::as_str).collect(),
+            (None, true) => Vec::new(),
+            (_, false) => file.parts.keys().map(String::as_str).collect(),
+        }
+    }
+
+    /// The nets shown.
+    fn nets(&self) -> &[NetRoute] {
+        if self.panel { &[] } else { self.routes }
+    }
+
+    /// What each element depends on: the ground, the nets, and then the
+    /// parts.
+    fn looks(&self, parts: &[&str]) -> impl Iterator<Item = Look> {
+        let nets = self.nets().iter().map(|route| Look::Net {
+            look: (self.net_look)(&route.net),
+            lit: self.highlight.nets.contains(&route.net),
+            selected: (self.selected_wire)
+                .filter(|sink| route.branches.iter().any(|b| b.sink == **sink))
+                .cloned(),
+        });
+        let parts = parts.iter().map(|&name| Look::Part {
+            selected: self.selection.contains(name),
+            pin: self.hovered_pin.filter(|h| h.part == name).map(|h| h.pin.clone()),
+            value: (self.part_value)(name),
+            face: (self.part_face)(name),
+        });
+        std::iter::once(Look::Ground).chain(nets).chain(parts)
+    }
+
+    /// Draws one element, as [`Scene::looks`] counts them.
+    fn draw_element(&self, pen: &Pen<'_>, parts: &[&str], i: usize) {
+        let nets = self.nets();
+        if i == 0 {
+            self.draw_ground(pen);
+        } else if let Some(route) = nets.get(i - 1) {
+            self.draw_net(pen, route);
+        } else {
+            let name = parts[i - 1 - nets.len()];
+            if self.panel {
+                self.draw_panel_part(pen, name);
+            } else if let Some(entry) = self.doc.part(name) {
+                self.draw_part(pen, name, &Placed::of(entry), &entry.kind);
+            }
+        }
+    }
+
+    fn draw_ground(&self, pen: &Pen<'_>) {
         if self.panel {
-            self.draw_panel(painter);
+            self.draw_panel(pen);
             return;
         }
-        painter.rect_filled(self.canvas, 0.0, self.palette.background);
+        pen.rect_filled(self.canvas, 0.0, self.palette.background);
         if self.grid {
-            self.draw_grid(painter);
+            self.draw_grid(pen);
         }
-        self.draw_drawings(painter, &self.doc.file().drawings, self.palette.text);
-        for route in self.routes {
-            self.draw_net(painter, route);
-        }
-        for (name, entry) in &self.doc.file().parts {
-            self.draw_part(painter, name, &Placed::of(entry), &entry.kind);
-        }
-        self.draw_highlight(painter);
+        self.draw_drawings(pen, &self.doc.file().drawings, self.palette.text);
     }
 
     /// The highlighted net's pins, each in a ring, and its tunnels, each
     /// in a frame: shapes, so that the net can be told without colors.
-    fn draw_highlight(&self, painter: &egui::Painter) {
+    fn draw_highlight(&self, pen: &Pen<'_>) {
         let stroke = Stroke::new(self.line_width(1.5), self.palette.selection);
         for &pin in &self.highlight.pins {
-            painter.circle_stroke(self.view.grid_to_screen(self.canvas, pin), self.px(0.5).max(4.0), stroke);
+            pen.circle_stroke(self.view.grid_to_screen(self.canvas, pin), self.px(0.5).max(4.0), stroke);
         }
         for name in &self.highlight.tunnels {
             let Some((x0, y0, x1, y1)) = self.doc.shown_box(name, false) else { continue };
@@ -334,19 +405,18 @@ impl Scene<'_> {
                 self.view.to_screen(self.canvas, x0, y0),
                 self.view.to_screen(self.canvas, x1, y1),
             );
-            painter.rect_stroke(r.expand(self.px(0.25)), self.px(0.3), stroke, egui::StrokeKind::Outside);
+            pen.rect_stroke(r.expand(self.px(0.25)), self.px(0.3), stroke, egui::StrokeKind::Outside);
         }
     }
 
-    /// The front panel: a plate in the panel's color under its parts and
-    /// labels.
-    fn draw_panel(&self, painter: &egui::Painter) {
-        painter.rect_filled(self.canvas, 0.0, self.palette.background);
+    /// The ground of the front panel: a plate in the panel's color.
+    fn draw_panel(&self, pen: &Pen<'_>) {
+        pen.rect_filled(self.canvas, 0.0, self.palette.background);
         let parts = self.doc.layout(true);
         let Some(panel) = &self.doc.file().panel else {
             let text = "No parts on the front panel yet: select parts on the schematic and tick \
                         \"On the front panel\" in Properties.";
-            self.label(painter, self.canvas.center(), text, Align2::CENTER_CENTER, 0.9, self.palette.text);
+            self.label(pen, self.canvas.center(), text, Align2::CENTER_CENTER, 0.9, self.palette.text);
             return;
         };
         let plate = panel.color.as_deref().and_then(parse_color).map(rgb);
@@ -368,7 +438,7 @@ impl Scene<'_> {
                     self.view.to_screen(self.canvas, b.min.x, b.min.y),
                     self.view.to_screen(self.canvas, b.max.x, b.max.y),
                 );
-                painter.rect(
+                pen.rect(
                     r,
                     self.px(0.6),
                     plate,
@@ -377,9 +447,15 @@ impl Scene<'_> {
                 );
             }
         }
-        self.draw_drawings(painter, &panel.drawings, text);
-        for (name, placed) in &parts {
-            self.draw_part(painter, name, placed, &self.doc.file().parts[name].kind);
+        self.draw_drawings(pen, &panel.drawings, text);
+    }
+
+    /// A part on the front panel, with its label.
+    fn draw_panel_part(&self, pen: &Pen<'_>, name: &str) {
+        let file = self.doc.file();
+        if let (Some(panel), Some(placed)) = (&file.panel, &self.doc.placed_in(name, true)) {
+            let text = self.plate_ink();
+            self.draw_part(pen, name, placed, &self.doc.file().parts[name].kind);
             let part = panel.parts.get(name);
             let label = part.and_then(|at| at.label.as_deref()).unwrap_or(name);
             let entry = &self.doc.file().parts[name];
@@ -403,12 +479,12 @@ impl Scene<'_> {
                     LabelAt::Right => (x0 + w + 0.3, y0 + h / 2.0, Align2::LEFT_CENTER),
                 };
                 let at = self.view.to_screen(self.canvas, x, y);
-                self.caption(painter, at, &caption, align, 0.75, text);
+                self.caption(pen, at, &caption, align, 0.75, text);
             }
         }
     }
 
-    fn draw_grid(&self, painter: &egui::Painter) {
+    fn draw_grid(&self, pen: &Pen<'_>) {
         let step = if self.view.scale >= 8.0 { 1 } else { 5 };
         let (x0, y0) = self.view.to_grid(self.canvas, self.canvas.min);
         let (x1, y1) = self.view.to_grid(self.canvas, self.canvas.max);
@@ -417,11 +493,7 @@ impl Scene<'_> {
         while (x as f32) <= x1 {
             let mut y = (y0.floor() as i32).div_euclid(step) * step;
             while (y as f32) <= y1 {
-                painter.circle_filled(
-                    self.view.to_screen(self.canvas, x as f32, y as f32),
-                    r,
-                    self.palette.grid,
-                );
+                pen.circle_filled(self.view.to_screen(self.canvas, x as f32, y as f32), r, self.palette.grid);
                 y += step;
             }
             x += step;
@@ -442,7 +514,7 @@ impl Scene<'_> {
         (Stroke::new(self.line_width(width), color), style)
     }
 
-    fn draw_net(&self, painter: &egui::Painter, route: &NetRoute) {
+    fn draw_net(&self, pen: &Pen<'_>, route: &NetRoute) {
         let look = (self.net_look)(&route.net);
         let (stroke, style) = self.wire_stroke(&look);
         let lit = self.highlight.nets.contains(&route.net);
@@ -463,7 +535,7 @@ impl Scene<'_> {
                 let strength = if selected { 0.6 } else { 0.35 };
                 let width = if color.is_some() { band } else { stroke.width };
                 let halo = Stroke::new(width + 6.0, self.palette.selection.gamma_multiply(strength));
-                painter.add(Shape::line(pts.clone(), halo));
+                pen.add(Shape::line(pts.clone(), halo));
             }
         }
         // The color the user gave the net, as a band around its wires: what
@@ -472,20 +544,20 @@ impl Scene<'_> {
         if let Some(color) = color {
             let gap = Stroke::new(stroke.width + 1.5, self.palette.background);
             for layer in [Stroke::new(band, color), gap] {
-                painter.extend(lines.iter().map(|pts| Shape::line(pts.clone(), layer)));
+                pen.extend(lines.iter().map(|pts| Shape::line(pts.clone(), layer)));
             }
         }
         for pts in lines {
             match style {
                 LineStyle::Solid => {
-                    painter.add(Shape::line(pts, stroke));
+                    pen.add(Shape::line(pts, stroke));
                 }
                 LineStyle::Dashed => {
-                    painter.extend(Shape::dashed_line(&pts, stroke, self.px(0.6), self.px(0.4)));
+                    pen.extend(Shape::dashed_line(&pts, stroke, self.px(0.6), self.px(0.4)));
                 }
                 LineStyle::Dotted => {
-                    painter.add(Shape::line(pts.clone(), Stroke::new(1.0, stroke.color)));
-                    painter.extend(Shape::dotted_line(&pts, stroke.color, self.px(0.5), stroke.width * 0.75));
+                    pen.add(Shape::line(pts.clone(), Stroke::new(1.0, stroke.color)));
+                    pen.extend(Shape::dotted_line(&pts, stroke.color, self.px(0.5), stroke.width * 0.75));
                 }
             }
         }
@@ -494,11 +566,11 @@ impl Scene<'_> {
             for &p in &branch.points[1..branch.points.len().saturating_sub(1)] {
                 let at = self.view.grid_to_screen(self.canvas, p);
                 let r = egui::Rect::from_center_size(at, vec2(7.0, 7.0));
-                painter.rect_filled(r, 1.0, self.palette.selection);
+                pen.rect_filled(r, 1.0, self.palette.selection);
             }
         }
         for &j in &route.junctions {
-            painter.circle_filled(self.view.grid_to_screen(self.canvas, j), stroke.width * 1.4, stroke.color);
+            pen.circle_filled(self.view.grid_to_screen(self.canvas, j), stroke.width * 1.4, stroke.color);
         }
         // Label buses with their value at the root's first bend.
         if let WireLook::Bus(text) | WireLook::BusUnknown(text) = &look
@@ -508,12 +580,12 @@ impl Scene<'_> {
             let a = self.view.grid_to_screen(self.canvas, branch.points[0]);
             let b = self.view.grid_to_screen(self.canvas, branch.points[1]);
             let at = a + (b - a) * 0.5 + vec2(0.0, -self.px(0.6));
-            self.caption(painter, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
+            self.caption(pen, at, text, Align2::CENTER_BOTTOM, 0.8, stroke.color);
         }
     }
 
     /// Text and shapes, in their own colors or `ink`.
-    fn draw_drawings(&self, painter: &egui::Painter, drawings: &[Drawing], ink: Color32) {
+    fn draw_drawings(&self, pen: &Pen<'_>, drawings: &[Drawing], ink: Color32) {
         for d in drawings {
             let color = d.color.as_deref().and_then(parse_color).map_or(ink, rgb);
             let at = |x: f32, y: f32| self.view.to_screen(self.canvas, x, y);
@@ -524,61 +596,45 @@ impl Scene<'_> {
                     // A line `size` high: the font is a little smaller.
                     let px = (self.px(size.unwrap_or(1.0)) * 0.85).max(3.0);
                     let font = if *fixed_width { FontId::monospace(px) } else { FontId::proportional(px) };
-                    painter.text(at(x, y), Align2::LEFT_TOP, text, font, color);
+                    pen.text(at(x, y), Align2::LEFT_TOP, text, font, color);
                 }
                 Drawn::Rect { size, filled } => {
                     let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));
                     if *filled {
-                        painter.rect_filled(r, 0.0, color);
+                        pen.rect_filled(r, 0.0, color);
                     } else {
-                        painter.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
+                        pen.rect_stroke(r, 0.0, stroke, egui::StrokeKind::Middle);
                     }
                 }
                 Drawn::Ellipse { size, filled } => {
                     let r = Rect::from_min_max(at(x, y), at(x + size.0 as f32, y + size.1 as f32));
                     let radius = r.size() / 2.0;
-                    painter.add(if *filled {
+                    pen.add(if *filled {
                         Shape::ellipse_filled(r.center(), radius, color)
                     } else {
                         Shape::ellipse_stroke(r.center(), radius, stroke)
                     });
                 }
                 Drawn::Line { to } => {
-                    painter.line_segment([at(x, y), at(x + to.0 as f32, y + to.1 as f32)], stroke);
+                    pen.line_segment([at(x, y), at(x + to.0 as f32, y + to.1 as f32)], stroke);
                 }
             }
         }
     }
 
-    fn label(
-        &self,
-        painter: &egui::Painter,
-        at: Pos2,
-        text: &str,
-        align: Align2,
-        size_units: f32,
-        color: Color32,
-    ) {
+    fn label(&self, pen: &Pen<'_>, at: Pos2, text: &str, align: Align2, size_units: f32, color: Color32) {
         let size = self.px(size_units).clamp(7.0, 40.0);
-        painter.text(at, align, text, FontId::proportional(size), color);
+        pen.text(at, align, text, FontId::proportional(size), color);
     }
 
     /// Text outside the parts (their names, bus values), as heavy as
     /// [`Scene::weight`] asks; text inside a part keeps to its size.
-    fn caption(
-        &self,
-        painter: &egui::Painter,
-        at: Pos2,
-        text: &str,
-        align: Align2,
-        size_units: f32,
-        color: Color32,
-    ) {
+    fn caption(&self, pen: &Pen<'_>, at: Pos2, text: &str, align: Align2, size_units: f32, color: Color32) {
         let size = (self.px(size_units) * self.weight).clamp(7.0 * self.weight, 40.0 * self.weight);
-        painter.text(at, align, text, FontId::proportional(size), color);
+        pen.text(at, align, text, FontId::proportional(size), color);
     }
 
-    fn draw_part(&self, painter: &egui::Painter, name: &str, placed: &Placed, kind: &PartKind) {
+    fn draw_part(&self, pen: &Pen<'_>, name: &str, placed: &Placed, kind: &PartKind) {
         let p = &self.palette;
         let selected = self.selection.contains(name);
         let stroke = Stroke::new(self.line_width(1.5), if selected { p.selection } else { p.body_stroke });
@@ -598,48 +654,48 @@ impl Scene<'_> {
             kind,
             PartKind::Nand { .. } | PartKind::Nor { .. } | PartKind::Xnor { .. } | PartKind::Not { .. }
         );
-        if !self.draw_fan(painter, name, &local, stroke) {
+        if !self.draw_fan(pen, name, &local, stroke) {
             let body_right = if inverted { w - 0.5 } else { w };
             match kind {
                 PartKind::And { .. } | PartKind::Nand { .. } => {
                     let pts = and_outline(body_right, h);
-                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+                    self.fill_and_outline(pen, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
                 }
                 PartKind::Or { .. } | PartKind::Nor { .. } | PartKind::Xor { .. } | PartKind::Xnor { .. } => {
                     let pts = or_outline(body_right, h);
-                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
+                    self.fill_and_outline(pen, &local, &pts, (body_right * 0.4, h / 2.0), stroke);
                     if matches!(kind, PartKind::Xor { .. } | PartKind::Xnor { .. }) {
                         let ctrl_x = h * 0.08 + body_right * 0.12 - 0.4;
                         let back: Vec<Pos2> = quad_curve((-0.4, h), (ctrl_x, h / 2.0), (-0.4, 0.0))
                             .into_iter()
                             .map(|(x, y)| local.to_screen(x, y))
                             .collect();
-                        painter.add(Shape::line(back, stroke));
+                        pen.add(Shape::line(back, stroke));
                     }
                 }
                 PartKind::Tunnel { .. } => {
                     // A tag pointing at its pin.
                     let pts = vec![(0.0, h / 2.0), (1.0, 0.0), (w, 0.0), (w, h), (1.0, h)];
-                    self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke);
+                    self.fill_and_outline(pen, &local, &pts, (w / 2.0, h / 2.0), stroke);
                 }
                 // Lines alone, without a body: see `draw_part_face`.
                 PartKind::Vcc | PartKind::Gnd => {}
                 PartKind::Not { .. } | PartKind::Buffer { .. } | PartKind::TriState { .. } => {
                     let pts = vec![(0.0, 0.0), (body_right, h / 2.0), (0.0, h)];
-                    self.fill_and_outline(painter, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
+                    self.fill_and_outline(pen, &local, &pts, (body_right * 0.3, h / 2.0), stroke);
                 }
                 _ => {
                     let pts = vec![(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)];
                     match look {
                         PanelLook::Body => {
-                            self.fill_and_outline(painter, &local, &pts, (w / 2.0, h / 2.0), stroke)
+                            self.fill_and_outline(pen, &local, &pts, (w / 2.0, h / 2.0), stroke)
                         }
-                        PanelLook::Bezel => self.draw_bezel(painter, &local, kind, stroke),
+                        PanelLook::Bezel => self.draw_bezel(pen, &local, kind, stroke),
                         // Nothing around a lamp or a switch; selecting it
                         // in the editor still has to show, though.
                         PanelLook::Bare if selected => {
                             let outline = pts.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
-                            painter.add(Shape::closed_line(outline, stroke));
+                            pen.add(Shape::closed_line(outline, stroke));
                         }
                         PanelLook::Bare => {}
                     }
@@ -647,18 +703,18 @@ impl Scene<'_> {
             }
             if inverted {
                 let c = local.to_screen(w - 0.25, h / 2.0);
-                painter.circle(c, self.px(0.25), p.body_fill, stroke);
+                pen.circle(c, self.px(0.25), p.body_fill, stroke);
             }
             let ink = match look {
                 PanelLook::Bare => self.plate_ink(),
                 _ => p.text,
             };
-            self.draw_part_face(painter, name, placed, kind, &local, (stroke, ink));
+            self.draw_part_face(pen, name, placed, kind, &local, (stroke, ink));
         }
         // On the schematic, pins and the part's name above it (a panel
         // puts its label below).
         if !self.panel {
-            self.draw_pins(painter, name, placed);
+            self.draw_pins(pen, name, placed);
             use dls_format::LabelPlace;
             let place =
                 self.doc.file().parts.get(name).map_or(LabelPlace::Above, |e| {
@@ -674,7 +730,7 @@ impl Scene<'_> {
                     _ => (x + w / 2.0, y - 0.2, Align2::CENTER_BOTTOM),
                 };
                 let at = self.view.to_screen(self.canvas, gx, gy);
-                self.caption(painter, at, name, align, 0.7, p.text.gamma_multiply(0.7));
+                self.caption(pen, at, name, align, 0.7, p.text.gamma_multiply(0.7));
             }
         }
     }
@@ -684,7 +740,7 @@ impl Scene<'_> {
     /// levers.
     fn draw_contacts(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         stroke: Stroke,
         poles: u32,
@@ -696,14 +752,14 @@ impl Scene<'_> {
         for pole in 0..poles {
             let y = top + 4.0 * pole as f32;
             let (c, upper, lower) = ((0.8, y + 2.0), (local.w - 0.8, y + 1.0), (local.w - 0.8, y + 3.0));
-            painter.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], stroke);
+            pen.line_segment([local.to_screen(0.0, c.1), local.to_screen(c.0, c.1)], stroke);
             for t in [upper, lower] {
-                painter.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], stroke);
-                painter.circle_filled(local.to_screen(t.0, t.1), r, stroke.color);
+                pen.line_segment([local.to_screen(t.0, t.1), local.to_screen(local.w, t.1)], stroke);
+                pen.circle_filled(local.to_screen(t.0, t.1), r, stroke.color);
             }
-            painter.circle_filled(local.to_screen(c.0, c.1), r, stroke.color);
+            pen.circle_filled(local.to_screen(c.0, c.1), r, stroke.color);
             let t = if up { upper } else { lower };
-            painter.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], stroke);
+            pen.line_segment([local.to_screen(c.0, c.1), local.to_screen(t.0, t.1)], stroke);
             levers.push(local.to_screen((c.0 + t.0) / 2.0, (c.1 + t.1) / 2.0));
         }
         levers
@@ -715,7 +771,7 @@ impl Scene<'_> {
     /// against the plate.
     fn draw_part_face(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         name: &str,
         placed: &Placed,
         kind: &PartKind,
@@ -738,7 +794,7 @@ impl Scene<'_> {
             let on: Vec<bool> =
                 (0..bits).map(|b| value.as_ref().is_some_and(|v| v.get(b) == Logic::One) != low).collect();
             if let Some(row) = crate::symbol::SwitchRow::of(entry) {
-                self.draw_switches(painter, local, style, entry.color.as_deref(), &on, row);
+                self.draw_switches(pen, local, style, entry.color.as_deref(), &on, row);
             }
             return;
         }
@@ -751,24 +807,24 @@ impl Scene<'_> {
                 // As the circuit starts it.
                 _ => sockets::holds(kind, name, &Saves::default(), &Default::default()),
             };
-            self.draw_socket(painter, local, socket, holds.as_deref());
+            self.draw_socket(pen, local, socket, holds.as_deref());
             return;
         }
         match kind {
-            PartKind::Adder { .. } => self.label(painter, center, "+", Align2::CENTER_CENTER, 1.6, ink),
+            PartKind::Adder { .. } => self.label(pen, center, "+", Align2::CENTER_CENTER, 1.6, ink),
             PartKind::Clock { .. } => {
                 let wave = [(0.6, 1.4), (1.1, 1.4), (1.1, 0.6), (1.9, 0.6), (1.9, 1.4), (2.4, 1.4)];
                 let pts: Vec<Pos2> =
                     wave.iter().map(|&(x, y)| local.to_screen(x, y * local.h / 2.0)).collect();
-                painter.add(Shape::line(pts, Stroke::new(stroke.width, ink)));
+                pen.add(Shape::line(pts, Stroke::new(stroke.width, ink)));
             }
             PartKind::Constant { value: text, .. } => {
-                self.label(painter, center, text, Align2::CENTER_CENTER, 0.9, ink)
+                self.label(pen, center, text, Align2::CENTER_CENTER, 0.9, ink)
             }
             PartKind::Vcc => {
                 // A bar on a stem up from the pin, its name beyond it.
                 let line = |a: (f32, f32), b: (f32, f32)| {
-                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                    pen.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
                 };
                 line((1.0, 2.0), (1.0, 0.9));
                 line((0.2, 0.9), (1.8, 0.9));
@@ -778,12 +834,12 @@ impl Scene<'_> {
                     Some(Side::Top) => Align2::CENTER_TOP,
                     _ => Align2::CENTER_BOTTOM,
                 };
-                self.label(painter, local.to_screen(1.0, 0.75), "VCC", align, 0.7, ink);
+                self.label(pen, local.to_screen(1.0, 0.75), "VCC", align, 0.7, ink);
             }
             PartKind::Gnd => {
                 // Three bars, each shorter, on a stem down from the pin.
                 let line = |a: (f32, f32), b: (f32, f32)| {
-                    painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
+                    pen.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], stroke);
                 };
                 line((1.0, 0.0), (1.0, 0.9));
                 for (half, y) in [(0.9, 0.9), (0.55, 1.3), (0.2, 1.7)] {
@@ -792,7 +848,7 @@ impl Scene<'_> {
             }
             PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } if *width > 1 => {
                 let text = value.map_or("?".to_string(), |v| format_value(&v));
-                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
+                self.label(pen, center, &text, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::Button { active_low } => {
                 // A round cap in a square housing. Pressed, it sits lower
@@ -800,31 +856,25 @@ impl Scene<'_> {
                 let pressed = value.as_ref().is_some_and(|v| (v.get(0) == Logic::One) != *active_low);
                 let outline = Stroke::new(stroke.width, ink);
                 let housing = Rect::from_center_size(center, Vec2::splat(self.px(1.7)));
-                painter.rect(housing, self.px(0.25), p.body_fill, outline, egui::StrokeKind::Middle);
+                pen.rect(housing, self.px(0.25), p.body_fill, outline, egui::StrokeKind::Middle);
                 let cap = if pressed { p.one } else { p.body_fill.lerp_to_gamma(ink, 0.3) };
                 if pressed {
-                    painter.circle_filled(center, self.px(0.62), Color32::from_black_alpha(80));
-                    painter.circle(center, self.px(0.48), cap, outline);
+                    pen.circle_filled(center, self.px(0.62), Color32::from_black_alpha(80));
+                    pen.circle(center, self.px(0.48), cap, outline);
                 } else {
-                    painter.circle(center, self.px(0.62), cap, outline);
+                    pen.circle(center, self.px(0.62), cap, outline);
                     // A raised cap catches the light.
                     let shine = center - Vec2::splat(self.px(0.2));
-                    painter.circle_filled(shine, self.px(0.16), Color32::from_white_alpha(120));
+                    pen.circle_filled(shine, self.px(0.16), Color32::from_white_alpha(120));
                 }
             }
             PartKind::Input { .. } | PartKind::Port { dir: PortDir::In, .. } => {
                 let on = lit(&value) == Some(Logic::One);
                 let knob = Rect::from_center_size(center, Vec2::splat(self.px(1.2)));
                 let fill = if on { p.one } else { p.body_fill };
-                painter.rect(
-                    knob,
-                    self.px(0.15),
-                    fill,
-                    Stroke::new(stroke.width, ink),
-                    egui::StrokeKind::Middle,
-                );
+                pen.rect(knob, self.px(0.15), fill, Stroke::new(stroke.width, ink), egui::StrokeKind::Middle);
                 self.label(
-                    painter,
+                    pen,
                     center,
                     if on { "1" } else { "0" },
                     Align2::CENTER_CENTER,
@@ -835,19 +885,19 @@ impl Scene<'_> {
             PartKind::Throw { poles, to_b: rest, momentary, .. } => {
                 let to_b = lit(&value) == Some(Logic::One);
                 let s = Stroke::new(stroke.width, ink);
-                let levers = self.draw_contacts(painter, local, s, *poles, 0.0, !to_b);
+                let levers = self.draw_contacts(pen, local, s, *poles, 0.0, !to_b);
                 // Poles thrown together: a dashed link between the levers.
                 if levers.len() > 1 {
-                    painter.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
+                    pen.extend(Shape::dashed_line(&levers, s, self.px(0.3), self.px(0.3)));
                 }
                 // A push button's plunger on the first lever, pushed down
                 // while the button is pressed.
                 if *momentary && let Some(&lever) = levers.first() {
                     let (x, y) = (local.w / 2.0, if to_b != *rest { 0.75 } else { 0.35 });
                     let top = local.to_screen(x, y);
-                    painter.extend(Shape::dashed_line(&[lever, top], s, self.px(0.2), self.px(0.2)));
+                    pen.extend(Shape::dashed_line(&[lever, top], s, self.px(0.2), self.px(0.2)));
                     let cap = Stroke::new(stroke.width * 1.6, ink);
-                    painter.line_segment([local.to_screen(x - 0.6, y), local.to_screen(x + 0.6, y)], cap);
+                    pen.line_segment([local.to_screen(x - 0.6, y), local.to_screen(x + 0.6, y)], cap);
                 }
             }
             PartKind::Relay { poles, .. } => {
@@ -856,14 +906,14 @@ impl Scene<'_> {
                 let pulled_in = matches!((self.part_face)(name), Some(Face::Relay { pulled_in: true }));
                 let s = Stroke::new(stroke.width, ink);
                 let mut link = vec![local.to_screen(local.w / 2.0, 1.5)];
-                link.extend(self.draw_contacts(painter, local, s, *poles, 2.0, pulled_in));
-                painter.extend(Shape::dashed_line(&link, s, self.px(0.3), self.px(0.3)));
+                link.extend(self.draw_contacts(pen, local, s, *poles, 2.0, pulled_in));
+                pen.extend(Shape::dashed_line(&link, s, self.px(0.3), self.px(0.3)));
                 let (left, right) = (local.w / 2.0 - 1.0, local.w / 2.0 + 1.0);
-                painter.line_segment([local.to_screen(0.0, 1.0), local.to_screen(left, 1.0)], s);
-                painter.line_segment([local.to_screen(right, 1.0), local.to_screen(local.w, 1.0)], s);
+                pen.line_segment([local.to_screen(0.0, 1.0), local.to_screen(left, 1.0)], s);
+                pen.line_segment([local.to_screen(right, 1.0), local.to_screen(local.w, 1.0)], s);
                 let coil = Rect::from_two_pos(local.to_screen(left, 0.5), local.to_screen(right, 1.5));
                 let fill = if pulled_in { p.one } else { p.body_fill };
-                painter.rect(coil, 0.0, fill, s, egui::StrokeKind::Middle);
+                pen.rect(coil, 0.0, fill, s, egui::StrokeKind::Middle);
             }
             PartKind::Led => {
                 let entry = self.doc.file().parts.get(name);
@@ -871,7 +921,7 @@ impl Scene<'_> {
                 let radius = entry.map_or(0.8, |e| crate::symbol::led_diameter(e) / 2.0);
                 let on = color.and_then(parse_color).map_or(p.one, rgb);
                 let color = lamp_color(lit(&value), on, p.unknown);
-                painter.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
+                pen.circle(center, self.px(radius), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Probe { .. } | PartKind::Port { dir: PortDir::Out, .. } => {
                 let format = match kind {
@@ -879,32 +929,23 @@ impl Scene<'_> {
                     _ => NumberFormat::Auto,
                 };
                 let text = value.map_or("-".to_string(), |v| format.text(&v));
-                self.label(painter, center, &text, Align2::CENTER_CENTER, 0.8, ink);
+                self.label(pen, center, &text, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::PullUp { .. } | PartKind::PullDown { .. } => {
                 // "R" with an arrow pointing to the rail it pulls toward.
                 let up = matches!(kind, PartKind::PullUp { .. });
-                self.label(
-                    painter,
-                    local.to_screen(1.0, local.h / 2.0),
-                    "R",
-                    Align2::CENTER_CENTER,
-                    0.9,
-                    ink,
-                );
+                self.label(pen, local.to_screen(1.0, local.h / 2.0), "R", Align2::CENTER_CENTER, 0.9, ink);
                 let (tip, tail) = if up { (0.45, 1.55) } else { (1.55, 0.45) };
                 let s = Stroke::new(stroke.width, ink);
                 let ax = 2.1;
                 let dir = if up { 1.0 } else { -1.0 };
-                painter.line_segment([local.to_screen(ax, tail), local.to_screen(ax, tip)], s);
-                painter
-                    .line_segment([local.to_screen(ax, tip), local.to_screen(ax - 0.3, tip + 0.35 * dir)], s);
-                painter
-                    .line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
+                pen.line_segment([local.to_screen(ax, tail), local.to_screen(ax, tip)], s);
+                pen.line_segment([local.to_screen(ax, tip), local.to_screen(ax - 0.3, tip + 0.35 * dir)], s);
+                pen.line_segment([local.to_screen(ax, tip), local.to_screen(ax + 0.3, tip + 0.35 * dir)], s);
             }
             PartKind::Tunnel { label, .. } => {
                 let at = local.to_screen((local.w + 1.0) / 2.0, local.h / 2.0);
-                self.label(painter, at, label, Align2::CENTER_CENTER, 0.8, ink);
+                self.label(pen, at, label, Align2::CENTER_CENTER, 0.8, ink);
             }
             PartKind::Chip { name: chip, params } if chip == "7seg" => {
                 let (digits, colon) = crate::symbol::digit_layout(params);
@@ -927,11 +968,11 @@ impl Scene<'_> {
                         let r = self.px(crate::symbol::digit_stroke(tall) * 0.55);
                         let cx = x + crate::symbol::colon_cell(tall) * 0.45;
                         for y in [top + tall * 0.3, top + tall * 0.7] {
-                            painter.circle_filled(local.to_screen(cx, y), r, c);
+                            pen.circle_filled(local.to_screen(cx, y), r, c);
                         }
                         x += crate::symbol::colon_cell(tall);
                     }
-                    self.draw_digit(painter, local, (x, top), tall, segments, color);
+                    self.draw_digit(pen, local, (x, top), tall, segments, color);
                     x += cell;
                 }
             }
@@ -940,7 +981,7 @@ impl Scene<'_> {
                     Some(Face::Hex { lit, color }) => (lit, color),
                     _ => (0, crate::symbol::chip_color(params)),
                 };
-                self.draw_hex(painter, local, crate::symbol::hex_pitch(params), lit, color);
+                self.draw_hex(pen, local, crate::symbol::hex_pitch(params), lit, color);
             }
             PartKind::Chip { name: chip, .. } if chip == "rgb_led" => {
                 let lit = match (self.part_face)(name) {
@@ -954,7 +995,7 @@ impl Scene<'_> {
                     Color32::from_rgb(c(0), c(1), c(2))
                 };
                 let at = local.to_screen(local.w - 2.0, local.h / 2.0);
-                painter.circle(at, self.px(1.2), color, Stroke::new(stroke.width, ink));
+                pen.circle(at, self.px(1.2), color, Stroke::new(stroke.width, ink));
             }
             PartKind::Chip { name: chip, params } if chip == "keypad" => {
                 let held = match (self.part_face)(name) {
@@ -963,14 +1004,14 @@ impl Scene<'_> {
                 };
                 let panel = self.doc.file().panel.as_ref().filter(|p| self.panel && p.show_keys);
                 let bound = panel.and_then(|p| p.parts.get(name)).map(|part| &part.keys);
-                self.draw_keys(painter, local, params, held, bound);
+                self.draw_keys(pen, local, params, held, bound);
             }
             PartKind::Chip { .. } if self.panel && crate::panel::is_deck(kind) => {
                 let (status, tape) = match (self.part_face)(name) {
                     Some(Face::Deck { status, tape }) => (Some(status), tape),
                     _ => (None, String::new()),
                 };
-                self.draw_deck(painter, local, status, &tape);
+                self.draw_deck(pen, local, status, &tape);
             }
             PartKind::Chip { name: chip, params } if chip == "led_matrix" => {
                 let (cols, rows) = crate::symbol::matrix_size(params);
@@ -979,7 +1020,7 @@ impl Scene<'_> {
                     _ => (vec![false; cols * rows], crate::symbol::chip_color(params)),
                 };
                 let pitch = crate::symbol::matrix_pitch(params);
-                self.draw_leds(painter, local, (cols, rows, pitch), &lit, color);
+                self.draw_leds(pen, local, (cols, rows, pitch), &lit, color);
             }
             PartKind::Chip { name: chip, params } if chip == "char_lcd" => {
                 let (cols, rows) = crate::symbol::lcd_size(params);
@@ -990,7 +1031,7 @@ impl Scene<'_> {
                         (vec![false; cols * rows * 40], ink, paper, true)
                     }
                 };
-                self.draw_lcd(painter, local, (cols, rows), face);
+                self.draw_lcd(pen, local, (cols, rows), face);
             }
             PartKind::Chip { name: chip, params }
                 if let Some(size) = crate::symbol::panel_size(chip, params) =>
@@ -1000,21 +1041,21 @@ impl Scene<'_> {
                     // Not running: the panel, blank.
                     _ => (Vec::new(), Vec::new(), if chip == "oled" { 0x08080a } else { 0x9aa890 }),
                 };
-                self.draw_pixels(painter, local, size, face);
+                self.draw_pixels(pen, local, size, face);
             }
             PartKind::Chip { name, .. } => {
-                self.label(painter, center, name, Align2::CENTER_CENTER, 0.9, ink);
+                self.label(pen, center, name, Align2::CENTER_CENTER, 0.9, ink);
                 if !placed.symbol.package.is_empty() {
-                    self.draw_package(painter, placed, local, stroke);
+                    self.draw_package(pen, placed, local, stroke);
                 }
             }
             PartKind::Subcircuit { path, .. } => {
                 let stem = std::path::Path::new(path).file_stem().map(|s| s.to_string_lossy());
-                self.label(painter, center, stem.as_deref().unwrap_or("?"), Align2::CENTER_CENTER, 0.7, ink);
+                self.label(pen, center, stem.as_deref().unwrap_or("?"), Align2::CENTER_CENTER, 0.7, ink);
             }
             _ => {
                 if let Some(text) = face_text(kind) {
-                    self.label(painter, center, text, Align2::CENTER_CENTER, 0.8, ink);
+                    self.label(pen, center, text, Align2::CENTER_CENTER, 0.8, ink);
                 }
             }
         }
@@ -1032,7 +1073,7 @@ impl Scene<'_> {
             .into_iter()
             .map(|(x, y)| body.to_screen(x, y))
             .collect();
-            painter.add(Shape::line(tri, stroke));
+            pen.add(Shape::line(tri, stroke));
         }
     }
 
@@ -1050,7 +1091,7 @@ impl Scene<'_> {
     /// `(x0, y0)` in local units, as wide for that as a real one is.
     fn draw_digit(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         (x0, y0): (f32, f32),
         tall: f32,
@@ -1068,7 +1109,7 @@ impl Scene<'_> {
         let seg = |i: u8, a: (f32, f32), b: (f32, f32)| {
             let pts = segment_shape(a, b, t).into_iter().map(|(x, y)| local.to_screen(x, y)).collect();
             let color = if lit >> i & 1 == 1 { on } else { off };
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            pen.add(Shape::convex_polygon(pts, color, Stroke::NONE));
         };
         let g = t * 0.3;
         seg(0, (x0 + g, y0), (x1 - g, y0));
@@ -1079,14 +1120,14 @@ impl Scene<'_> {
         seg(5, (x0, y0 + g), (x0, ym - g));
         seg(6, (x0 + g, ym), (x1 - g, ym));
         let dp = local.to_screen(x1 + t * 0.65, y1);
-        painter.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
+        pen.circle_filled(dp, self.px(t * 0.55), if lit >> 7 & 1 == 1 { on } else { off });
     }
 
     /// A keypad's keys, the one `held` pushed in, each with its label, and
     /// in its corner the key of the keyboard `bound` to it.
     fn draw_keys(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         params: &BTreeMap<String, String>,
         held: Option<usize>,
@@ -1114,7 +1155,7 @@ impl Scene<'_> {
                     Color32::from_rgb(0x3a, 0x3d, 0x43)
                 };
                 let edge = Color32::from_rgb(0x15, 0x16, 0x18);
-                painter.rect(
+                pen.rect(
                     rect,
                     self.px(pitch * 0.12),
                     fill,
@@ -1129,14 +1170,7 @@ impl Scene<'_> {
                     };
                     let size = pitch * size;
                     let corner = rect.left_top() + Vec2::splat(self.px(pitch * 0.05));
-                    self.label(
-                        painter,
-                        corner,
-                        key,
-                        Align2::LEFT_TOP,
-                        size,
-                        Color32::from_rgb(0xff, 0xc8, 0x57),
-                    );
+                    self.label(pen, corner, key, Align2::LEFT_TOP, size, Color32::from_rgb(0xff, 0xc8, 0x57));
                 }
                 if let Some(text) = labels.get(k) {
                     // A long one goes on a line for each name, sized to fit.
@@ -1145,7 +1179,7 @@ impl Scene<'_> {
                     let across = text.lines().map(|l| l.chars().count()).max().unwrap_or(1);
                     let size = pitch * if long { 0.3f32.min(1.05 / across as f32) } else { 0.42 };
                     self.label(
-                        painter,
+                        pen,
                         rect.center(),
                         &text,
                         Align2::CENTER_CENTER,
@@ -1160,7 +1194,7 @@ impl Scene<'_> {
     /// A cassette deck on a front panel: the tape in it, its reels as far
     /// round and as full as they are, and the keys. Without a `status`, the
     /// circuit does not run.
-    fn draw_deck(&self, painter: &egui::Painter, local: &LocalFrame, status: Option<DeckStatus>, tape: &str) {
+    fn draw_deck(&self, pen: &Pen<'_>, local: &LocalFrame, status: Option<DeckStatus>, tape: &str) {
         let status = status.unwrap_or(DeckStatus {
             button: Button::Stop,
             turns: false,
@@ -1171,9 +1205,9 @@ impl Scene<'_> {
         let area = |(x0, y0, x1, y1): (f32, f32, f32, f32), gap: f32| {
             Rect::from_two_pos(local.to_screen(x0 + gap, y0 + gap), local.to_screen(x1 - gap, y1 - gap))
         };
-        let fill = |box_, gap, round: f32, color| painter.rect_filled(area(box_, gap), self.px(round), color);
+        let fill = |box_, gap, round: f32, color| pen.rect_filled(area(box_, gap), self.px(round), color);
         let text = |x, y, t: &str, align, size, color| {
-            self.label(painter, local.to_screen(x, y), t, align, size, color);
+            self.label(pen, local.to_screen(x, y), t, align, size, color);
         };
         let (pale, dim) = (Color32::from_gray(0xe8), Color32::from_gray(0x9a));
         fill((0.0, 0.0, local.w, local.h), 0.1, 0.4, Color32::from_rgb(0x2a, 0x2c, 0x30));
@@ -1205,13 +1239,13 @@ impl Scene<'_> {
             for (x, full) in [(middle - 1.9, 1.0 - wound), (middle + 1.9, wound)] {
                 let at = local.to_screen(x, y);
                 let brown = Color32::from_rgb(0x5a, 0x40, 0x30);
-                painter.circle_filled(at, self.px((0.36 + 0.75 * full).sqrt()), brown);
-                painter.circle_filled(at, self.px(0.55), pale);
+                pen.circle_filled(at, self.px((0.36 + 0.75 * full).sqrt()), brown);
+                pen.circle_filled(at, self.px(0.55), pale);
                 let turned = (seconds * 0.6).fract() as f32 * std::f32::consts::TAU;
                 for spoke in 0..3 {
                     let (sin, cos) = (turned + spoke as f32 * std::f32::consts::TAU / 3.0).sin_cos();
                     let line = [local.to_screen(x, y), local.to_screen(x + 0.5 * cos, y - 0.5 * sin)];
-                    painter.line_segment(line, Stroke::new(self.px(0.14), Color32::from_gray(0x30)));
+                    pen.line_segment(line, Stroke::new(self.px(0.14), Color32::from_gray(0x30)));
                 }
             }
             let (counter, lamp) = ((middle + 5.0 + x1) / 2.0, (x0 + middle - 5.0) / 2.0);
@@ -1224,7 +1258,7 @@ impl Scene<'_> {
             };
             // Dim while the deck waits for the motor.
             let color = if on && !status.turns { color.gamma_multiply(0.5) } else { color };
-            painter.circle_filled(local.to_screen(lamp, y0 + 1.8), self.px(0.45), color);
+            pen.circle_filled(local.to_screen(lamp, y0 + 1.8), self.px(0.45), color);
             for (i, word) in status.doing_shortly().split(" FOR ").enumerate() {
                 let word = if i == 1 { format!("FOR {word}") } else { word.to_string() };
                 text(lamp, y0 + 3.1 + 0.8 * i as f32, &word, Align2::CENTER_CENTER, 0.55, pale);
@@ -1248,13 +1282,13 @@ impl Scene<'_> {
 
     /// The socket of a ROM or SD card, or a disk drive, on a front panel, with the name of
     /// what is in it, and the key to change that.
-    fn draw_socket(&self, painter: &egui::Painter, local: &LocalFrame, socket: Socket, holds: Option<&str>) {
+    fn draw_socket(&self, pen: &Pen<'_>, local: &LocalFrame, socket: Socket, holds: Option<&str>) {
         let area = |(x0, y0, x1, y1): (f32, f32, f32, f32)| {
             Rect::from_two_pos(local.to_screen(x0, y0), local.to_screen(x1, y1))
         };
-        let fill = |box_, round: f32, color| painter.rect_filled(area(box_), self.px(round), color);
+        let fill = |box_, round: f32, color| pen.rect_filled(area(box_), self.px(round), color);
         let text = |x, y, t: &str, size, color| {
-            self.label(painter, local.to_screen(x, y), t, Align2::CENTER_CENTER, size, color);
+            self.label(pen, local.to_screen(x, y), t, Align2::CENTER_CENTER, size, color);
         };
         let (pale, dim) = (Color32::from_gray(0xe8), Color32::from_gray(0x9a));
         let dark = Color32::from_rgb(0x12, 0x13, 0x15);
@@ -1273,7 +1307,7 @@ impl Scene<'_> {
                     fill((x, y0 + 0.25, x + 0.3, y1 - 0.25), 0.0, Color32::from_gray(0xa0));
                 }
                 fill((x0 + 0.4, y0 + 0.65, x1 - 0.4, y1 - 0.65), 0.15, Color32::from_rgb(0x3c, 0x3f, 0x45));
-                painter.circle_filled(local.to_screen(x0 + 0.4, middle.1), self.px(0.3), dark);
+                pen.circle_filled(local.to_screen(x0 + 0.4, middle.1), self.px(0.3), dark);
                 fill((x0 + 1.0, middle.1 - 0.7, x1 - 0.6, middle.1 + 0.7), 0.1, pale);
                 text(middle.0 + 0.2, middle.1, &shortened(name), 0.7, Color32::from_gray(0x22));
             }
@@ -1282,7 +1316,7 @@ impl Scene<'_> {
                 let (l, t, r, b) = (x0 + 0.5, y0 + 0.3, x1 - 0.5, y1);
                 let points = [(l, t), (r - 0.8, t), (r, t + 0.8), (r, b), (l, b)];
                 let card = points.iter().map(|&(x, y)| local.to_screen(x, y)).collect();
-                painter.add(Shape::convex_polygon(card, Color32::from_rgb(0x2f, 0x55, 0x8c), Stroke::NONE));
+                pen.add(Shape::convex_polygon(card, Color32::from_rgb(0x2f, 0x55, 0x8c), Stroke::NONE));
                 fill((l + 0.3, t + 1.0, r - 0.3, t + 2.4), 0.1, pale);
                 text(middle.0, t + 1.7, &shortened(name), 0.7, Color32::from_gray(0x22));
                 fill((x0, y1 - 0.6, x1, y1), 0.0, dark);
@@ -1311,7 +1345,7 @@ impl Scene<'_> {
     /// inside the body.
     fn draw_leds(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         (cols, rows, pitch): (usize, usize, f32),
         lit: &[bool],
@@ -1325,7 +1359,7 @@ impl Scene<'_> {
             for c in 0..cols {
                 let at = local.to_screen(x0 + c as f32 * pitch, y0 + row as f32 * pitch);
                 let l = lit.get(row * cols + c).copied().unwrap_or(false);
-                painter.circle_filled(at, r, if l { on } else { off });
+                pen.circle_filled(at, r, if l { on } else { off });
             }
         }
     }
@@ -1333,7 +1367,7 @@ impl Scene<'_> {
     /// A TIL311's dots, `pitch` apart: around the edge of its character and
     /// across the middle, which is all it has, leaning a little to the
     /// right, and a decimal point on either side.
-    fn draw_hex(&self, painter: &egui::Painter, local: &LocalFrame, pitch: f32, lit: u32, color: u32) {
+    fn draw_hex(&self, pen: &Pen<'_>, local: &LocalFrame, pitch: f32, lit: u32, color: u32) {
         use dls_parts::io::{HEX_COLS, HEX_ROWS};
         let on = rgb(color);
         let off = self.unlit(on);
@@ -1342,7 +1376,7 @@ impl Scene<'_> {
         let dot = |i: usize, x: f32, y: f32| {
             let size = Vec2::splat(self.px(pitch * 0.62));
             let color = if lit >> i & 1 == 1 { on } else { off };
-            painter.rect_filled(Rect::from_center_size(local.to_screen(x, y), size), 0.0, color);
+            pen.rect_filled(Rect::from_center_size(local.to_screen(x, y), size), 0.0, color);
         };
         for row in 0..HEX_ROWS {
             let up = (HEX_ROWS - 1 - row) as f32;
@@ -1360,7 +1394,7 @@ impl Scene<'_> {
     /// the left, spaced out as `row` says.
     fn draw_switches(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         style: SwitchStyle,
         color: Option<&str>,
@@ -1385,7 +1419,7 @@ impl Scene<'_> {
                 let first = last.saturating_sub(row.group - 1);
                 let (l, r) = (row.center(local.w, last), row.center(local.w, first));
                 let body = rect(l - SWITCH_CELL / 2.0 + 0.1, cy - 1.8, r + SWITCH_CELL / 2.0 - 0.1, cy + 1.8);
-                painter.rect(body, self.px(0.15), rgb(colors[0]), outline, egui::StrokeKind::Middle);
+                pen.rect(body, self.px(0.15), rgb(colors[0]), outline, egui::StrokeKind::Middle);
                 b = first;
             }
         }
@@ -1396,12 +1430,12 @@ impl Scene<'_> {
             match style {
                 SwitchStyle::Toggle => {
                     let nut = local.to_screen(cx, cy);
-                    painter.circle(nut, self.px(0.6), Color32::from_rgb(0x9a, 0xa0, 0xa8), outline);
-                    painter.circle_filled(nut, self.px(0.35), Color32::from_rgb(0x50, 0x55, 0x5c));
+                    pen.circle(nut, self.px(0.6), Color32::from_rgb(0x9a, 0xa0, 0xa8), outline);
+                    pen.circle_filled(nut, self.px(0.35), Color32::from_rgb(0x50, 0x55, 0x5c));
                     let tip = local.to_screen(cx, if up { cy - 1.5 } else { cy + 1.5 });
                     let bat = color;
-                    painter.line_segment([nut, tip], Stroke::new(self.px(0.3), bat));
-                    painter.circle(tip, self.px(0.24), bat, outline);
+                    pen.line_segment([nut, tip], Stroke::new(self.px(0.3), bat));
+                    pen.circle(tip, self.px(0.24), bat, outline);
                 }
                 SwitchStyle::Paddle => {
                     // The end flipped toward the viewer catches the light.
@@ -1411,9 +1445,9 @@ impl Scene<'_> {
                         color.lerp_to_gamma(Color32::BLACK, 0.15),
                     );
                     let (top, bottom) = if up { (near, far) } else { (far, near) };
-                    painter.rect_filled(rect(cx - 0.6, cy - 1.7, cx + 0.6, cy), 0.0, top);
-                    painter.rect_filled(rect(cx - 0.6, cy, cx + 0.6, cy + 1.7), 0.0, bottom);
-                    painter.rect_stroke(
+                    pen.rect_filled(rect(cx - 0.6, cy - 1.7, cx + 0.6, cy), 0.0, top);
+                    pen.rect_filled(rect(cx - 0.6, cy, cx + 0.6, cy + 1.7), 0.0, bottom);
+                    pen.rect_stroke(
                         rect(cx - 0.6, cy - 1.7, cx + 0.6, cy + 1.7),
                         0.0,
                         outline,
@@ -1421,13 +1455,13 @@ impl Scene<'_> {
                     );
                     // A grip line across the raised end.
                     let y = if up { cy - 1.4 } else { cy + 1.4 };
-                    painter.line_segment(
+                    pen.line_segment(
                         [local.to_screen(cx - 0.45, y), local.to_screen(cx + 0.45, y)],
                         Stroke::new(self.line_width(1.0), Color32::from_black_alpha(140)),
                     );
                 }
                 SwitchStyle::Rocker => {
-                    painter.rect(
+                    pen.rect(
                         rect(cx - 0.75, cy - 1.75, cx + 0.75, cy + 1.75),
                         self.px(0.15),
                         dark,
@@ -1435,21 +1469,20 @@ impl Scene<'_> {
                         egui::StrokeKind::Middle,
                     );
                     let face = if up { color } else { color.lerp_to_gamma(Color32::BLACK, 0.7) };
-                    painter.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy + 1.55), self.px(0.1), face);
+                    pen.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy + 1.55), self.px(0.1), face);
                     // The half pressed in is in shadow.
                     let shade = Color32::from_black_alpha(90);
                     if up {
-                        painter.rect_filled(rect(cx - 0.55, cy, cx + 0.55, cy + 1.55), 0.0, shade);
+                        pen.rect_filled(rect(cx - 0.55, cy, cx + 0.55, cy + 1.55), 0.0, shade);
                     } else {
-                        painter.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy), 0.0, shade);
+                        pen.rect_filled(rect(cx - 0.55, cy - 1.55, cx + 0.55, cy), 0.0, shade);
                     }
                     let mark = Stroke::new(self.line_width(1.2), Color32::from_white_alpha(200));
-                    painter
-                        .line_segment([local.to_screen(cx, cy - 1.2), local.to_screen(cx, cy - 0.5)], mark);
-                    painter.circle_stroke(local.to_screen(cx, cy + 0.85), self.px(0.3), mark);
+                    pen.line_segment([local.to_screen(cx, cy - 1.2), local.to_screen(cx, cy - 0.5)], mark);
+                    pen.circle_stroke(local.to_screen(cx, cy + 0.85), self.px(0.3), mark);
                 }
                 SwitchStyle::Slide => {
-                    painter.rect(
+                    pen.rect(
                         rect(cx - 0.35, cy - 1.6, cx + 0.35, cy + 1.6),
                         self.px(0.1),
                         dark,
@@ -1457,7 +1490,7 @@ impl Scene<'_> {
                         egui::StrokeKind::Middle,
                     );
                     let (y0, y1) = if up { (cy - 1.5, cy - 0.2) } else { (cy + 0.2, cy + 1.5) };
-                    painter.rect(
+                    pen.rect(
                         rect(cx - 0.55, y0, cx + 0.55, y1),
                         self.px(0.1),
                         color,
@@ -1466,9 +1499,9 @@ impl Scene<'_> {
                     );
                 }
                 SwitchStyle::Dip => {
-                    painter.rect_filled(rect(cx - 0.4, cy - 1.3, cx + 0.4, cy + 1.3), 0.0, dark);
+                    pen.rect_filled(rect(cx - 0.4, cy - 1.3, cx + 0.4, cy + 1.3), 0.0, dark);
                     let (y0, y1) = if up { (cy - 1.3, cy - 0.1) } else { (cy + 0.1, cy + 1.3) };
-                    painter.rect_filled(
+                    pen.rect_filled(
                         rect(cx - 0.4, y0, cx + 0.4, y1),
                         0.0,
                         Color32::from_rgb(0xf0, 0xf0, 0xea),
@@ -1476,12 +1509,12 @@ impl Scene<'_> {
                 }
                 SwitchStyle::Lit => {
                     let c = local.to_screen(cx, cy);
-                    painter.circle(c, self.px(0.95), Color32::from_rgb(0x40, 0x44, 0x48), outline);
+                    pen.circle(c, self.px(0.95), Color32::from_rgb(0x40, 0x44, 0x48), outline);
                     let ring = if up { color } else { color.lerp_to_gamma(Color32::BLACK, 0.75) };
-                    painter.circle_filled(c, self.px(0.78), ring);
+                    pen.circle_filled(c, self.px(0.78), ring);
                     // A pressed cap sits lower: smaller and darker.
                     let (r, cap) = if up { (0.48, 0xb8) } else { (0.56, 0xdc) };
-                    painter.circle(c, self.px(r), Color32::from_gray(cap), outline);
+                    pen.circle(c, self.px(r), Color32::from_gray(cap), outline);
                 }
             }
         }
@@ -1490,7 +1523,7 @@ impl Scene<'_> {
     /// The glass of a character LCD with its dots.
     fn draw_lcd(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         (cols, rows): (usize, usize),
         (dots, ink, paper, backlight): (Vec<bool>, u32, u32, bool),
@@ -1505,7 +1538,7 @@ impl Scene<'_> {
         let center = (LCD_LEFT + (local.w - LCD_LEFT - 0.5) / 2.0, local.h / 2.0);
         let room = (self.px(local.w - LCD_LEFT - 0.5), self.px(local.h - 0.5));
         let grid = DotGrid::new(local, center, (nx, ny), self.px(LCD_DOT), (1.0, room));
-        painter.rect_filled(grid.area(1.0), self.px(0.15), paper);
+        pen.rect_filled(grid.area(1.0), self.px(0.15), paper);
         let width = cols * 5;
         let mut mesh = egui::Mesh::default();
         for r in 0..rows * 8 {
@@ -1514,13 +1547,13 @@ impl Scene<'_> {
                 grid.dot(&mut mesh, c / 5 * 6 + c % 5, r / 8 * 9 + r % 8, if dark { ink } else { faint });
             }
         }
-        painter.add(mesh);
+        pen.add(mesh);
     }
 
     /// A graphic panel with its lit pixels.
     fn draw_pixels(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         (width, height, dot): (usize, usize, f32),
         (lit, colors, back): (Vec<bool>, Vec<u32>, u32),
@@ -1529,7 +1562,7 @@ impl Scene<'_> {
         let center = (LCD_LEFT + (local.w - LCD_LEFT - 0.5) / 2.0, local.h / 2.0);
         let room = (self.px(local.w - LCD_LEFT - 0.5), self.px(local.h - 0.5));
         let grid = DotGrid::new(local, center, (width, height), self.px(dot), (2.0, room));
-        painter.rect_filled(grid.area(2.0), self.px(0.1), rgb(back));
+        pen.rect_filled(grid.area(2.0), self.px(0.1), rgb(back));
         let mut mesh = egui::Mesh::default();
         for y in 0..height {
             let color = rgb(colors.get(y).copied().unwrap_or(0xffffff));
@@ -1539,12 +1572,12 @@ impl Scene<'_> {
                 }
             }
         }
-        painter.add(mesh);
+        pen.add(mesh);
     }
 
     /// The parts of a chip package that are not wired pins: the notch at
     /// the pin 1 end, pin numbers, and the supply pins.
-    fn draw_package(&self, painter: &egui::Painter, placed: &Placed, local: &LocalFrame, stroke: Stroke) {
+    fn draw_package(&self, pen: &Pen<'_>, placed: &Placed, local: &LocalFrame, stroke: Stroke) {
         let p = &self.palette;
         let notch: Vec<Pos2> = (0..=12)
             .map(|i| {
@@ -1552,7 +1585,7 @@ impl Scene<'_> {
                 local.to_screen(local.w / 2.0 + 0.5 * a.cos(), 0.5 * a.sin())
             })
             .collect();
-        painter.add(Shape::line(notch, stroke));
+        pen.add(Shape::line(notch, stroke));
         if self.view.scale < 10.0 {
             return;
         }
@@ -1570,16 +1603,16 @@ impl Scene<'_> {
                 (vec2(0.35, 0.0), if pin.side == Side::Top { Align2::LEFT_BOTTOM } else { Align2::LEFT_TOP })
             };
             let num_at = at + (out * 0.3 + beside) * self.px(1.0);
-            self.label(painter, num_at, &pin.number.to_string(), align, 0.5, dim);
+            self.label(pen, num_at, &pin.number.to_string(), align, 0.5, dim);
             if pin.passive {
-                painter.line_segment([at, at + out * self.px(0.6)], Stroke::new(stroke.width, dim));
+                pen.line_segment([at, at + out * self.px(0.6)], Stroke::new(stroke.width, dim));
                 let align = match pin.side {
                     Side::Left => Align2::LEFT_CENTER,
                     Side::Right => Align2::RIGHT_CENTER,
                     Side::Top => Align2::CENTER_TOP,
                     Side::Bottom => Align2::CENTER_BOTTOM,
                 };
-                self.label(painter, at - out * self.px(0.4), &pin.name, align, 0.6, dim);
+                self.label(pen, at - out * self.px(0.4), &pin.name, align, 0.6, dim);
             }
         }
     }
@@ -1587,7 +1620,7 @@ impl Scene<'_> {
     /// A splitter or merger drawn as a fan: its spine, a wire to each
     /// field labelled with its bits, and one to the bus. False for any
     /// other part.
-    fn draw_fan(&self, painter: &egui::Painter, name: &str, local: &LocalFrame, stroke: Stroke) -> bool {
+    fn draw_fan(&self, pen: &Pen<'_>, name: &str, local: &LocalFrame, stroke: Stroke) -> bool {
         let Some(entry) = self.doc.file().parts.get(name) else { return false };
         let (Some(fan), Some((fields, merge))) = (entry.fan, crate::symbol::splitter(entry)) else {
             return false;
@@ -1595,7 +1628,7 @@ impl Scene<'_> {
         let (bus, ys) = crate::symbol::fan_layout(fan, fields.len(), entry.msb_first);
         let (bus_x, field_x) = if merge { (2.0, 0.0) } else { (0.0, 2.0) };
         let line = |a: (f32, f32), b: (f32, f32), s: Stroke| {
-            painter.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], s);
+            pen.line_segment([local.to_screen(a.0, a.1), local.to_screen(b.0, b.1)], s);
         };
         let thick = Stroke::new(stroke.width * 2.0, stroke.color);
         // The bus meets the spine on a diagonal, or straight when centered.
@@ -1625,13 +1658,13 @@ impl Scene<'_> {
                 } else {
                     Align2::LEFT_CENTER
                 };
-                self.label(painter, at, &range, align, 0.5, self.palette.text.gamma_multiply(0.8));
+                self.label(pen, at, &range, align, 0.5, self.palette.text.gamma_multiply(0.8));
             }
         }
         true
     }
 
-    fn draw_pins(&self, painter: &egui::Painter, name: &str, placed: &Placed) {
+    fn draw_pins(&self, pen: &Pen<'_>, name: &str, placed: &Placed) {
         let p = &self.palette;
         let entry = &self.doc.file().parts[name];
         for pin in &placed.symbol.pins {
@@ -1640,11 +1673,11 @@ impl Scene<'_> {
             let hovered = self.hovered_pin.is_some_and(|h| h.part == name && h.pin == pin.name);
             let r = self.px(if hovered { 0.35 } else { 0.2 }).max(2.0);
             if hovered {
-                painter.circle_filled(at, r, p.selection);
+                pen.circle_filled(at, r, p.selection);
             } else if connected {
-                painter.circle_filled(at, r, p.body_stroke);
+                pen.circle_filled(at, r, p.body_stroke);
             } else {
-                painter.circle_stroke(at, r, Stroke::new(1.0, p.body_stroke));
+                pen.circle_stroke(at, r, Stroke::new(1.0, p.body_stroke));
             }
             // Pin labels on box parts, when zoomed in enough to read.
             let fan = entry.fan.is_some() && crate::symbol::splitter(entry).is_some();
@@ -1657,7 +1690,7 @@ impl Scene<'_> {
                     Side::Bottom => Align2::CENTER_BOTTOM,
                 };
                 self.label(
-                    painter,
+                    pen,
                     at + inward * self.px(0.4),
                     &pin.name,
                     align,
@@ -1692,7 +1725,7 @@ impl Scene<'_> {
     /// real display is a part in itself, with its glass or its digits set
     /// in a face of their own, and nothing of the body's width that the
     /// pin names were taking.
-    fn draw_bezel(&self, painter: &egui::Painter, local: &LocalFrame, kind: &PartKind, stroke: Stroke) {
+    fn draw_bezel(&self, pen: &Pen<'_>, local: &LocalFrame, kind: &PartKind, stroke: Stroke) {
         let Some((x0, y0, x1, y1)) = crate::symbol::bezel_box(kind, local.w, local.h) else { return };
         let r = Rect::from_two_pos(local.to_screen(x0, y0), local.to_screen(x1, y1));
         // Dark, but not as dark as glass: the front stands apart from
@@ -1704,20 +1737,14 @@ impl Scene<'_> {
         } else {
             Color32::from_rgb(0x0e, 0x0f, 0x11)
         };
-        painter.rect(
-            r,
-            self.px(0.4),
-            front,
-            Stroke::new(self.line_width(1.0), edge),
-            egui::StrokeKind::Inside,
-        );
+        pen.rect(r, self.px(0.4), front, Stroke::new(self.line_width(1.0), edge), egui::StrokeKind::Inside);
     }
 
     /// Fills a star-shaped outline (given in unrotated local units) with a
     /// triangle fan from `center`, then strokes it.
     fn fill_and_outline(
         &self,
-        painter: &egui::Painter,
+        pen: &Pen<'_>,
         local: &LocalFrame,
         pts: &[(f32, f32)],
         center: (f32, f32),
@@ -1734,8 +1761,8 @@ impl Scene<'_> {
         for i in 0..n {
             mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
         }
-        painter.add(Shape::mesh(mesh));
-        painter.add(Shape::closed_line(screen, stroke));
+        pen.add(Shape::mesh(mesh));
+        pen.add(Shape::closed_line(screen, stroke));
     }
 }
 

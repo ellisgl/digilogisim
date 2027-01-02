@@ -12,6 +12,7 @@ pub mod canvas;
 pub mod controls;
 pub mod deck;
 pub mod devices;
+pub mod drawn;
 pub mod export;
 pub mod extract;
 pub mod gamepads;

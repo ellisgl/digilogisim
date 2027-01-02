@@ -119,4 +119,71 @@ mod tests {
         measure(&examples.join("sap1/sap1.ron"), Duration::from_millis(50), false, refresh).unwrap();
         assert!(measure(&examples.join("missing.ron"), Duration::ZERO, false, None).is_err());
     }
+
+    /// What was kept from the frame before gives the picture that drawing
+    /// all of it anew does, whatever happened in between.
+    #[test]
+    fn kept_triangles_are_those_drawn_anew() {
+        let examples = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples");
+        for file in ["counter.ron", "sap1/sap1.ron", "altair8800/altair8800.ron", "two_clocks.ron"] {
+            let ctx = egui::Context::default();
+            let mut app = Box::new(EditorApp::for_tests());
+            app.theme.apply(&ctx);
+            app.open_path(&examples.join(file));
+            app.fit_on_next_frame();
+            let mut time = 0.0;
+            let mut frame = |app: &mut EditorApp, pointer: Option<egui::Pos2>| {
+                time += 0.1;
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                    time: Some(time),
+                    events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+                out.textures_delta.clear();
+                // The canvas alone: buttons fade and tooltips come with time.
+                let canvas = app.canvas_rect;
+                ctx.tessellate(out.shapes, out.pixels_per_point)
+                    .into_iter()
+                    .filter(|p| p.clip_rect == canvas)
+                    .filter_map(|p| match p.primitive {
+                        egui::epaint::Primitive::Mesh(m) => Some((m.indices, m.vertices)),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for _ in 0..SETTLING {
+                frame(&mut app, None);
+            }
+            let names: Vec<String> = app.doc.file().parts.keys().cloned().collect();
+            let mut kept_any = false;
+            for turn in 0..14 {
+                match turn {
+                    2 => app.select_these(names.iter().take(2).cloned()),
+                    4 => app.edit.net = app.doc.file().nets.keys().next().cloned(),
+                    5 => app.view.offset.x += 7.5,
+                    6 => app.view.scale *= 1.3,
+                    7 => app.toggle_panel(),
+                    9 => app.toggle_panel(),
+                    10 => app.undo(),
+                    11 => app.theme = crate::theme::ThemeChoice::HighContrastLight,
+                    _ => _ = app.run_for(300 * dls_core::NS),
+                }
+                // Over a pin now and then.
+                let pin = app
+                    .doc
+                    .placed(&names[turn % names.len()])
+                    .and_then(|p| p.symbol.pins.first().map(|pin| app.screen_pos(p.pos + pin.offset)));
+                frame(&mut app, pin);
+                let kept = frame(&mut app, pin);
+                kept_any |= app.drawn.fresh == 0;
+                app.drawn = Default::default();
+                let anew = frame(&mut app, pin);
+                assert!(app.drawn.fresh > 0);
+                assert!(kept == anew, "{file}, turn {turn}");
+            }
+            assert!(kept_any, "{file}: nothing was ever kept");
+        }
+    }
 }

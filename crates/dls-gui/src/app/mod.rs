@@ -132,6 +132,8 @@ pub struct EditorApp {
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
     audio_failed: bool,
+    /// The canvas as last drawn.
+    drawn: crate::drawn::Kept,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
     /// Showing the front panel instead of the schematic.
@@ -267,6 +269,7 @@ impl EditorApp {
             keys: Default::default(),
             audio: None,
             audio_failed: false,
+            drawn: Default::default(),
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
@@ -365,6 +368,7 @@ impl EditorApp {
             keys: Default::default(),
             audio: None,
             audio_failed: false,
+            drawn: Default::default(),
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
@@ -1053,6 +1057,7 @@ impl EditorApp {
         self.routes();
         let routes = self.routes.1.clone();
         let highlight = self.highlight();
+        let mut drawn = std::mem::take(&mut self.drawn);
         let prefix = self.full_name("");
         let scene = Scene {
             doc: self.shown(),
@@ -1071,7 +1076,8 @@ impl EditorApp {
             grid: true,
             weight: self.weight,
         };
-        scene.draw(&painter);
+        scene.draw_changed(&painter, &mut drawn);
+        self.drawn = drawn;
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
         self.draw_overlays(&painter, canvas, pointer);
     }
@@ -1219,6 +1225,7 @@ impl EditorApp {
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
         self.update_title(&ctx);
+        self.drawn.check_letters(&ctx);
     }
 }
 

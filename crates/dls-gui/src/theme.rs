@@ -153,7 +153,7 @@ impl ThemeChoice {
 }
 
 /// Schematic colors.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub background: Color32,
     pub grid: Color32,
