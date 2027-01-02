@@ -58,7 +58,7 @@ pub use image::ImageFile;
 use ron::extensions::Extensions;
 use serde::{Deserialize, Serialize};
 pub use taps::TapFlow;
-pub use testbench::{Step, TestCase, TestReport};
+pub use testbench::{Step, TestCase, TestReport, TruthTable};
 
 /// The format version this build writes and the newest it reads.
 pub const FORMAT_VERSION: u32 = 5;

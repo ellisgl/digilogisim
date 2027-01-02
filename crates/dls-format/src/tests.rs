@@ -949,7 +949,7 @@ fn recorded_table_matches_the_hand_written_one() {
 
     let alu = CircuitFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/alu.ron")).unwrap();
     let err = alu.record_truth_table("t").unwrap_err();
-    assert!(err.contains("at most 10 can be recorded"), "{err}");
+    assert!(err.contains("10 are the most for a table"), "{err}");
 }
 
 /// A push button with contacts reads and writes back, and a truth table
@@ -1638,4 +1638,46 @@ fn a_test_works_the_clock() {
     for report in CircuitFile::from_ron(text).unwrap().run_tests() {
         assert!(report.passed(), "{report}");
     }
+}
+
+#[test]
+fn a_truth_table_is_only_for_outputs_that_follow_from_the_inputs() {
+    let table = |nets: &str, parts: &str| {
+        let text = format!("Circuit(format_version: 5, name: \"t\", nets: {{{nets}}}, parts: {{{parts}}})");
+        CircuitFile::from_ron(&text).unwrap().truth_table()
+    };
+    let good = table(
+        r#""a": 2, "b": 1, "y": 2"#,
+        r#""a": (kind: Input(width: 2), pins: { "out": "a" }), "b": (kind: Input(), pins: { "out": "b" }),
+           "t": (kind: TriState(width: 2), pins: { "in": "a", "en": "b", "out": "y" }),
+           "y": (kind: Probe(width: 2), pins: { "in": "y" })"#,
+    )
+    .unwrap();
+    assert_eq!(good.rows.len(), 8);
+    assert_eq!(good.inputs_of(5), [2, 1]);
+    assert_eq!(good.row_of([Some(2), Some(1)].into_iter()), Some(5));
+    assert_eq!(good.row_of([Some(2), None].into_iter()), None);
+    assert_eq!(good.cells(5), (vec!["0x2".to_string(), "1".into()], vec!["0x2".to_string()]));
+    assert!(good.cells(4).1[0].to_lowercase().contains('z'), "{:?}", good.cells(4));
+
+    let flip_flop = table(
+        r#""d": 1, "c": 1, "q": 1"#,
+        r#""d": (kind: Input(), pins: { "out": "d" }), "c": (kind: Input(), pins: { "out": "c" }),
+           "ff": (kind: DFlipFlop(), pins: { "d": "d", "clk": "c", "q": "q" }),
+           "q": (kind: Led, pins: { "in": "q" })"#,
+    );
+    assert!(flip_flop.unwrap_err().starts_with("ff has a memory"));
+    let latch = table(
+        r#""s": 1, "r": 1, "q": 1, "p": 1"#,
+        r#""s": (kind: Input(), pins: { "out": "s" }), "r": (kind: Input(), pins: { "out": "r" }),
+           "g1": (kind: Nor(), pins: { "in0": "r", "in1": "p", "out": "q" }),
+           "g2": (kind: Nor(), pins: { "in0": "s", "in1": "q", "out": "p" }),
+           "q": (kind: Led, pins: { "in": "q" })"#,
+    );
+    assert!(latch.unwrap_err().contains("the circuit remembers"));
+    let wide = table(
+        r#""a": 12"#,
+        r#""a": (kind: Input(width: 12), pins: { "out": "a" }), "y": (kind: Probe(width: 12), pins: { "in": "a" })"#,
+    );
+    assert!(wide.unwrap_err().contains("12 bits"));
 }

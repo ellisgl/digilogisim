@@ -101,6 +101,35 @@ impl Plan {
     /// Looks at what `parts` of `file` are connected to. An error says what
     /// has to change before they can be a subcircuit.
     pub fn new(file: &CircuitFile, parts: &BTreeSet<String>) -> Result<Plan, String> {
+        let mut entries = parts.iter().filter_map(|p| Some((p, file.parts.get(p)?)));
+        if let Some((port, _)) = entries.find(|(_, e)| matches!(e.kind, PartKind::Port { .. })) {
+            return Err(format!("{port} is a port of this circuit, and has to stay in it: leave it out"));
+        }
+        let panel = file.panel.as_ref();
+        if let Some(part) = parts.iter().find(|p| panel.is_some_and(|f| f.parts.contains_key(*p))) {
+            return Err(format!("{part} is on the front panel: leave it out, or take it off the panel"));
+        }
+        let plan = Plan::around(file, parts);
+        let nets: BTreeSet<&str> =
+            plan.moved.iter().flat_map(|p| file.parts[p].pins.values()).map(String::as_str).collect();
+        for (param, targets) in &file.params {
+            let names_it = |t: &&String| match t.strip_prefix("nets.") {
+                Some(net) => nets.contains(net),
+                None => {
+                    plan.moved.iter().any(|p| t.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.')))
+                }
+            };
+            if let Some(target) = targets.iter().find(names_it) {
+                return Err(format!(
+                    "this circuit's parameter {param} sets {target}, which would be out of its reach"
+                ));
+            }
+        }
+        Ok(plan)
+    }
+
+    /// Works out what goes inside and what crosses the edge.
+    fn around(file: &CircuitFile, parts: &BTreeSet<String>) -> Plan {
         let mut moved: BTreeSet<String> =
             parts.iter().filter(|p| file.parts.contains_key(*p)).cloned().collect();
         let tunnel = |name: &str| match &file.parts[name] {
@@ -109,13 +138,6 @@ impl Plan {
             }
             _ => None,
         };
-        if let Some(port) = moved.iter().find(|p| matches!(file.parts[*p].kind, PartKind::Port { .. })) {
-            return Err(format!("{port} is a port of this circuit, and has to stay in it: leave it out"));
-        }
-        let panel = file.panel.as_ref();
-        if let Some(part) = moved.iter().find(|p| panel.is_some_and(|f| f.parts.contains_key(*p))) {
-            return Err(format!("{part} is on the front panel: leave it out, or take it off the panel"));
-        }
 
         // Who is on each net, and the tunnels.
         let flows = file.tap_flows();
@@ -240,18 +262,6 @@ impl Plan {
             port.name = wanted.unwrap_or_default().replace(['.', '/'], "_");
         }
 
-        for (param, targets) in &file.params {
-            let names_it = |t: &String| match t.strip_prefix("nets.") {
-                Some(net) => ends.get(net).is_some_and(|e| e.inside),
-                None => moved.iter().any(|p| t.strip_prefix(p.as_str()).is_some_and(|r| r.starts_with('.'))),
-            };
-            if let Some(target) = targets.iter().find(|t| names_it(t)) {
-                return Err(format!(
-                    "this circuit's parameter {param} sets {target}, which would be out of its reach"
-                ));
-            }
-        }
-
         // Those without a name of their own come last.
         for i in 0..ports.len() {
             let (wanted, numbered) = match (ports[i].name.as_str(), ports[i].dir) {
@@ -272,7 +282,7 @@ impl Plan {
         let switches = moved.iter().filter(|p| is_switch(&file.parts[*p].kind)).cloned().collect();
         let tunnels = moved.iter().filter(|p| !parts.contains(*p) && !dropped.contains(*p)).count();
         ports.sort_by_key(|p| (p.dir == PortDir::Out, p.name.to_lowercase()));
-        Ok(Plan { ports, switches, tunnels, moved, dropped })
+        Plan { ports, switches, tunnels, moved, dropped }
     }
 
     /// How many parts go inside.
@@ -637,13 +647,36 @@ impl Plan {
     }
 }
 
+/// Some parts of a circuit on their own, to try them: with a port for each
+/// net that crosses the edge. Also the net of the circuit that each port
+/// is on.
+pub fn cut_out(
+    file: &CircuitFile,
+    parts: &BTreeSet<String>,
+) -> Result<(CircuitFile, BTreeMap<String, String>), String> {
+    let mut plan = Plan::around(file, parts);
+    // What a switch gives or a light shows inside needs no port as well.
+    let shown: BTreeSet<&String> = plan
+        .moved
+        .iter()
+        .map(|p| &file.parts[p])
+        .filter(|e| is_switch(&e.kind) || is_light(&e.kind))
+        .flat_map(|e| e.pins.values())
+        .collect();
+    plan.ports.retain(|p| p.dir == PortDir::In || !p.inside.iter().any(|n| shown.contains(n)));
+    let nets = plan.ports.iter().map(|p| (p.name.clone(), p.outside[0].clone())).collect();
+    let without_tests = CircuitFile { tests: Vec::new(), ..file.clone() };
+    let inside = plan.split(&without_tests, &BTreeSet::new(), "selection", "selection.ron")?.inside;
+    Ok((inside, nets))
+}
+
 /// A part that is worked by hand.
-fn is_switch(kind: &PartKind) -> bool {
+pub(crate) fn is_switch(kind: &PartKind) -> bool {
     matches!(kind, PartKind::Input { .. } | PartKind::Button { .. } | PartKind::Throw { .. })
 }
 
 /// A part that shows a net.
-fn is_light(kind: &PartKind) -> bool {
+pub(crate) fn is_light(kind: &PartKind) -> bool {
     matches!(kind, PartKind::Led | PartKind::Probe { .. } | PartKind::Port { .. })
 }
 

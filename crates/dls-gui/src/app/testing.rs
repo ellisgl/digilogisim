@@ -54,7 +54,7 @@ impl EditorApp {
         }
     }
 
-    fn unused_test_name(&self, base: &str) -> String {
+    pub(super) fn unused_test_name(&self, base: &str) -> String {
         let taken = |n: &str| self.doc.file().tests.iter().any(|t| t.name() == n);
         if !taken(base) {
             return base.to_string();
@@ -62,7 +62,7 @@ impl EditorApp {
         (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap()
     }
 
-    fn add_test(&mut self, test: TestCase) {
+    pub(super) fn add_test(&mut self, test: TestCase) {
         let mut tests = self.doc.file().tests.clone();
         tests.push(test);
         self.doc.set_tests(tests);

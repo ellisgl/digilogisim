@@ -1249,6 +1249,21 @@ impl EditorApp {
         if ui.add(egui::Button::new("Tests...").shortcut_text("Ctrl+T")).clicked() {
             self.toggle_tests();
         }
+        if ui
+            .button("Truth table...")
+            .on_hover_text("What the outputs are for every combination of the inputs")
+            .clicked()
+        {
+            self.show_truth_table(false);
+        }
+        let picked = !self.edit.selection.is_empty();
+        if ui
+            .add_enabled(picked, egui::Button::new("Truth table of the selection..."))
+            .on_hover_text("The same for the selected parts alone")
+            .clicked()
+        {
+            self.show_truth_table(true);
+        }
         if ui.add(egui::Button::new("Breakpoints...").shortcut_text("Ctrl+B")).clicked() {
             self.toggle_breakpoints();
         }

@@ -570,6 +570,9 @@ impl EditorApp {
                 if !self.panel && ui.button("Make subcircuit...").clicked() {
                     self.make_subcircuit();
                 }
+                if ui.button("Truth table...").clicked() {
+                    self.show_truth_table(true);
+                }
                 return;
             }
         };

@@ -92,6 +92,14 @@ Open the test to see the table it recorded. Check it against the table at the to
 
 You can edit the table in the test's text, and click **Apply**. If you change a row to something the circuit does not do, **Run all** shows **FAIL** and the rows that fail.
 
+### See the truth table
+
+**Simulation > Truth table...** shows the same table without making a test of it. The row that the switches are at now is marked, also as you flip them. **Keep as a test** adds the table to the circuit's tests, and **Copy** copies it for a spreadsheet.
+
+To see what a few parts do on their own, select them and pick **Simulation > Truth table of the selection...**, or click **Truth table...** in Properties. The inputs are then the wires that come from the other parts.
+
+Only some circuits have a truth table. If the outputs also depend on what happened before, as with a clock, a register or a latch, the window says so. All inputs together can have 10 bits at most, which is 1024 rows. Buttons and momentary switches are not among the inputs: they stay as they are when nobody presses them.
+
 ## Save it
 
 Press **Ctrl+S** and save the circuit as `half_adder.ron`. In the browser, Save asks for a file name, and your browser downloads the file.

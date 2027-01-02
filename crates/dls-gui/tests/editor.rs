@@ -2988,3 +2988,43 @@ fn a_subcircuit_needs_a_saved_circuit() {
     h.run_steps(3);
     h.get_by_label_contains("Save the circuit first");
 }
+
+/// The truth table marks the row the circuit is at, and is kept as a test;
+/// that of a selection has its ports for inputs.
+#[test]
+fn a_truth_table_of_the_circuit_or_some_of_it() {
+    let mut h = harness_stepping(0.05);
+    h.state_mut().open_path(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/full_adder.ron"
+    )));
+    h.run();
+    let tests = h.state().document().file().tests.len();
+    let menu = |h: &mut Harness<'_, EditorApp>, item: &str| {
+        h.get_by_label("Simulation").click();
+        h.run_steps(3);
+        h.get_by_label(item).click();
+        h.run_steps(3);
+    };
+    menu(&mut h, "Truth table...");
+    h.get_by_label("a  b  cin  |  cout  sum");
+    h.get_by_label("1  1    0  |     1    0");
+    h.get_by_label("Keep as a test").click();
+    h.run_steps(3);
+    let file = h.state().document().file().clone();
+    assert_eq!(file.tests.len(), tests + 1);
+    assert!(file.run_test(&file.tests[tests]).passed());
+
+    h.state_mut().select_these(["x1".to_string(), "a1".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label("Truth table of the selection");
+    h.get_by_label_contains("4 rows");
+
+    h.state_mut().select_these(["o1".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label_contains("4 rows");
+    // A switch alone.
+    h.state_mut().select_these(["a".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label("No truth table: nothing comes out of the selected parts.");
+}

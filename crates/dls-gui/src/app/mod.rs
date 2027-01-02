@@ -41,6 +41,7 @@ mod serial;
 mod session;
 mod sockets;
 mod testing;
+mod truth;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 pub mod updates;
 mod waves_panel;
@@ -113,6 +114,8 @@ pub struct EditorApp {
     memories: memories::Memories,
     /// Edit > Make subcircuit, while its window is open.
     making: Option<make_sub::Making>,
+    /// Simulation > Truth table, while its window is open.
+    truth: Option<truth::Truth>,
     /// The cassette decks, by name, and whether the window of each is open.
     decks: std::collections::BTreeMap<String, bool>,
     /// The ROMs and card slots whose windows are open.
@@ -252,6 +255,7 @@ impl EditorApp {
             terminals: serial::Terminals::default(),
             memories: Default::default(),
             making: None,
+            truth: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +353,7 @@ impl EditorApp {
             terminals: serial::Terminals::default(),
             memories: Default::default(),
             making: None,
+            truth: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -1176,6 +1181,7 @@ impl EditorApp {
         self.find_window(&ctx);
         self.make_subcircuit_window(&ctx);
         self.tests_window(&ctx);
+        self.truth_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
