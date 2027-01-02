@@ -145,6 +145,11 @@ impl Eeprom24 {
         Ok(Eeprom24 { slave: I2cSlave::new(0b1010000), memory, pulls: None })
     }
 
+    /// The word that is read or written next.
+    pub(crate) fn address(&self) -> usize {
+        self.memory.address & (self.memory.cells.len() - 1)
+    }
+
     pub(crate) fn cells(&self) -> &Cells {
         &self.memory.cells
     }

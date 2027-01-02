@@ -213,6 +213,11 @@ impl Ds1307 {
         Ok(Ds1307 { slave: I2cSlave::new(0x68), clock, pulls: None, pulls_sqw: None, due: None })
     }
 
+    /// The register that is read or written next.
+    pub(crate) fn address(&self) -> usize {
+        self.clock.pointer
+    }
+
     pub(crate) fn cells(&self) -> &Cells {
         &self.clock.cells
     }
