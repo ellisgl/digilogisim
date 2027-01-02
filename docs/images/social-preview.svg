@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1280" height="640" viewBox="0 0 1280 640">
+  <!-- The picture GitHub shows when the repository is linked to. After a change:
+       inkscape docs/images/social-preview.svg -o docs/images/social-preview.png
+       and upload the PNG under the repository's Settings > General > Social preview. -->
+  <defs>
+    <pattern id="dots" width="32" height="32" patternUnits="userSpaceOnUse">
+      <circle cx="16" cy="16" r="1.5" fill="#323c4c"/>
+    </pattern>
+    <clipPath id="panel"><rect x="197" y="82" width="716" height="555" rx="8"/></clipPath>
+    <clipPath id="screen"><rect x="184" y="115" width="463" height="90"/></clipPath>
+  </defs>
+  <rect width="1280" height="640" fill="#161b24"/>
+  <rect width="1280" height="640" fill="url(#dots)"/>
+
+  <!-- The Altair 8800's front panel, from altair8800.png -->
+  <g transform="translate(439.2 -35.1) scale(0.867)">
+    <image width="1100" height="700" xlink:href="altair8800.png" clip-path="url(#panel)"/>
+  </g>
+  <rect x="610" y="36" width="620" height="481" rx="8" fill="none" stroke="#56657d" stroke-width="2"/>
+
+  <!-- The top of the micro6502's text screen, from micro6502.png -->
+  <rect x="650" y="486" width="540" height="122" rx="10" fill="#000" stroke="#4cd964" stroke-width="3"/>
+  <g transform="translate(464.1 369) scale(1.1)">
+    <image width="1100" height="700" xlink:href="micro6502.png" clip-path="url(#screen)"/>
+  </g>
+
+  <!-- The icon, from packaging/linux/digilogisim.svg -->
+  <g transform="translate(56 64) scale(1.25)">
+    <rect x="4" y="4" width="120" height="120" rx="24" fill="#1e2530" stroke="#3b475b" stroke-width="2"/>
+    <g fill="none" stroke="#4cd964" stroke-width="7" stroke-linecap="round">
+      <path d="M16 49H34"/>
+      <path d="M16 79H34"/>
+      <path d="M100 64H113"/>
+      <path d="M29 32Q43 64 29 96"/>
+    </g>
+    <path d="M45 32H54Q84 34 100 64Q84 94 54 96H45Q59 64 45 32Z" fill="#33405a" stroke="#f2f4f8" stroke-width="7" stroke-linejoin="round"/>
+  </g>
+
+  <g font-family="Ubuntu, 'DejaVu Sans', sans-serif">
+    <text x="58" y="318" font-size="88" font-weight="700" fill="#f2f4f8" textLength="510" lengthAdjust="spacingAndGlyphs">Digilogisim</text>
+    <text font-size="40" fill="#c3ccda">
+      <tspan x="61" y="390">Build computers from</tspan>
+      <tspan x="61" y="440">gates and chips,</tspan>
+      <tspan x="61" y="490">then run them for real.</tspan>
+    </text>
+    <text x="61" y="572" font-size="28" font-weight="500" fill="#4cd964">6502 · Z80 · 8080 · 7400 · Rust</text>
+  </g>
+</svg>
