@@ -13,6 +13,7 @@ pub mod controls;
 pub mod deck;
 pub mod devices;
 pub mod export;
+pub mod extract;
 pub mod gamepads;
 pub mod model;
 pub mod panel;

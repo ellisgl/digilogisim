@@ -21,6 +21,7 @@ mod inside;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 mod install;
 mod keys;
+mod make_sub;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
 mod memories;
@@ -110,6 +111,8 @@ pub struct EditorApp {
     screens: screens::Screens,
     terminals: serial::Terminals,
     memories: memories::Memories,
+    /// Edit > Make subcircuit, while its window is open.
+    making: Option<make_sub::Making>,
     /// The cassette decks, by name, and whether the window of each is open.
     decks: std::collections::BTreeMap<String, bool>,
     /// The ROMs and card slots whose windows are open.
@@ -248,6 +251,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             memories: Default::default(),
+            making: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -344,6 +348,7 @@ impl EditorApp {
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
             memories: Default::default(),
+            making: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -416,6 +421,13 @@ impl EditorApp {
     /// Names of the selected parts.
     pub fn selection(&self) -> impl Iterator<Item = &str> {
         self.edit.selection.iter().map(String::as_str)
+    }
+
+    /// Selects these parts and nothing else.
+    pub fn select_these(&mut self, names: impl IntoIterator<Item = String>) {
+        self.edit.selection = names.into_iter().collect();
+        self.edit.selected_wire = None;
+        self.edit.drawings.clear();
     }
 
     /// Selects one part (for tests and automation).
@@ -1162,6 +1174,7 @@ impl EditorApp {
         self.help_window(&ctx);
         self.about_window(&ctx);
         self.find_window(&ctx);
+        self.make_subcircuit_window(&ctx);
         self.tests_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);

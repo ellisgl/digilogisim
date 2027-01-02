@@ -206,6 +206,13 @@ impl Document {
         self.redo.clear();
     }
 
+    /// Puts `file` in place of the circuit, as one change.
+    pub fn replace(&mut self, file: CircuitFile) {
+        self.checkpoint();
+        self.file = file;
+        self.changed();
+    }
+
     fn changed(&mut self) {
         // Saved revisions must never be reached again by new edits.
         self.revision = next_revision();

@@ -567,6 +567,9 @@ impl EditorApp {
                 if ui.button(label).clicked() {
                     self.doc.set_on_panel(&selection, !all_on);
                 }
+                if !self.panel && ui.button("Make subcircuit...").clicked() {
+                    self.make_subcircuit();
+                }
                 return;
             }
         };

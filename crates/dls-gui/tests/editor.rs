@@ -2920,3 +2920,71 @@ fn a_memory_is_looked_into_while_the_circuit_runs() {
     h.run_steps(3);
     assert!(!row(&h), "the program uses its zero page");
 }
+
+/// Parts selected become a subcircuit in a file of its own, and undo puts
+/// them back.
+#[test]
+fn selected_parts_become_a_subcircuit() {
+    let folder = std::env::temp_dir().join(format!("dls-make-sub-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("full.ron");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron"), &path).unwrap();
+    let mut h = harness_stepping(0.05);
+    h.state_mut().open_path(&path);
+    h.run();
+    let before = h.state().document().file().clone();
+    let gates: Vec<String> = before
+        .parts
+        .iter()
+        .filter(|(_, e)| matches!(e.kind, PartKind::Xor { .. } | PartKind::And { .. } | PartKind::Or { .. }))
+        .map(|(n, _)| n.clone())
+        .collect();
+    assert!(gates.len() > 3);
+
+    let make = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        h.state_mut().select_these(gates.iter().cloned());
+        h.run();
+        h.get_by_label("Make subcircuit...").click();
+        h.run_steps(3);
+        h.event(Event::Text(name.into()));
+        h.run_steps(3);
+        h.get_by_label(&format!("{} parts go to {name}.ron, beside this circuit.", gates.len()));
+        h.get_by_label("Make subcircuit").click();
+        h.run_steps(3);
+    };
+    make(&mut h, "adder");
+    let after = h.state().document().file().clone();
+    assert_eq!(after.parts.len(), before.parts.len() - gates.len() + 1);
+    let PartKind::Subcircuit { ports, .. } = &after.parts["adder1"].kind else { panic!() };
+    assert_eq!(ports.len(), 5);
+    let inner = dls_format::CircuitFile::load(folder.join("adder.ron")).unwrap();
+    assert_eq!(inner.parts.len(), gates.len() + 5);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["adder1"]);
+
+    // It runs, and one undo puts everything back.
+    h.state_mut().run_for(dls_core::US).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().document().file().parts, before.parts);
+
+    // The file stays, and is not written over.
+    make(&mut h, "adder");
+    h.get_by_label_contains("already: pick another name");
+    assert_eq!(h.state().document().file().parts, before.parts);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Without a folder of its own, a circuit has no place for the new file.
+#[test]
+fn a_subcircuit_needs_a_saved_circuit() {
+    let mut h = harness_stepping(0.05);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron");
+    h.state_mut().open_text("full.ron", &std::fs::read_to_string(path).unwrap());
+    h.run();
+    let all: Vec<String> = h.state().document().file().parts.keys().cloned().collect();
+    h.state_mut().select_these(all);
+    h.run();
+    h.get_by_label("Make subcircuit...").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Save the circuit first");
+}

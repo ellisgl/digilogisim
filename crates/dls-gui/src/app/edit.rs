@@ -1295,6 +1295,15 @@ impl EditorApp {
         {
             self.mirror_selection();
         }
+        if ui
+            .add_enabled(editable && has_parts && !self.panel, egui::Button::new("Make subcircuit..."))
+            .on_hover_text(
+                "Move the selected parts to a circuit file of their own, with a subcircuit in their place",
+            )
+            .clicked()
+        {
+            self.make_subcircuit();
+        }
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();
         }
