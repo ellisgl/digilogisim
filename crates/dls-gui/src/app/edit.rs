@@ -1,10 +1,10 @@
 //! Editing on the canvas: the parts palette, placement, selection, moving,
 //! rotating, deleting, wiring, undo / redo and the clipboard.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dls_format::{CircuitFile, PartKind, Shift};
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke, Vec2};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
@@ -371,6 +371,9 @@ pub(super) struct EditState {
     pub hovered_pin: Option<PinRef>,
     /// Text in the palette's search field.
     pub palette_filter: String,
+    /// How wide and high each button of the palette was last, by its group
+    /// and its place there.
+    pub palette_sizes: BTreeMap<(usize, usize), Vec2>,
     /// Where the pointer was last seen on the canvas, in grid units.
     pub pointer_grid: Option<GridPos>,
     /// Selected drawings of the view showing, by index.
@@ -548,8 +551,13 @@ impl EditorApp {
         {
             self.pick_subcircuit();
         }
+        // While nobody can use the buttons, as the circuit runs, those out of
+        // sight are only the room they take: laying all of them out is much
+        // of the work of a frame. A screen reader still gets them all.
+        let read = ui.ctx().accesskit_node_builder(label.id, |_| ()).is_some();
+        let skip = !ui.is_enabled() && !read;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (group, items) in palette().iter().filter(|_| parts) {
+            for (g, (group, items)) in palette().iter().enumerate().filter(|_| parts) {
                 if !items.iter().any(matches) {
                     continue;
                 }
@@ -559,14 +567,22 @@ impl EditorApp {
                     .default_open(true)
                     .open(if filter.is_empty() { None } else { Some(true) });
                 header.show(ui, |ui| {
-                    for item in items.iter().filter(|i| matches(i)) {
+                    for (i, item) in items.iter().enumerate().filter(|(_, item)| matches(item)) {
+                        let width = ui.available_width();
+                        if skip
+                            && let Some(&size) = self.edit.palette_sizes.get(&(g, i))
+                            && size.x == width
+                            && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size))
+                        {
+                            ui.allocate_space(size);
+                            continue;
+                        }
                         let selected = self.edit.placing.as_ref() == Some(&item.kind);
                         let response = ui
-                            .add_sized(
-                                [ui.available_width(), 0.0],
-                                egui::Button::selectable(selected, item.label.as_str()),
-                            )
+                            .add_sized([width, 0.0], egui::Button::selectable(selected, item.label.as_str()))
                             .on_hover_text(item.help.as_str());
+                        let size = egui::vec2(width, response.rect.height());
+                        self.edit.palette_sizes.insert((g, i), size);
                         if response.clicked() {
                             if selected {
                                 self.edit.placing = None;

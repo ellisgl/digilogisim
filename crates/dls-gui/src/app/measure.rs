@@ -186,4 +186,68 @@ mod tests {
             assert!(kept_any, "{file}: nothing was ever kept");
         }
     }
+
+    /// The palette of a running circuit, which nobody can use, looks the
+    /// same without its buttons out of sight; a screen reader gets them all.
+    #[test]
+    fn a_palette_out_of_use_looks_the_same() {
+        let ctx = egui::Context::default();
+        let mut app = Box::new(EditorApp::for_tests());
+        app.theme.apply(&ctx);
+        app.open_path(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/counter.ron"));
+        let mut time = 0.0;
+        // The triangles left of the canvas, and how many widgets there are.
+        let mut frame = |app: &mut EditorApp, wheel: f32| {
+            time += 0.1;
+            let wheel = egui::Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -wheel),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Wheel,
+                modifiers: Default::default(),
+            };
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 800.0))),
+                time: Some(time),
+                events: vec![egui::Event::PointerMoved(egui::pos2(60.0, 400.0)), wheel],
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(input, |ui| app.frame(ui));
+            out.textures_delta.clear();
+            let edge = app.canvas_rect.min.x;
+            let drawn: Vec<_> = ctx
+                .tessellate(out.shapes, out.pixels_per_point)
+                .into_iter()
+                .filter(|p| p.clip_rect.max.x <= edge)
+                .filter_map(|p| match p.primitive {
+                    egui::epaint::Primitive::Mesh(m) => Some((m.indices, m.vertices)),
+                    _ => None,
+                })
+                .collect();
+            let widgets =
+                ctx.viewport(|v| v.prev_pass.widgets.layers().map(|(_, rects)| rects.len()).sum::<usize>());
+            (drawn, widgets)
+        };
+        for _ in 0..SETTLING {
+            frame(&mut app, 0.0);
+        }
+        for wheel in [0.0, 300.0, 1500.0, -700.0] {
+            app.session.running = false;
+            frame(&mut app, wheel);
+            // Scrolling, and the buttons turning gray, take a while.
+            for _ in 0..20 {
+                frame(&mut app, 0.0);
+            }
+            app.session.running = true;
+            for _ in 0..20 {
+                frame(&mut app, 0.0);
+            }
+            let (skipped, few) = frame(&mut app, 0.0);
+            ctx.enable_accesskit();
+            let (all, many) = frame(&mut app, 0.0);
+            ctx.disable_accesskit();
+            assert!(!skipped.is_empty() && skipped == all, "scrolled by {wheel}");
+            assert!(few + 100 < many, "{few} widgets, {many} with a screen reader");
+        }
+    }
 }
