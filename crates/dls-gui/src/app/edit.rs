@@ -341,7 +341,8 @@ pub(super) enum Drag {
     Move { last: GridPos },
     /// Drawing a wire from a pin.
     Wire { from: PinRef, from_pos: GridPos },
-    /// Rubber-band selection from a screen point.
+    /// Rubber-band selection from a screen point: to the right, of what is
+    /// inside the box; to the left, also of what it touches.
     Box { start: Pos2 },
     /// Moving corner `index` of the wire ending at `sink`, drawing it by
     /// hand.
@@ -796,17 +797,34 @@ impl EditorApp {
                         let rect = Rect::from_two_pos(start, end);
                         let (x0, y0) = self.view.to_grid(canvas, rect.min);
                         let (x1, y1) = self.view.to_grid(canvas, rect.max);
+                        let touching = takes_touched(start, end);
+                        let takes = |(a, b, c, d): (f32, f32, f32, f32)| {
+                            if touching {
+                                a <= x1 && b <= y1 && c >= x0 && d >= y0
+                            } else {
+                                a >= x0 && b >= y0 && c <= x1 && d <= y1
+                            }
+                        };
                         for (name, _) in self.doc.layout(self.panel) {
-                            let Some((a, b, c, d)) = self.doc.shown_box(&name, self.panel) else { continue };
-                            let inside = a >= x0 && b >= y0 && c <= x1 && d <= y1;
-                            if inside {
+                            if self.doc.shown_box(&name, self.panel).is_some_and(takes) {
                                 self.edit.selection.insert(name);
                             }
                         }
                         let inside: Vec<usize> = (self.view_drawings().iter().enumerate())
                             .filter(|(_, d)| {
                                 let ((a, b), (c, e)) = d.bounds();
-                                a >= x0 && b >= y0 && c <= x1 && e <= y1
+                                // A box drawn within a frame does not touch it.
+                                let around = touching
+                                    && matches!(
+                                        d.shape,
+                                        dls_format::Shape::Rect { filled: false, .. }
+                                            | dls_format::Shape::Ellipse { filled: false, .. }
+                                    )
+                                    && a < x0
+                                    && b < y0
+                                    && c > x1
+                                    && e > y1;
+                                takes((a, b, c, e)) && !around
                             })
                             .map(|(i, _)| i)
                             .collect();
@@ -890,13 +908,16 @@ impl EditorApp {
             Drag::Box { start } => {
                 if let Some(p) = pointer {
                     let r = Rect::from_two_pos(*start, p);
-                    painter.rect(
-                        r,
-                        0.0,
-                        palette.selection.gamma_multiply(0.15),
-                        Stroke::new(1.0, palette.selection),
-                        egui::StrokeKind::Middle,
-                    );
+                    painter.rect_filled(r, 0.0, palette.selection.gamma_multiply(0.15));
+                    let edge = Stroke::new(1.0, palette.selection);
+                    if takes_touched(*start, p) {
+                        // Dashed: open to what reaches over it.
+                        let corners =
+                            [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                        painter.extend(egui::Shape::dashed_line(&corners, edge, 6.0, 4.0));
+                    } else {
+                        painter.rect_stroke(r, 0.0, edge, egui::StrokeKind::Middle);
+                    }
                 }
             }
             _ => {}
@@ -1312,6 +1333,12 @@ impl EditorApp {
             self.open_find();
         }
     }
+}
+
+/// Whether a selection box dragged from `start` to `end` takes what it
+/// touches, and not only what is inside.
+fn takes_touched(start: Pos2, end: Pos2) -> bool {
+    end.x < start.x
 }
 
 /// "2 part(s)", "1 drawing(s)", or both.

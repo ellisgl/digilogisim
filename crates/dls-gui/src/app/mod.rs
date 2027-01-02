@@ -1231,6 +1231,8 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Enter", "Place the part chosen in the palette at the pointer or view center"),
             ("Esc", "Cancel placing, or clear the selection"),
+            ("Drag to the right", "Select what is inside the box (Shift: add to the selection)"),
+            ("Drag to the left", "Select also what the box touches"),
             ("[ / ]", "Select the previous / next part"),
             ("N", "Highlight the net of the selected part's first pin, then of the next"),
             ("Enter / Backspace", "Look inside the selected subcircuit or memory / go back out"),

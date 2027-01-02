@@ -3131,3 +3131,38 @@ fn a_long_run_of_cycles_can_be_paused() {
     h.run();
     h.get_by_label_contains("No clock edge to step to");
 }
+
+/// A circuit of three LEDs of one size, at these places.
+fn three_leds(h: &mut Harness<'_, EditorApp>, at: [(i32, i32); 3]) {
+    let parts: String = (at.iter().enumerate())
+        .map(|(i, p)| format!(r#""l{i}": (kind: Led, pos: ({}, {}), pins: {{}}),"#, p.0, p.1))
+        .collect();
+    let drawings = r#"drawings: [(pos: (-10, -10), shape: Rect(size: (60, 60)))]"#;
+    h.state_mut().open_text(
+        "t.ron",
+        &format!(r#"Circuit(format_version: 5, name: "t", nets: {{}}, parts: {{ {parts} }}, {drawings})"#),
+    );
+    h.run();
+}
+
+fn places(h: &Harness<'_, EditorApp>) -> Vec<(i32, i32)> {
+    h.state().document().file().parts.values().map(|e| e.pos.unwrap()).collect()
+}
+
+#[test]
+fn a_box_dragged_to_the_left_takes_what_it_touches() {
+    let mut h = harness();
+    three_leds(&mut h, [(4, 4), (14, 4), (14, 14)]);
+    // Around the first, over the edge of the second.
+    let (a, b) = (screen(&h, 2, 1), screen(&h, 15, 10));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["l0"]);
+    let (a, b) = (screen(&h, 15, 10), screen(&h, 2, 1));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["l0", "l1"]);
+    // Not the frame it was drawn within.
+    h.key_press(Key::ArrowDown);
+    h.run();
+    assert_eq!(places(&h), [(4, 5), (14, 5), (14, 14)]);
+    assert_eq!(h.state().document().drawings(false)[0].pos, (-10, -10));
+}

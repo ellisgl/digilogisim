@@ -42,6 +42,8 @@ Each part gets a name from its kind and a number: `switch1`, `xor1`, `led1`. Nam
 
 If a part lands in the wrong place, drag it somewhere else. You can also select it and press the arrow keys. To remove a part, select it and press Delete. Ctrl+Z undoes any change.
 
+To select several parts, drag a box around them, starting on an empty spot. Dragged to the right, the box takes the parts that are inside it; dragged to the left, when its edge is dashed, also those it only touches. Shift adds to what is selected.
+
 ## Name the switches and lights
 
 Names like `switch1` say little about what a part is for. Give the switches and LEDs the names from the table:
