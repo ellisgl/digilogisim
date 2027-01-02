@@ -1431,7 +1431,7 @@ mod tests {
                 modifiers: Default::default(),
             };
             let input = egui::RawInput { events: key.map(press).into_iter().collect(), ..Default::default() };
-            let _ = ctx.run_ui(input, |ui| app.frame(ui));
+            ctx.run_ui(input, |ui| app.frame(ui)).textures_delta.clear();
         };
         let save = folder.join("diary.ram.save.bin");
         for _ in 0..3 {

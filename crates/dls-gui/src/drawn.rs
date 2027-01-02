@@ -286,7 +286,7 @@ mod tests {
         let mut frame = |sizes: std::ops::Range<u8>| {
             let (at, font) = (Pos2::new(20.0, 30.0), FontId::proportional(14.0));
             let mut passes = 0;
-            let out = ctx.run_ui(Default::default(), |ui| {
+            let mut out = ctx.run_ui(Default::default(), |ui| {
                 passes += 1;
                 kept.draw(ui.painter(), ground.clone(), [Look::Ground], |pen, _| {
                     pen.text(at, Align2::LEFT_TOP, "74LS181", font.clone(), Color32::RED);
@@ -298,6 +298,7 @@ mod tests {
                 }
                 kept.check_letters(ui.ctx());
             });
+            out.textures_delta.clear();
             let drawn = ctx.tessellate(out.shapes, out.pixels_per_point);
             let Primitive::Mesh(mesh) = &drawn[0].primitive else { panic!("no triangles") };
             let letters = kept.all.vertices.len();
