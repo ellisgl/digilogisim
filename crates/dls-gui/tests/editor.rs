@@ -3195,3 +3195,46 @@ fn selected_parts_are_lined_up_and_spaced() {
     h.run();
     assert_eq!(places(&h), [(4, 4), (7, 6), (24, 9)]);
 }
+
+#[test]
+fn tunnels_are_renamed_together() {
+    let mut h = harness();
+    let text = r#"Circuit(format_version: 5, name: "t", nets: { "a": 1, "b": 1, "c": 1 }, parts: {
+        "sw": (kind: Input(width: 1), pos: (2, 2), pins: { "out": "a" }),
+        "t1": (kind: Tunnel(label: "x"), pos: (10, 2), pins: { "p": "a" }),
+        "t2": (kind: Tunnel(label: "x"), pos: (10, 8), pins: { "p": "b" }),
+        "t3": (kind: Tunnel(label: "z"), pos: (10, 14), pins: { "p": "c" }) })"#;
+    h.state_mut().open_text("t.ron", text);
+    h.run();
+    let label = |h: &mut Harness<'_, EditorApp>, text: &str| {
+        h.get_by_label("Label").click();
+        h.run();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run();
+        h.get_by_label("Label").type_text(text);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    };
+    h.state_mut().select_only("t1");
+    h.run();
+    h.get_by_label("Rename all 2").click();
+    h.run();
+    label(&mut h, "y");
+    h.get_by_label_contains("Renamed all 2 tunnels x to y");
+    let doc = h.state().document();
+    assert_eq!((doc.tunnels("x"), doc.tunnels("y")), (0, 2));
+    // Onto a label in use, which connects them.
+    label(&mut h, "z");
+    h.get_by_label_contains("now connected to the 1 named z before");
+    assert_eq!(h.state().document().tunnels("z"), 3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().document().tunnels("y"), 2);
+    // Just the one.
+    h.get_by_label("Rename all 2").click();
+    h.run();
+    label(&mut h, "q");
+    h.get_by_label_contains("1 still named y");
+    assert_eq!(h.state().document().tunnels("y"), 1);
+}

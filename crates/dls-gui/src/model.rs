@@ -879,6 +879,34 @@ impl Document {
         Ok(())
     }
 
+    /// How many tunnels have this label.
+    pub fn tunnels(&self, label: &str) -> usize {
+        let labelled = |e: &&PartEntry| matches!(&e.kind, PartKind::Tunnel { label: l, .. } if l == label);
+        self.file.parts.values().filter(labelled).count()
+    }
+
+    /// Gives every tunnel labelled `old` the label `new`, as one change,
+    /// so that they stay connected.
+    pub fn rename_tunnels(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new.is_empty() {
+            return Err("a tunnel needs a label".into());
+        }
+        if new == old || self.tunnels(old) == 0 {
+            return Ok(());
+        }
+        self.checkpoint();
+        for entry in self.file.parts.values_mut() {
+            if let PartKind::Tunnel { label, .. } = &mut entry.kind
+                && label.as_str() == old
+            {
+                *label = new.to_string();
+            }
+        }
+        self.changed();
+        Ok(())
+    }
+
     /// Sets a part's delay text (`None` for the part's default).
     pub fn set_delay(&mut self, name: &str, delay: Option<String>) -> Result<(), String> {
         if let Some(d) = &delay {
