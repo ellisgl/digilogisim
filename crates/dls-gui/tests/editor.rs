@@ -2866,3 +2866,57 @@ fn a_net_gets_a_color_that_stays_with_it() {
     }
     assert!(colors(&h).is_empty());
 }
+
+/// A memory's window opens with a double click, goes to an address and marks
+/// it, and shows what the circuit writes as it runs.
+#[test]
+fn a_memory_is_looked_into_while_the_circuit_runs() {
+    let mut h = harness_stepping(0.05);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/micro6502/micro6502.ron");
+    h.state_mut().open_path(std::path::Path::new(path));
+    h.run_steps(3);
+    // The circuit's screen is in front of it.
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    let rom = h.state().document().part("rom").unwrap().pos.unwrap();
+    let at = screen(&h, rom.0 + 4, rom.1 + 3);
+    for _ in 0..2 {
+        press(&mut h, at, true);
+        press(&mut h, at, false);
+    }
+    h.run_steps(3);
+    h.get_by_label("Memory: rom");
+    h.get_by_label_contains("8192 bytes");
+    assert!(h.query_by_label_contains("1FF0 ").is_none(), "the list starts at its start");
+
+    // The reset vector, in the last row; then an address there is not.
+    let go = h.get_by_role_and_label(eframe::egui::accesskit::Role::TextInput, "Go to");
+    go.focus();
+    h.run_steps(2);
+    h.event(Event::Text("1ffc".into()));
+    h.run_steps(3);
+    let rom =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/micro6502/rom.bin")).unwrap();
+    let last: Vec<String> = rom[0x1ff8..0x2000].iter().map(|b| format!("{b:02X}")).collect();
+    h.get_by_label_contains("1FF0 ");
+    h.get_by_label_contains(&last.join(" "));
+    h.event(Event::Text("0".into()));
+    h.run_steps(3);
+    h.get_by_label("The last address is 1FFF");
+
+    // The RAM starts unknown, and is known where the program wrote.
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Memories").click();
+    h.run_steps(3);
+    h.get_by_label("ram").click();
+    h.run_steps(3);
+    let row =
+        |h: &Harness<'_, EditorApp>| h.query_by_label_contains("0000  XX XX XX XX XX XX XX XX  XX").is_some();
+    assert!(row(&h), "nothing is written yet");
+    h.state_mut().run_for(20 * dls_core::MS).unwrap();
+    h.run_steps(3);
+    assert!(!row(&h), "the program uses its zero page");
+}

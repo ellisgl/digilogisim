@@ -982,7 +982,7 @@ impl EditorApp {
 
     /// Canvas pointer handling for the Interact tool.
     pub(super) fn interact_input(&mut self, ui: &egui::Ui, response: &egui::Response, canvas: egui::Rect) {
-        if self.inside_double_click(response, canvas) {
+        if self.inside_double_click(response, canvas, true) {
             return;
         }
         let pressed = ui.input(|i| i.pointer.primary_pressed());

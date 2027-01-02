@@ -818,7 +818,7 @@ impl EditorApp {
             }
         }
 
-        if self.inside_double_click(response, canvas) {
+        if self.inside_double_click(response, canvas, false) {
             return;
         }
         if response.double_clicked()

@@ -23,6 +23,7 @@ mod install;
 mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
+mod memories;
 mod midi;
 mod nets;
 mod picture;
@@ -108,6 +109,7 @@ pub struct EditorApp {
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
     terminals: serial::Terminals,
+    memories: memories::Memories,
     /// The cassette decks, by name, and whether the window of each is open.
     decks: std::collections::BTreeMap<String, bool>,
     /// The ROMs and card slots whose windows are open.
@@ -245,6 +247,7 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            memories: Default::default(),
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -340,6 +343,7 @@ impl EditorApp {
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            memories: Default::default(),
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -835,6 +839,9 @@ impl EditorApp {
                 if ui.add(egui::Button::new(label).shortcut_text("W")).clicked() {
                     self.toggle_waves();
                 }
+                ui.menu_button("Memories", |ui| self.memories_menu(ui))
+                    .response
+                    .on_hover_text("See what a RAM, ROM or EEPROM holds");
                 if ui.button("Show monitors").on_hover_text("Reopen closed monitor windows").clicked() {
                     self.show_screens();
                 }
@@ -1159,6 +1166,7 @@ impl EditorApp {
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
+        self.memory_windows(&ctx);
         self.deck_windows(&ctx);
         self.socket_windows(&ctx);
         self.midi_windows(&ctx);
@@ -1194,7 +1202,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
             ("Esc", "Cancel placing, or clear the selection"),
             ("[ / ]", "Select the previous / next part"),
             ("N", "Highlight the net of the selected part's first pin, then of the next"),
-            ("Enter / Backspace", "Look inside the selected subcircuit / go back out"),
+            ("Enter / Backspace", "Look inside the selected subcircuit or memory / go back out"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
             ("Y", "Mirror the selected parts left to right"),

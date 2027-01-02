@@ -345,6 +345,7 @@ impl EditorApp {
         if !self.inside.is_empty() {
             self.inside_properties(ui);
             self.inside_button(ui);
+            self.memory_button(ui);
             self.net_section(ui);
             return;
         }
@@ -353,6 +354,7 @@ impl EditorApp {
         }
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
         self.inside_button(ui);
+        self.memory_button(ui);
         self.net_section(ui);
     }
 

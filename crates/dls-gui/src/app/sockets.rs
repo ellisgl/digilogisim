@@ -18,6 +18,11 @@ impl EditorApp {
         self.sockets.insert(name.to_string());
     }
 
+    /// True if a click on the part `name` opens such a window.
+    pub(super) fn is_socket(&self, name: &str) -> bool {
+        self.doc.part(name).is_some_and(|e| Socket::of(&e.kind).is_some())
+    }
+
     pub(super) fn socket_windows(&mut self, ctx: &egui::Context) {
         for (i, name) in self.sockets.clone().into_iter().enumerate() {
             let socket = self.doc.part(&name).and_then(|e| Socket::of(&e.kind));
