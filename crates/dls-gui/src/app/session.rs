@@ -11,6 +11,7 @@ use web_time::{Duration, Instant};
 use super::EditorApp;
 use super::cycles::{CycleRun, Slice, StepClock};
 use super::run::{BreakWatch, Goal, Recorder, Run};
+use super::worker::Worker;
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
 use crate::saves::{Place, Saves, SlotAction};
@@ -86,7 +87,11 @@ struct Fit {
 
 /// The live simulation of the open document.
 pub(super) struct Session {
+    /// None while it is lent ([`Session::lend`]), or the circuit cannot be
+    /// simulated.
     sim: Option<Box<Simulator>>,
+    /// Who it is lent to.
+    worker: Option<Worker>,
     /// Document revision the simulator was built from.
     built: Option<u64>,
     /// How many times a simulator was built, each starting at time 0.
@@ -95,7 +100,7 @@ pub(super) struct Session {
     inputs: BTreeMap<String, Value>,
     pub running: bool,
     pub speed: Time,
-    /// Set when the last frame could not keep up with the speed.
+    /// Set when the circuit cannot keep up with the speed.
     pub lagging: bool,
     /// Simulated time owed from earlier frames that ran out of budget.
     behind: Time,
@@ -138,6 +143,7 @@ pub(super) struct Session {
 /// Closing a circuit is turning it off: what its memories hold is kept.
 impl Drop for Session {
     fn drop(&mut self) {
+        let _ = self.take_back();
         self.keep();
     }
 }
@@ -146,6 +152,7 @@ impl Default for Session {
     fn default() -> Session {
         Session {
             sim: None,
+            worker: None,
             built: None,
             starts: 0,
             inputs: BTreeMap::new(),
@@ -408,6 +415,7 @@ impl Session {
     /// the frame budget. Returns a message if a breakpoint stopped the run.
     pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
         let start = Instant::now();
+        let owed = self.behind > 0;
         let goal = match self.cycles.take().filter(|_| self.running) {
             Some(run) => Goal::Cycles(run),
             None => Goal::Time(self.due(dt)),
@@ -418,8 +426,40 @@ impl Session {
         let ended = run.go_on(&|| start.elapsed() > budget);
         let said = self.ran(run, ended);
         self.spent = start.elapsed();
-        self.lagging = self.behind > 0;
+        // Once is nothing: the rest may be done before the next frame.
+        self.lagging = owed && self.behind > 0;
         said
+    }
+
+    /// Lends the simulator to another thread, which runs it on until
+    /// [`Session::take_back`], if there is more to do than there was time
+    /// for. To be called when a frame is laid out.
+    pub fn lend(&mut self) {
+        if !self.running || (self.behind == 0 && self.cycles.is_none()) {
+            return;
+        }
+        if self.worker.is_none() {
+            // Without a thread it waits for the next frame.
+            let Ok(worker) = Worker::new() else { return };
+            self.worker = Some(worker);
+        }
+        let goal = match self.cycles.take() {
+            Some(run) => Goal::Cycles(run),
+            None => Goal::Time(self.now().unwrap_or(0).saturating_add(self.behind)),
+        };
+        let run = self.start(goal);
+        if let (Some(worker), Some(run)) = (&mut self.worker, run) {
+            worker.start(run);
+        }
+    }
+
+    /// Has the simulator back if it is lent, which is to come before
+    /// anything else. Returns what to say, as [`Session::advance`] does.
+    pub fn take_back(&mut self) -> Result<Option<String>, String> {
+        match self.worker.as_mut().and_then(Worker::take_back) {
+            Some((run, ended)) => self.ran(run, ended),
+            None => Ok(None),
+        }
     }
 
     /// When to get to, `dt` more seconds of real time having passed.
@@ -1443,6 +1483,99 @@ mod tests {
         s.behind = dls_core::SEC;
         s.advance(0.01).unwrap();
         assert_eq!(s.now(), Some(mid + 100 * dls_core::US), "at most 0.1 s of real time");
+    }
+
+    /// Runs on in frames with no time for it and, if `lent`, in between,
+    /// until there is something to say.
+    fn until_it_stops(s: &mut Session, lent: bool) -> Option<String> {
+        s.budget = Duration::ZERO;
+        let mut was_lent = false;
+        for _ in 0..100_000 {
+            if let Some(said) = s.advance(0.002).unwrap() {
+                return Some(said);
+            }
+            if lent {
+                s.lend();
+                was_lent |= s.sim().is_none();
+                std::thread::sleep(Duration::from_millis(2));
+                if let Some(said) = s.take_back().unwrap() {
+                    return Some(said);
+                }
+                assert!(was_lent && s.sim().is_some());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn what_runs_between_frames_comes_to_the_same() {
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 1, name: "c", nets: { "clk": 1, "count": 12, "next": 12, "one": 12 }, parts: {
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "one": (kind: Constant(width: 12, value: "1"), pins: { "out": "one" }),
+                "add": (kind: Adder(width: 12), pins: { "a": "count", "b": "one", "sum": "next" }),
+                "reg": (kind: Register(width: 12, initial: "0"),
+                    pins: { "d": "next", "clk": "clk", "q": "count" }),
+            })"#,
+        )
+        .unwrap();
+        let mut both = [Session::default(), Session::default()];
+        let mut stops = |cycles: u64, count: &str| {
+            let said = [0, 1].map(|i| {
+                let s = &mut both[i];
+                s.sync(&file, 1);
+                s.add_wave("count");
+                s.speed = dls_core::SEC;
+                s.breakpoints = vec![Breakpoint { net: "count".into(), value: count.into(), enabled: true }];
+                s.running = true;
+                if cycles > 0 {
+                    s.step_clock.cycles = cycles;
+                    s.start_cycles().unwrap();
+                }
+                until_it_stops(s, i == 1)
+            });
+            let [a, b] = &both;
+            assert!(!a.running && !b.running);
+            assert_eq!((&said[0], a.now()), (&said[1], b.now()));
+            let (sim, other) = (a.sim().unwrap(), b.sim().unwrap());
+            for name in file.nets.keys() {
+                let [a, b] = [sim, other].map(|s| s.value(s.net(name).unwrap()));
+                assert_eq!(a, b, "{name}");
+            }
+            assert_eq!(a.waves.tracks()[0].changes, b.waves.tracks()[0].changes);
+            said[0].clone().unwrap()
+        };
+        assert_eq!(stops(0, "3000"), "Stopped at 2.99951ms: count changed to 0xBB8");
+        assert_eq!(stops(0, "2999"), "Stopped at 7.09451ms: count changed to 0xBB7");
+        assert_eq!(stops(5000, "0"), "Stopped at 8.19151ms: count changed to 0x000");
+        assert_eq!(stops(5000, "no number"), "Ran 5000 clock cycles, to 13.19153ms");
+        // It goes back as from any run.
+        for s in &mut both {
+            s.go_to(5 * dls_core::MS).unwrap();
+        }
+        assert_eq!(both[0].net_value("count"), both[1].net_value("count"));
+    }
+
+    #[test]
+    fn a_circuit_is_slow_if_it_is_behind_from_frame_to_frame() {
+        let mut s = Session::default();
+        s.sync(&counter(), 1);
+        (s.speed, s.running, s.budget) = (dls_core::SEC, true, Duration::ZERO);
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && !s.lagging, "once is nothing");
+        // Until what is owed is done.
+        while s.behind > 0 {
+            s.lend();
+            std::thread::sleep(Duration::from_millis(1));
+            s.take_back().unwrap();
+        }
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && !s.lagging, "it was done in between");
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && s.lagging);
+        s.budget = Duration::from_secs(60);
+        s.advance(0.001).unwrap();
+        assert!(!s.lagging);
     }
 
     #[test]

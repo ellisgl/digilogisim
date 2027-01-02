@@ -17,8 +17,9 @@
 
 use super::*;
 
-/// Compiled gates: generated code, or an interpreter.
-pub trait Block {
+/// Compiled gates: generated code, or an interpreter. Like the parts, they
+/// go with the simulator when another thread takes it over.
+pub trait Block: Send {
     /// Computes the items whose inputs changed ([`Gates::take_dirty`] or
     /// [`Gates::next_dirty`]), gates driving their outputs through
     /// [`Gates::drive`] and parts computed with [`Gates::part`], each

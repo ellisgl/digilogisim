@@ -28,9 +28,10 @@ pub struct Measured {
 /// Runs the circuit in `file` for `time` as the editor's Run does, each
 /// frame simulating for as long as it may and then drawing, and measures
 /// it. The frames are the editor's own, up to the triangles a graphics
-/// card would be given; there is no sound. With `panel` they show the
-/// front panel. With `refresh`, the time between two refreshes of a screen,
-/// each frame waits for the next one, as in a window.
+/// card would be given, which are made while the simulation runs on; there
+/// is no sound. With `panel` they show the front panel. With `refresh`, the
+/// time between two refreshes of a screen, each frame waits for the next
+/// one, as in a window.
 pub fn measure(
     file: &Path,
     time: Duration,
@@ -78,6 +79,7 @@ pub fn measure(
     // for as long as it may.
     app.session.speed = 1000 * dls_core::SEC;
     app.session.running = true;
+    app.lends = true;
     let (running, from) = (Instant::now(), app.session.now().unwrap_or(0));
     let (mut last, mut frames) = (None, 0u32);
     while app.session.running && running.elapsed() < time {
@@ -94,6 +96,7 @@ pub fn measure(
             std::thread::sleep(next.saturating_sub(running.elapsed()));
         }
     }
+    app.take_back();
     if !app.session.running {
         return Err(app.status.map_or_else(|| "the run stopped".into(), |(text, _)| text));
     }
