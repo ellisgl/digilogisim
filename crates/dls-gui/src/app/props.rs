@@ -555,12 +555,14 @@ impl EditorApp {
                     }
                     (None, n) => {
                         ui.weak(format!("{n} drawings selected."));
+                        ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
                     }
                 }
                 return;
             }
             n => {
                 ui.weak(format!("{n} parts selected."));
+                ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
                 let selection = self.edit.selection.clone();
                 let all_on = selection.iter().all(|n| self.doc.on_panel(n));
                 let label = if all_on { "Take off the front panel" } else { "Put on the front panel" };

@@ -3166,3 +3166,32 @@ fn a_box_dragged_to_the_left_takes_what_it_touches() {
     assert_eq!(places(&h), [(4, 5), (14, 5), (14, 14)]);
     assert_eq!(h.state().document().drawings(false)[0].pos, (-10, -10));
 }
+
+#[test]
+fn selected_parts_are_lined_up_and_spaced() {
+    let mut h = harness();
+    three_leds(&mut h, [(4, 4), (7, 6), (24, 9)]);
+    h.state_mut().select_these(["l0", "l1", "l2"].map(String::from));
+    h.run();
+    // From Properties; the Edit menu has the same.
+    h.get_by_label_contains("Align and space").click();
+    h.run();
+    h.get_by_label("Align top").click();
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (7, 4), (24, 4)]);
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().select_these(["l0", "l1", "l2"].map(String::from));
+    h.run();
+    h.get_by_label_contains("Align and space").click();
+    h.run();
+    h.get_by_label("Space evenly across").click();
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (14, 4), (24, 4)]);
+    // Each is one change.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (7, 6), (24, 9)]);
+}

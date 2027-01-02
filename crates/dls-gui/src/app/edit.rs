@@ -1316,6 +1316,7 @@ impl EditorApp {
         {
             self.mirror_selection();
         }
+        ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
         if ui
             .add_enabled(editable && has_parts && !self.panel, egui::Button::new("Make subcircuit..."))
             .on_hover_text(

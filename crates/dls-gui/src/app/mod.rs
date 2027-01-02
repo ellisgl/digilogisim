@@ -1,6 +1,7 @@
 //! The editor window: menus, panels and the schematic canvas.
 
 mod about;
+mod arrange;
 mod breakpoints;
 #[cfg(target_arch = "wasm32")]
 mod browser_files;

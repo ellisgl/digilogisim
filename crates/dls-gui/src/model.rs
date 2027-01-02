@@ -377,14 +377,29 @@ impl Document {
         if delta == GridPos::default() {
             return;
         }
-        let ends = drawn_ends(&self.file);
-        for name in names {
-            if let Some(e) = self.file.parts.get_mut(name) {
-                let (x, y) = e.pos.unwrap_or_default();
-                e.pos = Some((x + delta.x, y + delta.y));
+        self.move_parts_each(false, &names.iter().map(|n| (n.clone(), delta)).collect());
+    }
+
+    /// Moves each of some parts its own way, on the schematic or on the
+    /// front panel, like [`Document::move_parts_by`].
+    pub fn move_parts_each(&mut self, panel: bool, moves: &BTreeMap<String, GridPos>) {
+        if panel {
+            let Some(panel) = self.file.panel.as_mut() else { return };
+            for (name, by) in moves {
+                if let Some(at) = panel.parts.get_mut(name) {
+                    at.pos = (at.pos.0 + by.x, at.pos.1 + by.y);
+                }
             }
+        } else {
+            let ends = drawn_ends(&self.file);
+            for (name, by) in moves {
+                if let Some(e) = self.file.parts.get_mut(name) {
+                    let (x, y) = e.pos.unwrap_or_default();
+                    e.pos = Some((x + by.x, y + by.y));
+                }
+            }
+            follow(&mut self.file, &ends);
         }
-        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -449,13 +464,7 @@ impl Document {
         if delta == GridPos::default() {
             return;
         }
-        let Some(panel) = self.file.panel.as_mut() else { return };
-        for name in names {
-            if let Some(at) = panel.parts.get_mut(name) {
-                at.pos = (at.pos.0 + delta.x, at.pos.1 + delta.y);
-            }
-        }
-        self.changed();
+        self.move_parts_each(true, &names.iter().map(|n| (n.clone(), delta)).collect());
     }
 
     /// Puts parts on the front panel, below what is already there, or
