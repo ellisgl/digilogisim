@@ -10,7 +10,7 @@ Every result here comes from the same computer, unless it says otherwise:
 * **System:** Linux, x86-64
 * **Build:** release, Rust 1.101.0, guided by a profile (`scripts/build-pgo.sh`) for the interactive simulator from 0.20.0 on; before that, a plain release build, with Rust 1.100.1 for 0.19.0 and older
 
-Results vary by a few percent from run to run, and from day to day. From 0.14.0 each figure is the average of the middle three of five runs, run alternately with the release before ([Measuring](#measuring)); figures up to 0.13.0 are the median of three runs. Compare figures only from the same computer.
+Results vary by a few percent from run to run, and by up to 10% from day to day, mostly with the processor's clock. From 0.14.0 each figure is the average of the middle three of five runs, run alternately with the release before ([Measuring](#measuring)); figures up to 0.13.0 are the median of three runs. Compare figures only from the same computer, and best from the same day.
 
 ## How a circuit can run
 
@@ -81,7 +81,7 @@ Run alternately with 0.19.0's benchmark on the same day, the interactive simulat
 
 ## History
 
-Every release's Linux download from GitHub, run on the computer above with the examples it shipped with: `dls run --until 100ms`, the median of three runs, taken in rounds over all the releases. These are interactive-simulator speeds only. A download has no source to build a compiled program from. A dash means the machine was not in that release yet.
+Every release's Linux download from GitHub, run on the computer above with the examples it shipped with: `dls run --until 100ms`, the median of three runs, taken in rounds over all the releases. These are interactive-simulator speeds only. A download has no source to build a compiled program from. A dash means the machine was not in that release yet. Three rows were measured on days when the computer ran everything about 6% slower: 0.21.0, 0.23.0 and 0.31.0. They are corrected for that, as the notes below the table say.
 
 | Release | SAP-1 | micro6502 | TTL-8 | BE-6502-LCD | EPROMMINT | MCS-4 | i8008 | COSMAC ELF | BE-6502-SER | Altair 8800 | EGL80 | SLICE-16 | Sprite-80 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|
@@ -109,9 +109,9 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.18.0 | 4.6x | 0.78x | 0.26x | 1.3x | 0.16x | 0.65x | 0.84x | 0.92x | 0.78x | 0.19x | 0.14x | – | – |
 | 0.19.0 | 4.7x | 0.80x | 0.62x | 1.5x | 0.34x | 0.69x | 0.86x | 0.96x | 0.86x | 0.19x | 0.14x | – | – |
 | 0.20.0 | 5.8x | 1.1x | 0.69x | 1.9x | 0.39x | 0.76x | 1.0x | 1.1x | 1.1x | 0.25x | 0.20x | – | – |
-| 0.21.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.36x | 0.72x | 0.99x | 1.1x | 0.99x | 0.24x | 0.18x | – | – |
+| 0.21.0 | 5.9x | 1.1x | 0.68x | 1.9x | 0.40x | 0.77x | 1.1x | 1.1x | 1.0x | 0.25x | 0.19x | – | – |
 | 0.22.0 | 5.8x | 1.1x | 0.65x | 1.9x | 0.38x | 0.75x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | – | – |
-| 0.23.0 | 5.4x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.1x | 1.0x | 0.24x | 0.18x | – | – |
+| 0.23.0 | 5.9x | 1.1x | 0.67x | 1.9x | 0.38x | 0.75x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | – | – |
 | 0.24.0 | 5.9x | 1.1x | 0.67x | 1.9x | 0.38x | 0.74x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | 0.17x | – |
 | 0.25.0 | 5.8x | 1.1x | 0.68x | 1.9x | 0.38x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
 | 0.26.0 | 5.8x | 1.1x | 0.67x | 1.9x | 0.38x | 0.73x | 1.0x | 1.1x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
@@ -121,7 +121,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.28.0 | 5.7x | 1.1x | 0.67x | 1.9x | 0.38x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.18x | 0.39x |
 | 0.29.0 | 5.7x | 1.1x | 0.66x | 1.9x | 0.38x | 0.71x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
 | 0.30.0 | 5.8x | 1.1x | 0.67x | 1.9x | 0.39x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.18x | 0.39x |
-| 0.31.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.2x | 1.0x | 0.24x | 0.18x | 0.16x | 0.37x |
+| 0.31.0 | 5.8x | 1.1x | 0.65x | 2.0x | 0.39x | 0.73x | 1.0x | 1.2x | 1.1x | 0.25x | 0.18x | 0.18x | 0.39x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -135,13 +135,13 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.18.0** speeds up compiled programs, which this table does not show ([below](#0180)). Its row comes from a local build before the release, run alternately with a build of 0.17.0.
 * **0.19.0** simulates the common 7400-series chips a word of pins at a time ([below](#0190)): TTL-8 2.2x and EPROMMINT 2.1x as fast. Its row comes from a local build before the release, run alternately with a build of 0.18.0. That one ran up to 11% above its own row that day, so compare the two in [0.19.0](#0190).
 * **0.20.0** leaves out many evaluations that change nothing, and its programs are built guided by a profile ([below](#0200)): 1.08 to 1.44 times as fast. Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.19.0.
-* **0.21.0** adds media that can change while a circuit runs, and simulates as fast as 0.20.0 ([below](#0210)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.20.0. That one ran up to 8% below its own row that day, so compare the two in [0.21.0](#0210).
+* **0.21.0** adds media that can change while a circuit runs, and simulates as fast as 0.20.0 ([below](#0210)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.20.0. That was a slow day, with 0.20.0 about 6% below its own row, so each figure is raised by as much as 0.20.0 fell short on that machine. What was measured is in [0.21.0](#0210).
 * **0.21.1** has no row: it only corrects the ROMs of BE-6502-SER and BE-6502-SD, and was not measured.
 * **0.21.2** has no row: it only changes how the cassette deck is shown and worked, and was not measured.
 * **0.21.3** has no row: it changes the BASIC of the 6502 computers and how the 6551 and 6850 time their bits in compiled programs, and was not measured.
-* **0.22.0** takes a clock of unknown level as an edge that may have been, which costs machines with many clocked chips up to about 2% ([below](#0220)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.21.3. That one ran up to 8% above 0.21.0's row that day, so compare the two in [0.22.0](#0220).
-* **0.23.0** imports circuits and adds parts, and simulates as fast as 0.22.0 ([below](#0230)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.22.0. That one ran up to 9% below its own row that day, so compare the two in [0.23.0](#0230).
-* **0.24.0** adds the Am2900 chips and SLICE-16, and simulates as fast as 0.23.0 ([below](#0240)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.23.0. That one ran up to 10% above its own row that day, so compare the two in [0.24.0](#0240).
+* **0.22.0** takes a clock of unknown level as an edge that may have been, which costs machines with many clocked chips up to about 2% ([below](#0220)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.21.3. That one ran within 3% of 0.21.0's row that day.
+* **0.23.0** imports circuits and adds parts, and simulates as fast as 0.22.0 ([below](#0230)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.22.0. That was a slow day too, with 0.22.0 about 6% below its own row, and the figures are raised in the same way. What was measured is in [0.23.0](#0230).
+* **0.24.0** adds the Am2900 chips and SLICE-16, and simulates as fast as 0.23.0 ([below](#0240)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.23.0. That one ran within 4% of its own row that day.
 * **0.25.0** adds parts and two computers with a Z80, and simulates as fast as 0.24.0 ([below](#0250)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.24.0. That one ran within 3% of its own row that day.
 * **0.26.0** adds game pads and keys for front panels, and simulates as fast as 0.25.0 ([below](#0260)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.25.0. That one ran within 3% of its own row that day.
 * **0.26.1** gives compiled programs their parts' own delays where they need them, which this table does not show, and simulates as fast as 0.26.0 ([below](#0261)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.26.0. That one ran within 3% of its own row that day.
@@ -155,7 +155,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.29.0** keeps unsaved changes in case of a crash and reads Intel HEX files, and simulates as fast as 0.28.0 ([below](#0290)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.28.0. That one ran within 5% of its own row that day.
 * **0.30.0** looks inside subcircuits and colors wires, and simulates as fast as 0.29.0 ([below](#0300)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.29.0. That one ran within 6% of its own row that day.
 * **0.30.1** has no row: it adds colors to serial terminals. Run alternately with 0.30.0 before the release, `dls run` carried out the same instructions on every machine, and the speeds averaged 0.995x of 0.30.0's, and 1.003x in the editor. Compiled programs were not measured.
-* **0.31.0** speeds up the editor, which this table does not show, and simulates as fast as 0.30.1 ([below](#0310)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.30.1. That one ran up to 11% below 0.30.0's row that day.
+* **0.31.0** speeds up the editor, which this table does not show, and simulates as fast as 0.30.1 ([below](#0310)). Its row comes from the download, run alternately with 0.30.0's on the day of the release, in two sets of five runs. The computer was slow, with 0.30.0 about 6% below its own row, and the figures are raised in the same way as 0.21.0's.
 * The COSMAC ELF's column is of a machine in reset up to 0.26.1 ([above](#example-machines)), and from 0.26.2 of one with RUN up. So measured, 0.26.0 runs it at 0.85x, 0.26.1 at 0.86x (0.93x on the day of 0.26.2), and 0.26.2 at 1.2x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
@@ -191,6 +191,7 @@ The editor draws only what changed since the last frame, and simulates on while 
 * **The time between frames is used** ([#227](https://github.com/ellisgl/digilogisim/issues/227)). Once a frame is laid out, another thread has the simulator until the next one begins. In that time the frame goes to the graphics card and waits for the screen, and the simulation used to stand still. Without a screen to wait for (`--measure` without `--hz`), there is less of it, and the editor runs 1.12 times as fast as 0.30.1's.
 * **`dls run` is as fast as before**, with the same instructions to within 0.3%. Single machines differ by up to 6%, which is the luck of the layout, and there is no difference on average. It is still 1.08 times as fast as the editor, where it was 1.30 times: the simulation has to wait while a frame is laid out.
 * **In a browser** there is no other thread to give the simulator to, so that only the faster drawing helps there. It was not measured.
+* **The computer was slow that day.** With `dls run`, 0.30.1's figures here are about 6% below those of [0.30.0](#0300), which is as fast: the processor ran at 3.4 GHz, and at 3.6 GHz when 0.30.0 was measured. The downloads of 0.30.0 and 0.31.0, run alternately in two sets of five runs, differ by 0.3% on average, and 0.31.0 runs from 0.97x (TTL-8) to 1.01x as fast.
 
 ### 0.30.0
 
@@ -875,6 +876,8 @@ In the interactive simulator:
 ## Measuring
 
 Measure on a quiet computer, plugged in, with nothing else heavy running (a build in the background slows a run several times over), from a release build. A build from `scripts/build-pgo.sh`, as the released binaries are from 0.20.0, is faster than one from `cargo build --release`: compare two of the same kind, and say which they are. Run the build being measured alternately with the one it is compared with, the release before for a release's figures, five runs each; drop each figure's highest and lowest run and average the other three. Measure every example machine, not a few: a change can cost machines it was not aimed at. When adding results, say which version or commit they come from.
+
+**Slow days.** The processor does not run at the same clock every day: at 3.6 GHz for the releases from 0.26.2 to 0.30.1, but at 3.4 GHz for 0.31.0, though the computer was quiet and not hot. Why is not known. `perf stat -e cycles:u,task-clock` shows it, as cycles over time. Two versions run alternately still compare on such a day, but not with the figures of another day. If the release before falls short of its own row in the [history](#history), raise each new figure by as much as it fell short on that machine, and say so there.
 
 **Interactive simulator.** `dls run` prints the speed of the run itself, not counting loading:
 
