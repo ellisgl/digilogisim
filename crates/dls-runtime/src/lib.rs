@@ -65,7 +65,15 @@ const RATE_WINDOW: Duration = Duration::from_millis(500);
 
 /// The time between two pictures of the window, at most: about 60 a
 /// second, where nothing else (a display's refresh) holds it to that.
+#[cfg(not(target_arch = "wasm32"))]
 const REPAINT: Duration = Duration::from_millis(15);
+
+/// In a browser, a picture at every refresh of the screen, which holds it
+/// to that. The wait counts from the end of a picture, so that any at all
+/// can miss the next refresh, and the kernel stands still until the one
+/// after.
+#[cfg(target_arch = "wasm32")]
+const REPAINT: Duration = Duration::ZERO;
 
 /// In a browser, the wall time each picture may spend running the kernel:
 /// what is left of a frame at 60 a second goes to drawing. A run that
