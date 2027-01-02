@@ -454,7 +454,7 @@ The 555 only schedules events at its output edges, so it costs very little to si
 
 Accessibility is a requirement from M1 onward, not a later polish task:
 
-* **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor, Ctrl + / Ctrl -), remembered between sessions. *(M1)*
+* **Scalable UI**: global UI scale for larger text, icons, and controls (egui's zoom factor, Ctrl + / Ctrl -), remembered between sessions. The toolbar takes more rows where the window is too narrow for one, and as many in a run as before it, so that the circuit stays in its place. *(M1)*
 * **Separate canvas scaling**: View > Schematic lines and labels makes wires, outlines and the names around parts heavier (1.5 or 2 times) at any zoom, remembered between sessions; text inside a part keeps to the part. Exported pictures use it too. *(M6)*
 * **High-contrast themes** for both light and dark modes, beside the standard themes. A test checks every theme's colors against WCAG contrast ratios. *(M1)*
 * **Color is never the only signal**: wire states also differ by line style, for example solid for 0 / 1, dashed for `Z`, and hatched or marked for `X`, with optional value labels on buses. The default palette is colorblind-safe.

@@ -8,7 +8,7 @@ use eframe::egui::{self, containers::menu};
 
 use super::EditorApp;
 use super::run::Recorder;
-use super::session::Session;
+use super::session::{Session, keep_together};
 
 /// How far it may run looking for the next edge.
 const EDGE_LIMIT: Time = 10 * dls_core::SEC;
@@ -191,6 +191,8 @@ impl EditorApp {
         let text = format!("x{}", step.cycles);
         let config = menu::MenuConfig::new().close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside);
         let mut go = false;
+        // Wide enough for the most cycles.
+        keep_together(ui, 100.0);
         ui.add_enabled_ui(!going, |ui| {
             let (button, _) =
                 menu::MenuButton::new(text).config(config).ui(ui, |ui| go = self.session.cycles_ui(ui));

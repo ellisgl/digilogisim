@@ -712,6 +712,15 @@ fn rate_text(rate: f64) -> String {
     if rate >= 0.01 { format!("{per_sec}/s ({rate:.2}x real time)") } else { format!("{per_sec}/s") }
 }
 
+/// Begins a new row of a wrapped layout if less than `width` is left in this
+/// one. A single widget does so itself, but not what is in an `Ui` of its
+/// own.
+pub(super) fn keep_together(ui: &mut egui::Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
 impl EditorApp {
     /// Brings the simulation up to date and runs it for this frame.
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
@@ -1123,39 +1132,41 @@ impl EditorApp {
     }
 
     /// Back, and a slider through the snapshots to go back (or forward)
-    /// to.
+    /// to. Both are always there, so that nothing beside them moves when a
+    /// run begins.
     fn history_controls(&mut self, ui: &mut egui::Ui) {
         let unavailable = self.session.history.unavailable;
+        let why_not = match unavailable {
+            Some(part) => format!("Cannot go back: a {part} part cannot be copied"),
+            None => "Nothing earlier to go back to".to_string(),
+        };
         let earlier = self.session.now().and_then(|now| self.session.history.before(now)).is_some();
         let back = ui
             .add_enabled(unavailable.is_none() && earlier, egui::Button::new("Back"))
-            .on_hover_text("Go back to an earlier moment (B)");
-        let back = match unavailable {
-            Some(part) => {
-                back.on_disabled_hover_text(format!("Cannot go back: a {part} part cannot be copied"))
-            }
-            None => back.on_disabled_hover_text("Nothing earlier to go back to"),
-        };
+            .on_hover_text("Go back to an earlier moment (B)")
+            .on_disabled_hover_text(&why_not);
         if back.clicked() {
             self.back_simulation();
         }
-        let Some(now) = self.session.now() else { return };
-        let (start, end) =
-            (self.session.history.points().first().map_or(now, |p| p.time()), self.session.history.end(now));
-        if start >= end {
-            return;
-        }
+        let now = self.session.now().unwrap_or(0);
+        let start = self.session.history.points().first().map_or(now, |p| p.time());
+        let end = self.session.history.end(now);
         // In hundredths of the run, for the arrow keys and the pointer.
-        let span = (end - start) as f64;
-        let at = |step: u32| start + (span * f64::from(step) / 100.0).round() as Time;
-        let mut step = ((now - start) as f64 / span * 100.0).round() as u32;
+        let span = end.saturating_sub(start);
+        let at = |step: u32| start + (span as f64 * f64::from(step) / 100.0).round() as Time;
+        let mut step = match span {
+            0 => 100,
+            _ => ((now - start) as f64 / span as f64 * 100.0).round() as u32,
+        };
         let shown = step;
         let slider = egui::Slider::new(&mut step, 0..=100)
             .show_value(false)
             .custom_formatter(|v, _| dls_core::format_time(at(v as u32)));
-        let changed = ui
-            .scope(|ui| {
-                ui.spacing_mut().slider_width = 90.0;
+        let width = 90.0;
+        keep_together(ui, width);
+        let slider = ui
+            .add_enabled_ui(span > 0, |ui| {
+                ui.spacing_mut().slider_width = width;
                 ui.add(slider)
             })
             .inner
@@ -1164,15 +1175,17 @@ impl EditorApp {
                 dls_core::format_time(start),
                 dls_core::format_time(end)
             ))
-            .changed();
-        if changed && step != shown {
+            .on_disabled_hover_text(&why_not);
+        ui.ctx().accesskit_node_builder(slider.id, |node| node.set_label("Moment of the run"));
+        if slider.changed() && step != shown {
             self.go_to(at(step), "At");
         }
     }
 
     /// Run controls under the menu bar.
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // In large print, or in a narrow window, it takes more than a row.
+        ui.horizontal_wrapped(|ui| {
             let (tool, running) = (self.tool(), self.session.running);
             if ui
                 .add_enabled(!running, egui::Button::selectable(tool == Tool::Edit, "Edit"))
@@ -1204,8 +1217,10 @@ impl EditorApp {
                 self.toggle_panel();
             }
             ui.separator();
-            let label = if self.session.running { "Pause" } else { "Run" };
-            if ui.button(label).on_hover_text("Run or pause the simulation (Space)").clicked() {
+            // As wide with either.
+            let run =
+                egui::Button::new(if running { "Pause" } else { "Run" }).min_size(egui::vec2(52.0, 0.0));
+            if ui.add(run).on_hover_text("Run or pause the simulation (Space)").clicked() {
                 self.toggle_running();
             }
             if ui.button("Step").on_hover_text("Advance to the next event (.)").clicked() {
@@ -1235,24 +1250,37 @@ impl EditorApp {
             // Named for screen readers; the speed it shows says what it is.
             ui.ctx().accesskit_node_builder(speed.id, |node| node.set_label("Speed"));
             ui.separator();
-            match (&self.session.build_error, self.session.now()) {
-                (Some(e), _) => {
-                    ui.colored_label(ui.visuals().error_fg_color, format!("Cannot simulate: {e}"));
-                }
-                (None, Some(t)) => {
-                    ui.monospace(format!("t = {}", dls_core::format_time(t)));
-                    if self.session.running {
-                        if let Some(rate) = self.session.rate {
-                            ui.monospace(rate_text(rate)).on_hover_text("Simulated time per real second");
-                        }
-                        if self.session.lagging {
-                            ui.weak("(slower than set: circuit too busy)");
-                        }
-                    }
-                }
-                (None, None) => {}
-            }
+            // How long these are changes all the time in a run. So they are
+            // cut off at the end of a row, or the circuit would go up and
+            // down with them. There is room for the time at least.
+            keep_together(ui, 130.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(ui.spacing().interact_size.y);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                self.progress(ui);
+            });
         });
+    }
+
+    /// How far the run is and how fast it goes, or what is wrong.
+    fn progress(&self, ui: &mut egui::Ui) {
+        match (&self.session.build_error, self.session.now()) {
+            (Some(e), _) => {
+                ui.colored_label(ui.visuals().error_fg_color, format!("Cannot simulate: {e}"));
+            }
+            (None, Some(t)) => {
+                ui.monospace(format!("t = {}", dls_core::format_time(t)));
+                // Room for some letters at least.
+                let fits = |ui: &egui::Ui| ui.available_width() > 30.0;
+                if let Some(rate) = self.session.rate.filter(|_| self.session.running && fits(ui)) {
+                    ui.monospace(rate_text(rate)).on_hover_text("Simulated time per real second");
+                }
+                if self.session.running && self.session.lagging && fits(ui) {
+                    ui.weak("(slower than set: circuit too busy)");
+                }
+            }
+            (None, None) => {}
+        }
     }
 
     /// The Simulation menu.
@@ -1576,6 +1604,64 @@ mod tests {
         s.budget = Duration::from_secs(60);
         s.advance(0.001).unwrap();
         assert!(!s.lagging);
+    }
+
+    /// The circuit below the toolbar would jump if what is in it in a run,
+    /// or its texts, which change all the while, made it take another row.
+    #[test]
+    fn the_toolbar_fits_any_window_and_keeps_its_height() {
+        use eframe::egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        let show = |ui: &mut egui::Ui, (app, size): &mut (EditorApp, egui::Vec2)| {
+            app.toolbar(ui);
+            *size = ui.min_rect().max.to_vec2();
+        };
+        let mut app = EditorApp::for_tests();
+        app.doc = crate::model::Document::from_file(counter());
+        // The longest button.
+        app.set_step_clock("", 1_000_000_000);
+        let mut h = egui_kittest::Harness::builder().build_ui_state(show, (app, egui::Vec2::ZERO));
+        let widths =
+            || (240..=1300).step_by(7).flat_map(|w| [(w as f32, SPEEDS[0].0), (w as f32, dls_core::SEC)]);
+        // At each width, in each of the states that `set` makes.
+        let mut look = |set: &dyn Fn(&mut EditorApp)| {
+            set(&mut h.state_mut().0);
+            let mut heights = Vec::new();
+            for (width, speed) in widths() {
+                h.state_mut().0.session.speed = speed;
+                h.set_size(egui::vec2(width, 300.0));
+                h.run();
+                let size = h.state().1;
+                assert!(size.x <= width, "{size} at {width}");
+                let mut controls: Vec<_> = [Role::Button, Role::Slider, Role::ComboBox]
+                    .into_iter()
+                    .flat_map(|role| h.query_all_by_role(role).map(|n| n.rect()).collect::<Vec<_>>())
+                    .collect();
+                assert_eq!(controls.len(), 12, "at {width}");
+                while let Some(one) = controls.pop() {
+                    assert!(one.left() >= 0.0 && one.right() <= width, "{one:?} at {width}");
+                    let over = controls.iter().find(|other| other.shrink(0.5).intersects(one));
+                    assert!(over.is_none(), "{one:?} over {over:?} at {width}");
+                }
+                heights.push((width, size.y));
+            }
+            heights
+        };
+        let differ =
+            |a: &[(f32, f32)], b: &[(f32, f32)]| a.iter().zip(b).find(|(a, b)| a != b).map(|(a, b)| (*a, *b));
+        let at_first = look(&|_| {});
+        let (narrowest, widest) = (at_first[0].1, at_first.last().unwrap().1);
+        assert!(narrowest > 3.0 * widest, "{narrowest} and {widest}");
+        let begun = look(&|app| {
+            app.run_for(20 * dls_core::MS).unwrap();
+            app.session.running = true;
+        });
+        assert_eq!(differ(&at_first, &begun), None, "once there is something to go back to");
+        let busy = look(&|app| (app.session.rate, app.session.lagging) = (Some(0.123_456), true));
+        assert_eq!(differ(&at_first, &busy), None, "with much to say");
+        let wrong = look(&|app| app.session.build_error = Some("no such part, ".repeat(20)));
+        assert_eq!(differ(&at_first, &wrong), None, "with an error");
     }
 
     #[test]
