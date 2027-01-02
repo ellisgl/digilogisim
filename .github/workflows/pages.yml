@@ -6,7 +6,7 @@ on:
   push:
     branches: [main]
     # The page holds the editor only; documentation changes don't affect it.
-    paths-ignore: ["**/*.md"]
+    paths-ignore: ["**/*.md", "docs/**/*.png", "docs/**/*.svg"]
   workflow_dispatch:
 
 permissions:
