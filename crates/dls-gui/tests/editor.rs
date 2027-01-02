@@ -1318,6 +1318,25 @@ fn run_reopens_closed_device_windows() {
     h.get_by_label("Serial: port");
 }
 
+#[test]
+fn a_serial_terminal_has_room_for_the_directory_of_a_disk() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    // As CP/M's DIR prints it.
+    let line = "A: DUMP     COM : DUMP     ASM : FORMAT   COM : FORMAT   ASM";
+    h.event(Event::Text(line.into()));
+    h.run();
+    h.state_mut().run_for(100 * dls_core::MS).unwrap();
+    h.run_steps(10);
+    let text = h.get_by_label(line).rect();
+    assert!(text.height() < 25.0, "in one row: {text}");
+}
+
 /// A long line goes on in the next row, and does not widen the window.
 #[test]
 fn a_serial_terminal_wraps_long_lines() {
