@@ -4,7 +4,7 @@ Yet another digital logic simulator emulator, built in Rust. Besides being like 
 
 Circuits are built and debugged in an interactive simulator that is slower but fully detailed. They can then be compiled down to a native Rust program for full-speed runs.
 
-> **Status:** in development, before 1.0. 0.30.1 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
+> **Status:** in development, before 1.0. 0.31.0 is the latest release. The editor, the parts library, compiling to Rust and the browser version all work; what may come later is under [Future versions](#future-versions). See [docs/DESIGN.md](docs/DESIGN.md) for the architecture.
 
 ## Screenshots
 
@@ -153,10 +153,10 @@ Development: `cargo test --workspace`, `cargo bench -p dls-parts` for the engine
 
 ## Features
 
-* **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, wire auto-routing, wires drawn by hand with square, 45 degree or round corners, and pictures of a circuit as SVG, PNG or PDF, in large print too.
-* **Circuit structure**: subcircuits / hierarchy, parameterized bit widths, buses, bus taps (which work out their own direction), tunnels.
-* **Debugging**: probes, waveform viewer, VCD export, clock and single-step control, breakpoints on signal conditions.
-* **Testing**: test vectors / truth-table tests, and a headless CLI to run them in CI.
+* **Editor**: modern UI with dark mode and accessibility features, color-coded wires and signals, undo/redo, copy/paste, aligning and spacing of parts, wire auto-routing, wires drawn by hand with square, 45 degree or round corners, and pictures of a circuit as SVG, PNG or PDF, in large print too.
+* **Circuit structure**: subcircuits / hierarchy (also made from parts you select), parameterized bit widths, buses, bus taps (which work out their own direction), tunnels.
+* **Debugging**: probes, waveform viewer, VCD export, a window on what each memory holds as the circuit runs, clock and single-step control (any number of cycles of a chosen clock), breakpoints on signal conditions.
+* **Testing**: truth tables of a circuit or the parts you select, test vectors / truth-table tests, and a headless CLI to run them in CI.
 * **Front panels**: build a user-facing interface (displays, lights, switches) that hides the logic behind it, and export it, compiled, as a standalone app.
 * **External interfaces**: keyboard, mouse, audio output, serial, MIDI, Telnet-to-UART networking, file I/O.
 * **Accessibility**: scalable UI and large icons / text, high-contrast themes, wire states shown by line style as well as color, keyboard-only editing, screen-reader support, large-print output.

@@ -127,7 +127,8 @@ impl EditorApp {
         self.props = Default::default();
     }
 
-    /// Enter goes into the selected subcircuit, and Backspace out again.
+    /// Enter goes into the selected subcircuit or memory, and Backspace out
+    /// again.
     /// Returns true if that is what the keys did.
     pub(super) fn inside_keys(&mut self, ctx: &egui::Context) -> bool {
         let (enter, back) =
@@ -138,6 +139,14 @@ impl EditorApp {
             && let Some(name) = self.selected_subcircuit()
         {
             return self.look_inside(&name);
+        }
+        if enter
+            && self.edit.placing.is_none()
+            && self.edit.placing_drawing.is_none()
+            && let Some(name) = self.selected_memory()
+        {
+            self.show_memory(&name);
+            return true;
         }
         if back && !self.inside.is_empty() {
             self.go_out_to(self.inside.len() - 1);
@@ -161,6 +170,11 @@ impl EditorApp {
             && self.is_subcircuit(name)
         {
             self.look_inside(name);
+        } else if response.double_clicked()
+            && let Hit::Part(name) = &hit
+            && self.is_memory(name)
+        {
+            self.show_memory(name);
         } else if response.clicked() {
             self.edit.selection.clear();
             self.edit.drawings.clear();
@@ -177,15 +191,25 @@ impl EditorApp {
         }
     }
 
-    /// A double click on a subcircuit of the open circuit, with either
-    /// tool. Returns true if it was one.
-    pub(super) fn inside_double_click(&mut self, response: &egui::Response, canvas: egui::Rect) -> bool {
+    /// A double click on a subcircuit or memory of the open circuit, with either
+    /// tool. Returns true if it was one. With `sockets`, a click on a memory
+    /// in a socket already opens the socket's window, and that is all it does.
+    pub(super) fn inside_double_click(
+        &mut self,
+        response: &egui::Response,
+        canvas: egui::Rect,
+        sockets: bool,
+    ) -> bool {
         if !response.double_clicked() || self.panel {
             return false;
         }
         let Some(p) = response.interact_pointer_pos() else { return false };
         match self.hit_test(canvas, p) {
             Hit::Part(name) if self.is_subcircuit(&name) => self.look_inside(&name),
+            Hit::Part(name) if self.is_memory(&name) && !(sockets && self.is_socket(&name)) => {
+                self.show_memory(&name);
+                true
+            }
             _ => false,
         }
     }

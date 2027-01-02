@@ -93,6 +93,8 @@ pub(super) struct PropsState {
     pub(super) drawing_edit: Option<(bool, usize, u64)>,
     /// The selected wire's net, and its name as being typed.
     net_name: Option<(String, String)>,
+    /// A tunnel's new label goes to all that share the old one.
+    all_tunnels: bool,
 }
 
 /// Human-readable part type.
@@ -345,6 +347,7 @@ impl EditorApp {
         if !self.inside.is_empty() {
             self.inside_properties(ui);
             self.inside_button(ui);
+            self.memory_button(ui);
             self.net_section(ui);
             return;
         }
@@ -353,6 +356,7 @@ impl EditorApp {
         }
         ui.add_enabled_ui(editable, |ui| self.part_properties(ui));
         self.inside_button(ui);
+        self.memory_button(ui);
         self.net_section(ui);
     }
 
@@ -553,17 +557,25 @@ impl EditorApp {
                     }
                     (None, n) => {
                         ui.weak(format!("{n} drawings selected."));
+                        ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
                     }
                 }
                 return;
             }
             n => {
                 ui.weak(format!("{n} parts selected."));
+                ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
                 let selection = self.edit.selection.clone();
                 let all_on = selection.iter().all(|n| self.doc.on_panel(n));
                 let label = if all_on { "Take off the front panel" } else { "Put on the front panel" };
                 if ui.button(label).clicked() {
                     self.doc.set_on_panel(&selection, !all_on);
+                }
+                if !self.panel && ui.button("Make subcircuit...").clicked() {
+                    self.make_subcircuit();
+                }
+                if ui.button("Truth table...").clicked() {
+                    self.show_truth_table(true);
                 }
                 return;
             }
@@ -599,6 +611,7 @@ impl EditorApp {
                 text,
                 params,
                 connect: BTreeMap::new(),
+                all_tunnels: self.props.all_tunnels,
                 ..Default::default()
             };
         }
@@ -654,6 +667,19 @@ impl EditorApp {
                     commit = Some(f);
                 }
                 ui.end_row();
+                if let (Field::Label, PartKind::Tunnel { label, .. }) = (f, &entry.kind) {
+                    let same = self.doc.tunnels(label);
+                    if same > 1 {
+                        ui.label("");
+                        ui.checkbox(&mut self.props.all_tunnels, format!("Rename all {same}")).on_hover_text(
+                            format!(
+                                "A new label goes to all {same} tunnels named {label}, so they stay \
+                                 connected. Without it, only this one leaves them"
+                            ),
+                        );
+                        ui.end_row();
+                    }
+                }
             }
             for (param, value) in &mut self.props.params {
                 let label = ui.label(param.as_str());
@@ -1351,6 +1377,36 @@ impl EditorApp {
         }
     }
 
+    /// Gives a tunnel a new label, or all that share its label.
+    fn rename_tunnel(&mut self, name: &str, new: &str) -> Result<(), String> {
+        let Some(PartKind::Tunnel { label: old, width }) = self.doc.part(name).map(|e| e.kind.clone()) else {
+            return Ok(());
+        };
+        if new == old {
+            return Ok(());
+        }
+        let (same, there) = (self.doc.tunnels(&old), self.doc.tunnels(new));
+        let all = self.props.all_tunnels && same > 1;
+        if all {
+            self.doc.rename_tunnels(&old, new)?;
+        } else {
+            self.doc.set_kind(
+                name,
+                with_text(&PartKind::Tunnel { label: old.clone(), width }, Field::Label, new)?,
+            )?;
+        }
+        let mut said = match (all, same) {
+            (true, _) => format!("Renamed all {same} tunnels {old} to {new}"),
+            (false, 1) => format!("Renamed the tunnel {old} to {new}"),
+            (false, _) => format!("Renamed one tunnel to {new}; {} still named {old}", same - 1),
+        };
+        if there > 0 {
+            said += &format!(", now connected to the {there} named {new} before");
+        }
+        self.set_status(said);
+        Ok(())
+    }
+
     /// Applies an edited text field to the document.
     fn commit_field(&mut self, name: &str, field: Field) {
         let text = self.props.text.get(&field).cloned().unwrap_or_default();
@@ -1364,6 +1420,9 @@ impl EditorApp {
             Field::Delay => {
                 let t = text.trim();
                 self.doc.set_delay(name, (!t.is_empty()).then(|| t.to_string()))
+            }
+            Field::Label if matches!(self.doc.part(name), Some(e) if matches!(e.kind, PartKind::Tunnel { .. })) => {
+                self.rename_tunnel(name, text.trim())
             }
             _ => match self.doc.part(name).map(|e| with_text(&e.kind, field, &text)) {
                 Some(Ok(kind)) => self.doc.set_kind(name, kind),

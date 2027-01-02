@@ -13,7 +13,7 @@ use dls_core::time::FormatTime;
 use dls_core::{NetId, NullObserver, PartId, Simulator, Time, Value, parse_time};
 use serde::{Deserialize, Serialize};
 
-use crate::{CircuitFile, PartKind, PortDir, ron_options};
+use crate::{CircuitFile, NetlistPart, PartKind, PortDir, ron_options};
 
 /// Most input bits [`CircuitFile::record_truth_table`] will enumerate.
 pub const MAX_RECORD_BITS: u32 = 10;
@@ -174,19 +174,122 @@ impl CircuitFile {
     }
 }
 
+/// An input or an output of a [`TruthTable`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Column {
+    /// The part's name.
+    pub name: String,
+    pub width: u32,
+}
+
+/// What a circuit's outputs are for every combination of its inputs.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TruthTable {
+    pub inputs: Vec<Column>,
+    pub outputs: Vec<Column>,
+    /// The outputs of each combination. The inputs, one after another with
+    /// the first highest, count up from 0.
+    pub rows: Vec<Vec<Value>>,
+}
+
+impl TruthTable {
+    /// The value of each input in row `row`.
+    pub fn inputs_of(&self, row: usize) -> Vec<u64> {
+        input_values(&self.inputs, row as u64)
+    }
+
+    /// Which row has these values of the inputs; `None` if one of them is
+    /// not known.
+    pub fn row_of(&self, values: impl Iterator<Item = Option<u64>>) -> Option<usize> {
+        let mut row = 0u64;
+        for (column, value) in self.inputs.iter().zip(values) {
+            row = row << column.width | value?;
+        }
+        Some(row as usize)
+    }
+
+    /// The cells of row `row` as a test has them: the inputs', and the
+    /// outputs'.
+    pub fn cells(&self, row: usize) -> (Vec<String>, Vec<String>) {
+        let known = |v: u64, width: u32| if width == 1 { v.to_string() } else { format!("0x{v:X}") };
+        let inputs = self.inputs_of(row).into_iter().zip(&self.inputs).map(|(v, c)| known(v, c.width));
+        let outputs = self.rows[row].iter().zip(&self.outputs).map(|(v, c)| match v.to_u64() {
+            Some(v) if c.width > 1 => known(v, c.width),
+            _ => v.to_string(),
+        });
+        (inputs.collect(), outputs.collect())
+    }
+
+    /// The table as a test that the circuit still does this.
+    pub fn to_test(&self, name: &str) -> TestCase {
+        let names = |columns: &[Column]| columns.iter().map(|c| c.name.clone()).collect();
+        let row = |row: usize| {
+            let (inputs, outputs) = self.cells(row);
+            format!("{} | {}", inputs.join(" "), outputs.join(" "))
+        };
+        TestCase::Table {
+            name: name.to_string(),
+            inputs: names(&self.inputs),
+            outputs: names(&self.outputs),
+            rows: (0..self.rows.len()).map(row).collect(),
+        }
+    }
+}
+
+/// The value of each input where all of them together are `n`.
+fn input_values(inputs: &[Column], n: u64) -> Vec<u64> {
+    let mut shift: u32 = inputs.iter().map(|c| c.width).sum();
+    let mut value = |c: &Column| {
+        shift -= c.width;
+        (n >> shift) & ((1 << c.width) - 1)
+    };
+    inputs.iter().map(&mut value).collect()
+}
+
 impl CircuitFile {
     /// Builds a truth table from what the circuit does now: every
     /// combination of its input parts (switches and input ports), with the
     /// values seen on its outputs (probes, LEDs and output ports).
     pub fn record_truth_table(&self, name: &str) -> Result<TestCase, String> {
+        Ok(self.tabulate(false)?.to_test(name))
+    }
+
+    /// The circuit's truth table, if it has one: if its outputs follow from
+    /// its inputs alone.
+    pub fn truth_table(&self) -> Result<TruthTable, String> {
+        let netlist = self.netlist().map_err(|e| format!("cannot build the circuit: {e}"))?;
+        // A screen or a speaker remembers too, but tells nobody.
+        let tells = |p: &NetlistPart| {
+            let pins = p.component.pins();
+            p.pins.iter().any(|(pin, _)| pins.iter().any(|s| s.name == *pin && !s.is_input()))
+        };
+        // Switches and constants count as sequential, as no path goes
+        // through them, but stay as they are.
+        let steady = |p: &NetlistPart| {
+            use PartKind::*;
+            let switch = matches!(p.kind, Some(Input { .. } | Port { .. } | Button { .. } | Throw { .. }));
+            switch || matches!(p.kind, Some(Constant { .. } | Vcc | Gnd | PullUp { .. } | PullDown { .. }))
+        };
+        let remembers = |p: &&NetlistPart| p.component.is_sequential() && tells(p) && !steady(p);
+        if let Some(part) = netlist.parts.iter().find(remembers) {
+            return Err(format!(
+                "{} has a memory or a time of its own, so the outputs do not follow from the inputs alone",
+                part.name
+            ));
+        }
+        self.tabulate(true)
+    }
+
+    /// Tries every combination of the inputs. With `strict`, it does so in
+    /// two orders, and it is an error if that makes a difference.
+    fn tabulate(&self, strict: bool) -> Result<TruthTable, String> {
         let mut inputs = Vec::new();
         let mut outputs = Vec::new();
         for (part, entry) in &self.parts {
+            let mut input = |width| inputs.push(Column { name: part.clone(), width });
             match &entry.kind {
-                PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => {
-                    inputs.push((part.clone(), *width))
-                }
-                PartKind::Throw { momentary: false, .. } => inputs.push((part.clone(), 1)),
+                PartKind::Input { width, .. } | PartKind::Port { dir: PortDir::In, width } => input(*width),
+                PartKind::Throw { momentary: false, .. } => input(1),
                 PartKind::Probe { .. } | PartKind::Led | PartKind::Port { dir: PortDir::Out, .. } => {
                     outputs.push(part.clone())
                 }
@@ -198,40 +301,34 @@ impl CircuitFile {
                 "a truth table needs switches or input ports, and probes, LEDs or output ports".into()
             );
         }
-        let bits: u32 = inputs.iter().map(|(_, w)| w).sum();
+        let bits: u32 = inputs.iter().map(|c| c.width).sum();
         if bits > MAX_RECORD_BITS {
-            return Err(format!("the inputs have {bits} bits; at most {MAX_RECORD_BITS} can be recorded"));
+            return Err(format!(
+                "the inputs have {bits} bits together, and {MAX_RECORD_BITS} are the most for a table"
+            ));
         }
         let mut bench = Bench::new(self)?;
         let probes: Vec<Probe> = outputs.iter().map(|o| bench.probe(o)).collect::<Result<_, _>>()?;
-        let mut rows = Vec::new();
-        for n in 0..1u64 << bits {
-            let mut cells = Vec::new();
-            let mut shift = bits;
-            for (part, width) in &inputs {
-                shift -= width;
-                let v = (n >> shift) & ((1 << width) - 1);
-                let text = if *width == 1 { v.to_string() } else { format!("0x{v:X}") };
-                bench.set(part, &text)?;
-                cells.push(text);
+        let mut look = |n: u64| -> Result<Vec<Value>, String> {
+            for (column, value) in inputs.iter().zip(input_values(&inputs, n)) {
+                bench.set(&column.name, &value.to_string())?;
             }
             bench.settle()?;
-            cells.push("|".into());
-            for probe in &probes {
-                let value = bench.sim.value(probe.net);
-                cells.push(match value.to_u64() {
-                    Some(v) if probe.width > 1 => format!("0x{v:X}"),
-                    _ => value.to_string(),
-                });
+            Ok(probes.iter().map(|p| bench.sim.value(p.net).clone()).collect())
+        };
+        let rows = (0..1u64 << bits).map(&mut look).collect::<Result<Vec<_>, _>>()?;
+        // A latch made of gates holds on to what came before.
+        for n in (0..rows.len()).rev().filter(|_| strict) {
+            let again = look(n as u64)?;
+            if let Some(i) = (0..again.len()).find(|&i| again[i] != rows[n][i]) {
+                return Err(format!(
+                    "{} also depends on what the inputs were before: the circuit remembers",
+                    outputs[i]
+                ));
             }
-            rows.push(cells.join(" "));
         }
-        Ok(TestCase::Table {
-            name: name.to_string(),
-            inputs: inputs.into_iter().map(|(p, _)| p).collect(),
-            outputs,
-            rows,
-        })
+        let outputs = outputs.into_iter().zip(&probes).map(|(name, p)| Column { name, width: p.width });
+        Ok(TruthTable { outputs: outputs.collect(), inputs, rows })
     }
 }
 

@@ -213,14 +213,16 @@ impl EditorApp {
                 ctx.request_repaint_after(Duration::from_millis(50));
             }
             if term.open {
+                // Wide enough for the 60 columns of a directory in CP/M.
+                let size = egui::vec2(504.0, 300.0);
                 let at = self.canvas_rect.right_top()
-                    + egui::vec2(-500.0 - 24.0 * i as f32, 16.0 + 24.0 * i as f32);
+                    + egui::vec2(-size.x - 20.0 - 24.0 * i as f32, 16.0 + 24.0 * i as f32);
                 let mut open = true;
                 egui::Window::new(format!("Serial: {name}"))
                     .id(egui::Id::unique(("serial", &name)))
                     .open(&mut open)
                     .default_pos(at)
-                    .default_size([480.0, 300.0])
+                    .default_size(size)
                     .resizable(true)
                     .show(ctx, |ui| {
                         actions.extend(term.controls.show(ui, &name, &status));

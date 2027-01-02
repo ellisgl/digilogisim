@@ -14,7 +14,8 @@ use crate::io::floppy::Disk;
 use crate::io::sd_card::Card;
 use crate::io::{Deck, Ds1307, Eeprom24, FloppyDrive, SdCard};
 use crate::memory::Cells;
-use crate::{BusRam, BusRom, Ram};
+use crate::{BusRam, BusRom, Ram, Rom};
+use dls_core::{Logic, Value};
 
 /// The words of a memory; `None` for any other part.
 fn cells(part: &dyn Any) -> Option<&Cells> {
@@ -68,6 +69,79 @@ pub fn set_contents(part: &mut dyn Any, words: &[u64]) -> Result<(), String> {
         return clock.cells_mut().load(words);
     }
     part.downcast_mut::<BusRom>().map_or(Ok(()), |rom| rom.cells_mut().load(words))
+}
+
+/// The words of a memory, to look at while it runs: see [`words`].
+pub struct Words<'a> {
+    cells: &'a Cells,
+    at: At,
+}
+
+/// Where a memory has its address from.
+enum At {
+    /// Pin 0. It is used while `used` says so, going by the other pins.
+    Pins(fn(&dyn Fn(usize) -> Logic) -> bool),
+    /// A count of its own.
+    Count(usize),
+}
+
+/// The words of `part`, of any memory: those [`is_memory`] knows, and ROMs.
+pub fn words(part: &dyn Any) -> Option<Words<'_>> {
+    // With a bus, `ce_n`, `oe_n` and `we_n` are pins 2 to 4.
+    let bus: fn(&dyn Fn(usize) -> Logic) -> bool =
+        |pin| pin(2) == Logic::Zero && (pin(3) == Logic::Zero || pin(4) == Logic::Zero);
+    if let Some(rom) = part.downcast_ref::<Rom>() {
+        return Some(Words { cells: rom.cells(), at: At::Pins(|pin| pin(1) != Logic::Zero) });
+    }
+    if let Some(ram) = part.downcast_ref::<Ram>() {
+        // `we` and `oe`.
+        let used = |pin: &dyn Fn(usize) -> Logic| pin(2) == Logic::One || pin(4) != Logic::Zero;
+        return Some(Words { cells: ram.cells(), at: At::Pins(used) });
+    }
+    if let Some(ram) = part.downcast_ref::<BusRam>() {
+        return Some(Words { cells: ram.cells(), at: At::Pins(bus) });
+    }
+    if let Some(rom) = part.downcast_ref::<BusRom>() {
+        let used = if rom.is_writable() {
+            bus
+        } else {
+            |pin: &dyn Fn(usize) -> Logic| pin(2) == Logic::Zero && pin(3) == Logic::Zero
+        };
+        return Some(Words { cells: rom.cells(), at: At::Pins(used) });
+    }
+    if let Some(rom) = part.downcast_ref::<Eeprom24>() {
+        return Some(Words { cells: rom.cells(), at: At::Count(rom.address()) });
+    }
+    let clock = part.downcast_ref::<Ds1307>()?;
+    Some(Words { cells: clock.cells(), at: At::Count(clock.address()) })
+}
+
+impl Words<'_> {
+    /// How many there are; never 0.
+    #[allow(clippy::len_without_is_empty)]
+    pub fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    /// How many bits each has.
+    pub fn width(&self) -> u32 {
+        self.cells.data_width
+    }
+
+    /// The word at `address`, if it is known.
+    pub fn word(&self, address: usize) -> Option<u64> {
+        self.cells.known(address)
+    }
+
+    /// The address the memory has, if it is known, and whether that word is
+    /// read or written now. `pin` gives the value on a pin. For a memory on
+    /// a serial bus, it is the word that is next.
+    pub fn address<'v>(&self, pin: impl Fn(usize) -> &'v Value) -> Option<(usize, bool)> {
+        match self.at {
+            At::Pins(used) => Some((pin(0).to_u64()? as usize, used(&|n| pin(n).get(0)))),
+            At::Count(address) => Some((address, true)),
+        }
+    }
 }
 
 /// What a part holds that is to be kept.
@@ -253,7 +327,6 @@ pub fn set_write_protected(part: &mut dyn Any, protected: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Rom;
 
     #[test]
     fn a_memory_that_can_be_written_gives_and_takes_its_words() {
@@ -271,6 +344,39 @@ mod tests {
         assert_eq!(contents(&eeprom).unwrap(), [9, 0].map(Some));
         assert!(set_write_protected(&mut eeprom, true));
         assert_eq!(write_protected(&eeprom), Some(true));
+    }
+
+    #[test]
+    fn a_memory_shows_its_words_and_which_one_is_used() {
+        let at = |part: &dyn Any, pins: &[&str]| {
+            let pins: Vec<Value> =
+                pins.iter().map(|p| Value::parse(&format!("0b{p}"), p.len() as u32).unwrap()).collect();
+            words(part).unwrap().address(|n| &pins[n])
+        };
+        let rom = Rom::new(2, 8, &[1, 2]).unwrap();
+        let shown = words(&rom).unwrap();
+        assert_eq!((shown.len(), shown.width(), shown.word(1)), (4, 8, Some(2)));
+        assert_eq!(at(&rom, &["01", "z"]), Some((1, true)), "on unless it is turned off");
+        assert_eq!(at(&rom, &["01", "0"]), Some((1, false)));
+        assert_eq!(at(&rom, &["xx", "1"]), None);
+
+        // addr, d, we, clk, oe
+        let ram = Ram::new(2, 1, &[]).unwrap();
+        assert_eq!(words(&ram).unwrap().word(0), None);
+        assert_eq!(at(&ram, &["10", "0", "0", "0", "0"]), Some((2, false)));
+        assert_eq!(at(&ram, &["10", "0", "1", "0", "0"]), Some((2, true)));
+
+        // a, d, ce_n, oe_n, we_n
+        let ram = BusRam::new(2, 1, &[]).unwrap();
+        assert_eq!(at(&ram, &["11", "z", "0", "0", "1"]), Some((3, true)));
+        assert_eq!(at(&ram, &["11", "z", "1", "0", "1"]), Some((3, false)));
+        assert_eq!(at(&ram, &["11", "0", "0", "1", "0"]), Some((3, true)));
+        // One that cannot be written has no we_n.
+        let rom = BusRom::new(2, 1, &[], None).unwrap();
+        assert_eq!(at(&rom, &["11", "z", "0", "1"]), Some((3, false)));
+        let eeprom = Eeprom24::new(7, &[], 0).unwrap();
+        assert_eq!(at(&eeprom, &[]), Some((0, true)));
+        assert!(words(&7u8).is_none());
     }
 
     #[test]

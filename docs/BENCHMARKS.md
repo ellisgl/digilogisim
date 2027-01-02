@@ -20,7 +20,7 @@ Results vary by a few percent from run to run, and from day to day. From 0.14.0 
 
 ## Example machines
 
-Version 0.30.0. Interactive: `dls run --until 100ms` (the SAP-1 400 ms, the COSMAC ELF 200 ms). Compiled: the program `dls compile` writes, run for 1 s (the SAP-1 10 s); "matches" is `--verify` over 100 ms, for EPROMMINT over 700 ms, and for SLICE-16 and the COSMAC ELF over 1 s.
+Version 0.30.0, and 0.31.0 runs them as fast. Interactive: `dls run --until 100ms` (the SAP-1 400 ms, the COSMAC ELF 200 ms). Compiled: the program `dls compile` writes, run for 1 s (the SAP-1 10 s); "matches" is `--verify` over 100 ms, for EPROMMINT over 700 ms, and for SLICE-16 and the COSMAC ELF over 1 s.
 
 | Machine | Clock | Interactive | Compiled | Compiled matches the simulator |
 |---|---|---|---|---|
@@ -121,6 +121,7 @@ Every release's Linux download from GitHub, run on the computer above with the e
 | 0.28.0 | 5.7x | 1.1x | 0.67x | 1.9x | 0.38x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.18x | 0.39x |
 | 0.29.0 | 5.7x | 1.1x | 0.66x | 1.9x | 0.38x | 0.71x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.17x | 0.39x |
 | 0.30.0 | 5.8x | 1.1x | 0.67x | 1.9x | 0.39x | 0.74x | 1.0x | 1.2x | 1.1x | 0.25x | 0.19x | 0.18x | 0.39x |
+| 0.31.0 | 5.5x | 1.1x | 0.63x | 1.8x | 0.35x | 0.69x | 0.97x | 1.2x | 1.0x | 0.24x | 0.18x | 0.16x | 0.37x |
 
 * **0.3.0** brought the engine's first speed work. Events are grouped by timestamp, clocked parts sample their data inputs instead of being woken by them, values up to 64 bits wide take fast paths, and splitters and mergers are derived nets. The SAP-1 did 31% fewer evaluations and ran 1.7x faster.
 * **From 0.3.0 to 0.11.1** every machine ran at the same speed, within the noise: runs of one release varied by up to 10%, and a few by 20%. TTL-8, micro6502 and the SAP-1 changed in 0.6.1, but did exactly the same number of evaluations as before, so their rows compare across it.
@@ -154,10 +155,42 @@ Every release's Linux download from GitHub, run on the computer above with the e
 * **0.29.0** keeps unsaved changes in case of a crash and reads Intel HEX files, and simulates as fast as 0.28.0 ([below](#0290)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.28.0. That one ran within 5% of its own row that day.
 * **0.30.0** looks inside subcircuits and colors wires, and simulates as fast as 0.29.0 ([below](#0300)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.29.0. That one ran within 6% of its own row that day.
 * **0.30.1** has no row: it adds colors to serial terminals. Run alternately with 0.30.0 before the release, `dls run` carried out the same instructions on every machine, and the speeds averaged 0.995x of 0.30.0's, and 1.003x in the editor. Compiled programs were not measured.
+* **0.31.0** speeds up the editor, which this table does not show, and simulates as fast as 0.30.1 ([below](#0310)). Its row comes from a local build before the release, built as the download is, run alternately with a build of 0.30.1. That one ran up to 11% below 0.30.0's row that day.
 * The COSMAC ELF's column is of a machine in reset up to 0.26.1 ([above](#example-machines)), and from 0.26.2 of one with RUN up. So measured, 0.26.0 runs it at 0.85x, 0.26.1 at 0.86x (0.93x on the day of 0.26.2), and 0.26.2 at 1.2x.
 * The 0.12.0 download runs within a few percent of a local build (Example machines, above).
 
 ## Changes by version
+
+### 0.31.0
+
+The editor draws only what changed since the last frame, and simulates on while it waits for the screen. Nothing was changed in how `dls run` or compiled programs run these machines since 0.30.1: `dls compile` writes the same code for all sixteen, so their programs were not measured again. Measured against 0.30.1 on the same day, the two run alternately, five runs each, the highest and lowest dropped and the middle three averaged. Both were built guided by a profile.
+
+"The editor" is `digilogisim --measure 500ms --hz 60`, which draws as for a window on a screen that refreshes 60 times a second, but has no graphics card to wait for. "A frame" is the time it takes to lay out and draw one while the circuit is paused.
+
+| Machine | The editor, 0.30.1 | 0.31.0 | Ratio | A frame, 0.30.1 | 0.31.0 | `dls run`, 0.30.1 | 0.31.0 | Ratio | Instructions |
+|---|---|---|---|---|---|---|---|---|---|
+| SAP-1 | 4.33x | 5.01x | 1.16 | 1.8 ms | 0.8 ms | 5.51x | 5.47x | 0.99 | 0 |
+| micro6502 | 0.903x | 0.999x | 1.11 | 1.0 ms | 0.7 ms | 1.075x | 1.094x | 1.02 | 0 |
+| TTL-8 | 0.485x | 0.563x | 1.16 | 4.3 ms | 1.1 ms | 0.642x | 0.631x | 0.98 | +0.2% |
+| EPROMMINT | 0.211x | 0.294x | 1.40 | 16.8 ms | 2.1 ms | 0.356x | 0.352x | 0.99 | +0.3% |
+| BE-6502-SER | 0.829x | 1.015x | 1.22 | 1.9 ms | 0.8 ms | 1.003x | 1.018x | 1.02 | 0 |
+| BE-6502-SD | 0.875x | 1.026x | 1.17 | 1.4 ms | 0.8 ms | 1.016x | 1.009x | 0.99 | 0 |
+| BE-6502-LCD | 1.461x | 1.756x | 1.20 | 1.7 ms | 0.7 ms | 1.818x | 1.805x | 0.99 | 0 |
+| MCS-4 | 0.588x | 0.656x | 1.12 | 1.0 ms | 0.7 ms | 0.691x | 0.690x | 1.00 | 0 |
+| i8008 | 0.798x | 0.899x | 1.13 | 1.2 ms | 0.8 ms | 0.985x | 0.968x | 0.98 | 0 |
+| COSMAC ELF | 0.898x | 1.057x | 1.18 | 1.5 ms | 1.1 ms | 1.142x | 1.150x | 1.01 | 0 |
+| Altair 8800 | 0.176x | 0.221x | 1.26 | 2.8 ms | 0.9 ms | 0.235x | 0.237x | 1.01 | 0 |
+| Altair 8800 with floppy disks | 0.161x | 0.208x | 1.30 | 3.1 ms | 1.0 ms | 0.226x | 0.227x | 1.01 | 0 |
+| EGL80 | 0.136x | 0.164x | 1.21 | 2.1 ms | 1.2 ms | 0.176x | 0.177x | 1.01 | 0 |
+| SLICE-16 | 0.115x | 0.150x | 1.31 | 3.4 ms | 1.0 ms | 0.167x | 0.163x | 0.97 | 0 |
+| Sprite-80 | 0.288x | 0.330x | 1.15 | 1.2 ms | 0.8 ms | 0.349x | 0.370x | 1.06 | 0 |
+| Z80 stopwatch | 0.322x | 0.391x | 1.21 | 1.8 ms | 0.8 ms | 0.418x | 0.412x | 0.98 | 0 |
+
+* **The editor runs circuits 1.20 times as fast** on average, from 1.11 times for micro6502 to 1.40 times for EPROMMINT. That goes for circuits that cannot keep up with the speed they are set to; others have nothing to gain.
+* **Only what changed is drawn** ([#225](https://github.com/ellisgl/digilogisim/issues/225)). Each net and part on the canvas keeps its triangles until it would be drawn from something else. Schematics with many wires gain the most: EPROMMINT's frames took 16.8 ms, more than a 60 Hz screen has for one. The less time a frame takes, the more is left for the simulation.
+* **The time between frames is used** ([#227](https://github.com/ellisgl/digilogisim/issues/227)). Once a frame is laid out, another thread has the simulator until the next one begins. In that time the frame goes to the graphics card and waits for the screen, and the simulation used to stand still. Without a screen to wait for (`--measure` without `--hz`), there is less of it, and the editor runs 1.12 times as fast as 0.30.1's.
+* **`dls run` is as fast as before**, with the same instructions to within 0.3%. Single machines differ by up to 6%, which is the luck of the layout, and there is no difference on average. It is still 1.08 times as fast as the editor, where it was 1.30 times: the simulation has to wait while a frame is laid out.
+* **In a browser** there is no other thread to give the simulator to, so that only the faster drawing helps there. It was not measured.
 
 ### 0.30.0
 
@@ -817,6 +850,7 @@ In compiled programs, all with 0.18.0's engine and as the average of the eleven 
 
 In the interactive simulator:
 
+* **Folding the constant pins of chips** ([#226](https://github.com/ellisgl/digilogisim/issues/226)): code for a 7400-series chip with the pins that are tied high or low already worked out. Measured before trying it: the chips' own code takes 4.1% of TTL-8's run and 4.3% of EPROMMINT's, the two machines with the most of them. Pins that never change wake nothing, so there are no evaluations to save either, which leaves about 2% to gain at most. Compiled programs do have them worked out.
 * **The compiled engine without generated code** (`kernel::Interpreted`), as a quick two-state mode for the editor that needs no build. It runs at 0.52x of the interactive simulator's speed on average, from 0.38x on BE-6502-LCD to 1.7x on EPROMMINT. A compiled program's speed comes from its generated code.
 * **Two-state code for DIP chips when nothing is unknown** ([#11](https://github.com/ellisgl/digilogisim/issues/11)). A prototype for TTL-8's combinational chips gave TTL-8 +2.7% and EPROMMINT nothing. The registers and counters would need two state layouts kept in step, for at most about 1% more. Closed as not worth it. That code still read and drove a pin at a time; with the simulator working on whole words as well, two-state code pays ([Where the time goes](#where-the-time-goes)).
 * **Telling a DIP chip which pins woke it** ([#22](https://github.com/ellisgl/digilogisim/issues/22)): a bitmask of woken pins. It was dropped in favour of a stamp of when each net last changed.

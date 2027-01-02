@@ -70,6 +70,19 @@ Looking inside changes nothing. Select `half1` and click **Open subcircuit** in 
 
 A subcircuit's own nets get the part's name in front: inside `half1`, a net `n3` is `half1/n3`. Use these names in the Waveforms panel, in breakpoints and in test scripts.
 
+## Make a subcircuit from parts you have
+
+You don't have to plan ahead. When part of a circuit has grown big enough to be one of its own, select its parts (drag a box around them) and pick **Edit > Make subcircuit...**, or click **Make subcircuit...** in Properties. Save the circuit first: the new file goes in the same folder.
+
+Give it a name, and look through its ports. There is one for each connection between the selected parts and the rest, named after the net, tunnel, switch or light on it if that has a name, and you can change the names. Click **Make subcircuit**: the parts are now in the new file, and a subcircuit is in their place, wired as they were. The circuit does exactly what it did before, and its tests still work.
+
+* Undo puts the parts back. The new file stays in the folder.
+* Tunnels only join wires within one circuit. Where they joined the selected parts to others, there is now a port, with a tunnel of the same label on both sides.
+* Ports of the circuit, parts on its front panel, and parts that its parameters set have to stay in it. Leave them out of the selection.
+* Nobody can work a switch or button inside a subcircuit, so you usually leave those out too.
+* A memory with **Keep contents** on starts afresh, as what it keeps goes by its name, and that is now the subcircuit's name and its own.
+* In the browser, the new file is downloaded too. Keep it in one folder with the circuit.
+
 ## Going further
 
 * [`examples/adder4.ron`](../../examples/adder4.ron) chains four full adders into a 4-bit adder.

@@ -1,12 +1,14 @@
 //! The editor window: menus, panels and the schematic canvas.
 
 mod about;
+mod arrange;
 mod breakpoints;
 #[cfg(target_arch = "wasm32")]
 mod browser_files;
 #[cfg(not(target_arch = "wasm32"))]
 mod compile;
 mod controls;
+mod cycles;
 mod decks;
 mod describe;
 #[cfg(not(target_arch = "wasm32"))]
@@ -21,8 +23,10 @@ mod inside;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 mod install;
 mod keys;
+mod make_sub;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod measure;
+mod memories;
 mod midi;
 mod nets;
 mod picture;
@@ -34,16 +38,19 @@ mod recent;
 mod recovery;
 mod reference;
 mod rewind;
+mod run;
 mod screens;
 mod serial;
 mod session;
 mod sockets;
 mod testing;
+mod truth;
 #[cfg(all(feature = "updates", not(target_arch = "wasm32")))]
 pub mod updates;
 mod waves_panel;
 #[cfg(target_arch = "wasm32")]
 mod web_save;
+mod worker;
 
 pub use reference::parts_reference;
 pub use session::Tool;
@@ -86,7 +93,7 @@ pub struct EditorApp {
     status: Option<(String, bool)>,
     pending: Option<Pending>,
     /// Routes for the document revision they were computed for.
-    routes: (u64, Vec<NetRoute>),
+    routes: (u64, std::sync::Arc<Vec<NetRoute>>),
     allow_close: bool,
     last_title: String,
     edit: edit::EditState,
@@ -103,11 +110,19 @@ pub struct EditorApp {
     ctx: Option<egui::Context>,
     props: props::PropsState,
     session: session::Session,
+    /// Whether another thread runs the simulation on between frames. Tests
+    /// look at it then.
+    lends: bool,
     slot_menus: crate::slots::SlotMenus,
     tests: testing::TestsState,
     waves_view: waves_panel::WavesView,
     screens: screens::Screens,
     terminals: serial::Terminals,
+    memories: memories::Memories,
+    /// Edit > Make subcircuit, while its window is open.
+    making: Option<make_sub::Making>,
+    /// Simulation > Truth table, while its window is open.
+    truth: Option<truth::Truth>,
     /// The cassette decks, by name, and whether the window of each is open.
     decks: std::collections::BTreeMap<String, bool>,
     /// The ROMs and card slots whose windows are open.
@@ -122,6 +137,8 @@ pub struct EditorApp {
     audio: Option<crate::audio::AudioOut>,
     /// Set when sound could not be opened, so it is tried only once.
     audio_failed: bool,
+    /// The canvas as last drawn.
+    drawn: crate::drawn::Kept,
     /// Canvas area in the last frame.
     canvas_rect: egui::Rect,
     /// Showing the front panel instead of the schematic.
@@ -227,7 +244,7 @@ impl EditorApp {
             theme: ThemeChoice::default(),
             status: None,
             pending: None,
-            routes: (u64::MAX, Vec::new()),
+            routes: (u64::MAX, Default::default()),
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
@@ -240,11 +257,16 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
+            // It needs a processor of its own; a browser does not say.
+            lends: std::thread::available_parallelism().is_ok_and(|n| n.get() > 1),
             slot_menus: Default::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            memories: Default::default(),
+            making: None,
+            truth: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -254,6 +276,7 @@ impl EditorApp {
             keys: Default::default(),
             audio: None,
             audio_failed: false,
+            drawn: Default::default(),
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
@@ -322,7 +345,7 @@ impl EditorApp {
             theme: ThemeChoice::default(),
             status: None,
             pending: None,
-            routes: (u64::MAX, Vec::new()),
+            routes: (u64::MAX, Default::default()),
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
@@ -335,11 +358,15 @@ impl EditorApp {
             ctx: None,
             props: props::PropsState::default(),
             session: session::Session::default(),
+            lends: false,
             slot_menus: Default::default(),
             tests: testing::TestsState::default(),
             waves_view: waves_panel::WavesView::default(),
             screens: screens::Screens::default(),
             terminals: serial::Terminals::default(),
+            memories: Default::default(),
+            making: None,
+            truth: None,
             decks: Default::default(),
             sockets: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -349,6 +376,7 @@ impl EditorApp {
             keys: Default::default(),
             audio: None,
             audio_failed: false,
+            drawn: Default::default(),
             canvas_rect: egui::Rect::NOTHING,
             panel: false,
             other_view: None,
@@ -414,6 +442,13 @@ impl EditorApp {
         self.edit.selection.iter().map(String::as_str)
     }
 
+    /// Selects these parts and nothing else.
+    pub fn select_these(&mut self, names: impl IntoIterator<Item = String>) {
+        self.edit.selection = names.into_iter().collect();
+        self.edit.selected_wire = None;
+        self.edit.drawings.clear();
+    }
+
     /// Selects one part (for tests and automation).
     pub fn select_only(&mut self, name: &str) {
         self.go_to_part(name);
@@ -431,6 +466,17 @@ impl EditorApp {
         self.session.saves.set_place(self.save_place());
         self.session.sync(self.doc.file(), self.doc.revision());
         self.session.run_for(time)
+    }
+
+    /// The simulated time; 0 without a working circuit.
+    pub fn time(&self) -> dls_core::Time {
+        self.session.now().unwrap_or(0)
+    }
+
+    /// Sets how many cycles Step clock runs, and of which net; any clock
+    /// if that is empty.
+    pub fn set_step_clock(&mut self, net: &str, cycles: u64) {
+        self.session.step_clock = cycles::StepClock { cycles, net: net.to_string() };
     }
 
     pub fn fit_on_next_frame(&mut self) {
@@ -693,7 +739,7 @@ impl EditorApp {
 
     fn routes(&mut self) -> &[NetRoute] {
         if self.routes.0 != self.shown().revision() {
-            self.routes = (self.shown().revision(), route_all(self.shown().file()));
+            self.routes = (self.shown().revision(), route_all(self.shown().file()).into());
         }
         &self.routes.1
     }
@@ -835,6 +881,9 @@ impl EditorApp {
                 if ui.add(egui::Button::new(label).shortcut_text("W")).clicked() {
                     self.toggle_waves();
                 }
+                ui.menu_button("Memories", |ui| self.memories_menu(ui))
+                    .response
+                    .on_hover_text("See what a RAM, ROM or EEPROM holds");
                 if ui.button("Show monitors").on_hover_text("Reopen closed monitor windows").clicked() {
                     self.show_screens();
                 }
@@ -1013,8 +1062,10 @@ impl EditorApp {
         let on_canvas = self.focused.is_none_or(|id| id == response.id);
         self.canvas_keys(ui.ctx(), canvas, on_canvas);
 
-        let routes = self.routes().to_vec();
+        self.routes();
+        let routes = self.routes.1.clone();
         let highlight = self.highlight();
+        let mut drawn = std::mem::take(&mut self.drawn);
         let prefix = self.full_name("");
         let scene = Scene {
             doc: self.shown(),
@@ -1033,7 +1084,8 @@ impl EditorApp {
             grid: true,
             weight: self.weight,
         };
-        scene.draw(&painter);
+        scene.draw_changed(&painter, &mut drawn);
+        self.drawn = drawn;
         let pointer = response.hover_pos().or(response.interact_pointer_pos());
         self.draw_overlays(&painter, canvas, pointer);
     }
@@ -1090,6 +1142,7 @@ impl EditorApp {
     /// Draws one frame. Separate from [`eframe::App::ui`] so tests can
     /// drive it without a window.
     pub fn frame(&mut self, ui: &mut egui::Ui) {
+        self.take_back();
         let ctx = ui.ctx().clone();
         self.ctx.get_or_insert_with(|| ctx.clone());
         self.focused = ctx.memory(|m| m.focused());
@@ -1155,10 +1208,13 @@ impl EditorApp {
         self.help_window(&ctx);
         self.about_window(&ctx);
         self.find_window(&ctx);
+        self.make_subcircuit_window(&ctx);
         self.tests_window(&ctx);
+        self.truth_window(&ctx);
         self.breakpoints_window(&ctx);
         self.screen_windows(&ctx);
         self.serial_windows(&ctx);
+        self.memory_windows(&ctx);
         self.deck_windows(&ctx);
         self.socket_windows(&ctx);
         self.midi_windows(&ctx);
@@ -1178,6 +1234,17 @@ impl EditorApp {
         #[cfg(target_arch = "wasm32")]
         self.save_dialog(&ctx);
         self.update_title(&ctx);
+        self.drawn.check_letters(&ctx);
+        if self.lends && !ctx.will_discard() {
+            self.session.lend();
+        }
+    }
+
+    /// Has the simulator back from where it ran since the last frame, and
+    /// says what came of it.
+    fn take_back(&mut self) {
+        let result = self.session.take_back();
+        self.advanced(result);
     }
 }
 
@@ -1192,9 +1259,11 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Enter", "Place the part chosen in the palette at the pointer or view center"),
             ("Esc", "Cancel placing, or clear the selection"),
+            ("Drag to the right", "Select what is inside the box (Shift: add to the selection)"),
+            ("Drag to the left", "Select also what the box touches"),
             ("[ / ]", "Select the previous / next part"),
             ("N", "Highlight the net of the selected part's first pin, then of the next"),
-            ("Enter / Backspace", "Look inside the selected subcircuit / go back out"),
+            ("Enter / Backspace", "Look inside the selected subcircuit or memory / go back out"),
             ("Arrows", "Move the selection (Shift: 5 units)"),
             ("R", "Rotate the selection"),
             ("Y", "Mirror the selected parts left to right"),
@@ -1210,7 +1279,7 @@ const SHORTCUTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("Space", "Run / pause (a running circuit cannot be edited)"),
             (".", "Step to the next event"),
-            (",", "Run to the next rising clock edge"),
+            (",", "Step clock: run to the next rising edge, or as many as are set"),
             ("B", "Go back to an earlier moment"),
             ("T", "Flip the selected switches"),
             ("E / I", "Edit tool / Interact tool"),
@@ -1288,6 +1357,7 @@ impl eframe::App for EditorApp {
     }
 
     fn on_exit(&mut self) {
+        self.take_back();
         self.session.keep();
         // The user was asked about unsaved changes before it came to this.
         #[cfg(not(target_arch = "wasm32"))]
@@ -1326,5 +1396,70 @@ mod tests {
         assert!(app.routes().is_empty(), "the empty circuit has no wires");
         app.open_path(Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron")));
         assert!(!app.routes().is_empty(), "wires of the opened file, not the cached empty ones");
+    }
+
+    /// The simulation runs on between frames, and is back for the next one
+    /// and whenever the circuit is closed.
+    #[test]
+    fn frames_have_the_simulator_to_themselves() {
+        let folder = std::env::temp_dir().join(format!("dls-lent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("diary.ron");
+        let circuit = r#"Circuit(format_version: 5, name: "diary",
+            nets: { "clk": 1, "a": 8, "next": 8, "one": 8, "we": 1, "q": 8 },
+            parts: {
+                "clock": (kind: Clock(period: "1us"), pins: { "out": "clk" }, pos: (0, 0)),
+                "one": (kind: Constant(width: 8, value: "1"), pins: { "out": "one" }, pos: (0, 6)),
+                "we": (kind: Input(initial: "1"), pins: { "out": "we" }, pos: (0, 12)),
+                "add": (kind: Adder(width: 8), pins: { "a": "a", "b": "one", "sum": "next" }, pos: (10, 12)),
+                "reg": (kind: Register(width: 8, initial: "0"), pos: (20, 12),
+                    pins: { "d": "next", "clk": "clk", "q": "a" }),
+                "ram": (kind: Ram(addr_width: 8, data_width: 8), pos: (30, 4), saved: true,
+                    pins: { "clk": "clk", "addr": "a", "d": "a", "we": "we", "q": "q" }),
+            })"#;
+        std::fs::write(&path, circuit).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = EditorApp::for_tests();
+        app.lends = true;
+        let frame = |app: &mut EditorApp, key: Option<egui::Key>| {
+            let press = |key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            };
+            let input = egui::RawInput { events: key.map(press).into_iter().collect(), ..Default::default() };
+            ctx.run_ui(input, |ui| app.frame(ui)).textures_delta.clear();
+        };
+        let save = folder.join("diary.ram.save.bin");
+        for _ in 0..3 {
+            let _ = std::fs::remove_file(&save);
+            app.open_path(&path);
+            // More than it can do, so that there is always something left.
+            app.session.speed = 1000 * dls_core::SEC;
+            frame(&mut app, None);
+            assert!(app.session.sim().is_some(), "paused");
+            let time = app.time();
+            for _ in 0..3 {
+                frame(&mut app, Some(egui::Key::Space));
+                assert!(app.session.running && app.session.sim().is_none(), "{:?}", app.status);
+                // A frame that reads and changes it.
+                frame(&mut app, Some(egui::Key::T));
+                assert!(app.session.sim().is_none());
+                frame(&mut app, Some(egui::Key::Space));
+                assert!(!app.session.running && app.time() > time);
+            }
+            let paused = app.time();
+            frame(&mut app, None);
+            assert_eq!(app.time(), paused);
+            // Closed while it runs: what the memory holds is kept.
+            frame(&mut app, Some(egui::Key::Space));
+            assert!(app.session.sim().is_none() && !save.exists());
+            app.open_path(&path);
+            assert_eq!(std::fs::read(&save).unwrap(), (0..=255).collect::<Vec<u8>>());
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

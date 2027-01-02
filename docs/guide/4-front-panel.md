@@ -130,6 +130,18 @@ Put a ROM on the front panel, and it shows as a chip in a socket with the name o
 
 This works for the ROM part, the 28C256, the 24C EEPROMs and the 4001. Those inside a subcircuit cannot be on the panel; a compiled program has them in its Machine menu.
 
+### Looking into a memory
+
+To see what a memory holds, double-click it in the schematic, or select it and click **Show contents** in its Properties. **View > Memories** lists the memories in the circuit, also those inside subcircuits. The window stays open while the circuit runs, and you can have several open.
+
+* Each row starts with its address. Addresses and words are hexadecimal, and bytes are also shown as text at the end of the row. `XX` is a byte that is not known, such as one in a RAM that nothing was written to yet.
+* The word the circuit is reading or writing is marked, and the line at the bottom has its address and what it holds. When the memory is not in use, its address is only underlined.
+* **Go to** takes you to an address, such as `1FFC`. **Follow** keeps the word that is in use in view.
+
+This works for the ROM and RAM parts, the 62256, the 28C256, the 24C EEPROMs and the DS1307 clock chip. Chips with a memory of another kind inside, such as the 4001 and 4002 or a processor, cannot be looked into yet.
+
+The window only looks: you cannot change the contents in it. With the Interact tool, a double click on a ROM in a socket does not open it, as a click there is for changing the image; use the View menu.
+
 ### Memory that lasts
 
 A RAM forgets everything when the circuit stops, unless it has a battery, and an EEPROM never does. To have a memory keep what is written to it, select it in the editor and turn on **Keep contents** in its Properties. It then has a save file, and starts with it the next time, in the editor and in the compiled program:

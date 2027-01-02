@@ -1485,6 +1485,18 @@ impl Simulator {
         self.parts.len()
     }
 
+    /// Every part, in the circuit's order.
+    pub fn parts(&self) -> impl Iterator<Item = PartId> + '_ {
+        (0..self.parts.len() as u32).map(PartId)
+    }
+
+    /// The value of the net on a part's pin, by the pin's place among its
+    /// [`Component::pins`].
+    pub fn pin_value(&self, part: PartId, pin: usize) -> &Value {
+        let (start, end) = self.parts[part.index()].pins;
+        self.value(NetId(self.pin_nets[start as usize..end as usize][pin]))
+    }
+
     /// The type name of a part, for example `"and"`.
     pub fn part_type(&self, part: PartId) -> &'static str {
         self.components[part.index()].type_name()

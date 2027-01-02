@@ -206,6 +206,13 @@ impl Document {
         self.redo.clear();
     }
 
+    /// Puts `file` in place of the circuit, as one change.
+    pub fn replace(&mut self, file: CircuitFile) {
+        self.checkpoint();
+        self.file = file;
+        self.changed();
+    }
+
     fn changed(&mut self) {
         // Saved revisions must never be reached again by new edits.
         self.revision = next_revision();
@@ -370,14 +377,29 @@ impl Document {
         if delta == GridPos::default() {
             return;
         }
-        let ends = drawn_ends(&self.file);
-        for name in names {
-            if let Some(e) = self.file.parts.get_mut(name) {
-                let (x, y) = e.pos.unwrap_or_default();
-                e.pos = Some((x + delta.x, y + delta.y));
+        self.move_parts_each(false, &names.iter().map(|n| (n.clone(), delta)).collect());
+    }
+
+    /// Moves each of some parts its own way, on the schematic or on the
+    /// front panel, like [`Document::move_parts_by`].
+    pub fn move_parts_each(&mut self, panel: bool, moves: &BTreeMap<String, GridPos>) {
+        if panel {
+            let Some(panel) = self.file.panel.as_mut() else { return };
+            for (name, by) in moves {
+                if let Some(at) = panel.parts.get_mut(name) {
+                    at.pos = (at.pos.0 + by.x, at.pos.1 + by.y);
+                }
             }
+        } else {
+            let ends = drawn_ends(&self.file);
+            for (name, by) in moves {
+                if let Some(e) = self.file.parts.get_mut(name) {
+                    let (x, y) = e.pos.unwrap_or_default();
+                    e.pos = Some((x + by.x, y + by.y));
+                }
+            }
+            follow(&mut self.file, &ends);
         }
-        follow(&mut self.file, &ends);
         self.changed();
     }
 
@@ -442,13 +464,7 @@ impl Document {
         if delta == GridPos::default() {
             return;
         }
-        let Some(panel) = self.file.panel.as_mut() else { return };
-        for name in names {
-            if let Some(at) = panel.parts.get_mut(name) {
-                at.pos = (at.pos.0 + delta.x, at.pos.1 + delta.y);
-            }
-        }
-        self.changed();
+        self.move_parts_each(true, &names.iter().map(|n| (n.clone(), delta)).collect());
     }
 
     /// Puts parts on the front panel, below what is already there, or
@@ -859,6 +875,34 @@ impl Document {
         entry.pins.retain(|pin, net| new_symbol.pin(pin).is_some_and(|g| nets.get(net) == Some(&g.width)));
         self.prune_nets();
         follow(&mut self.file, &ends);
+        self.changed();
+        Ok(())
+    }
+
+    /// How many tunnels have this label.
+    pub fn tunnels(&self, label: &str) -> usize {
+        let labelled = |e: &&PartEntry| matches!(&e.kind, PartKind::Tunnel { label: l, .. } if l == label);
+        self.file.parts.values().filter(labelled).count()
+    }
+
+    /// Gives every tunnel labelled `old` the label `new`, as one change,
+    /// so that they stay connected.
+    pub fn rename_tunnels(&mut self, old: &str, new: &str) -> Result<(), String> {
+        let new = new.trim();
+        if new.is_empty() {
+            return Err("a tunnel needs a label".into());
+        }
+        if new == old || self.tunnels(old) == 0 {
+            return Ok(());
+        }
+        self.checkpoint();
+        for entry in self.file.parts.values_mut() {
+            if let PartKind::Tunnel { label, .. } = &mut entry.kind
+                && label.as_str() == old
+            {
+                *label = new.to_string();
+            }
+        }
         self.changed();
         Ok(())
     }

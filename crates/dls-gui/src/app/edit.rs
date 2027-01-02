@@ -1,10 +1,10 @@
 //! Editing on the canvas: the parts palette, placement, selection, moving,
 //! rotating, deleting, wiring, undo / redo and the clipboard.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use dls_format::{CircuitFile, PartKind, Shift};
-use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke};
+use eframe::egui::{self, Key, KeyboardShortcut, Modifiers, Pos2, Rect, Response, Stroke, Vec2};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
@@ -341,7 +341,8 @@ pub(super) enum Drag {
     Move { last: GridPos },
     /// Drawing a wire from a pin.
     Wire { from: PinRef, from_pos: GridPos },
-    /// Rubber-band selection from a screen point.
+    /// Rubber-band selection from a screen point: to the right, of what is
+    /// inside the box; to the left, also of what it touches.
     Box { start: Pos2 },
     /// Moving corner `index` of the wire ending at `sink`, drawing it by
     /// hand.
@@ -370,6 +371,9 @@ pub(super) struct EditState {
     pub hovered_pin: Option<PinRef>,
     /// Text in the palette's search field.
     pub palette_filter: String,
+    /// How wide and high each button of the palette was last, by its group
+    /// and its place there.
+    pub palette_sizes: BTreeMap<(usize, usize), Vec2>,
     /// Where the pointer was last seen on the canvas, in grid units.
     pub pointer_grid: Option<GridPos>,
     /// Selected drawings of the view showing, by index.
@@ -547,8 +551,13 @@ impl EditorApp {
         {
             self.pick_subcircuit();
         }
+        // While nobody can use the buttons, as the circuit runs, those out of
+        // sight are only the room they take: laying all of them out is much
+        // of the work of a frame. A screen reader still gets them all.
+        let read = ui.ctx().accesskit_node_builder(label.id, |_| ()).is_some();
+        let skip = !ui.is_enabled() && !read;
         egui::ScrollArea::vertical().show(ui, |ui| {
-            for (group, items) in palette().iter().filter(|_| parts) {
+            for (g, (group, items)) in palette().iter().enumerate().filter(|_| parts) {
                 if !items.iter().any(matches) {
                     continue;
                 }
@@ -558,14 +567,22 @@ impl EditorApp {
                     .default_open(true)
                     .open(if filter.is_empty() { None } else { Some(true) });
                 header.show(ui, |ui| {
-                    for item in items.iter().filter(|i| matches(i)) {
+                    for (i, item) in items.iter().enumerate().filter(|(_, item)| matches(item)) {
+                        let width = ui.available_width();
+                        if skip
+                            && let Some(&size) = self.edit.palette_sizes.get(&(g, i))
+                            && size.x == width
+                            && !ui.is_rect_visible(Rect::from_min_size(ui.cursor().min, size))
+                        {
+                            ui.allocate_space(size);
+                            continue;
+                        }
                         let selected = self.edit.placing.as_ref() == Some(&item.kind);
                         let response = ui
-                            .add_sized(
-                                [ui.available_width(), 0.0],
-                                egui::Button::selectable(selected, item.label.as_str()),
-                            )
+                            .add_sized([width, 0.0], egui::Button::selectable(selected, item.label.as_str()))
                             .on_hover_text(item.help.as_str());
+                        let size = egui::vec2(width, response.rect.height());
+                        self.edit.palette_sizes.insert((g, i), size);
                         if response.clicked() {
                             if selected {
                                 self.edit.placing = None;
@@ -796,17 +813,34 @@ impl EditorApp {
                         let rect = Rect::from_two_pos(start, end);
                         let (x0, y0) = self.view.to_grid(canvas, rect.min);
                         let (x1, y1) = self.view.to_grid(canvas, rect.max);
+                        let touching = takes_touched(start, end);
+                        let takes = |(a, b, c, d): (f32, f32, f32, f32)| {
+                            if touching {
+                                a <= x1 && b <= y1 && c >= x0 && d >= y0
+                            } else {
+                                a >= x0 && b >= y0 && c <= x1 && d <= y1
+                            }
+                        };
                         for (name, _) in self.doc.layout(self.panel) {
-                            let Some((a, b, c, d)) = self.doc.shown_box(&name, self.panel) else { continue };
-                            let inside = a >= x0 && b >= y0 && c <= x1 && d <= y1;
-                            if inside {
+                            if self.doc.shown_box(&name, self.panel).is_some_and(takes) {
                                 self.edit.selection.insert(name);
                             }
                         }
                         let inside: Vec<usize> = (self.view_drawings().iter().enumerate())
                             .filter(|(_, d)| {
                                 let ((a, b), (c, e)) = d.bounds();
-                                a >= x0 && b >= y0 && c <= x1 && e <= y1
+                                // A box drawn within a frame does not touch it.
+                                let around = touching
+                                    && matches!(
+                                        d.shape,
+                                        dls_format::Shape::Rect { filled: false, .. }
+                                            | dls_format::Shape::Ellipse { filled: false, .. }
+                                    )
+                                    && a < x0
+                                    && b < y0
+                                    && c > x1
+                                    && e > y1;
+                                takes((a, b, c, e)) && !around
                             })
                             .map(|(i, _)| i)
                             .collect();
@@ -818,7 +852,7 @@ impl EditorApp {
             }
         }
 
-        if self.inside_double_click(response, canvas) {
+        if self.inside_double_click(response, canvas, false) {
             return;
         }
         if response.double_clicked()
@@ -890,13 +924,16 @@ impl EditorApp {
             Drag::Box { start } => {
                 if let Some(p) = pointer {
                     let r = Rect::from_two_pos(*start, p);
-                    painter.rect(
-                        r,
-                        0.0,
-                        palette.selection.gamma_multiply(0.15),
-                        Stroke::new(1.0, palette.selection),
-                        egui::StrokeKind::Middle,
-                    );
+                    painter.rect_filled(r, 0.0, palette.selection.gamma_multiply(0.15));
+                    let edge = Stroke::new(1.0, palette.selection);
+                    if takes_touched(*start, p) {
+                        // Dashed: open to what reaches over it.
+                        let corners =
+                            [r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
+                        painter.extend(egui::Shape::dashed_line(&corners, edge, 6.0, 4.0));
+                    } else {
+                        painter.rect_stroke(r, 0.0, edge, egui::StrokeKind::Middle);
+                    }
                 }
             }
             _ => {}
@@ -1295,6 +1332,16 @@ impl EditorApp {
         {
             self.mirror_selection();
         }
+        ui.menu_button("Align and space", |ui| self.arrange_menu(ui));
+        if ui
+            .add_enabled(editable && has_parts && !self.panel, egui::Button::new("Make subcircuit..."))
+            .on_hover_text(
+                "Move the selected parts to a circuit file of their own, with a subcircuit in their place",
+            )
+            .clicked()
+        {
+            self.make_subcircuit();
+        }
         if ui.add(egui::Button::new("Select all").shortcut_text(sc(&SHORTCUT_SELECT_ALL))).clicked() {
             self.select_all();
         }
@@ -1303,6 +1350,12 @@ impl EditorApp {
             self.open_find();
         }
     }
+}
+
+/// Whether a selection box dragged from `start` to `end` takes what it
+/// touches, and not only what is inside.
+fn takes_touched(start: Pos2, end: Pos2) -> bool {
+    end.x < start.x
 }
 
 /// "2 part(s)", "1 drawing(s)", or both.

@@ -42,6 +42,8 @@ Each part gets a name from its kind and a number: `switch1`, `xor1`, `led1`. Nam
 
 If a part lands in the wrong place, drag it somewhere else. You can also select it and press the arrow keys. To remove a part, select it and press Delete. Ctrl+Z undoes any change.
 
+To select several parts, drag a box around them, starting on an empty spot. Dragged to the right, the box takes the parts that are inside it; dragged to the left, when its edge is dashed, also those it only touches. Shift adds to what is selected. **Edit > Align and space** then puts the parts in line, or makes the gaps between them equal.
+
 ## Name the switches and lights
 
 Names like `switch1` say little about what a part is for. Give the switches and LEDs the names from the table:
@@ -91,6 +93,14 @@ A test checks that the circuit still does what it should, after any later change
 Open the test to see the table it recorded. Check it against the table at the top of this page: a recorded table only proves that the circuit still does what it did when you recorded it.
 
 You can edit the table in the test's text, and click **Apply**. If you change a row to something the circuit does not do, **Run all** shows **FAIL** and the rows that fail.
+
+### See the truth table
+
+**Simulation > Truth table...** shows the same table without making a test of it. The row that the switches are at now is marked, also as you flip them. **Keep as a test** adds the table to the circuit's tests, and **Copy** copies it for a spreadsheet.
+
+To see what a few parts do on their own, select them and pick **Simulation > Truth table of the selection...**, or click **Truth table...** in Properties. The inputs are then the wires that come from the other parts.
+
+Only some circuits have a truth table. If the outputs also depend on what happened before, as with a clock, a register or a latch, the window says so. All inputs together can have 10 bits at most, which is 1024 rows. Buttons and momentary switches are not among the inputs: they stay as they are when nobody presses them.
 
 ## Save it
 

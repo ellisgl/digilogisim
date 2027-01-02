@@ -3,12 +3,15 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{NetId, Observer, PartId, Simulator, Time, Value};
+use dls_core::{PartId, Simulator, Time, Value};
 use dls_format::{CircuitFile, ImageFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
+use super::cycles::{CycleRun, Slice, StepClock};
+use super::run::{BreakWatch, Goal, Recorder, Run};
+use super::worker::Worker;
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
 use crate::saves::{Place, Saves, SlotAction};
@@ -29,9 +32,6 @@ pub(super) const SPEEDS: &[(Time, &str)] = &[
 
 /// How far settling may run ahead (for circuits that never go quiet).
 pub(super) const SETTLE_LIMIT: Time = dls_core::US;
-
-/// How far Step clock may run looking for an edge.
-const STEP_CLOCK_LIMIT: Time = 10 * dls_core::SEC;
 
 /// Wall-clock time the simulation may use per frame, before
 /// [`Session::fit_frame`] has fitted it to the screen.
@@ -74,41 +74,6 @@ pub struct Breakpoint {
     pub enabled: bool,
 }
 
-/// Watches the nets of the enabled breakpoints during a run.
-struct BreakWatch {
-    targets: Vec<(NetId, Option<Value>, usize)>,
-    /// The first breakpoint hit, and when.
-    hit: Option<(usize, Time, Value)>,
-}
-
-impl Observer for BreakWatch {
-    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
-        if self.hit.is_some() {
-            return;
-        }
-        if let Some(&(_, _, i)) =
-            self.targets.iter().find(|(n, v, _)| *n == net && v.as_ref().is_none_or(|v| v == value))
-        {
-            self.hit = Some((i, time, value.clone()));
-        }
-    }
-}
-
-/// Records waveforms and, during a run, checks breakpoints.
-struct Recorder<'a> {
-    waves: &'a mut Waves,
-    breaks: Option<&'a mut BreakWatch>,
-}
-
-impl Observer for Recorder<'_> {
-    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
-        self.waves.record(time, net, value);
-        if let Some(b) = &mut self.breaks {
-            b.net_changed(time, net, value);
-        }
-    }
-}
-
 /// What [`Session::fit_frame`] knows of the last frames.
 #[derive(Default)]
 struct Fit {
@@ -122,7 +87,11 @@ struct Fit {
 
 /// The live simulation of the open document.
 pub(super) struct Session {
-    sim: Option<Simulator>,
+    /// None while it is lent ([`Session::lend`]), or the circuit cannot be
+    /// simulated.
+    sim: Option<Box<Simulator>>,
+    /// Who it is lent to.
+    worker: Option<Worker>,
     /// Document revision the simulator was built from.
     built: Option<u64>,
     /// How many times a simulator was built, each starting at time 0.
@@ -131,7 +100,7 @@ pub(super) struct Session {
     inputs: BTreeMap<String, Value>,
     pub running: bool,
     pub speed: Time,
-    /// Set when the last frame could not keep up with the speed.
+    /// Set when the circuit cannot keep up with the speed.
     pub lagging: bool,
     /// Simulated time owed from earlier frames that ran out of budget.
     behind: Time,
@@ -153,6 +122,10 @@ pub(super) struct Session {
     /// A button held down with the mouse.
     held: Option<String>,
     pub breakpoints: Vec<Breakpoint>,
+    /// What Step clock does.
+    pub step_clock: StepClock,
+    /// While running: the cycles to stop after.
+    cycles: Option<CycleRun>,
     pub waves: Waves,
     /// Play the circuit's speakers.
     pub sound: bool,
@@ -170,6 +143,7 @@ pub(super) struct Session {
 /// Closing a circuit is turning it off: what its memories hold is kept.
 impl Drop for Session {
     fn drop(&mut self) {
+        let _ = self.take_back();
         self.keep();
     }
 }
@@ -178,6 +152,7 @@ impl Default for Session {
     fn default() -> Session {
         Session {
             sim: None,
+            worker: None,
             built: None,
             starts: 0,
             inputs: BTreeMap::new(),
@@ -195,6 +170,8 @@ impl Default for Session {
             tool: Tool::Edit,
             held: None,
             breakpoints: Vec::new(),
+            step_clock: StepClock::default(),
+            cycles: None,
             waves: Waves::default(),
             sound: true,
             history: Default::default(),
@@ -215,6 +192,10 @@ impl Session {
         }
         self.keep();
         self.built = Some(revision);
+        if self.is_cycling() {
+            self.running = false;
+        }
+        self.cycles = None;
         self.starts += 1;
         self.inputs.retain(|name, v| {
             file.parts
@@ -235,7 +216,7 @@ impl Session {
         });
         match circuit {
             Ok(circuit) => {
-                let mut sim = Simulator::new(circuit);
+                let mut sim = Box::new(Simulator::new(circuit));
                 for (name, value) in &self.inputs {
                     if let Some(id) = sim.part(name) {
                         let _ = sim.set_input(id, value.clone());
@@ -353,15 +334,15 @@ impl Session {
 
     /// The running simulator, if the circuit builds.
     pub fn sim(&self) -> Option<&Simulator> {
-        self.sim.as_ref()
+        self.sim.as_deref()
     }
 
     pub fn sim_mut(&mut self) -> Option<&mut Simulator> {
-        self.sim.as_mut()
+        self.sim.as_deref_mut()
     }
 
     pub fn now(&self) -> Option<Time> {
-        self.sim.as_ref().map(Simulator::now)
+        self.sim().map(Simulator::now)
     }
 
     /// Why a breakpoint cannot be used, if it cannot: an unknown net or a
@@ -433,44 +414,110 @@ impl Session {
     /// Advances by `dt` seconds of real time at the current speed, within
     /// the frame budget. Returns a message if a breakpoint stopped the run.
     pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
-        let mut watch = self.break_watch();
         let start = Instant::now();
-        let done = self.advance_watched(dt, &mut watch);
+        let owed = self.behind > 0;
+        let goal = match self.cycles.take().filter(|_| self.running) {
+            Some(run) => Goal::Cycles(run),
+            None => Goal::Time(self.due(dt)),
+        };
+        let Some(mut run) = self.start(goal) else { return Ok(None) };
+        self.history.branch(run.sim.now());
+        let budget = self.budget;
+        let ended = run.go_on(&|| start.elapsed() > budget);
+        let said = self.ran(run, ended);
         self.spent = start.elapsed();
-        done?;
-        let Some((i, time, value)) = watch.hit else { return Ok(None) };
-        self.running = false;
-        let net = self.breakpoints[i].net.trim();
-        Ok(Some(format!("Stopped at {}: {net} changed to {value}", dls_core::format_time(time))))
+        // Once is nothing: the rest may be done before the next frame.
+        self.lagging = owed && self.behind > 0;
+        said
     }
 
-    fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
-        let Some(sim) = &mut self.sim else { return Ok(()) };
-        self.history.branch(sim.now());
+    /// Lends the simulator to another thread, which runs it on until
+    /// [`Session::take_back`], if there is more to do than there was time
+    /// for. To be called when a frame is laid out.
+    pub fn lend(&mut self) {
+        if !self.running || (self.behind == 0 && self.cycles.is_none()) {
+            return;
+        }
+        if self.worker.is_none() {
+            // Without a thread it waits for the next frame.
+            let Ok(worker) = Worker::new() else { return };
+            self.worker = Some(worker);
+        }
+        let goal = match self.cycles.take() {
+            Some(run) => Goal::Cycles(run),
+            None => Goal::Time(self.now().unwrap_or(0).saturating_add(self.behind)),
+        };
+        let run = self.start(goal);
+        if let (Some(worker), Some(run)) = (&mut self.worker, run) {
+            worker.start(run);
+        }
+    }
+
+    /// Has the simulator back if it is lent, which is to come before
+    /// anything else. Returns what to say, as [`Session::advance`] does.
+    pub fn take_back(&mut self) -> Result<Option<String>, String> {
+        match self.worker.as_mut().and_then(Worker::take_back) {
+            Some((run, ended)) => self.ran(run, ended),
+            None => Ok(None),
+        }
+    }
+
+    /// When to get to, `dt` more seconds of real time having passed.
+    fn due(&self, dt: f32) -> Time {
         let span = (self.speed as f64 * (dt as f64).clamp(0.0, MAX_BEHIND)).round() as Time;
         // Catch up on time owed by slow frames, but never by more than
         // MAX_BEHIND seconds' worth: past that, the run falls behind the
         // wall clock instead of trying to catch up forever.
         let cap = (self.speed as f64 * MAX_BEHIND).round() as Time;
         let due = span.saturating_add(self.behind).min(cap.max(1));
-        let target = sim.now().saturating_add(due.max(1));
-        self.behind = 0;
-        let (start, budget) = (Instant::now(), self.budget);
-        let mut steps = 0u32;
-        self.lagging = false;
-        let mut late = false;
-        let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
-        sim.run_while(target, &mut rec, |rec| {
-            steps += 1;
-            late = steps.is_multiple_of(64) && start.elapsed() > budget;
-            !late && rec.breaks.as_ref().is_none_or(|b| b.hit.is_none())
-        })
-        .map_err(|e| e.to_string())?;
-        self.lagging = late && watch.hit.is_none();
-        if self.lagging {
-            self.behind = target - sim.now();
+        self.now().unwrap_or(0).saturating_add(due.max(1))
+    }
+
+    /// Takes the simulator out for a run to `goal`, if there is one.
+    fn start(&mut self, goal: Goal) -> Option<Run> {
+        let watch = self.break_watch();
+        let sim = self.sim.take()?;
+        Some(Run { sim, waves: std::mem::take(&mut self.waves), watch, goal })
+    }
+
+    /// Puts the simulator back after a run, and sees how that `ended`.
+    /// Returns what to say.
+    fn ran(&mut self, run: Run, ended: Result<Slice, String>) -> Result<Option<String>, String> {
+        let Run { sim, waves, watch, goal } = run;
+        let now = sim.now();
+        (self.sim, self.waves, self.behind) = (Some(sim), waves, 0);
+        let going = ended == Ok(Slice::Going);
+        match goal {
+            Goal::Time(goal) if going && watch.hit.is_none() => self.behind = goal - now,
+            Goal::Time(_) => {}
+            Goal::Cycles(run) if going => self.cycles = Some(run),
+            Goal::Cycles(_) => {
+                self.running = false;
+                self.remember();
+            }
         }
+        let said = match ended? {
+            Slice::Going => None,
+            Slice::Done(said) => said,
+        };
+        let Some((i, time, value)) = watch.hit else { return Ok(said) };
+        self.running = false;
+        let net = self.breakpoints[i].net.trim();
+        Ok(Some(format!("Stopped at {}: {net} changed to {value}", dls_core::format_time(time))))
+    }
+
+    /// Readies a run of the cycles that Step clock is set to.
+    pub fn start_cycles(&mut self) -> Result<(), String> {
+        self.running = false;
+        let Some(sim) = &mut self.sim else { return Ok(()) };
+        self.cycles = Some(CycleRun::new(sim, &self.step_clock)?);
+        self.running = true;
         Ok(())
+    }
+
+    /// True while it runs until some cycles are done.
+    pub fn is_cycling(&self) -> bool {
+        self.running && self.cycles.is_some()
     }
 
     /// Updates [`Session::rate`] about twice a second while running.
@@ -559,17 +606,6 @@ impl Session {
         Ok(())
     }
 
-    /// Runs to the next rising clock edge and lets the circuit settle.
-    /// Returns false if there was no edge to run to.
-    pub fn step_clock(&mut self) -> Result<bool, String> {
-        let Some(sim) = &mut self.sim else { return Ok(false) };
-        let stepped = sim
-            .step_clock(STEP_CLOCK_LIMIT, &mut Recorder { waves: &mut self.waves, breaks: None })
-            .map_err(|e| e.to_string())?;
-        self.remember();
-        Ok(stepped)
-    }
-
     /// Sets a switch or button and settles the circuit.
     pub fn set_input(&mut self, name: &str, value: Value) -> Result<(), String> {
         self.inputs.insert(name.to_string(), value.clone());
@@ -590,7 +626,7 @@ impl Session {
 
     /// Starts showing a net in the waveform panel.
     pub fn add_wave(&mut self, name: &str) {
-        self.waves.add(name, self.sim.as_mut());
+        self.waves.add(name, self.sim.as_deref_mut());
     }
 
     /// The width of a named net, if the circuit has one.
@@ -676,6 +712,15 @@ fn rate_text(rate: f64) -> String {
     if rate >= 0.01 { format!("{per_sec}/s ({rate:.2}x real time)") } else { format!("{per_sec}/s") }
 }
 
+/// Begins a new row of a wrapped layout if less than `width` is left in this
+/// one. A single widget does so itself, but not what is in an `Ui` of its
+/// own.
+pub(super) fn keep_together(ui: &mut egui::Ui, width: f32) {
+    if ui.available_size_before_wrap().x < width {
+        ui.end_row();
+    }
+}
+
 impl EditorApp {
     /// Brings the simulation up to date and runs it for this frame.
     pub(super) fn simulate(&mut self, ctx: &egui::Context) {
@@ -700,14 +745,8 @@ impl EditorApp {
                 None => ctx.input(|i| i.stable_dt),
             };
             self.session.last_frame = Some(now);
-            match self.session.advance(dt) {
-                Ok(None) => {}
-                Ok(Some(msg)) => self.set_status(msg),
-                Err(e) => {
-                    self.session.running = false;
-                    self.set_error(format!("Simulation stopped: {e}"));
-                }
-            }
+            let result = self.session.advance(dt);
+            self.advanced(result);
             self.session.measure_rate(now);
             if self.session.running {
                 self.session.remember_due(now);
@@ -720,6 +759,18 @@ impl EditorApp {
             self.session.rate_mark = None;
             self.session.rate = None;
             self.session.behind = 0;
+        }
+    }
+
+    /// Says what came of [`Session::advance`].
+    pub(super) fn advanced(&mut self, result: Result<Option<String>, String>) {
+        match result {
+            Ok(None) => {}
+            Ok(Some(msg)) => self.set_status(msg),
+            Err(e) => {
+                self.session.running = false;
+                self.set_error(e);
+            }
         }
     }
 
@@ -771,6 +822,7 @@ impl EditorApp {
             return;
         }
         self.session.running = !self.session.running;
+        self.session.cycles = None;
         if self.session.running {
             // A running circuit cannot be edited.
             self.edit.placing = None;
@@ -822,15 +874,6 @@ impl EditorApp {
         self.session.running = false;
         if let Err(e) = self.session.step() {
             self.set_error(format!("Simulation stopped: {e}"));
-        }
-    }
-
-    pub(super) fn step_clock_simulation(&mut self) {
-        self.session.running = false;
-        match self.session.step_clock() {
-            Ok(true) => {}
-            Ok(false) => self.set_error("No clock edge to step to: the circuit has no running clock"),
-            Err(e) => self.set_error(format!("Simulation stopped: {e}")),
         }
     }
 
@@ -982,7 +1025,7 @@ impl EditorApp {
 
     /// Canvas pointer handling for the Interact tool.
     pub(super) fn interact_input(&mut self, ui: &egui::Ui, response: &egui::Response, canvas: egui::Rect) {
-        if self.inside_double_click(response, canvas) {
+        if self.inside_double_click(response, canvas, true) {
             return;
         }
         let pressed = ui.input(|i| i.pointer.primary_pressed());
@@ -1089,39 +1132,41 @@ impl EditorApp {
     }
 
     /// Back, and a slider through the snapshots to go back (or forward)
-    /// to.
+    /// to. Both are always there, so that nothing beside them moves when a
+    /// run begins.
     fn history_controls(&mut self, ui: &mut egui::Ui) {
         let unavailable = self.session.history.unavailable;
+        let why_not = match unavailable {
+            Some(part) => format!("Cannot go back: a {part} part cannot be copied"),
+            None => "Nothing earlier to go back to".to_string(),
+        };
         let earlier = self.session.now().and_then(|now| self.session.history.before(now)).is_some();
         let back = ui
             .add_enabled(unavailable.is_none() && earlier, egui::Button::new("Back"))
-            .on_hover_text("Go back to an earlier moment (B)");
-        let back = match unavailable {
-            Some(part) => {
-                back.on_disabled_hover_text(format!("Cannot go back: a {part} part cannot be copied"))
-            }
-            None => back.on_disabled_hover_text("Nothing earlier to go back to"),
-        };
+            .on_hover_text("Go back to an earlier moment (B)")
+            .on_disabled_hover_text(&why_not);
         if back.clicked() {
             self.back_simulation();
         }
-        let Some(now) = self.session.now() else { return };
-        let (start, end) =
-            (self.session.history.points().first().map_or(now, |p| p.time()), self.session.history.end(now));
-        if start >= end {
-            return;
-        }
+        let now = self.session.now().unwrap_or(0);
+        let start = self.session.history.points().first().map_or(now, |p| p.time());
+        let end = self.session.history.end(now);
         // In hundredths of the run, for the arrow keys and the pointer.
-        let span = (end - start) as f64;
-        let at = |step: u32| start + (span * f64::from(step) / 100.0).round() as Time;
-        let mut step = ((now - start) as f64 / span * 100.0).round() as u32;
+        let span = end.saturating_sub(start);
+        let at = |step: u32| start + (span as f64 * f64::from(step) / 100.0).round() as Time;
+        let mut step = match span {
+            0 => 100,
+            _ => ((now - start) as f64 / span as f64 * 100.0).round() as u32,
+        };
         let shown = step;
         let slider = egui::Slider::new(&mut step, 0..=100)
             .show_value(false)
             .custom_formatter(|v, _| dls_core::format_time(at(v as u32)));
-        let changed = ui
-            .scope(|ui| {
-                ui.spacing_mut().slider_width = 90.0;
+        let width = 90.0;
+        keep_together(ui, width);
+        let slider = ui
+            .add_enabled_ui(span > 0, |ui| {
+                ui.spacing_mut().slider_width = width;
                 ui.add(slider)
             })
             .inner
@@ -1130,15 +1175,17 @@ impl EditorApp {
                 dls_core::format_time(start),
                 dls_core::format_time(end)
             ))
-            .changed();
-        if changed && step != shown {
+            .on_disabled_hover_text(&why_not);
+        ui.ctx().accesskit_node_builder(slider.id, |node| node.set_label("Moment of the run"));
+        if slider.changed() && step != shown {
             self.go_to(at(step), "At");
         }
     }
 
     /// Run controls under the menu bar.
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui) {
-        ui.horizontal(|ui| {
+        // In large print, or in a narrow window, it takes more than a row.
+        ui.horizontal_wrapped(|ui| {
             let (tool, running) = (self.tool(), self.session.running);
             if ui
                 .add_enabled(!running, egui::Button::selectable(tool == Tool::Edit, "Edit"))
@@ -1170,8 +1217,10 @@ impl EditorApp {
                 self.toggle_panel();
             }
             ui.separator();
-            let label = if self.session.running { "Pause" } else { "Run" };
-            if ui.button(label).on_hover_text("Run or pause the simulation (Space)").clicked() {
+            // As wide with either.
+            let run =
+                egui::Button::new(if running { "Pause" } else { "Run" }).min_size(egui::vec2(52.0, 0.0));
+            if ui.add(run).on_hover_text("Run or pause the simulation (Space)").clicked() {
                 self.toggle_running();
             }
             if ui.button("Step").on_hover_text("Advance to the next event (.)").clicked() {
@@ -1180,6 +1229,7 @@ impl EditorApp {
             if ui.button("Step clock").on_hover_text("Run to the next rising clock edge (,)").clicked() {
                 self.step_clock_simulation();
             }
+            self.cycles_menu(ui);
             self.history_controls(ui);
             if ui.button("Reset").on_hover_text("Restart at time 0 with switches off").clicked() {
                 self.reset_simulation();
@@ -1200,24 +1250,37 @@ impl EditorApp {
             // Named for screen readers; the speed it shows says what it is.
             ui.ctx().accesskit_node_builder(speed.id, |node| node.set_label("Speed"));
             ui.separator();
-            match (&self.session.build_error, self.session.now()) {
-                (Some(e), _) => {
-                    ui.colored_label(ui.visuals().error_fg_color, format!("Cannot simulate: {e}"));
-                }
-                (None, Some(t)) => {
-                    ui.monospace(format!("t = {}", dls_core::format_time(t)));
-                    if self.session.running {
-                        if let Some(rate) = self.session.rate {
-                            ui.monospace(rate_text(rate)).on_hover_text("Simulated time per real second");
-                        }
-                        if self.session.lagging {
-                            ui.weak("(slower than set: circuit too busy)");
-                        }
-                    }
-                }
-                (None, None) => {}
-            }
+            // How long these are changes all the time in a run. So they are
+            // cut off at the end of a row, or the circuit would go up and
+            // down with them. There is room for the time at least.
+            keep_together(ui, 130.0);
+            ui.horizontal(|ui| {
+                ui.set_min_height(ui.spacing().interact_size.y);
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Truncate);
+                self.progress(ui);
+            });
         });
+    }
+
+    /// How far the run is and how fast it goes, or what is wrong.
+    fn progress(&self, ui: &mut egui::Ui) {
+        match (&self.session.build_error, self.session.now()) {
+            (Some(e), _) => {
+                ui.colored_label(ui.visuals().error_fg_color, format!("Cannot simulate: {e}"));
+            }
+            (None, Some(t)) => {
+                ui.monospace(format!("t = {}", dls_core::format_time(t)));
+                // Room for some letters at least.
+                let fits = |ui: &egui::Ui| ui.available_width() > 30.0;
+                if let Some(rate) = self.session.rate.filter(|_| self.session.running && fits(ui)) {
+                    ui.monospace(rate_text(rate)).on_hover_text("Simulated time per real second");
+                }
+                if self.session.running && self.session.lagging && fits(ui) {
+                    ui.weak("(slower than set: circuit too busy)");
+                }
+            }
+            (None, None) => {}
+        }
     }
 
     /// The Simulation menu.
@@ -1248,6 +1311,21 @@ impl EditorApp {
         ui.separator();
         if ui.add(egui::Button::new("Tests...").shortcut_text("Ctrl+T")).clicked() {
             self.toggle_tests();
+        }
+        if ui
+            .button("Truth table...")
+            .on_hover_text("What the outputs are for every combination of the inputs")
+            .clicked()
+        {
+            self.show_truth_table(false);
+        }
+        let picked = !self.edit.selection.is_empty();
+        if ui
+            .add_enabled(picked, egui::Button::new("Truth table of the selection..."))
+            .on_hover_text("The same for the selected parts alone")
+            .clicked()
+        {
+            self.show_truth_table(true);
         }
         if ui.add(egui::Button::new("Breakpoints...").shortcut_text("Ctrl+B")).clicked() {
             self.toggle_breakpoints();
@@ -1433,6 +1511,157 @@ mod tests {
         s.behind = dls_core::SEC;
         s.advance(0.01).unwrap();
         assert_eq!(s.now(), Some(mid + 100 * dls_core::US), "at most 0.1 s of real time");
+    }
+
+    /// Runs on in frames with no time for it and, if `lent`, in between,
+    /// until there is something to say.
+    fn until_it_stops(s: &mut Session, lent: bool) -> Option<String> {
+        s.budget = Duration::ZERO;
+        let mut was_lent = false;
+        for _ in 0..100_000 {
+            if let Some(said) = s.advance(0.002).unwrap() {
+                return Some(said);
+            }
+            if lent {
+                s.lend();
+                was_lent |= s.sim().is_none();
+                std::thread::sleep(Duration::from_millis(2));
+                if let Some(said) = s.take_back().unwrap() {
+                    return Some(said);
+                }
+                assert!(was_lent && s.sim().is_some());
+            }
+        }
+        None
+    }
+
+    #[test]
+    fn what_runs_between_frames_comes_to_the_same() {
+        let file = CircuitFile::from_ron(
+            r#"Circuit(format_version: 1, name: "c", nets: { "clk": 1, "count": 12, "next": 12, "one": 12 }, parts: {
+                "clock": (kind: Clock(frequency: "1MHz"), pins: { "out": "clk" }),
+                "one": (kind: Constant(width: 12, value: "1"), pins: { "out": "one" }),
+                "add": (kind: Adder(width: 12), pins: { "a": "count", "b": "one", "sum": "next" }),
+                "reg": (kind: Register(width: 12, initial: "0"),
+                    pins: { "d": "next", "clk": "clk", "q": "count" }),
+            })"#,
+        )
+        .unwrap();
+        let mut both = [Session::default(), Session::default()];
+        let mut stops = |cycles: u64, count: &str| {
+            let said = [0, 1].map(|i| {
+                let s = &mut both[i];
+                s.sync(&file, 1);
+                s.add_wave("count");
+                s.speed = dls_core::SEC;
+                s.breakpoints = vec![Breakpoint { net: "count".into(), value: count.into(), enabled: true }];
+                s.running = true;
+                if cycles > 0 {
+                    s.step_clock.cycles = cycles;
+                    s.start_cycles().unwrap();
+                }
+                until_it_stops(s, i == 1)
+            });
+            let [a, b] = &both;
+            assert!(!a.running && !b.running);
+            assert_eq!((&said[0], a.now()), (&said[1], b.now()));
+            let (sim, other) = (a.sim().unwrap(), b.sim().unwrap());
+            for name in file.nets.keys() {
+                let [a, b] = [sim, other].map(|s| s.value(s.net(name).unwrap()));
+                assert_eq!(a, b, "{name}");
+            }
+            assert_eq!(a.waves.tracks()[0].changes, b.waves.tracks()[0].changes);
+            said[0].clone().unwrap()
+        };
+        assert_eq!(stops(0, "3000"), "Stopped at 2.99951ms: count changed to 0xBB8");
+        assert_eq!(stops(0, "2999"), "Stopped at 7.09451ms: count changed to 0xBB7");
+        assert_eq!(stops(5000, "0"), "Stopped at 8.19151ms: count changed to 0x000");
+        assert_eq!(stops(5000, "no number"), "Ran 5000 clock cycles, to 13.19153ms");
+        // It goes back as from any run.
+        for s in &mut both {
+            s.go_to(5 * dls_core::MS).unwrap();
+        }
+        assert_eq!(both[0].net_value("count"), both[1].net_value("count"));
+    }
+
+    #[test]
+    fn a_circuit_is_slow_if_it_is_behind_from_frame_to_frame() {
+        let mut s = Session::default();
+        s.sync(&counter(), 1);
+        (s.speed, s.running, s.budget) = (dls_core::SEC, true, Duration::ZERO);
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && !s.lagging, "once is nothing");
+        // Until what is owed is done.
+        while s.behind > 0 {
+            s.lend();
+            std::thread::sleep(Duration::from_millis(1));
+            s.take_back().unwrap();
+        }
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && !s.lagging, "it was done in between");
+        s.advance(0.001).unwrap();
+        assert!(s.behind > 0 && s.lagging);
+        s.budget = Duration::from_secs(60);
+        s.advance(0.001).unwrap();
+        assert!(!s.lagging);
+    }
+
+    /// The circuit below the toolbar would jump if what is in it in a run,
+    /// or its texts, which change all the while, made it take another row.
+    #[test]
+    fn the_toolbar_fits_any_window_and_keeps_its_height() {
+        use eframe::egui::accesskit::Role;
+        use egui_kittest::kittest::Queryable;
+
+        let show = |ui: &mut egui::Ui, (app, size): &mut (EditorApp, egui::Vec2)| {
+            app.toolbar(ui);
+            *size = ui.min_rect().max.to_vec2();
+        };
+        let mut app = EditorApp::for_tests();
+        app.doc = crate::model::Document::from_file(counter());
+        // The longest button.
+        app.set_step_clock("", 1_000_000_000);
+        let mut h = egui_kittest::Harness::builder().build_ui_state(show, (app, egui::Vec2::ZERO));
+        let widths =
+            || (240..=1300).step_by(7).flat_map(|w| [(w as f32, SPEEDS[0].0), (w as f32, dls_core::SEC)]);
+        // At each width, in each of the states that `set` makes.
+        let mut look = |set: &dyn Fn(&mut EditorApp)| {
+            set(&mut h.state_mut().0);
+            let mut heights = Vec::new();
+            for (width, speed) in widths() {
+                h.state_mut().0.session.speed = speed;
+                h.set_size(egui::vec2(width, 300.0));
+                h.run();
+                let size = h.state().1;
+                assert!(size.x <= width, "{size} at {width}");
+                let mut controls: Vec<_> = [Role::Button, Role::Slider, Role::ComboBox]
+                    .into_iter()
+                    .flat_map(|role| h.query_all_by_role(role).map(|n| n.rect()).collect::<Vec<_>>())
+                    .collect();
+                assert_eq!(controls.len(), 12, "at {width}");
+                while let Some(one) = controls.pop() {
+                    assert!(one.left() >= 0.0 && one.right() <= width, "{one:?} at {width}");
+                    let over = controls.iter().find(|other| other.shrink(0.5).intersects(one));
+                    assert!(over.is_none(), "{one:?} over {over:?} at {width}");
+                }
+                heights.push((width, size.y));
+            }
+            heights
+        };
+        let differ =
+            |a: &[(f32, f32)], b: &[(f32, f32)]| a.iter().zip(b).find(|(a, b)| a != b).map(|(a, b)| (*a, *b));
+        let at_first = look(&|_| {});
+        let (narrowest, widest) = (at_first[0].1, at_first.last().unwrap().1);
+        assert!(narrowest > 3.0 * widest, "{narrowest} and {widest}");
+        let begun = look(&|app| {
+            app.run_for(20 * dls_core::MS).unwrap();
+            app.session.running = true;
+        });
+        assert_eq!(differ(&at_first, &begun), None, "once there is something to go back to");
+        let busy = look(&|app| (app.session.rate, app.session.lagging) = (Some(0.123_456), true));
+        assert_eq!(differ(&at_first, &busy), None, "with much to say");
+        let wrong = look(&|app| app.session.build_error = Some("no such part, ".repeat(20)));
+        assert_eq!(differ(&at_first, &wrong), None, "with an error");
     }
 
     #[test]

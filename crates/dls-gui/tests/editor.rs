@@ -1205,6 +1205,15 @@ fn breakpoint_pauses_the_run() {
     h.run();
     assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
     assert!(h.query_by_label("Run").is_some(), "paused");
+
+    // Many cycles stop there as well: at the next 3, a round later.
+    let time = h.state().time();
+    h.state_mut().set_step_clock("", 100);
+    h.key_press(Key::Comma);
+    h.run();
+    assert_eq!(h.state().net_value("count").and_then(|v| v.to_u64()), Some(3));
+    assert!(h.query_by_label("Run").is_some() && h.state().time() > time);
+    h.get_by_label_contains("count changed to");
 }
 
 #[test]
@@ -1307,6 +1316,25 @@ fn run_reopens_closed_device_windows() {
     h.key_press(Key::Space);
     h.run_steps(3);
     h.get_by_label("Serial: port");
+}
+
+#[test]
+fn a_serial_terminal_has_room_for_the_directory_of_a_disk() {
+    let mut h = harness();
+    let path =
+        std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/serial_echo.ron"));
+    h.state_mut().open_path(&path);
+    h.run();
+    let hint = h.get_by_label("Click the terminal to type to the circuit.").rect();
+    click(&mut h, hint.center() - eframe::egui::vec2(0.0, 60.0));
+    // As CP/M's DIR prints it.
+    let line = "A: DUMP     COM : DUMP     ASM : FORMAT   COM : FORMAT   ASM";
+    h.event(Event::Text(line.into()));
+    h.run();
+    h.state_mut().run_for(100 * dls_core::MS).unwrap();
+    h.run_steps(10);
+    let text = h.get_by_label(line).rect();
+    assert!(text.height() < 25.0, "in one row: {text}");
 }
 
 /// A long line goes on in the next row, and does not widen the window.
@@ -2865,4 +2893,367 @@ fn a_net_gets_a_color_that_stays_with_it() {
         h.run();
     }
     assert!(colors(&h).is_empty());
+}
+
+/// A memory's window opens with a double click, goes to an address and marks
+/// it, and shows what the circuit writes as it runs.
+#[test]
+fn a_memory_is_looked_into_while_the_circuit_runs() {
+    let mut h = harness_stepping(0.05);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/micro6502/micro6502.ron");
+    h.state_mut().open_path(std::path::Path::new(path));
+    h.run_steps(3);
+    // The circuit's screen is in front of it.
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    let rom = h.state().document().part("rom").unwrap().pos.unwrap();
+    let at = screen(&h, rom.0 + 4, rom.1 + 3);
+    for _ in 0..2 {
+        press(&mut h, at, true);
+        press(&mut h, at, false);
+    }
+    h.run_steps(3);
+    h.get_by_label("Memory: rom");
+    h.get_by_label_contains("8192 bytes");
+    assert!(h.query_by_label_contains("1FF0 ").is_none(), "the list starts at its start");
+
+    // The reset vector, in the last row; then an address there is not.
+    let go = h.get_by_role_and_label(eframe::egui::accesskit::Role::TextInput, "Go to");
+    go.focus();
+    h.run_steps(2);
+    h.event(Event::Text("1ffc".into()));
+    h.run_steps(3);
+    let rom =
+        std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/micro6502/rom.bin")).unwrap();
+    let last: Vec<String> = rom[0x1ff8..0x2000].iter().map(|b| format!("{b:02X}")).collect();
+    h.get_by_label_contains("1FF0 ");
+    h.get_by_label_contains(&last.join(" "));
+    h.event(Event::Text("0".into()));
+    h.run_steps(3);
+    h.get_by_label("The last address is 1FFF");
+
+    // The RAM starts unknown, and is known where the program wrote.
+    h.get_by_label("Close window").click();
+    h.run_steps(3);
+    h.get_by_label("View").click();
+    h.run_steps(3);
+    h.get_by_label("Memories").click();
+    h.run_steps(3);
+    h.get_by_label("ram").click();
+    h.run_steps(3);
+    let row =
+        |h: &Harness<'_, EditorApp>| h.query_by_label_contains("0000  XX XX XX XX XX XX XX XX  XX").is_some();
+    assert!(row(&h), "nothing is written yet");
+    h.state_mut().run_for(20 * dls_core::MS).unwrap();
+    h.run_steps(3);
+    assert!(!row(&h), "the program uses its zero page");
+}
+
+/// Parts selected become a subcircuit in a file of its own, and undo puts
+/// them back.
+#[test]
+fn selected_parts_become_a_subcircuit() {
+    let folder = std::env::temp_dir().join(format!("dls-make-sub-{}", std::process::id()));
+    std::fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("full.ron");
+    std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron"), &path).unwrap();
+    let mut h = harness_stepping(0.05);
+    h.state_mut().open_path(&path);
+    h.run();
+    let before = h.state().document().file().clone();
+    let gates: Vec<String> = before
+        .parts
+        .iter()
+        .filter(|(_, e)| matches!(e.kind, PartKind::Xor { .. } | PartKind::And { .. } | PartKind::Or { .. }))
+        .map(|(n, _)| n.clone())
+        .collect();
+    assert!(gates.len() > 3);
+
+    let make = |h: &mut Harness<'_, EditorApp>, name: &str| {
+        h.state_mut().select_these(gates.iter().cloned());
+        h.run();
+        h.get_by_label("Make subcircuit...").click();
+        h.run_steps(3);
+        h.event(Event::Text(name.into()));
+        h.run_steps(3);
+        h.get_by_label(&format!("{} parts go to {name}.ron, beside this circuit.", gates.len()));
+        h.get_by_label("Make subcircuit").click();
+        h.run_steps(3);
+    };
+    make(&mut h, "adder");
+    let after = h.state().document().file().clone();
+    assert_eq!(after.parts.len(), before.parts.len() - gates.len() + 1);
+    let PartKind::Subcircuit { ports, .. } = &after.parts["adder1"].kind else { panic!() };
+    assert_eq!(ports.len(), 5);
+    let inner = dls_format::CircuitFile::load(folder.join("adder.ron")).unwrap();
+    assert_eq!(inner.parts.len(), gates.len() + 5);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["adder1"]);
+
+    // It runs, and one undo puts everything back.
+    h.state_mut().run_for(dls_core::US).unwrap();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().document().file().parts, before.parts);
+
+    // The file stays, and is not written over.
+    make(&mut h, "adder");
+    h.get_by_label_contains("already: pick another name");
+    assert_eq!(h.state().document().file().parts, before.parts);
+    std::fs::remove_dir_all(&folder).unwrap();
+}
+
+/// Without a folder of its own, a circuit has no place for the new file.
+#[test]
+fn a_subcircuit_needs_a_saved_circuit() {
+    let mut h = harness_stepping(0.05);
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/full_adder.ron");
+    h.state_mut().open_text("full.ron", &std::fs::read_to_string(path).unwrap());
+    h.run();
+    let all: Vec<String> = h.state().document().file().parts.keys().cloned().collect();
+    h.state_mut().select_these(all);
+    h.run();
+    h.get_by_label("Make subcircuit...").click();
+    h.run_steps(3);
+    h.get_by_label_contains("Save the circuit first");
+}
+
+/// The truth table marks the row the circuit is at, and is kept as a test;
+/// that of a selection has its ports for inputs.
+#[test]
+fn a_truth_table_of_the_circuit_or_some_of_it() {
+    let mut h = harness_stepping(0.05);
+    h.state_mut().open_path(std::path::Path::new(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../examples/full_adder.ron"
+    )));
+    h.run();
+    let tests = h.state().document().file().tests.len();
+    let menu = |h: &mut Harness<'_, EditorApp>, item: &str| {
+        h.get_by_label("Simulation").click();
+        h.run_steps(3);
+        h.get_by_label(item).click();
+        h.run_steps(3);
+    };
+    menu(&mut h, "Truth table...");
+    h.get_by_label("a  b  cin  |  cout  sum");
+    h.get_by_label("1  1    0  |     1    0");
+    h.get_by_label("Keep as a test").click();
+    h.run_steps(3);
+    let file = h.state().document().file().clone();
+    assert_eq!(file.tests.len(), tests + 1);
+    assert!(file.run_test(&file.tests[tests]).passed());
+
+    h.state_mut().select_these(["x1".to_string(), "a1".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label("Truth table of the selection");
+    h.get_by_label_contains("4 rows");
+
+    h.state_mut().select_these(["o1".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label_contains("4 rows");
+    // A switch alone.
+    h.state_mut().select_these(["a".to_string()]);
+    menu(&mut h, "Truth table of the selection...");
+    h.get_by_label("No truth table: nothing comes out of the selected parts.");
+}
+
+/// Step clock runs as many cycles as are set, of the clock that is chosen.
+#[test]
+fn step_clock_runs_cycles_of_a_chosen_clock() {
+    let mut h = harness_stepping(0.05);
+    let text = r#"Circuit(format_version: 5, name: "t", nets: { "fast": 1, "slow": 1, "half": 1, "inv": 1, "f": 16, "s": 8 }, parts: {
+        "c1": (kind: Clock(period: "1us"), pins: { "out": "fast" }),
+        "c2": (kind: Clock(period: "10us"), pins: { "out": "slow" }),
+        "n1": (kind: Counter(width: 16, initial: "0"), pins: { "clk": "fast", "q": "f" }),
+        "n2": (kind: Counter(width: 8, initial: "0"), pins: { "clk": "slow", "q": "s" }),
+        "t": (kind: TFlipFlop(initial: "0"), pins: { "t": "one", "clk": "fast", "q": "half" }),
+        "v": (kind: Vcc, pins: { "out": "one" }),
+        "i": (kind: Led, pins: { "in": "half" }) })"#
+        .replace(r#""inv": 1"#, r#""one": 1"#);
+    h.state_mut().open_text("t.ron", &text);
+    h.run();
+    let at = |h: &Harness<'_, EditorApp>, net: &str| h.state().net_value(net).unwrap().to_u64().unwrap();
+    let set = |h: &mut Harness<'_, EditorApp>, net: &str, cycles: u64| {
+        h.state_mut().set_step_clock(net, cycles);
+        h.key_press(Key::Comma);
+        h.step();
+        // A long run takes more frames the busier the computer is.
+        let start = std::time::Instant::now();
+        while h.query_by_label("Pause").is_some() {
+            assert!(start.elapsed().as_secs() < 30, "the cycles did not end");
+            h.step();
+        }
+        h.run();
+    };
+    set(&mut h, "fast", 7);
+    assert_eq!(at(&h, "f"), 7);
+    h.get_by_label_contains("Ran 7 clock cycles");
+    set(&mut h, "slow", 2);
+    // It rose at 5 us already, so this is to 25 us.
+    assert_eq!((at(&h, "s"), at(&h, "f")), (3, 25));
+    // A net that is no clock part's, over more than a frame.
+    let before = at(&h, "f");
+    set(&mut h, "half", 20_000);
+    let after = at(&h, "f");
+    assert!((39_999..=40_000).contains(&((after + 65536 - before) % 65536)), "{before} {after}");
+    set(&mut h, "nothing", 1);
+    h.get_by_label_contains("No net is named");
+    set(&mut h, "f", 1);
+    h.get_by_label_contains("is a bus");
+
+    // The menu beside it.
+    h.get_by_label("Cycles and clock").click();
+    h.run_steps(3);
+    h.get_by_label("slow").click();
+    h.run_steps(3);
+    let s = at(&h, "s");
+    h.get_by_label("Step now").click();
+    h.run();
+    assert_eq!(at(&h, "s"), (s + 1) % 256);
+}
+
+/// A long run of cycles can be paused, and a circuit without a clock says
+/// so.
+#[test]
+fn a_long_run_of_cycles_can_be_paused() {
+    let mut h = harness_stepping(0.05);
+    h.state_mut()
+        .open_path(std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/counter.ron")));
+    h.run();
+    h.state_mut().set_step_clock("", 1_000_000_000);
+    h.key_press(Key::Comma);
+    h.run_steps(5);
+    h.get_by_label("Pause");
+    // Not while it goes.
+    h.key_press(Key::Comma);
+    h.run_steps(2);
+    h.get_by_label("Pause").click();
+    h.run();
+    h.get_by_label("Run");
+    let time = h.state().time();
+    h.run_steps(3);
+    assert!(time > 0 && h.state().time() == time);
+    // One cycle from there is one cycle.
+    h.state_mut().set_step_clock("", 1);
+    h.key_press(Key::Comma);
+    h.run();
+    h.get_by_label("Run");
+    assert!(h.state().time() > time);
+
+    h.state_mut().open_text(
+        "t.ron",
+        r#"Circuit(format_version: 5, name: "t", nets: { "a": 1 }, parts: {
+        "v": (kind: Vcc, pins: { "out": "a" }) })"#,
+    );
+    h.run();
+    h.key_press(Key::Comma);
+    h.run();
+    h.get_by_label_contains("No clock edge to step to");
+}
+
+/// A circuit of three LEDs of one size, at these places.
+fn three_leds(h: &mut Harness<'_, EditorApp>, at: [(i32, i32); 3]) {
+    let parts: String = (at.iter().enumerate())
+        .map(|(i, p)| format!(r#""l{i}": (kind: Led, pos: ({}, {}), pins: {{}}),"#, p.0, p.1))
+        .collect();
+    let drawings = r#"drawings: [(pos: (-10, -10), shape: Rect(size: (60, 60)))]"#;
+    h.state_mut().open_text(
+        "t.ron",
+        &format!(r#"Circuit(format_version: 5, name: "t", nets: {{}}, parts: {{ {parts} }}, {drawings})"#),
+    );
+    h.run();
+}
+
+fn places(h: &Harness<'_, EditorApp>) -> Vec<(i32, i32)> {
+    h.state().document().file().parts.values().map(|e| e.pos.unwrap()).collect()
+}
+
+#[test]
+fn a_box_dragged_to_the_left_takes_what_it_touches() {
+    let mut h = harness();
+    three_leds(&mut h, [(4, 4), (14, 4), (14, 14)]);
+    // Around the first, over the edge of the second.
+    let (a, b) = (screen(&h, 2, 1), screen(&h, 15, 10));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["l0"]);
+    let (a, b) = (screen(&h, 15, 10), screen(&h, 2, 1));
+    drag(&mut h, a, b);
+    assert_eq!(h.state().selection().collect::<Vec<_>>(), ["l0", "l1"]);
+    // Not the frame it was drawn within.
+    h.key_press(Key::ArrowDown);
+    h.run();
+    assert_eq!(places(&h), [(4, 5), (14, 5), (14, 14)]);
+    assert_eq!(h.state().document().drawings(false)[0].pos, (-10, -10));
+}
+
+#[test]
+fn selected_parts_are_lined_up_and_spaced() {
+    let mut h = harness();
+    three_leds(&mut h, [(4, 4), (7, 6), (24, 9)]);
+    h.state_mut().select_these(["l0", "l1", "l2"].map(String::from));
+    h.run();
+    // From Properties; the Edit menu has the same.
+    h.get_by_label_contains("Align and space").click();
+    h.run();
+    h.get_by_label("Align top").click();
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (7, 4), (24, 4)]);
+    h.key_press(Key::Escape);
+    h.run();
+    h.state_mut().select_these(["l0", "l1", "l2"].map(String::from));
+    h.run();
+    h.get_by_label_contains("Align and space").click();
+    h.run();
+    h.get_by_label("Space evenly across").click();
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (14, 4), (24, 4)]);
+    // Each is one change.
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(places(&h), [(4, 4), (7, 6), (24, 9)]);
+}
+
+#[test]
+fn tunnels_are_renamed_together() {
+    let mut h = harness();
+    let text = r#"Circuit(format_version: 5, name: "t", nets: { "a": 1, "b": 1, "c": 1 }, parts: {
+        "sw": (kind: Input(width: 1), pos: (2, 2), pins: { "out": "a" }),
+        "t1": (kind: Tunnel(label: "x"), pos: (10, 2), pins: { "p": "a" }),
+        "t2": (kind: Tunnel(label: "x"), pos: (10, 8), pins: { "p": "b" }),
+        "t3": (kind: Tunnel(label: "z"), pos: (10, 14), pins: { "p": "c" }) })"#;
+    h.state_mut().open_text("t.ron", text);
+    h.run();
+    let label = |h: &mut Harness<'_, EditorApp>, text: &str| {
+        h.get_by_label("Label").click();
+        h.run();
+        h.key_press_modifiers(Modifiers::COMMAND, Key::A);
+        h.run();
+        h.get_by_label("Label").type_text(text);
+        h.run();
+        h.key_press(Key::Enter);
+        h.run();
+    };
+    h.state_mut().select_only("t1");
+    h.run();
+    h.get_by_label("Rename all 2").click();
+    h.run();
+    label(&mut h, "y");
+    h.get_by_label_contains("Renamed all 2 tunnels x to y");
+    let doc = h.state().document();
+    assert_eq!((doc.tunnels("x"), doc.tunnels("y")), (0, 2));
+    // Onto a label in use, which connects them.
+    label(&mut h, "z");
+    h.get_by_label_contains("now connected to the 1 named z before");
+    assert_eq!(h.state().document().tunnels("z"), 3);
+    h.key_press_modifiers(Modifiers::COMMAND, Key::Z);
+    h.run();
+    assert_eq!(h.state().document().tunnels("y"), 2);
+    // Just the one.
+    h.get_by_label("Rename all 2").click();
+    h.run();
+    label(&mut h, "q");
+    h.get_by_label_contains("1 still named y");
+    assert_eq!(h.state().document().tunnels("y"), 1);
 }

@@ -126,6 +126,10 @@ pub struct Rom {
 }
 
 impl Rom {
+    pub(crate) fn cells(&self) -> &Cells {
+        &self.cells
+    }
+
     pub fn new(addr_width: u32, data_width: u32, image: &[u64]) -> Result<Rom, String> {
         check(addr_width, data_width)?;
         let mut cells = Cells::new(addr_width, data_width, false);
