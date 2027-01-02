@@ -3057,6 +3057,13 @@ fn step_clock_runs_cycles_of_a_chosen_clock() {
     let set = |h: &mut Harness<'_, EditorApp>, net: &str, cycles: u64| {
         h.state_mut().set_step_clock(net, cycles);
         h.key_press(Key::Comma);
+        h.step();
+        // A long run takes more frames the busier the computer is.
+        let start = std::time::Instant::now();
+        while h.query_by_label("Pause").is_some() {
+            assert!(start.elapsed().as_secs() < 30, "the cycles did not end");
+            h.step();
+        }
         h.run();
     };
     set(&mut h, "fast", 7);
