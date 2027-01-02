@@ -7,7 +7,8 @@ use dls_core::{NetId, Observer, Simulator, Time, Value};
 use eframe::egui::{self, containers::menu};
 
 use super::EditorApp;
-use super::session::{Recorder, Session};
+use super::run::Recorder;
+use super::session::Session;
 
 /// How far it may run looking for the next edge.
 const EDGE_LIMIT: Time = 10 * dls_core::SEC;
@@ -124,7 +125,7 @@ impl CycleRun {
         &mut self,
         sim: &mut Simulator,
         rec: Recorder<'_>,
-        mut stop: impl FnMut() -> bool,
+        stop: &dyn Fn() -> bool,
     ) -> Result<Slice, String> {
         let end = self.edge.saturating_add(EDGE_LIMIT);
         let mut edges = Edges { now: sim.now(), rec, run: self };

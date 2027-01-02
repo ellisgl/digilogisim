@@ -3,13 +3,14 @@
 
 use std::collections::BTreeMap;
 
-use dls_core::{NetId, Observer, PartId, Simulator, Time, Value};
+use dls_core::{PartId, Simulator, Time, Value};
 use dls_format::{CircuitFile, ImageFile, PartKind, PortDir};
 use eframe::egui::{self, Key};
 use web_time::{Duration, Instant};
 
 use super::EditorApp;
 use super::cycles::{CycleRun, Slice, StepClock};
+use super::run::{BreakWatch, Goal, Recorder, Run};
 use crate::canvas::WireLook;
 use crate::panel::{initial_input, input_width};
 use crate::saves::{Place, Saves, SlotAction};
@@ -72,48 +73,6 @@ pub struct Breakpoint {
     pub enabled: bool,
 }
 
-/// Watches the nets of the enabled breakpoints during a run.
-struct BreakWatch {
-    targets: Vec<(NetId, Option<Value>, usize)>,
-    /// The first breakpoint hit, and when.
-    hit: Option<(usize, Time, Value)>,
-}
-
-impl Observer for BreakWatch {
-    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
-        if self.hit.is_some() {
-            return;
-        }
-        if let Some(&(_, _, i)) =
-            self.targets.iter().find(|(n, v, _)| *n == net && v.as_ref().is_none_or(|v| v == value))
-        {
-            self.hit = Some((i, time, value.clone()));
-        }
-    }
-}
-
-/// Records waveforms and, during a run, checks breakpoints.
-pub(super) struct Recorder<'a> {
-    waves: &'a mut Waves,
-    breaks: Option<&'a mut BreakWatch>,
-}
-
-impl Recorder<'_> {
-    /// True once a breakpoint was hit.
-    pub fn stopped(&self) -> bool {
-        self.breaks.as_ref().is_some_and(|b| b.hit.is_some())
-    }
-}
-
-impl Observer for Recorder<'_> {
-    fn net_changed(&mut self, time: Time, net: NetId, value: &Value) {
-        self.waves.record(time, net, value);
-        if let Some(b) = &mut self.breaks {
-            b.net_changed(time, net, value);
-        }
-    }
-}
-
 /// What [`Session::fit_frame`] knows of the last frames.
 #[derive(Default)]
 struct Fit {
@@ -127,7 +86,7 @@ struct Fit {
 
 /// The live simulation of the open document.
 pub(super) struct Session {
-    sim: Option<Simulator>,
+    sim: Option<Box<Simulator>>,
     /// Document revision the simulator was built from.
     built: Option<u64>,
     /// How many times a simulator was built, each starting at time 0.
@@ -250,7 +209,7 @@ impl Session {
         });
         match circuit {
             Ok(circuit) => {
-                let mut sim = Simulator::new(circuit);
+                let mut sim = Box::new(Simulator::new(circuit));
                 for (name, value) in &self.inputs {
                     if let Some(id) = sim.part(name) {
                         let _ = sim.set_input(id, value.clone());
@@ -368,15 +327,15 @@ impl Session {
 
     /// The running simulator, if the circuit builds.
     pub fn sim(&self) -> Option<&Simulator> {
-        self.sim.as_ref()
+        self.sim.as_deref()
     }
 
     pub fn sim_mut(&mut self) -> Option<&mut Simulator> {
-        self.sim.as_mut()
+        self.sim.as_deref_mut()
     }
 
     pub fn now(&self) -> Option<Time> {
-        self.sim.as_ref().map(Simulator::now)
+        self.sim().map(Simulator::now)
     }
 
     /// Why a breakpoint cannot be used, if it cannot: an unknown net or a
@@ -448,17 +407,59 @@ impl Session {
     /// Advances by `dt` seconds of real time at the current speed, within
     /// the frame budget. Returns a message if a breakpoint stopped the run.
     pub fn advance(&mut self, dt: f32) -> Result<Option<String>, String> {
-        let mut watch = self.break_watch();
         let start = Instant::now();
-        let done = match self.cycles.take().filter(|_| self.running) {
-            Some(run) => self.advance_cycles(run, &mut watch),
-            None => self
-                .advance_watched(dt, &mut watch)
-                .map(|()| None)
-                .map_err(|e| format!("Simulation stopped: {e}")),
+        let goal = match self.cycles.take().filter(|_| self.running) {
+            Some(run) => Goal::Cycles(run),
+            None => Goal::Time(self.due(dt)),
         };
+        let Some(mut run) = self.start(goal) else { return Ok(None) };
+        self.history.branch(run.sim.now());
+        let budget = self.budget;
+        let ended = run.go_on(&|| start.elapsed() > budget);
+        let said = self.ran(run, ended);
         self.spent = start.elapsed();
-        let said = done?;
+        self.lagging = self.behind > 0;
+        said
+    }
+
+    /// When to get to, `dt` more seconds of real time having passed.
+    fn due(&self, dt: f32) -> Time {
+        let span = (self.speed as f64 * (dt as f64).clamp(0.0, MAX_BEHIND)).round() as Time;
+        // Catch up on time owed by slow frames, but never by more than
+        // MAX_BEHIND seconds' worth: past that, the run falls behind the
+        // wall clock instead of trying to catch up forever.
+        let cap = (self.speed as f64 * MAX_BEHIND).round() as Time;
+        let due = span.saturating_add(self.behind).min(cap.max(1));
+        self.now().unwrap_or(0).saturating_add(due.max(1))
+    }
+
+    /// Takes the simulator out for a run to `goal`, if there is one.
+    fn start(&mut self, goal: Goal) -> Option<Run> {
+        let watch = self.break_watch();
+        let sim = self.sim.take()?;
+        Some(Run { sim, waves: std::mem::take(&mut self.waves), watch, goal })
+    }
+
+    /// Puts the simulator back after a run, and sees how that `ended`.
+    /// Returns what to say.
+    fn ran(&mut self, run: Run, ended: Result<Slice, String>) -> Result<Option<String>, String> {
+        let Run { sim, waves, watch, goal } = run;
+        let now = sim.now();
+        (self.sim, self.waves, self.behind) = (Some(sim), waves, 0);
+        let going = ended == Ok(Slice::Going);
+        match goal {
+            Goal::Time(goal) if going && watch.hit.is_none() => self.behind = goal - now,
+            Goal::Time(_) => {}
+            Goal::Cycles(run) if going => self.cycles = Some(run),
+            Goal::Cycles(_) => {
+                self.running = false;
+                self.remember();
+            }
+        }
+        let said = match ended? {
+            Slice::Going => None,
+            Slice::Done(said) => said,
+        };
         let Some((i, time, value)) = watch.hit else { return Ok(said) };
         self.running = false;
         let net = self.breakpoints[i].net.trim();
@@ -477,65 +478,6 @@ impl Session {
     /// True while it runs until some cycles are done.
     pub fn is_cycling(&self) -> bool {
         self.running && self.cycles.is_some()
-    }
-
-    /// Runs on with `run`, within the frame budget. Returns what to say if
-    /// it got to its end.
-    fn advance_cycles(
-        &mut self,
-        mut run: CycleRun,
-        watch: &mut BreakWatch,
-    ) -> Result<Option<String>, String> {
-        let Some(sim) = &mut self.sim else { return Ok(None) };
-        self.history.branch(sim.now());
-        let (start, budget) = (Instant::now(), self.budget);
-        self.lagging = false;
-        // A single cycle is a step, which goes past breakpoints.
-        let rec = Recorder { waves: &mut self.waves, breaks: (run.total > 1).then_some(watch) };
-        match run.go_on(sim, rec, || start.elapsed() > budget) {
-            Ok(Slice::Going) => {
-                self.cycles = Some(run);
-                Ok(None)
-            }
-            Ok(Slice::Done(said)) => {
-                self.running = false;
-                self.remember();
-                Ok(said)
-            }
-            Err(e) => {
-                self.remember();
-                Err(e)
-            }
-        }
-    }
-
-    fn advance_watched(&mut self, dt: f32, watch: &mut BreakWatch) -> Result<(), String> {
-        let Some(sim) = &mut self.sim else { return Ok(()) };
-        self.history.branch(sim.now());
-        let span = (self.speed as f64 * (dt as f64).clamp(0.0, MAX_BEHIND)).round() as Time;
-        // Catch up on time owed by slow frames, but never by more than
-        // MAX_BEHIND seconds' worth: past that, the run falls behind the
-        // wall clock instead of trying to catch up forever.
-        let cap = (self.speed as f64 * MAX_BEHIND).round() as Time;
-        let due = span.saturating_add(self.behind).min(cap.max(1));
-        let target = sim.now().saturating_add(due.max(1));
-        self.behind = 0;
-        let (start, budget) = (Instant::now(), self.budget);
-        let mut steps = 0u32;
-        self.lagging = false;
-        let mut late = false;
-        let mut rec = Recorder { waves: &mut self.waves, breaks: Some(watch) };
-        sim.run_while(target, &mut rec, |rec| {
-            steps += 1;
-            late = steps.is_multiple_of(64) && start.elapsed() > budget;
-            !late && rec.breaks.as_ref().is_none_or(|b| b.hit.is_none())
-        })
-        .map_err(|e| e.to_string())?;
-        self.lagging = late && watch.hit.is_none();
-        if self.lagging {
-            self.behind = target - sim.now();
-        }
-        Ok(())
     }
 
     /// Updates [`Session::rate`] about twice a second while running.
@@ -644,7 +586,7 @@ impl Session {
 
     /// Starts showing a net in the waveform panel.
     pub fn add_wave(&mut self, name: &str) {
-        self.waves.add(name, self.sim.as_mut());
+        self.waves.add(name, self.sim.as_deref_mut());
     }
 
     /// The width of a named net, if the circuit has one.

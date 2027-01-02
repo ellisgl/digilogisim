@@ -38,6 +38,7 @@ mod recent;
 mod recovery;
 mod reference;
 mod rewind;
+mod run;
 mod screens;
 mod serial;
 mod session;
