@@ -91,7 +91,7 @@ pub struct EditorApp {
     status: Option<(String, bool)>,
     pending: Option<Pending>,
     /// Routes for the document revision they were computed for.
-    routes: (u64, Vec<NetRoute>),
+    routes: (u64, std::sync::Arc<Vec<NetRoute>>),
     allow_close: bool,
     last_title: String,
     edit: edit::EditState,
@@ -237,7 +237,7 @@ impl EditorApp {
             theme: ThemeChoice::default(),
             status: None,
             pending: None,
-            routes: (u64::MAX, Vec::new()),
+            routes: (u64::MAX, Default::default()),
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
@@ -335,7 +335,7 @@ impl EditorApp {
             theme: ThemeChoice::default(),
             status: None,
             pending: None,
-            routes: (u64::MAX, Vec::new()),
+            routes: (u64::MAX, Default::default()),
             allow_close: false,
             last_title: String::new(),
             edit: edit::EditState::default(),
@@ -727,7 +727,7 @@ impl EditorApp {
 
     fn routes(&mut self) -> &[NetRoute] {
         if self.routes.0 != self.shown().revision() {
-            self.routes = (self.shown().revision(), route_all(self.shown().file()));
+            self.routes = (self.shown().revision(), route_all(self.shown().file()).into());
         }
         &self.routes.1
     }
@@ -1050,7 +1050,8 @@ impl EditorApp {
         let on_canvas = self.focused.is_none_or(|id| id == response.id);
         self.canvas_keys(ui.ctx(), canvas, on_canvas);
 
-        let routes = self.routes().to_vec();
+        self.routes();
+        let routes = self.routes.1.clone();
         let highlight = self.highlight();
         let prefix = self.full_name("");
         let scene = Scene {
